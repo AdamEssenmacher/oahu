@@ -621,14 +621,15 @@ public sealed class BatchTests
     [Fact]
     public void A_refused_key_of_a_million_chars_gives_a_short_message()
     {
-        var key = new string('a', 500_000) + "\0" + new string('b', 499_999);
+        // Control chars, so that each shown char is escaped to six: the longest message a key can give.
+        var key = new string('\u0001', 500_000) + "\0" + new string('\u0001', 499_999);
         var writer = new OahuWriter();
 
         var exception = Assert.Throws<ArgumentException>(() =>
             writer.WriteBatch([new ListOp<TaskRow>.Replace(0, new TaskRow(key, "", false))], TaskRow.Write));
 
         Assert.Contains("which has U+0000 at index 500000.", exception.Message, StringComparison.Ordinal);
-        Assert.True(exception.Message.Length < 400, $"The message is {exception.Message.Length} chars long.");
+        Assert.True(exception.Message.Length < 700, $"The message is {exception.Message.Length} chars long.");
     }
 
     public static TheoryData<string, string, bool> AllowedKeyCases()

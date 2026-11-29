@@ -27,11 +27,11 @@ public sealed class OahuWriter
                 chars[i] = (char)i;
         }));
 
-    // The chars a row key may hold only as half of a surrogate pair, or never: U+0000 and the surrogates, U+D800 to
-    // U+DFFF. A key with none of them is valid, and the search for them is vectorized.
     // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
     private const int KeyContextChars = 32;
 
+    // The chars a row key may hold only as half of a surrogate pair, or never: U+0000 and the surrogates, U+D800 to
+    // U+DFFF. A key with none of them is valid, and the search for them is vectorized.
     private static readonly SearchValues<char> KeyCheckChars =
         SearchValues.Create(string.Create(0x801, 0, static (chars, _) =>
         {
@@ -578,8 +578,8 @@ public sealed class OahuWriter
     /// and U+0000 can be read as U+FFFD, so two keys could arrive as one; the method refuses such a key rather than
     /// write it. The message of the refusal names the operation's position in the batch and the first char, from the
     /// left, that breaks the rule, and its index in the key, counted in UTF-16 code units; a high surrogate that U+0000
-    /// follows is that char, as a lone surrogate. The message shows the key with control characters and surrogates
-    /// escaped, but at most 32 chars before the reported char and 32 after it, with an ellipsis (U+2026) where the key
+    /// follows is that char, as a lone surrogate. The message shows the key with control characters, surrogates,
+    /// backslashes and double quotes escaped, but at most 32 chars before the reported char and 32 after it, with an ellipsis (U+2026) where the key
     /// is cut, one char fewer at an edge that would split a surrogate pair; a key that fits is shown whole. The check
     /// scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
     /// not the bytes <paramref name="writeRow"/> writes for it.
