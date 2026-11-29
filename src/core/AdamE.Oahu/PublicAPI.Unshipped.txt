@@ -56,17 +56,13 @@ AdamE.Oahu.OahuContractAttribute.OahuContractAttribute() -> void
 AdamE.Oahu.OahuFaultException
 AdamE.Oahu.OahuColor
 AdamE.Oahu.OahuColor.Alpha.get -> byte
-AdamE.Oahu.OahuColor.Alpha.init -> void
 AdamE.Oahu.OahuColor.Blue.get -> byte
-AdamE.Oahu.OahuColor.Blue.init -> void
-AdamE.Oahu.OahuColor.Deconstruct(out byte Red, out byte Green, out byte Blue, out byte Alpha) -> void
 AdamE.Oahu.OahuColor.Equals(AdamE.Oahu.OahuColor other) -> bool
 AdamE.Oahu.OahuColor.Green.get -> byte
-AdamE.Oahu.OahuColor.Green.init -> void
 AdamE.Oahu.OahuColor.OahuColor() -> void
-AdamE.Oahu.OahuColor.OahuColor(byte Red, byte Green, byte Blue, byte Alpha = 255) -> void
+AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue) -> void
+AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue, byte alpha) -> void
 AdamE.Oahu.OahuColor.Red.get -> byte
-AdamE.Oahu.OahuColor.Red.init -> void
 AdamE.Oahu.OahuList
 AdamE.Oahu.OahuList<T>
 AdamE.Oahu.OahuList<T>.AsSpan() -> System.ReadOnlySpan<T>
@@ -157,6 +153,7 @@ override AdamE.Oahu.ListOp<T>.Replace.Equals(object? obj) -> bool
 override AdamE.Oahu.ListOp<T>.Replace.GetHashCode() -> int
 override AdamE.Oahu.ListOp<T>.Replace.ToString() -> string!
 override AdamE.Oahu.ListOp<T>.ToString() -> string!
+override AdamE.Oahu.OahuColor.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuColor.GetHashCode() -> int
 override AdamE.Oahu.OahuColor.ToString() -> string!
 override AdamE.Oahu.OahuList<T>.Equals(object? obj) -> bool
@@ -197,5 +194,4 @@ virtual AdamE.Oahu.ListOp<T>.EqualityContract.get -> System.Type!
 virtual AdamE.Oahu.ListOp<T>.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 virtual AdamE.Oahu.ListOp<T>.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual AdamE.Oahu.Wire.OahuReadFunc<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader) -> T
-~override AdamE.Oahu.OahuColor.Equals(object obj) -> bool
 ~override AdamE.Oahu.OahuUnit.Equals(object obj) -> bool

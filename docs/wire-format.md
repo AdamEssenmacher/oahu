@@ -190,7 +190,7 @@ A color is four bytes: its red, green, blue and alpha components, in that order,
 
 Every four bytes are a valid color. A writer writes the components it is given, and a reader produces the components it read; neither changes one. So a transparent color keeps its red, green and blue: transparent white and transparent black are different colors, although neither can be seen, and red at half opacity is `ff 00 00 80`, not the premultiplied `80 00 00 80`. A reader rejects a color only when fewer than four bytes remain.
 
-In C#, a color is an `OahuColor`, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#colors) says. `OahuWriter.WriteColor` writes one and `OahuReader.ReadColor` reads one. Both allocate nothing, and every `OahuColor` round-trips exactly. `OahuColor` is a `readonly record struct`, but it is not a record of the format: its codec is these two methods alone, and it adds no nesting depth.
+In C#, a color is an `OahuColor`, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#colors) says. `OahuWriter.WriteColor` writes one and `OahuReader.ReadColor` reads one. Both allocate nothing, and every `OahuColor` round-trips exactly. `OahuColor` is not a record: its codec is these two methods alone, and it adds no nesting depth.
 
 The format fixes only the bytes. How a native codec turns the four bytes into its platform's own color type, and that type back into four bytes, is specified with that codec.
 

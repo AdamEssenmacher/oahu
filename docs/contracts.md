@@ -419,15 +419,15 @@ A color in a contract value is an `OahuColor`, in the `AdamE.Oahu` namespace: re
 public sealed record Category(string Name, OahuColor Color);
 
 var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
-var muted = work with { Color = work.Color with { Alpha = 128 } };
+var faded = new Category("Archive", new OahuColor(0x1e, 0x88, 0xe5, 128));
 ```
 
 Use it when the view model decides a color: a color the user picks, a theme the user chooses, or a color that comes with data, such as a category's or a label's. Without it, a contract would carry a color as a string or an `int`, and each screen would read it its own way, although platforms disagree on whether the alpha comes first or last. Styles stay native: fonts, spacing, control styles and the colors a screen always uses belong in the screen, not in the contract.
 
 - **Components.** The red, green and blue are sRGB. The alpha is the opacity, from 0, fully transparent, to 255, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha.
-- **Building one.** `new OahuColor(red, green, blue)` is opaque, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast. `with` changes one component, as for any record.
-- **`default` is transparent black**, all four components 0. A color that may be absent is `OahuColor?`, which has a presence byte on the wire; an absent color and a transparent one are different values.
-- **Immutable.** It is a `readonly record struct`, so a color field is never null. It is not a record of the contract, though: the wire format writes it as a color, not field by field, and it adds no nesting depth.
+- **Building one.** A color has two constructors, and each names every component it sets: `new OahuColor(red, green, blue)` is opaque, with an alpha of 255, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast.
+- **`default` is transparent black**, all four components 0, and so is `new OahuColor()`. A struct always has a default with every field zero, so this is the one way to get a color without naming its components: a color field that was never set is transparent black. A color that may be absent is `OahuColor?`, which has a presence byte on the wire; an absent color and a transparent one are different values.
+- **Immutable.** It is a `readonly struct` whose components are read-only, so a color field is never null and a color never changes; a different color is a new one. It is not a record of the contract: the wire format writes it as a color, not field by field, and it adds no nesting depth.
 - **`ToString`** writes `#rrggbbaa`, two lowercase hex digits for each component with the alpha last, as CSS reads it: `#1e88e5ff` for the color above. It is the same in every culture.
 - **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
 

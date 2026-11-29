@@ -17,16 +17,35 @@ public sealed class OahuColorTests
         Assert.Equal(2, color.Green);
         Assert.Equal(3, color.Blue);
         Assert.Equal(4, color.Alpha);
-
-        var (red, green, blue, alpha) = color;
-        Assert.Equal((1, 2, 3, 4), (red, green, blue, alpha));
     }
 
     [Fact]
-    public void A_color_without_an_alpha_is_opaque()
+    public void The_three_component_constructor_builds_an_opaque_color()
     {
-        Assert.Equal(new OahuColor(1, 2, 3, 255), new OahuColor(1, 2, 3));
+        var color = new OahuColor(1, 2, 3);
+
+        Assert.Equal(1, color.Red);
+        Assert.Equal(2, color.Green);
+        Assert.Equal(3, color.Blue);
+        Assert.Equal(255, color.Alpha);
+        Assert.Equal(new OahuColor(1, 2, 3, 255), color);
         Assert.Equal(255, new OahuColor(0, 0, 0).Alpha);
+    }
+
+    [Fact]
+    public void It_has_two_constructors_and_read_only_components()
+    {
+        // The parameterless constructor of every struct is not declared, so it is not listed here.
+        var constructors = typeof(OahuColor).GetConstructors()
+            .Select(c => string.Join(", ", c.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name)))
+            .Order(StringComparer.Ordinal);
+        Assert.Equal(["Byte red, Byte green, Byte blue", "Byte red, Byte green, Byte blue, Byte alpha"], constructors);
+
+        Assert.All(typeof(OahuColor).GetProperties(), property => Assert.Null(property.SetMethod));
+        Assert.Equal(
+            ["Alpha", "Blue", "Green", "Red"],
+            typeof(OahuColor).GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal));
+        Assert.Null(typeof(OahuColor).GetMethod("Deconstruct"));
     }
 
     [Fact]
@@ -101,15 +120,6 @@ public sealed class OahuColorTests
         Assert.Equal(4 * 255 + 1, hashes.Count);
     }
 
-    [Fact]
-    public void With_changes_one_component()
-    {
-        var color = new OahuColor(0x1e, 0x88, 0xe5);
-
-        Assert.Equal(new OahuColor(0x1e, 0x88, 0xe5, 128), color with { Alpha = 128 });
-        Assert.Equal(new OahuColor(0x1e, 0x88, 0xe5, 255), color);
-    }
-
     [Theory]
     [InlineData(0, 0, 0, 0, "#00000000")]
     [InlineData(255, 255, 255, 255, "#ffffffff")]
@@ -141,7 +151,7 @@ public sealed class OahuColorTests
         var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
 
         Assert.Equal(work, new Category("Work", new OahuColor(0x1e, 0x88, 0xe5, 255)));
-        Assert.NotEqual(work, work with { Color = work.Color with { Alpha = 128 } });
+        Assert.NotEqual(work, work with { Color = new OahuColor(0x1e, 0x88, 0xe5, 128) });
         Assert.Equal("Category { Name = Work, Color = #1e88e5ff }", work.ToString());
     }
 
