@@ -21,7 +21,9 @@ namespace AdamE.Oahu;
 /// never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/>, and never in the delivery turn the exporter
 /// runs before a native call returns, if that call comes before the release.
 /// Until the release has run, what the source publishes waits too, for every observer, and is delivered after the
-/// held occurrences. The option and the capacity are specified with the sources.
+/// held occurrences. If the source's loop stops, faults or is disposed before the release, the source drops what it
+/// holds and whatever is published to it afterwards, as every source on such a loop drops its work. The option and the
+/// capacity are specified with the sources.
 /// </para>
 /// <para>
 /// Events are never merged. Two occurrences are two deliveries, even when their values are equal.
