@@ -434,6 +434,243 @@ public sealed class BatchTests
         AssertWritesAgainAfterReset(writer);
     }
 
+    // The text after the character and its index in the message of a refused key.
+    private const string KeyRule =
+        "A row key must not contain U+0000 or a lone surrogate: either can reach a native runtime as U+FFFD, and two " +
+        "keys would then be one.";
+
+    // A key that breaks the rules, then the message's printable key, character and index.
+    private static readonly (string Key, string Printable, string Character, int Index)[] RefusedKeys =
+    [
+        ("a\0b", "a\\u0000b", "U+0000", 1),
+        ("\0", "\\u0000", "U+0000", 0),
+        ("\uD800", "\\uD800", "a lone surrogate, U+D800,", 0),
+        ("ab\uDC00", "ab\\uDC00", "a lone surrogate, U+DC00,", 2),
+        ("abc\uD83D", "abc\\uD83D", "a lone surrogate, U+D83D,", 3),
+
+        // A low surrogate followed by a high one is two lone surrogates; the first is reported.
+        ("\uDC00\uD800", "\\uDC00\\uD800", "a lone surrogate, U+DC00,", 0),
+
+        // A pair is skipped as a whole, so the lone surrogate after it is reported, at its own index.
+        ("\uD83D\uDE00\uD800", "\\uD83D\\uDE00\\uD800", "a lone surrogate, U+D800,", 2),
+
+        // A high surrogate followed by the high surrogate of a pair: the first is lone.
+        ("\uD800\uD83D\uDE00", "\\uD800\\uD83D\\uDE00", "a lone surrogate, U+D800,", 0),
+
+        // A key with both: the one at the lower index is reported.
+        ("\0\uD800", "\\u0000\\uD800", "U+0000", 0),
+        ("x\uDC00\0", "x\\uDC00\\u0000", "a lone surrogate, U+DC00,", 1),
+
+        // A high surrogate just before U+0000 is lone, and it comes first.
+        ("x\uD800\0", "x\\uD800\\u0000", "a lone surrogate, U+D800,", 1),
+
+        // Control characters are escaped, and so are a backslash and a double quote; other characters are not.
+        ("q\"\\\t\u0001\u007f\u0085\u00e9\0", "q\\\"\\\\\\u0009\\u0001\\u007F\\u0085\u00e9\\u0000", "U+0000", 8),
+    ];
+
+    public static TheoryData<string, string, string, int, bool> RefusedKeyCases()
+    {
+        var data = new TheoryData<string, string, string, int, bool>();
+        foreach (var (key, printable, character, index) in RefusedKeys)
+        {
+            data.Add(key, printable, character, index, true);
+            data.Add(key, printable, character, index, false);
+        }
+
+        return data;
+    }
+
+    // True for an insert, false for a replace: the two operations that carry a row.
+    public static TheoryData<bool> RowOperationCases => new() { true, false };
+
+    // An insert, when insert is true, or a replace, of row at index 0.
+    private static ListOp<T> RowOperation<T>(bool insert, T row)
+        where T : IOahuKeyed =>
+        insert ? new ListOp<T>.Insert(0, row) : new ListOp<T>.Replace(0, row);
+
+    [Theory]
+    [MemberData(nameof(RefusedKeyCases))]
+    public void A_row_key_with_U0000_or_a_lone_surrogate_is_refused_with_its_first_such_character_and_index(
+        string key, string printable, string character, int index, bool insert)
+    {
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch([RowOperation(insert, new TaskRow(key, "Milk", false))], TaskRow.Write));
+
+        Assert.Equal("batch", exception.ParamName);
+        Assert.Equal(
+            $"The operation at position 0 of the batch has the row key \"{printable}\", which has {character} at index " +
+            $"{index}. {KeyRule} (Parameter 'batch')",
+            exception.Message);
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [MemberData(nameof(RowOperationCases))]
+    public void A_row_with_a_null_key_is_an_argument_error_and_a_reset_writer_writes_again(bool insert)
+    {
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch(
+                [new ListOp<TaskRow>.Clear(), RowOperation(insert, new TaskRow(null!, "Milk", false))], TaskRow.Write));
+
+        Assert.Equal("batch", exception.ParamName);
+        Assert.Equal(
+            "The operation at position 1 of the batch has a row with a null key. (Parameter 'batch')", exception.Message);
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [MemberData(nameof(RowOperationCases))]
+    public void A_union_row_whose_case_has_a_refused_key_is_refused(bool insert)
+    {
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch([RowOperation<BoardRow>(insert, new BoardRow.Card("c\0", "x"))], BoardRow.Write));
+
+        Assert.Equal("batch", exception.ParamName);
+        Assert.StartsWith(
+            $"The operation at position 0 of the batch has the row key \"c\\u0000\", which has U+0000 at index 1. {KeyRule}",
+            exception.Message,
+            StringComparison.Ordinal);
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [MemberData(nameof(RowOperationCases))]
+    public void A_refused_key_leaves_the_operations_before_it_written_none_of_its_own_bytes_and_a_faulted_writer(
+        bool insert)
+    {
+        var writer = new OahuWriter();
+        var rowsWritten = 0;
+        ListOp<TaskRow>[] batch =
+        [
+            new ListOp<TaskRow>.Clear(),
+            new ListOp<TaskRow>.Remove(0),
+            new ListOp<TaskRow>.Move(0, 1),
+            new ListOp<TaskRow>.Insert(0, Milk),
+            RowOperation(insert, new TaskRow("\uDFFF", "Eggs", true)),
+            new ListOp<TaskRow>.Clear(),
+        ];
+
+        var exception = Assert.Throws<ArgumentException>(() => writer.WriteBatch(batch, (w, row) =>
+        {
+            rowsWritten++;
+            TaskRow.Write(w, row);
+        }));
+
+        Assert.StartsWith(
+            $"The operation at position 4 of the batch has the row key \"\\uDFFF\", which has a lone surrogate, U+DFFF, " +
+            $"at index 0. {KeyRule}",
+            exception.Message,
+            StringComparison.Ordinal);
+
+        // The count, the four operations before the refused one, which include the three without a row, and nothing of
+        // the refused one: its tag is not written and its row writer never ran.
+        Assert.Equal(1, rowsWritten);
+        Assert.Equal("06" + "04" + "0100" + "020001" + "0000" + MilkHex, Hex.Of(writer.WrittenSpan));
+        Assert.Throws<InvalidOperationException>(() => writer.GetCompletedSpan());
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    // A long key, then the message's printable key and the reported index, which is the index in the whole key.
+    public static TheoryData<string, string, int> LongKeyCases => new()
+    {
+        // 32 chars before the U+0000 and 32 after it fit, so the key is shown whole.
+        { new string('a', 32) + "\0" + new string('b', 32), new string('a', 32) + "\\u0000" + new string('b', 32), 32 },
+
+        // Cut at the start.
+        { new string('a', 40) + "\0", "\u2026" + new string('a', 32) + "\\u0000", 40 },
+
+        // Cut at the end.
+        { "\0" + new string('b', 40), "\\u0000" + new string('b', 32) + "\u2026", 0 },
+
+        // Cut at both ends.
+        { new string('a', 40) + "\0" + new string('b', 40), "\u2026" + new string('a', 32) + "\\u0000" + new string('b', 32) + "\u2026", 40 },
+
+        // The start would fall between the two halves of a pair, so the pair is left out.
+        { new string('a', 7) + "\uD83D\uDE00" + new string('a', 31) + "\0", "\u2026" + new string('a', 31) + "\\u0000", 40 },
+
+        // The end would fall between the two halves of a pair, so the pair is left out.
+        { "\0" + new string('b', 31) + "\uD83D\uDE00" + "bbb", "\\u0000" + new string('b', 31) + "\u2026", 0 },
+
+        // A lone surrogate far into a long key is reported at its index in the whole key.
+        { new string('a', 100) + "\uDC00" + new string('b', 100), "\u2026" + new string('a', 32) + "\\uDC00" + new string('b', 32) + "\u2026", 100 },
+    };
+
+    [Theory]
+    [MemberData(nameof(LongKeyCases))]
+    public void A_refused_long_key_is_shown_around_the_reported_character_with_an_ellipsis_where_it_is_cut(
+        string key, string printable, int index)
+    {
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch([new ListOp<TaskRow>.Insert(0, new TaskRow(key, "", false))], TaskRow.Write));
+
+        var character = key[index] == '\0' ? "U+0000" : $"a lone surrogate, U+{(int)key[index]:X4},";
+        Assert.Equal(
+            $"The operation at position 0 of the batch has the row key \"{printable}\", which has {character} at index " +
+            $"{index}. {KeyRule} (Parameter 'batch')",
+            exception.Message);
+    }
+
+    [Fact]
+    public void A_refused_key_of_a_million_chars_gives_a_short_message()
+    {
+        // Control chars, so that each shown char is escaped to six: the longest message a key can give.
+        var key = new string('\u0001', 500_000) + "\0" + new string('\u0001', 499_999);
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch([new ListOp<TaskRow>.Replace(0, new TaskRow(key, "", false))], TaskRow.Write));
+
+        Assert.Contains("which has U+0000 at index 500000.", exception.Message, StringComparison.Ordinal);
+        Assert.True(exception.Message.Length < 700, $"The message is {exception.Message.Length} chars long.");
+    }
+
+    public static TheoryData<string, string, bool> AllowedKeyCases()
+    {
+        // A valid key, and its bytes as a string.
+        (string Key, string Hex)[] keys =
+        [
+            ("", "00"),
+            ("a", "0161"),
+            ("\uD83D\uDE00", "04f09f9880"),
+            ("\uD83D\uDE00\uD83D\uDE00", "08f09f9880f09f9880"),
+            ("a\uD83D\uDE00b", "0661f09f988062"),
+            ("\uFFFD", "03efbfbd"),
+            ("\u0001\u007f\"\\", "04" + "01" + "7f" + "22" + "5c"),
+        ];
+        var data = new TheoryData<string, string, bool>();
+        foreach (var (key, hex) in keys)
+        {
+            data.Add(key, hex, true);
+            data.Add(key, hex, false);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(AllowedKeyCases))]
+    public void A_key_with_a_surrogate_pair_U_FFFD_another_control_character_or_nothing_is_written(
+        string key, string keyHex, bool insert)
+    {
+        var operation = RowOperation(insert, new TaskRow(key, "", false));
+        var writer = new OahuWriter();
+
+        writer.WriteBatch([operation], TaskRow.Write);
+
+        Assert.Equal("01" + (insert ? "00" : "03") + "00" + keyHex + "00" + "00", Hex.Of(writer.GetCompletedSpan()));
+        var reader = new OahuReader(writer.WrittenSpan);
+        Assert.Equal<ListOp<TaskRow>>([operation], reader.ReadBatch(TaskRow.Read));
+        reader.EnsureEnd();
+    }
+
     // After a failed write, a reset writer writes a batch as a new writer does.
     private static void AssertWritesAgainAfterReset(OahuWriter writer)
     {
@@ -603,6 +840,12 @@ public sealed class BatchTests
             new ListOp<TaskRow>.Move(0, 0),
             new ListOp<TaskRow>.Replace(0, Eggs),
             new ListOp<TaskRow>.Remove(0),
+
+            // Keys with a surrogate pair, which the check scans a char at a time from the pair on, U+FFFD after a pair
+            // included, and a key of U+FFFD alone.
+            new ListOp<TaskRow>.Insert(0, new TaskRow("\uD83D\uDE00", "", false)),
+            new ListOp<TaskRow>.Replace(0, new TaskRow("x\uD83D\uDE00\uFFFDy\uD83D\uDE00", "", true)),
+            new ListOp<TaskRow>.Insert(1, new TaskRow("\uFFFD", "", false)),
         ];
         var writer = new OahuWriter();
 

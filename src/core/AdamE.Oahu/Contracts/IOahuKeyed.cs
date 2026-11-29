@@ -28,7 +28,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// A key is never <see langword="null"/>. It is well-formed UTF-16, with no lone surrogate, and it contains no
 /// U+0000: the wire format writes a lone surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads
-/// each U+0000 as U+FFFD, so two different keys could otherwise arrive as one. Keys are compared ordinally, by their
+/// each U+0000 as U+FFFD, so two different keys could otherwise arrive as one. A surrogate pair, U+FFFD itself and an
+/// empty key are allowed. <see cref="Wire.OahuWriter.WriteBatch{T}"/> refuses a row whose key breaks this rule, with
+/// an <see cref="System.ArgumentException"/>, when it writes the row. Keys are compared ordinally, by their
 /// UTF-16 code units, with no culture and no Unicode normalization, so two strings that differ only in normalization
 /// are two keys.
 /// </para>
@@ -47,6 +49,9 @@ namespace AdamE.Oahu;
 public interface IOahuKeyed
 {
     /// <summary>The row's key: its identity, unique within its list.</summary>
-    /// <remarks>Never <see langword="null"/>, and well-formed UTF-16. Keys are compared ordinally.</remarks>
+    /// <remarks>
+    /// Never <see langword="null"/>, well-formed UTF-16 with no lone surrogate, and with no U+0000. Keys are compared
+    /// ordinally.
+    /// </remarks>
     string Key { get; }
 }

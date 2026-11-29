@@ -70,7 +70,7 @@ A value is written in JSON by its type:
 | A record | An object with each field's value under its name, in the record's order, such as `{"X": 1, "Y": -1}`. A record with no fields is `{}`. |
 | An enum | The value's name, such as `"Normal"` |
 | A union | An object with one key, the case's name, whose value is the case's fields as for a record, such as `{"Failed": {"Message": "x"}}` or `{"Loading": {}}` |
-| `batch<Row>` | An array of the operations, in order. Each operation is an object with one key, its name, whose value is an object of its fields in this order: `{"insert": {"index": 0, "item": row}}`, `{"remove": {"index": 1}}`, `{"move": {"from": 0, "to": 2}}`, `{"replace": {"index": 0, "item": row}}` or `{"clear": {}}`. An index is a JSON integer, and a row is a value of `Row`. A refuse vector can hold an empty array or a negative index; no other vector does. |
+| `batch<Row>` | An array of the operations, in order. Each operation is an object with one key, its name, whose value is an object of its fields in this order: `{"insert": {"index": 0, "item": row}}`, `{"remove": {"index": 1}}`, `{"move": {"from": 0, "to": 2}}`, `{"replace": {"index": 0, "item": row}}` or `{"clear": {}}`. An index is a JSON integer, and a row is a value of `Row`. A refuse vector can hold an empty array, a negative index, or a row whose key holds a lone surrogate or U+0000; no other vector does. |
 
 Large integers are strings and doubles are bit patterns so that every JSON parser reads them exactly. The no-value type's value is `null`, JSON's own value that carries nothing; it cannot be mistaken for an absent value, because `unit` is never nullable, and `{}` would look like a record with no fields, which is a different type. A string is an array of code units only when it holds a lone surrogate, which a JSON string cannot carry safely. A color names its components rather than repeating its bytes as hex digits, so each vector says which byte is which component.
 
@@ -112,7 +112,7 @@ Each reject vector has one thing wrong with it, or more than one where the page 
 
 ### Refusals
 
-An entry of `refusals` has a `code` and a `rule`, a sentence quoted from the page. A refuse vector's `reason` is one of these codes: `negative-count` for a count below 0, including a batch's negative index, `empty-batch` for a batch with no operations, and `too-deep` for a value at nesting depth 65.
+An entry of `refusals` has a `code` and a `rule`, a sentence quoted from the page. A refuse vector's `reason` is one of these codes: `negative-count` for a count below 0, including a batch's negative index, `empty-batch` for a batch with no operations, `row-key` for an insert or a replace whose row's key holds a lone surrogate or U+0000, and `too-deep` for a value at nesting depth 65.
 
 ## What the file does not cover
 
@@ -125,7 +125,7 @@ These parts of the page are left to each implementation's own tests, because a v
 - Writing a signalling NaN, which a runtime may quieten before the writer sees it. The file only reads one.
 - The details of an error: its message, its byte offset, and where the reader is left.
 - Faults in a codec rather than in the input, such as a record codec that enters a nesting level without leaving it.
-- A batch with a null operation, or an insert or a replace with a null row, which a writer refuses. The file's operations and rows are never null.
+- A batch with a null operation, or an insert or a replace with a null row or a row whose key is null, which a writer refuses. The file's operations, rows and keys are never null.
 
 ## Changing the file
 
