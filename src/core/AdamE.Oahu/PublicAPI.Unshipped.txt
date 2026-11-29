@@ -51,9 +51,6 @@ AdamE.Oahu.ListOp<T>.Replace.Index.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Item.get -> T
 AdamE.Oahu.ListOp<T>.Replace.Item.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Replace(int Index, T Item) -> void
-AdamE.Oahu.OahuContractAttribute
-AdamE.Oahu.OahuContractAttribute.OahuContractAttribute() -> void
-AdamE.Oahu.OahuFaultException
 AdamE.Oahu.OahuColor
 AdamE.Oahu.OahuColor.Alpha.get -> byte
 AdamE.Oahu.OahuColor.Blue.get -> byte
@@ -63,6 +60,9 @@ AdamE.Oahu.OahuColor.OahuColor() -> void
 AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue) -> void
 AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue, byte alpha) -> void
 AdamE.Oahu.OahuColor.Red.get -> byte
+AdamE.Oahu.OahuContractAttribute
+AdamE.Oahu.OahuContractAttribute.OahuContractAttribute() -> void
+AdamE.Oahu.OahuFaultException
 AdamE.Oahu.OahuList
 AdamE.Oahu.OahuList<T>
 AdamE.Oahu.OahuList<T>.AsSpan() -> System.ReadOnlySpan<T>
