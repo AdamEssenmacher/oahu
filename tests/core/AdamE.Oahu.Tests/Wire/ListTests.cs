@@ -604,10 +604,10 @@ public sealed class ListTests
     public void An_inner_list_whose_item_writes_nothing_is_refused_by_the_inner_list()
     {
         var writer = new OahuWriter();
-        OahuList<OahuList<int>> lists = [[1], [2, 0]];
+        OahuList<OahuList<int>> lists = [[2, 0], [1]];
 
-        // The outer item, the inner list, writes its count and one byte before the inner list refuses its second item,
-        // so only the inner list can see the item that wrote nothing.
+        // The first outer item writes the inner list's count and data before the inner list refuses its second item.
+        // The inner item is at position 1, while its list is at position 0 in the outer list.
         var exception = Assert.Throws<InvalidOperationException>(() =>
             writer.WriteList(lists, static (w, list) => w.WriteList(list, WriteThatManyBools)));
 
