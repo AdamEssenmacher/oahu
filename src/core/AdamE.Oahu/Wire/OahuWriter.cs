@@ -1,7 +1,9 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
+using System.Text;
 using System.Text.Unicode;
 
 namespace AdamE.Oahu.Wire;
@@ -23,6 +25,16 @@ public sealed class OahuWriter
         {
             for (var i = 0; i < chars.Length; i++)
                 chars[i] = (char)i;
+        }));
+
+    // The chars a row key may hold only as half of a surrogate pair, or never: U+0000 and the surrogates, U+D800 to
+    // U+DFFF. A key with none of them is valid, and the search for them is vectorized.
+    private static readonly SearchValues<char> KeyCheckChars =
+        SearchValues.Create(string.Create(0x801, 0, static (chars, _) =>
+        {
+            chars[0] = '\0';
+            for (var i = 1; i < chars.Length; i++)
+                chars[i] = (char)(0xD800 + i - 1);
         }));
 
     private byte[] _buffer;
@@ -551,9 +563,20 @@ public sealed class OahuWriter
     /// <see cref="IReadOnlyCollection{T}.Count"/> is read once, before the count is written, and the batch must not
     /// change while it is written. The method reads each operation once, just before it writes it, and checks it then:
     /// that it is not <see langword="null"/>, that its indexes are not negative, and that the row of an insert or a
-    /// replace is not <see langword="null"/>. So a batch that fails this check at an operation after the first has
-    /// already written the operations before it. The method does not check whether an index is in range for the list
-    /// or whether keys stay unique; whoever applies the batch does.
+    /// replace is not <see langword="null"/> and has a valid key. So a batch that fails this check at an operation after
+    /// the first has already written the operations before it, and none of the failing operation's bytes. The method
+    /// does not check whether an index is in range for the list or whether keys stay unique; whoever applies the batch
+    /// does.
+    /// </para>
+    /// <para>
+    /// A row's key, its <see cref="IOahuKeyed.Key"/>, is read once for the check, and it is valid when it follows the
+    /// rules of <see cref="IOahuKeyed"/>: it is not <see langword="null"/>, it holds no lone surrogate and it holds no
+    /// U+0000. A surrogate pair, U+FFFD itself and an empty key are valid. A lone surrogate would be written as U+FFFD
+    /// and U+0000 can be read as U+FFFD, so two keys could arrive as one; the method refuses such a key rather than
+    /// write it. The message of the refusal names the first char, from the left, that breaks the rule, and its index,
+    /// counted in UTF-16 code units; a high surrogate that U+0000 follows is that char, as a lone surrogate. The check
+    /// scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
+    /// not the bytes <paramref name="writeRow"/> writes for it.
     /// </para>
     /// <para>
     /// Pass a method group of a static method or a <see langword="static"/> lambda for <paramref name="writeRow"/>, so
@@ -566,9 +589,10 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// A <see langword="null"/> <paramref name="batch"/> or <paramref name="writeRow"/>, or an empty batch, throws before
-    /// anything is written. If an operation fails its check, <paramref name="writeRow"/> throws, the writer was reset,
-    /// or a row changed the depth, the exception propagates and the writer's contents are unspecified: call
-    /// <see cref="Reset"/> before writing another message.
+    /// anything is written. If an operation fails its check, its row's key included, <paramref name="writeRow"/>
+    /// throws, the writer was reset, or a row changed the depth, the exception propagates and the writer's contents are
+    /// unspecified: <see cref="GetCompletedSpan"/> refuses them, so call <see cref="Reset"/> before writing another
+    /// message.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of a row.</typeparam>
@@ -580,7 +604,7 @@ public sealed class OahuWriter
     /// <exception cref="ArgumentOutOfRangeException">An operation has a negative index.</exception>
     /// <exception cref="ArgumentException">
     /// <paramref name="batch"/> is empty, an operation is <see langword="null"/>, or the row of an insert or a replace is
-    /// <see langword="null"/>.
+    /// <see langword="null"/> or has a key that is <see langword="null"/>, holds a lone surrogate or holds U+0000.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The message would be longer than <see cref="Array.MaxLength"/> bytes, <paramref name="writeRow"/> reset the
@@ -670,8 +694,75 @@ public sealed class OahuWriter
                 "batch", $"The operation at position {position} of the batch has a negative index.");
         }
 
-        if (operation.HasRow && operation.Row is null)
+        if (!operation.HasRow)
+            return;
+
+        if (operation.Row is null)
             throw new ArgumentException($"The operation at position {position} of the batch has a null row.", "batch");
+
+        CheckKey(operation.Row.Key, position);
+    }
+
+    // A row key is not null, holds no lone surrogate and holds no U+0000, as IOahuKeyed says: the format writes a lone
+    // surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads it as U+FFFD, so two keys would arrive
+    // as one. The key is scanned once, from the first char that could break the rule, and nothing is allocated unless
+    // it does. The first offending char from the left is reported; a high surrogate that U+0000 follows is lone.
+    private static void CheckKey(string? key, int position)
+    {
+        if (key is null)
+        {
+            throw new ArgumentException(
+                $"The operation at position {position} of the batch has a row with a null key.", "batch");
+        }
+
+        var first = key.AsSpan().IndexOfAny(KeyCheckChars);
+        if (first < 0)
+            return;
+
+        for (var i = first; i < key.Length; i++)
+        {
+            var c = key[i];
+            if (c == '\0')
+                throw KeyCharacterError(key, i, "U+0000");
+
+            if (!char.IsSurrogate(c))
+                continue;
+
+            if (char.IsHighSurrogate(c) && i + 1 < key.Length && char.IsLowSurrogate(key[i + 1]))
+            {
+                i++;
+                continue;
+            }
+
+            throw KeyCharacterError(key, i, $"a lone surrogate, U+{(int)c:X4},");
+        }
+    }
+
+    private static ArgumentException KeyCharacterError(string key, int index, string character) =>
+        new(
+            $"The row key \"{PrintableKey(key)}\" has {character} at index {index}. " +
+            "A row key must not contain U+0000 or a lone surrogate: either can reach a native runtime as U+FFFD, and " +
+            "two keys would then be one.",
+            "batch");
+
+    // The key with each control character and each surrogate written as \uXXXX, and each backslash and double quote
+    // escaped, so that a message shows every char of the key.
+    private static string PrintableKey(string key)
+    {
+        var builder = new StringBuilder(key.Length + 16);
+        foreach (var c in key)
+        {
+            if (c == '\\')
+                builder.Append(@"\\");
+            else if (c == '"')
+                builder.Append("\\\"");
+            else if (char.IsControl(c) || char.IsSurrogate(c))
+                builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
+            else
+                builder.Append(c);
+        }
+
+        return builder.ToString();
     }
 
     // The parts of one operation that the format writes. Of names each of the five cases and has no discard arm, so
