@@ -106,6 +106,9 @@ internal static class VectorCodec
             case Primitive.Double:
                 writer.WriteDouble(VectorValues.ToDouble(value));
                 break;
+            case Primitive.Color:
+                writer.WriteColor(VectorValues.ToColor(value));
+                break;
             case Primitive.String:
                 writer.WriteString(VectorValues.ToText(value));
                 break;
@@ -209,6 +212,8 @@ internal static class VectorCodec
                 return Decimal(reader.ReadDuration().Ticks);
             case Primitive.Double:
                 return JsonValue.Create(VectorValues.DoubleBits(reader.ReadDouble()));
+            case Primitive.Color:
+                return VectorValues.ColorNode(reader.ReadColor());
             case Primitive.String:
                 return VectorValues.TextNode(reader.ReadString());
             case Primitive.Unit:

@@ -14,10 +14,11 @@ namespace AdamE.Oahu;
 /// parameter, unchanged, to the union's base record, as in <c>Card(string Key, string Text) : BoardRow(Key)</c>, so
 /// that the interface's <see cref="Key"/> is the case's <c>Key</c> field. <c>Card(string Key, string Text) :
 /// BoardRow(Text)</c> is a mistake that the compiler reports only as warning CS8907, an unread parameter. Where warnings
-/// are not errors it builds, and then <see cref="Key"/> returns the text. A row has no field named <c>Id</c>: a
-/// native row can be identified by its key under the name <c>id</c>, as a Swift <c>Identifiable</c> is, and a field
-/// named <c>Id</c> would take that name too. The analyzer, which comes in a later milestone, will enforce these rules.
-/// Nothing enforces them yet.
+/// are not errors it builds, and then <see cref="Key"/> returns the text. A row has no field named <c>Id</c>, compared
+/// ignoring letter case, so no field named <c>ID</c>, <c>id</c> or <c>iD</c> either: a native row can be identified by
+/// its key under the name <c>id</c>, as a Swift <c>Identifiable</c> is, and native code writes field names in its own
+/// casing, so a field with any of these names could take that name too. Names in docs/contracts.md says how names are
+/// compared. The analyzer, which comes in a later milestone, will enforce these rules. Nothing enforces them yet.
 /// </para>
 /// <para>
 /// The key is the row's identity: a later operation that names a row with this key names the same row, which a native
@@ -25,8 +26,11 @@ namespace AdamE.Oahu;
 /// with <see cref="ListOp{T}.Replace"/>; a row with another key is another row.
 /// </para>
 /// <para>
-/// A key is never <see langword="null"/>. It is well-formed UTF-16, with no lone surrogate: the wire format writes a
-/// lone surrogate as U+FFFD, so two different keys could otherwise arrive as one. Keys are compared ordinally, by their
+/// A key is never <see langword="null"/>. It is well-formed UTF-16, with no lone surrogate, and it contains no
+/// U+0000: the wire format writes a lone surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads
+/// each U+0000 as U+FFFD, so two different keys could otherwise arrive as one. A surrogate pair, U+FFFD itself and an
+/// empty key are allowed. <see cref="Wire.OahuWriter.WriteBatch{T}"/> refuses a row whose key breaks this rule, with
+/// an <see cref="System.ArgumentException"/>, when it writes the row. Keys are compared ordinally, by their
 /// UTF-16 code units, with no culture and no Unicode normalization, so two strings that differ only in normalization
 /// are two keys.
 /// </para>
@@ -45,6 +49,9 @@ namespace AdamE.Oahu;
 public interface IOahuKeyed
 {
     /// <summary>The row's key: its identity, unique within its list.</summary>
-    /// <remarks>Never <see langword="null"/>, and well-formed UTF-16. Keys are compared ordinally.</remarks>
+    /// <remarks>
+    /// Never <see langword="null"/>, well-formed UTF-16 with no lone surrogate, and with no U+0000. Keys are compared
+    /// ordinally.
+    /// </remarks>
     string Key { get; }
 }
