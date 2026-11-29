@@ -30,7 +30,7 @@ The vocabulary is in the `AdamE.Oahu` namespace, the one an app author imports. 
 
 ## State and events
 
-The vocabulary has four kinds of stream: state and events, described here, [editable values](#editable-values), which are states the screen can also change, and [keyed lists](#keyed-lists), which send a list's changes row by row. The rules below are requirements on every implementation of the stream interfaces. Oahu's own sources keep them, and an implementation of your own, such as an adapter or a hand-written state, must keep them too, because the exporter and other observers rely on them.
+The vocabulary has four kinds of stream: state and events, described here, [editable values](#editable-values), which are states the screen can also change, and [keyed lists](#keyed-lists), which send a list's changes row by row. The rules below are requirements on every implementation of the stream interfaces. Oahu's own sources keep them, except that `EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold occurrences for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. An implementation of your own, such as an adapter or a hand-written state, must keep them all, because the exporter and other observers rely on them.
 
 **State** (`IOahuState<T>`) is a value that always has a current one: a title, a count, the status of a download. Use it for anything the screen draws from.
 
@@ -41,8 +41,8 @@ The vocabulary has four kinds of stream: state and events, described here, [edit
 
 **Events** (`IOahuEvents<T>`) are occurrences with no current value: a message to show once, a sound to play. Use them for what happens, not for what is.
 
-- Nothing is replayed: a new observer receives only occurrences published after it subscribed.
-- Each occurrence is delivered once to each observer that was subscribed when it was published and is still subscribed when it is delivered.
+- Nothing is replayed: a new observer receives only occurrences published after it subscribed. `EventSource<T>` can instead hold occurrences for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says.
+- Each occurrence is delivered once to each observer it is for, if that observer is still subscribed when it is delivered. An occurrence is for each observer that was subscribed when it was published. A held occurrence is for the first observer only.
 - Events are never merged: two occurrences are two deliveries, even when their values are equal.
 - Like a state, events reach observers in a later delivery turn, and they never complete or fail.
 
@@ -61,6 +61,35 @@ State and events both follow these rules too:
 - **Observer exceptions.** An exception thrown by an observer is a fault, as the [architecture](architecture.md#other-operations) says. The details arrive with the sources.
 
 The [architecture](architecture.md#the-path-of-one-change) describes delivery turns and [the loop](loop.md) that runs them.
+
+### Holding events for the first observer
+
+`EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The option, and the source's capacity, the most occurrences it holds, are specified with the sources.
+
+The **first observer** is the first subscription to the source that succeeds, whoever makes it. A subscribe that fails takes nothing and ends nothing: the occurrences stay held for the next subscribe. A source uses the loop of the thread it is first subscribed on, as [the loop](loop.md#one-loop-per-thread) says. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
+
+A holding source passes through these phases, in this order, each at most once; one that holds nothing when the first observer subscribes has no waiting phase:
+
+1. **Holding**, until the first observer subscribes. The source keeps the newest occurrences published, up to its capacity: when it holds as many as its capacity, publishing another drops the oldest. They reach no one yet.
+2. **Waiting**, from the first observer's subscription until the source's **release** has run, or until its loop stops, faults or is disposed. At that subscription the source arranges for its release to run on the loop's thread, in a later pass of that thread's run loop, on its own: a drain does not run it early. The release is posted to the loop's thread as a delivery turn is. If the thread does not take it, the loop stops, as [the loop](loop.md#for-hosts) says for a delivery turn the thread refuses: that is not a fault, and the subscribe does not fail, because a thread that stops taking work is usually an app shutting down. If nothing is held when the first observer subscribes, there is no waiting: holding ends at once, and the next occurrence is delivered as any other source's is.
+3. **Ended**, from the moment the release has run, or the loop has stopped, faulted or been disposed. The source then behaves like any other event source, for good.
+
+What is delivered, and when:
+
+- **Held occurrences go to the first observer only**, once each, in the order they were published. A second observer, even one that subscribes while the source waits, never receives them. If the first observer disposes its subscription before the release runs, they reach no one; the release still runs, and holding still ends.
+- **Nothing held is delivered before the release runs.** So none arrives during `Subscribe`, in the drain the exporter runs before the subscribing native call returns, or in the drain of any other native call made before the release runs. Once the release has run, the held occurrences are ordinary pending deliveries, and the next delivery turn, posted or drained, may deliver them.
+- **What is published while the source waits waits too, for every observer.** It is delivered after the held occurrences, in the order it was published, and not before the release has run. Each occurrence goes to each observer that was subscribed when it was published, the first or any other. The capacity does not apply to it: none of it is dropped, unless the loop ends, as the next rule says. It needs no limit of its own, because the waiting always ends, by the release or by the loop ending.
+- **A source follows its loop.** If the loop stops, faults or is disposed before the release runs, the source drops what it holds and whatever is published to it afterwards, without throwing, like every source on such a loop, as [the loop](loop.md#one-loop-per-thread) says. The held occurrences could only ever be delivered through that loop, and a stopped loop stays its thread's loop until it is disposed, so a later subscribe could not deliver them either.
+- **This is an exception to three rules of delivery.** An occurrence published while the source waits by a member call from native does not reach the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says other changes do. One published by a call the screen makes while it is receiving a message is not delivered later in the delivery turn already running, as [Threading and re-entrancy](#threading-and-re-entrancy) says other changes are. One published by an observer during a delivery turn is not delivered in that same turn, as [the loop](loop.md#delivery-turns) says other changes are. All three wait for the release.
+- **Order is kept within the source only**, not against states or other sources: a state set after an occurrence was published can reach the screen before it.
+- **Hold only what can wait.** An occurrence meant for now, such as a sound to play, should not be held, because it would be delivered late. A message to show once, published while the view model is being set up, can be.
+
+These points are not decided yet. They are specified with the sources, and an implementation must not rely on any answer:
+
+- Which thread a publish made before the first observer subscribes is checked against, since the source learns its loop only then: whether a publish from another thread, such as a worker thread that sets up the view model, is held or is a fault.
+- Whether a subscribe on a thread with no loop is a fault or a failure that leaves the source holding.
+- Whether the release may run in a nested pass of the run loop, such as one a modal dialog pumps.
+- Whether an implementation of `IOahuEvents<T>` that forwards a holding source may pass its held occurrences on.
 
 ## Editable values
 
@@ -229,7 +258,7 @@ public abstract record DownloadStatus
 
 The screen sees the contract through a generated native model. The model has the file name and the status from the moment the screen subscribes, before it is first drawn, because a state's current value arrives during the subscribe call. The screen draws from them: a progress bar while the status is `Running`, the reason when it is `Failed`. When the view model changes the status, the model changes in a later delivery turn, and the screen redraws. If the view model sets the same status again, nothing reaches the screen.
 
-The messages are different. The screen receives each one as it is published and shows it, for example as a banner that goes away. A message published before the screen subscribed never reaches it, and the same message published twice is shown twice.
+The messages are different. The screen receives each one as it is published and shows it, for example as a banner that goes away. A message published before the screen subscribed never reaches it, unless the view model made its source hold messages for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. The same message published twice is shown twice.
 
 The screen can also ask the view model to do something, such as retry the download. It does that through a method, as [Methods](#methods) says, and its [example](#methods-on-a-screen) extends this one.
 
@@ -252,7 +281,7 @@ A method returns `void` or `Task`.
 - **`void`**: the method's work is over when it returns. So a view model does not implement a `void` method as `async void`. Such a method's work goes on after the call has returned, and an exception it throws after its first `await` is not a failure Oahu sees: it reaches the UI thread unhandled, where it usually ends the app. A method that awaits is declared `Task`. The analyzer will report an `async void` implementation of a contract's method; nothing does yet.
 - **`Task`**: the method may `await`. Its work goes on after the native call has returned, and ends when the `Task` completes.
 
-The screen calls both the same way, and gets nothing back from either. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. For an `async` method, that is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
+The screen calls both the same way, and gets nothing back from either. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. For an `async` method, what it changes before it returns is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
 
 ### What a method takes
 
@@ -314,7 +343,7 @@ Nothing about a failure is returned to the screen. A failure is for what the vie
 
 A method is called on the UI thread, like everything on the seam, as the [architecture](architecture.md#invariants) says. A change it makes to a source must be made on the UI thread too, after an `await` as before one. Where the code after an `await` resumes is specified with [the loop](loop.md#where-code-after-an-await-resumes). A method's code that continues off the UI thread, as it may after `ConfigureAwait(false)`, must not change a source there: that is a fault.
 
-A call the screen makes while it is receiving a message is not outermost. What it changes is delivered later in the delivery turn already running, not before the call returns, as the [architecture](architecture.md#the-path-of-one-change) says.
+A call the screen makes while it is receiving a message is not outermost. What it changes is delivered later in the delivery turn already running, not before the call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says.
 
 Oahu does not wait for a `Task` method to finish before it runs the next call. The screen can call a method again, or call another, while an earlier call waits at an `await`. A disabled button does not stop a second call: a tap already on its way arrives before the screen redraws. So a method that must not overlap itself checks a state's `Current` in its body, such as one that says a save is running, and returns early.
 
