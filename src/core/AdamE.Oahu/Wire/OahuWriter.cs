@@ -29,6 +29,9 @@ public sealed class OahuWriter
 
     // The chars a row key may hold only as half of a surrogate pair, or never: U+0000 and the surrogates, U+D800 to
     // U+DFFF. A key with none of them is valid, and the search for them is vectorized.
+    // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
+    private const int KeyContextChars = 32;
+
     private static readonly SearchValues<char> KeyCheckChars =
         SearchValues.Create(string.Create(0x801, 0, static (chars, _) =>
         {
@@ -573,8 +576,11 @@ public sealed class OahuWriter
     /// rules of <see cref="IOahuKeyed"/>: it is not <see langword="null"/>, it holds no lone surrogate and it holds no
     /// U+0000. A surrogate pair, U+FFFD itself and an empty key are valid. A lone surrogate would be written as U+FFFD
     /// and U+0000 can be read as U+FFFD, so two keys could arrive as one; the method refuses such a key rather than
-    /// write it. The message of the refusal names the first char, from the left, that breaks the rule, and its index,
-    /// counted in UTF-16 code units; a high surrogate that U+0000 follows is that char, as a lone surrogate. The check
+    /// write it. The message of the refusal names the operation's position in the batch and the first char, from the
+    /// left, that breaks the rule, and its index in the key, counted in UTF-16 code units; a high surrogate that U+0000
+    /// follows is that char, as a lone surrogate. The message shows the key with control characters and surrogates
+    /// escaped, but at most 32 chars before the reported char and 32 after it, with an ellipsis (U+2026) where the key
+    /// is cut, one char fewer at an edge that would split a surrogate pair; a key that fits is shown whole. The check
     /// scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
     /// not the bytes <paramref name="writeRow"/> writes for it.
     /// </para>
@@ -704,8 +710,8 @@ public sealed class OahuWriter
     }
 
     // A row key is not null, holds no lone surrogate and holds no U+0000, as IOahuKeyed says: the format writes a lone
-    // surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads it as U+FFFD, so two keys would arrive
-    // as one. The key is scanned once, from the first char that could break the rule, and nothing is allocated unless
+    // surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, so two keys would
+    // arrive as one. The key is scanned once, from the first char that could break the rule, and nothing is allocated unless
     // it does. The first offending char from the left is reported; a high surrogate that U+0000 follows is lone.
     private static void CheckKey(string? key, int position)
     {
@@ -723,7 +729,7 @@ public sealed class OahuWriter
         {
             var c = key[i];
             if (c == '\0')
-                throw KeyCharacterError(key, i, "U+0000");
+                throw KeyCharacterError(key, i, position, "U+0000");
 
             if (!char.IsSurrogate(c))
                 continue;
@@ -734,23 +740,36 @@ public sealed class OahuWriter
                 continue;
             }
 
-            throw KeyCharacterError(key, i, $"a lone surrogate, U+{(int)c:X4},");
+            throw KeyCharacterError(key, i, position, $"a lone surrogate, U+{(int)c:X4},");
         }
     }
 
-    private static ArgumentException KeyCharacterError(string key, int index, string character) =>
+    private static ArgumentException KeyCharacterError(string key, int index, int position, string character) =>
         new(
-            $"The row key \"{PrintableKey(key)}\" has {character} at index {index}. " +
-            "A row key must not contain U+0000 or a lone surrogate: either can reach a native runtime as U+FFFD, and " +
-            "two keys would then be one.",
+            $"The operation at position {position} of the batch has the row key \"{PrintableKey(key, index)}\", " +
+            $"which has {character} at index {index}. A row key must not contain U+0000 or a lone surrogate: either " +
+            "can reach a native runtime as U+FFFD, and two keys would then be one.",
             "batch");
 
-    // The key with each control character and each surrogate written as \uXXXX, and each backslash and double quote
-    // escaped, so that a message shows every char of the key.
-    private static string PrintableKey(string key)
+    // The key around index, with each control character and each surrogate written as \uXXXX, and each backslash and
+    // double quote escaped. At most KeyContextChars chars before index and as many after it are shown, so that a long
+    // key does not make a long message; where the key is cut, an ellipsis stands for the rest. A cut never splits a
+    // surrogate pair: the window then shrinks by one char at that edge.
+    private static string PrintableKey(string key, int index)
     {
-        var builder = new StringBuilder(key.Length + 16);
-        foreach (var c in key)
+        var start = Math.Max(0, index - KeyContextChars);
+        if (start > 0 && char.IsLowSurrogate(key[start]) && char.IsHighSurrogate(key[start - 1]))
+            start++;
+
+        var end = (int)Math.Min(key.Length, (long)index + 1 + KeyContextChars);
+        if (end < key.Length && char.IsHighSurrogate(key[end - 1]) && char.IsLowSurrogate(key[end]))
+            end--;
+
+        var builder = new StringBuilder(end - start + 16);
+        if (start > 0)
+            builder.Append('\u2026');
+
+        foreach (var c in key.AsSpan(start, end - start))
         {
             if (c == '\\')
                 builder.Append(@"\\");
@@ -761,6 +780,9 @@ public sealed class OahuWriter
             else
                 builder.Append(c);
         }
+
+        if (end < key.Length)
+            builder.Append('\u2026');
 
         return builder.ToString();
     }

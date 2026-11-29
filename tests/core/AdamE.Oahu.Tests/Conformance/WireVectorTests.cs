@@ -51,7 +51,7 @@ public sealed partial class WireVectorTests
         {
             ["negative-count"] = (typeof(ArgumentOutOfRangeException), null),
             ["empty-batch"] = (typeof(ArgumentException), "A batch has at least one operation."),
-            ["row-key"] = (typeof(ArgumentException), "The row key \""),
+            ["row-key"] = (typeof(ArgumentException), "The operation at position {0} of the batch has the row key \""),
             ["too-deep"] = (typeof(InvalidOperationException),
                 "The value at byte offset {0} is at nesting depth 65, deeper than the largest nesting depth, 64."),
         };
