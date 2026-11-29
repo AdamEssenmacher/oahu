@@ -126,7 +126,7 @@ Each case passes its own `Key` parameter to the union's, so that the interface's
 
 - **A key is the row's identity.** An operation that names a row with a key names the same row as every earlier one with that key. A row that changes its value and keeps its key is the same row, replaced. A row whose key changes is another row: remove the old one and insert the new one.
 - **Keys are unique within a list at every moment**: before and after every operation, including between the operations of one batch. A key can be used again once the row that had it is removed, even later in the same batch. A batch that would give two rows one key is not valid, as [Batches](#batches) says.
-- **A key is never null, and is well-formed UTF-16**, with no lone surrogate. The wire format writes a lone surrogate as U+FFFD, as [Strings](wire-format.md#strings) says, so two different keys could otherwise arrive as one.
+- **A key is never null, is well-formed UTF-16, with no lone surrogate, and contains no U+0000.** The wire format writes a lone surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, as [Strings](wire-format.md#strings) says, so two different keys could otherwise arrive as one.
 - **Keys compare ordinally**, by their UTF-16 code units, with no culture and no Unicode normalization: two strings that differ only in normalization are two keys. The native runtimes compare keys the same way, so a native list has exactly the rows and the identities that the C# list has.
 - **A row has no field named `Id`.** A native row can be identified by its key under the name `id`, as a Swift `Identifiable` is, and a field named `Id` would take that name too.
 
@@ -447,6 +447,8 @@ Equal is not the same as having the same bytes. The doubles above are equal but 
 
 - two instants in the same millisecond that differ in their ticks, since the wire format writes whole milliseconds;
 - a string with a lone surrogate and the same string with U+FFFD in its place, since the writer writes a lone surrogate as U+FFFD.
+
+One more pair is not equal and has different bytes, but arrives the same on a runtime whose strings cannot hold U+0000: a string with U+0000 and the same string with U+FFFD in its place, since that runtime reads each U+0000 as U+FFFD, as [Strings](wire-format.md#strings) says. A change from one to the other is delivered, and that runtime's screen shows what it already showed.
 
 What an author must still not do: give a record of a contract its own `Equals` that does not compare all its fields. Oahu uses the record's `Equals`, as `==` does, so a wrong one is wrong for Oahu too. An `Equals` that calls two different values equal leaves the screen stale: the view model changes the value, and the screen goes on showing the old one. One that calls two equal values different only costs redundant deliveries. A record's `GetHashCode` must agree with its `Equals`, as .NET requires.
 
