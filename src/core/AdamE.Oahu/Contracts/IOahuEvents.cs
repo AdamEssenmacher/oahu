@@ -7,17 +7,19 @@ namespace AdamE.Oahu;
 /// own, such as an adapter, must keep them too, because the exporter and other observers rely on them.
 /// </para>
 /// <para>
-/// By default nothing is replayed: a new observer receives only occurrences published after it subscribed. Each
-/// occurrence is delivered once to each observer it is for, if that observer is still subscribed when it is delivered.
-/// An occurrence is for each observer that was subscribed when it was published.
+/// Nothing is replayed: a new observer receives only occurrences published after it subscribed. Each occurrence is
+/// delivered once to each observer it is for, if that observer is still subscribed when it is delivered. An
+/// occurrence is for each observer that was subscribed when it was published. This is the rule for every
+/// implementation of your own.
 /// </para>
 /// <para>
-/// The one exception is a source that the view model makes to hold the occurrences published before its first
-/// observer, the first subscription that succeeds. A held occurrence is for that observer only. The source holds a
-/// bounded number of them, the newest, and delivers them once each, in the order they were published, in a later
-/// delivery turn: never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/> and not before the native call
-/// that subscribed returns. Until they are delivered, what the source publishes reaches that observer after them, in
-/// a later turn. The option and its bound are specified with the sources.
+/// The one exception is Oahu's own event source, which a view model can make to hold the occurrences published before
+/// its first observer, the first subscription that succeeds: the newest, up to its capacity. A held occurrence is for
+/// that observer only. It is delivered once, in the order published, only after the source's release, which runs in a
+/// later pass of the UI thread's run loop: never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/>, and
+/// never in the delivery turn the exporter runs before a native call returns, if that call comes before the release.
+/// Until the release has run, what the source publishes waits too, for every observer, and is delivered after the
+/// held occurrences. The option and the capacity are specified with the sources.
 /// </para>
 /// <para>
 /// Events are never merged. Two occurrences are two deliveries, even when their values are equal.

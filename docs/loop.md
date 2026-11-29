@@ -25,7 +25,7 @@ What each entry delivers is the business of the source that queued it: a state d
 A turn runs in one of two ways.
 
 - **Posted.** When the queue goes from empty to holding work, the loop posts a turn to its thread. The turn runs in a later pass of that thread's run loop. If the thread refuses the turn, the loop stops, as [For hosts](#for-hosts) describes. At most one posted turn is pending at a time, so many changes before the next pass are one turn.
-- **Drained.** Code inside Oahu on the loop's thread can run a turn at once, without waiting for the posted one. The exporter will do this before a native call returns, so that a screen's own action reaches it before the call ends. A posted turn that then finds the queue empty does nothing.
+- **Drained.** Code inside Oahu on the loop's thread can run a turn at once, without waiting for the posted one. The exporter will do this before a native call returns, so that a screen's own action reaches it before the call ends. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says: a drain does not run that release early. A posted turn that then finds the queue empty does nothing.
 
 ## One loop per thread
 
