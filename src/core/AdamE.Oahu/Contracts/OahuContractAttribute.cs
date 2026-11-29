@@ -18,8 +18,11 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// A contract is one declaration of a non-generic interface: it is not partial, extends no interface and declares no
-/// nested type, and it and every type it is nested in are public or internal. Its stream and method names differ in
-/// more than letter case.
+/// nested type, and it and every type it is nested in are public or internal. Its name, and the names of its streams,
+/// its methods and their parameters other than a <see cref="System.Threading.CancellationToken"/>, use only the ASCII
+/// letters, digits and the underscore, and start with a letter; its name starts with <c>A</c> to <c>Z</c>. No two of
+/// its stream and method names are equal, compared ignoring ASCII letter case. Names in docs/contracts.md gives these
+/// rules in full.
 /// </para>
 /// <para>
 /// A contract's streams are numbered in the order they are declared, and its members are numbered separately. Its
