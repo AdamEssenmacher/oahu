@@ -422,8 +422,8 @@ public sealed class OahuWriter
     /// that the delegate is created once and cached. The method itself allocates nothing.
     /// </para>
     /// <para>
-    /// After the items, the method checks that they wrote at least as many bytes as there are items, so that a reader
-    /// accepts the count. It does not check each item on its own.
+    /// After each item, the method checks that the item wrote at least one byte, so that a reader accepts the count. An
+    /// item that writes nothing is refused, even when other items write more than one byte.
     /// </para>
     /// <para>
     /// <paramref name="writeItem"/> must not call <see cref="Reset"/>, because that would remove the list's count and
@@ -438,8 +438,8 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// A <see langword="null"/> <paramref name="writeItem"/> throws before anything is written. If
-    /// <paramref name="writeItem"/> throws, the writer was reset, an item changed the depth, or the items wrote fewer
-    /// bytes than there are items, the exception propagates and the writer's contents are unspecified: call
+    /// <paramref name="writeItem"/> throws, the writer was reset, an item changed the depth, or an item wrote no bytes,
+    /// the exception propagates and the writer's contents are unspecified: call
     /// <see cref="Reset"/> before writing another message.
     /// </para>
     /// </remarks>
@@ -449,8 +449,7 @@ public sealed class OahuWriter
     /// <exception cref="ArgumentNullException"><paramref name="writeItem"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">
     /// The message would be longer than <see cref="Array.MaxLength"/> bytes, <paramref name="writeItem"/> reset the
-    /// writer, an item left the nesting depth different from what it was before it, or the items wrote fewer bytes than
-    /// there are items.
+    /// writer, an item left the nesting depth different from what it was before it, or an item wrote no bytes.
     /// </exception>
     public void WriteList<T>(OahuList<T> items, Action<OahuWriter, T> writeItem)
     {
@@ -466,16 +465,16 @@ public sealed class OahuWriter
         try
         {
             WriteCount(span.Length);
-            var itemsStart = _count;
             var resets = _resets;
             var depth = _depth;
             for (var i = 0; i < span.Length; i++)
             {
+                var itemStart = _count;
                 writeItem(this, span[i]);
 
-                // Both checks run after each item, so that an item that enters without exiting is reported here
-                // rather than reaching the depth limit within the list and being reported as a too-deep value. A reset
-                // followed by enough writes can leave _count above itemsStart, so the byte check alone misses it. A
+                // The checks run after each item, so that an item that enters without exiting is reported here rather
+                // than reaching the depth limit within the list and being reported as a too-deep value. A reset
+                // followed by enough writes can leave _count above itemStart, so the byte check alone misses it. A
                 // reset also zeroes the depth, so it is checked first.
                 if (_resets != resets)
                 {
@@ -489,17 +488,15 @@ public sealed class OahuWriter
                         $"An item of the list left the nesting depth at {_depth}, not {depth} as before it. Every " +
                         "item must call ExitNested once for each EnterNested.");
                 }
-            }
 
-            // One check per list. It guarantees that a reader's count check passes, but it does not prove that each
-            // item wrote a byte: an item that wrote nothing goes undetected when other items wrote enough bytes to make
-            // up for it.
-            var itemBytes = _count - itemsStart;
-            if (itemBytes < span.Length)
-            {
-                throw new InvalidOperationException(
-                    $"The list's {span.Length} item(s) wrote only {itemBytes} byte(s), fewer than there are items. " +
-                    "Every item must write at least one byte.");
+                // Only Reset lowers _count, so once every item has written a byte, the items have written at least as
+                // many bytes as there are items, and a reader's count check passes.
+                if (_count == itemStart)
+                {
+                    throw new InvalidOperationException(
+                        $"The item at position {i} of the list wrote no bytes. Every item must write at least one " +
+                        "byte.");
+                }
             }
 
             completed = true;
