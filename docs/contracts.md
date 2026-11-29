@@ -22,7 +22,7 @@ A member is a [method](#methods) of the contract, or the edit of an [editable va
 - **Accessible.** The interface is `public` or `internal`, and so is every type it is nested in, so that the code Oahu generates in the contract's assembly can use it.
 - **No nested types.** A contract declares no type inside it, not even a record it uses. Declare its records, unions and enums beside it.
 - **One declaration.** A contract is not `partial` and extends no interface, as [What is not allowed](#what-is-not-allowed) says.
-- **ASCII names.** The names of the contract interface, its streams, its methods and their parameters are ASCII, and the interface's name starts with an upper-case letter, as [Names](#names) says.
+- **Names.** The interface's name, and the names of its streams, its methods and their parameters, follow the rules of [Names](#names).
 
 How a contract is named on the native side, and what happens when two contracts would get the same name, is defined with the contract model, in a later milestone of the [roadmap](roadmap.md).
 
@@ -295,7 +295,7 @@ A contract declares streams and methods and nothing else. These rules say what a
 - **No default implementations.** A member has no body: the view model implements every member.
 - **Accessible members.** A member is `public`, `internal` or `protected internal`, so that the code Oahu generates in the contract's assembly can call it.
 
-The analyzer, which comes in a later milestone, will enforce these rules: those for [the contract interface](#the-contract-interface); every rule of [Methods](#methods), for what a method returns and takes, the rules above, and the [method names](#method-names) apart from the names taken on the native side, which the native emitters report; the [rules for values](#rules-for-values), with those for rows; the rules of [Names](#names) that names are ASCII and that a type's name starts with an upper-case letter, for every name in a contract, not only the names of values; and the rule on [no value](#no-value). Nothing enforces them yet.
+The analyzer, which comes in a later milestone, will enforce these rules: those for [the contract interface](#the-contract-interface); every rule of [Methods](#methods), for what a method returns and takes, the rules above, and the [method names](#method-names) apart from the names taken on the native side, which the native emitters report; the [rules for values](#rules-for-values), with those for rows; the rules of [Names](#names) on what a name is made of and how a type's name starts, for each kind of name that section lists, which includes the contract interface's name and the names of its streams, its methods and their parameters; and the rule on [no value](#no-value). Nothing enforces them yet.
 
 ### Failures
 
@@ -319,7 +319,7 @@ Oahu does not wait for a `Task` method to finish before it runs the next call. T
 ### Method names
 
 - **One name, one method.** Native code calls a method by its name alone, which is why a contract has no overloads.
-- **Names are ASCII.** A stream's name, a method's name and the names of a method's parameters use only ASCII letters, digits and the underscore, as [Names](#names) says.
+- **Names follow the name rules.** A stream's name, a method's name and the names of a method's parameters follow the rules of [Names](#names).
 - **Names differ in more than letter case.** No two of a contract's stream and method names are equal, compared ignoring letter case, as [Names](#names) says: not a method `Save` and a state `save`, and not two methods `Save`. Native code writes names in its own casing, such as `save` for a method `Save` in Swift, so the two would be one name there. An editable and its own edit share one name, and that is not a clash.
 - **Some names are taken on the native side.** A generated native model has members of its own, and each native language has keywords, so a few names cannot be a stream's or a method's. Some pairs of names clash on a native platform too, such as a state `Title` beside a method `GetTitle()`: in Kotlin, both are `getTitle()` on the JVM. The native emitters list these names and report these clashes when native code is generated, in later milestones of the [roadmap](roadmap.md).
 
@@ -391,7 +391,7 @@ The wire format relies on these rules and gives no bytes to a type that breaks o
 
 ### Names
 
-These rules cover every name in a contract, not only the names of values: the contract interface, its streams, its methods and their parameters, and the records, unions, union cases, enums, enum members and fields it uses.
+These rules cover more than the names of value types. They cover every name in a contract that reaches generated code, and the first rule lists each kind.
 
 - **Names are ASCII.** Every name in a contract that reaches generated code uses only the letters `A` to `Z` and `a` to `z`, the digits `0` to `9` and the underscore. That is the name of a contract interface, a record, a union, a union case, an enum, an enum member, a field, a stream of any kind, a method and a method's parameters.
 - **A type's name starts with an upper-case letter**, `A` to `Z`. That is the name of a contract interface, a record, a union, a union case and an enum.
