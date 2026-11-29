@@ -391,7 +391,7 @@ The wire format relies on these rules and gives no bytes to a type that breaks o
 
 ### Names
 
-These rules cover more than the names of value types. They cover every name in a contract that reaches generated code, and the first rule lists each kind.
+These rules cover more than the names of [value types](#value-types). They cover every name in a contract that reaches generated code, and the first rule lists each kind.
 
 - **Names are ASCII.** Every name in a contract that reaches generated code uses only the letters `A` to `Z` and `a` to `z`, the digits `0` to `9` and the underscore. That is the name of a contract interface, a record, a union, a union case, an enum, an enum member, a field, a stream of any kind, a method and a method's parameters.
 - **A type's name starts with an upper-case letter**, `A` to `Z`. That is the name of a contract interface, a record, a union, a union case and an enum.
