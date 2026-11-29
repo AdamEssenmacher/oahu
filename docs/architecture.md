@@ -23,7 +23,7 @@ A contract has **streams**, which carry values from the view model to the screen
 | --- | --- |
 | `IOahuState<T>` | The current value. A new subscriber receives it at once. |
 | `IOahuEditable<T>` | A current value that the screen can also change, such as the text of a field. |
-| `IOahuEvents<T>` | Occurrences with no current value. Nothing is replayed, except that Oahu's own source can hold what is published before its first observer, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. |
+| `IOahuEvents<T>` | Occurrences with no current value. Nothing is replayed, except that `EventSource<T>` can hold what is published before its first observer, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. |
 | `IOahuKeyedList<T>` | A list of rows with stable keys, sent as inserts, removes, moves, replacements and clears. |
 
 A member is a **method**, returning `void` or `Task` and taking at most one value, or an **edit** to an editable. A `Task` method may also take a trailing `CancellationToken`. [Methods](contracts.md#methods) gives the rules for methods. Members return nothing to the screen. A screen learns the result of a call the way it learns everything else: from the streams.

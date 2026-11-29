@@ -29,7 +29,7 @@ The vocabulary is in the `AdamE.Oahu` namespace, the one an app author imports. 
 
 ## State and events
 
-The vocabulary has four kinds of stream: state and events, described here, [editable values](#editable-values), which are states the screen can also change, and [keyed lists](#keyed-lists), which send a list's changes row by row. The rules below are requirements on every implementation of the stream interfaces. Oahu's own sources keep them, and an implementation of your own, such as an adapter or a hand-written state, must keep them too, because the exporter and other observers rely on them.
+The vocabulary has four kinds of stream: state and events, described here, [editable values](#editable-values), which are states the screen can also change, and [keyed lists](#keyed-lists), which send a list's changes row by row. The rules below are requirements on every implementation of the stream interfaces. Oahu's own sources keep them, except that `EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold occurrences for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. An implementation of your own, such as an adapter or a hand-written state, must keep them all, because the exporter and other observers rely on them.
 
 **State** (`IOahuState<T>`) is a value that always has a current one: a title, a count, the status of a download. Use it for anything the screen draws from.
 
@@ -40,7 +40,7 @@ The vocabulary has four kinds of stream: state and events, described here, [edit
 
 **Events** (`IOahuEvents<T>`) are occurrences with no current value: a message to show once, a sound to play. Use them for what happens, not for what is.
 
-- Nothing is replayed: a new observer receives only occurrences published after it subscribed. Oahu's own event source can instead hold occurrences for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says.
+- Nothing is replayed: a new observer receives only occurrences published after it subscribed. `EventSource<T>` can instead hold occurrences for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says.
 - Each occurrence is delivered once to each observer it is for, if that observer is still subscribed when it is delivered. An occurrence is for each observer that was subscribed when it was published. A held occurrence is for the first observer only.
 - Events are never merged: two occurrences are two deliveries, even when their values are equal.
 - Like a state, events reach observers in a later delivery turn, and they never complete or fail.
@@ -63,11 +63,11 @@ The [architecture](architecture.md#the-path-of-one-change) describes delivery tu
 
 ### Holding events for the first observer
 
-Oahu's own event source can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The option, and the source's capacity, the most occurrences it holds, are specified with the sources.
+`EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The option, and the source's capacity, the most occurrences it holds, are specified with the sources.
 
 The **first observer** is the first subscription to the source that succeeds, whoever makes it. A subscribe that fails takes nothing and ends nothing: the occurrences stay held for the next subscribe. A subscribe fails on a thread with no loop, because a source uses the loop of the thread it is first subscribed on, as [the loop](loop.md#one-loop-per-thread) says. It also fails when the loop's thread does not take the source's release, described below, and then the source goes on holding. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
 
-A holding source passes through three phases, once each, in this order:
+A holding source passes through these phases, in this order, each at most once; one that holds nothing when the first observer subscribes has no waiting phase:
 
 1. **Holding**, until the first observer subscribes. The source keeps the newest occurrences published, up to its capacity: when it holds as many as its capacity, publishing another drops the oldest. They reach no one yet.
 2. **Waiting**, from the first observer's subscription until the source's **release** has run. At that subscription the source arranges for its release to run on the loop's thread, in a later pass of that thread's run loop, on its own: a drain does not run it early. If nothing is held when the first observer subscribes, there is no waiting: holding ends at once, and the next occurrence is delivered as any other source's is.
@@ -81,6 +81,13 @@ What is delivered, and when:
 - **This is an exception to two rules of delivery.** An occurrence published while the source waits by a member call from native does not reach the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says other changes do. One published by a call the screen makes while it is receiving a message is not delivered later in the delivery turn already running, as [Threading and re-entrancy](#threading-and-re-entrancy) says other changes are. Both wait for the release.
 - **Order is kept within the source only**, not against states or other sources: a state set after an occurrence was published can reach the screen before it.
 - **Hold only what can wait.** An occurrence meant for now, such as a sound to play, should not be held, because it would be delivered late. A message to show once, published while the view model is being set up, can be.
+
+These points are not decided yet. They are specified with the sources, and an implementation must not rely on any answer:
+
+- What happens to a waiting source when its loop stops, faults or is disposed before the release runs; what it publishes while it waits must not be kept without limit.
+- How a subscribe fails when the loop's thread does not take the release, and how that fits the rule that a dispatcher that refuses a delivery turn stops the loop, as [the loop](loop.md#for-hosts) says.
+- Whether the release may run in a nested pass of the run loop, such as one a modal dialog pumps.
+- Whether an implementation of `IOahuEvents<T>` that forwards a holding source may pass its held occurrences on.
 
 ## Editable values
 
@@ -270,7 +277,7 @@ A method returns `void` or `Task`.
 - **`void`**: the method's work is over when it returns. So a view model does not implement a `void` method as `async void`. Such a method's work goes on after the call has returned, and an exception it throws after its first `await` is not a failure Oahu sees: it reaches the UI thread unhandled, where it usually ends the app. A method that awaits is declared `Task`. The analyzer will report an `async void` implementation of a contract's method; nothing does yet.
 - **`Task`**: the method may `await`. Its work goes on after the native call has returned, and ends when the `Task` completes.
 
-The screen calls both the same way, and gets nothing back from either. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. For an `async` method, that is everything up to its first `await` of something not already complete, where it returns its `Task`. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. What it changes after that reaches the screen in later delivery turns, like any change. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
+The screen calls both the same way, and gets nothing back from either. For the view model, the difference is what reaches the screen before the call returns. Everything a method changes before it returns to its caller reaches the screen before the outermost native call returns, as the [architecture](architecture.md#the-path-of-one-change) says. For an `async` method, that is everything up to its first `await` of something not already complete, where it returns its `Task`. What it changes after that reaches the screen in later delivery turns, like any change. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says. While the method waits at an `await`, delivery turns run as usual, so the screen can show a state that says the work is under way.
 
 ### What a method takes
 

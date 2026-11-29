@@ -3,8 +3,9 @@ namespace AdamE.Oahu;
 /// <summary>A stream of a contract that carries occurrences with no current value, such as a message to show once.</summary>
 /// <remarks>
 /// <para>
-/// These rules are requirements on every implementation. Oahu's own sources keep them, and an implementation of your
-/// own, such as an adapter, must keep them too, because the exporter and other observers rely on them.
+/// These rules are requirements on every implementation. Oahu's own sources keep them, except that
+/// <c>EventSource&lt;T&gt;</c> can hold occurrences for its first observer, as below. An implementation of your own,
+/// such as an adapter, must keep them all, because the exporter and other observers rely on them.
 /// </para>
 /// <para>
 /// Nothing is replayed: a new observer receives only occurrences published after it subscribed. Each occurrence is
@@ -13,11 +14,12 @@ namespace AdamE.Oahu;
 /// implementation of your own.
 /// </para>
 /// <para>
-/// The one exception is Oahu's own event source, which a view model can make to hold the occurrences published before
-/// its first observer, the first subscription that succeeds: the newest, up to its capacity. A held occurrence is for
-/// that observer only. It is delivered once, in the order published, only after the source's release, which runs in a
-/// later pass of the UI thread's run loop: never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/>, and
-/// never in the delivery turn the exporter runs before a native call returns, if that call comes before the release.
+/// The one exception is <c>EventSource&lt;T&gt;</c>, the event source Oahu provides for a view model to publish to,
+/// which the view model can make to hold the occurrences published before its first observer, the first subscription
+/// that succeeds: the newest, up to its capacity. A held occurrence is for that observer only. It is delivered once,
+/// in the order published, only after the source's release, which runs in a later pass of the UI thread's run loop:
+/// never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/>, and never in the delivery turn the exporter
+/// runs before a native call returns, if that call comes before the release.
 /// Until the release has run, what the source publishes waits too, for every observer, and is delivered after the
 /// held occurrences. The option and the capacity are specified with the sources.
 /// </para>
