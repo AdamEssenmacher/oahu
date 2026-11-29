@@ -464,6 +464,9 @@ public sealed class BatchTests
         // A high surrogate just before U+0000 is lone, and it comes first.
         ("x\uD800\0", "x\\uD800\\u0000", "a lone surrogate, U+D800,", 1),
 
+        // An ellipsis in the key is escaped, so that it cannot be taken for a cut.
+        ("a\u2026b\0", "a\\u2026b\\u0000", "U+0000", 3),
+
         // Control characters are escaped, and so are a backslash and a double quote; other characters are not.
         ("q\"\\\t\u0001\u007f\u0085\u00e9\0", "q\\\"\\\\\\u0009\\u0001\\u007F\\u0085\u00e9\\u0000", "U+0000", 8),
     ];
@@ -597,6 +600,15 @@ public sealed class BatchTests
         // The end would fall between the two halves of a pair, so the pair is left out.
         { "\0" + new string('b', 31) + "\uD83D\uDE00" + "bbb", "\\u0000" + new string('b', 31) + "\u2026", 0 },
 
+        // An ellipsis in the key is escaped, so one at the last shown char of an uncut key does not look like a cut.
+        { "\0" + new string('b', 31) + "\u2026", "\\u0000" + new string('b', 31) + "\\u2026", 0 },
+
+        // An ellipsis in the key at the end of the window of a cut key: escaped, then the cut's own ellipsis.
+        { "\0" + new string('b', 31) + "\u2026" + "bbb", "\\u0000" + new string('b', 31) + "\\u2026" + "\u2026", 0 },
+
+        // An ellipsis in the key at the start of the window of a cut key: the cut's own ellipsis, then the escaped one.
+        { new string('a', 8) + "\u2026" + new string('a', 31) + "\0", "\u2026" + "\\u2026" + new string('a', 31) + "\\u0000", 40 },
+
         // A lone surrogate far into a long key is reported at its index in the whole key.
         { new string('a', 100) + "\uDC00" + new string('b', 100), "\u2026" + new string('a', 32) + "\\uDC00" + new string('b', 32) + "\u2026", 100 },
     };
@@ -616,6 +628,25 @@ public sealed class BatchTests
             $"The operation at position 0 of the batch has the row key \"{printable}\", which has {character} at index " +
             $"{index}. {KeyRule} (Parameter 'batch')",
             exception.Message);
+    }
+
+    [Fact]
+    public void A_short_key_that_ends_in_an_ellipsis_prints_differently_from_a_long_key_cut_at_that_point()
+    {
+        // Without escaping, both would print as the U+0000, 31 b's and an ellipsis.
+        var uncut = KeyMessage("\0" + new string('b', 31) + "\u2026");
+        var cut = KeyMessage("\0" + new string('b', 31) + "\uD83D\uDE00" + "bbb");
+
+        Assert.Contains("\"\\u0000" + new string('b', 31) + "\\u2026\"", uncut, StringComparison.Ordinal);
+        Assert.Contains("\"\\u0000" + new string('b', 31) + "\u2026\"", cut, StringComparison.Ordinal);
+        Assert.NotEqual(uncut, cut);
+
+        static string KeyMessage(string key)
+        {
+            var writer = new OahuWriter();
+            return Assert.Throws<ArgumentException>(() =>
+                writer.WriteBatch([new ListOp<TaskRow>.Insert(0, new TaskRow(key, "", false))], TaskRow.Write)).Message;
+        }
     }
 
     [Fact]
