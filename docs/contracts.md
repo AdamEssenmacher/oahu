@@ -364,13 +364,14 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [List](wire-format.md#lists) | `OahuList<T>` of any of these, as [Lists](#lists) says |
 | [No value](wire-format.md#the-no-value-type) | `OahuUnit`, only as the whole type of an events stream, as [No value](#no-value) says |
 
-A keyed list's rows are records or unions, as [Rows and keys](#rows-and-keys) says, and its batches are written as [Keyed-list batches](wire-format.md#keyed-list-batches) says. No other numeric type can cross. Values are immutable. Records and unions nest at most 64 deep, as [Nesting depth](wire-format.md#nesting-depth) says.
+A keyed list's rows are records or unions, as [Rows and keys](#rows-and-keys) says, and its batches are written as [Keyed-list batches](wire-format.md#keyed-list-batches) says. No other numeric type can cross. Values are immutable: a contract value never changes once it is built, as **No setters** in [Rules for values](#rules-for-values) says. Records and unions nest at most 64 deep, as [Nesting depth](wire-format.md#nesting-depth) says.
 
 ## Rules for values
 
 The wire format relies on these rules and gives no bytes to a type that breaks one. The analyzer, which comes in a later milestone, will enforce them, with the other rules of a contract that [What is not allowed](#what-is-not-allowed) lists at its end. Nothing enforces them yet.
 
 - **Records.** All of a record's state is in the parameters of its primary constructor; a property declared in its body can only be computed from them.
+- **No setters.** A contract value never changes once it is built. So no property of a record class has a `set` accessor: not a positional property redeclared with one, such as `public string Name { get; set; } = Name;`, not a computed property or an indexer, not one inherited from a base record, and not one on a union's base record or a case. An `init` accessor is allowed, and a positional property has one. A value that changed after it was sent would still equal itself, so nothing would be delivered and the screen would go on showing the old value. A record struct is copied when it is sent, so the copy that was sent cannot change, and a record struct may keep the settable positional properties the language gives it.
 - **Unions.** A union is an abstract record with at least one case. Every record nested in it that derives from it is a case and is sealed, and nothing else derives from it.
 - **Cases.** A case record is never used on its own, as the type of a field, a list's items, a nullable value, a stream or a method's argument; use the union there, or a separate record with the same fields.
 - **Lists.** A list in a contract value is an `OahuList<T>` and nothing else: not `IReadOnlyList<T>`, an array, `List<T>` or `ImmutableArray<T>`. Those compare by reference, so a record holding one would compare unequal to a rebuilt copy of itself, and they can change after they are delivered. With `OahuList<T>`, the compiler's record equality is Oahu's equality, as [Equality](#equality) says.
