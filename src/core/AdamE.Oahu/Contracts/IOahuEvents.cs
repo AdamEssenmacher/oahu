@@ -20,8 +20,9 @@ namespace AdamE.Oahu;
 /// in the order published, only after the source's release, which runs in a later pass of the UI thread's run loop:
 /// never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/>, and never in the delivery turn the exporter
 /// runs before a native call returns, if that call comes before the release.
-/// Until the release has run, what the source publishes waits too, for every observer, and is delivered after the
-/// held occurrences. If the source's loop stops, faults or is disposed before the release, the source drops what it
+/// From the first observer's subscription until the release has run, what the source publishes waits too, for every
+/// observer, and is delivered after the held occurrences. A source that holds nothing when the first observer
+/// subscribes has no release and no waiting: its next occurrence is delivered as any other source's is. If the source's loop stops, faults or is disposed before the release, the source drops what it
 /// holds and whatever is published to it afterwards, as every source on such a loop drops its work. The option and the
 /// capacity are specified with the sources.
 /// </para>
