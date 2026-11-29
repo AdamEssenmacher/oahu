@@ -222,7 +222,7 @@ This page writes a record in a short notation: `record Item(string Name, int Qua
 A record's fields are the parameters of its own primary constructor, in the order they are declared. Nothing else is a field:
 
 - An instance property declared in the record's body is not a field and is never written. The contract rules forbid a record whose state is not all in its fields, so such a property can only be computed from them.
-- A parameter of a base record's primary constructor is not a field of a derived record. A derived record's fields are its own parameters. When it passes one of them on to its base, as `Header` passes `Key` in [Unions](#unions), the value is written once, as the derived record's field. The contract rules require a derived record to pass each base parameter one of its own, unchanged, so nothing a base record holds is missing from the derived record's fields.
+- A parameter of a base record's primary constructor is not a field of a derived record. A derived record's fields are its own parameters. When it passes one of them on to its base, as `Header` passes `Key` in [Unions](#unions), the value is written once, as the derived record's field. The contract rules require a derived record to pass each base parameter its own parameter of the same name and type, so nothing a base record's parameters hold is missing from the derived record's fields.
 
 A record is its fields in order, each written as a value of its type would be. There is nothing before the first field, between two fields or after the last one. Field names, numbers and types are never written, so a reader must know the record's fields and their order.
 
