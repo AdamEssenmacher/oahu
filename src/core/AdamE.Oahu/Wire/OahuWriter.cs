@@ -579,8 +579,10 @@ public sealed class OahuWriter
     /// write it. The message of the refusal names the operation's position in the batch and the first char, from the
     /// left, that breaks the rule, and its index in the key, counted in UTF-16 code units; a high surrogate that U+0000
     /// follows is that char, as a lone surrogate. The message shows the key with control characters, surrogates,
-    /// backslashes and double quotes escaped, but at most 32 chars before the reported char and 32 after it, with an ellipsis (U+2026) where the key
-    /// is cut, one char fewer at an edge that would split a surrogate pair; a key that fits is shown whole. The check
+    /// backslashes, double quotes and ellipses (U+2026) escaped, but at most 32 chars before the reported char and 32
+    /// after it, with an unescaped ellipsis where the key is cut, one char fewer at an edge that would split a surrogate
+    /// pair; a key that fits is shown whole. An ellipsis in the key is escaped so that a cut key is never mistaken for an
+    /// uncut one. The check
     /// scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
     /// not the bytes <paramref name="writeRow"/> writes for it.
     /// </para>
@@ -751,10 +753,11 @@ public sealed class OahuWriter
             "can reach a native runtime as U+FFFD, and two keys would then be one.",
             "batch");
 
-    // The key around index, with each control character and each surrogate written as \uXXXX, and each backslash and
-    // double quote escaped. At most KeyContextChars chars before index and as many after it are shown, so that a long
-    // key does not make a long message; where the key is cut, an ellipsis stands for the rest. A cut never splits a
-    // surrogate pair: the window then shrinks by one char at that edge.
+    // The key around index, with each control character, each surrogate and each ellipsis (U+2026) written as \uXXXX,
+    // and each backslash and double quote escaped. At most KeyContextChars chars before index and as many after it are
+    // shown, so that a long key does not make a long message; where the key is cut, an unescaped ellipsis stands for the
+    // rest. Since an ellipsis in the key is escaped, an unescaped one always means a cut. A cut never splits a surrogate
+    // pair: the window then shrinks by one char at that edge.
     private static string PrintableKey(string key, int index)
     {
         var start = Math.Max(0, index - KeyContextChars);
@@ -775,7 +778,7 @@ public sealed class OahuWriter
                 builder.Append(@"\\");
             else if (c == '"')
                 builder.Append("\\\"");
-            else if (char.IsControl(c) || char.IsSurrogate(c))
+            else if (char.IsControl(c) || char.IsSurrogate(c) || c == '\u2026')
                 builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
             else
                 builder.Append(c);
