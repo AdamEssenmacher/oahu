@@ -114,7 +114,7 @@ A reader reads the length as a count first, and only then compares it with the b
 | 128 `a` characters | `80 01`, then 128 bytes of `61` |
 | 64 `é` characters | `80 01`, then 64 pairs of `c3 a9` |
 
-U+0000 and U+FEFF are ordinary characters. The one exception, a runtime whose strings cannot hold U+0000, follows the reader's rule below. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
+U+0000 and U+FEFF are ordinary characters. The one exception, a runtime whose strings cannot hold U+0000, is given with the reader's rule below. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
 
 The bytes of a string are always well-formed UTF-8 as the Unicode standard defines it.
 
