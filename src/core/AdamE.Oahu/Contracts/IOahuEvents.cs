@@ -22,9 +22,10 @@ namespace AdamE.Oahu;
 /// runs before a native call returns, if that call comes before the release.
 /// From the first observer's subscription until the release has run, what the source publishes waits too, for every
 /// observer, and is delivered after the held occurrences. A source that holds nothing when the first observer
-/// subscribes has no release and no waiting: its next occurrence is delivered as any other source's is. If the source's loop stops, faults or is disposed before the release, the source drops what it
-/// holds and whatever is published to it afterwards, as every source on such a loop drops its work. The option and the
-/// capacity are specified with the sources.
+/// subscribes has no release and no waiting: its next occurrence is delivered as any other source's is. If the source's
+/// loop stops, faults or is disposed before the release, the source drops what it holds and whatever is published to it
+/// afterwards, as every source on such a loop drops its work. The option and the capacity are specified with the
+/// sources.
 /// </para>
 /// <para>
 /// Events are never merged. Two occurrences are two deliveries, even when their values are equal.
