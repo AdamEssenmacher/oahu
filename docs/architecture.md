@@ -23,7 +23,7 @@ A contract has **streams**, which carry values from the view model to the screen
 | --- | --- |
 | `IOahuState<T>` | The current value. A new subscriber receives it at once. |
 | `IOahuEditable<T>` | A current value that the screen can also change, such as the text of a field. |
-| `IOahuEvents<T>` | Occurrences with no current value. Nothing is replayed. |
+| `IOahuEvents<T>` | Occurrences with no current value. Nothing is replayed, except that a source can hold what is published before its first observer, as [State and events](contracts.md#state-and-events) says. |
 | `IOahuKeyedList<T>` | A list of rows with stable keys, sent as inserts, removes, moves, replacements and clears. |
 
 A member is a **method**, returning `void` or `Task` and taking at most one value, or an **edit** to an editable. A `Task` method may also take a trailing `CancellationToken`. [Methods](contracts.md#methods) gives the rules for methods. Members return nothing to the screen. A screen learns the result of a call the way it learns everything else: from the streams.
@@ -160,7 +160,7 @@ A host **must not**:
 - **One thread.** Sources, exporters, ports, connections and models are used only on the UI thread. A change from another thread is a fault and changes nothing.
 - **Current is now; notification is later.** A source's value changes when it is set. Observers hear about it in a later delivery turn, in the order sources first changed since the last turn. A turn is posted to the UI thread, except that the exporter runs one before an outermost native call returns.
 - **A native call returns to a settled screen.** What a member call changes before it returns to its caller, for an `async` method up to its first `await` of something not already complete, is delivered before the outermost native call returns.
-- **Subscription replays synchronously.** State, editables and keyed lists arrive before the subscribe call returns. Events are never replayed.
+- **Subscription replays synchronously.** State, editables and keyed lists arrive before the subscribe call returns. Events are never replayed during the subscribe call. A source that holds occurrences for its first observer delivers them in a later delivery turn, as [State and events](contracts.md#state-and-events) says.
 - **Decode, then apply.** A model is never left half-updated. A message that does not decode completely changes nothing and is a fault.
 - **Lockstep contracts.** A screen connects only to an exporter with the same contract hash, and the core makes that check.
 - **Bytes live for one call.** Neither side holds a message's bytes after the call that carried them.

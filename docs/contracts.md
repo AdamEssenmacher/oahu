@@ -40,10 +40,17 @@ The vocabulary has four kinds of stream: state and events, described here, [edit
 
 **Events** (`IOahuEvents<T>`) are occurrences with no current value: a message to show once, a sound to play. Use them for what happens, not for what is.
 
-- Nothing is replayed: a new observer receives only occurrences published after it subscribed.
-- Each occurrence is delivered once to each observer that was subscribed when it was published and is still subscribed when it is delivered.
+- Nothing is replayed: a new observer receives only occurrences published after it subscribed. The one exception is a source that holds occurrences for its first observer, below.
+- Each occurrence is delivered once to each observer it is for, if that observer is still subscribed when it is delivered. An occurrence is for each observer that was subscribed when it was published, and a held occurrence is also for the first observer.
 - Events are never merged: two occurrences are two deliveries, even when their values are equal.
 - Like a state, events reach observers in a later delivery turn, and they never complete or fail.
+
+A view model may make an event source that holds the occurrences published before its first observer, and delivers them to that observer, once, in the order they were published. By default a source holds nothing. Holding is a property of the source, chosen by the view model when it makes it: the contract, the stream's type and the wire do not change. The option is specified with the sources.
+
+- **The first observer is the first to subscribe to that source**, whoever it is. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
+- **Held occurrences arrive like any other.** They reach the first observer in a later delivery turn, never during `Subscribe`, in the order they were published, and before anything published after it subscribed. If it disposes its subscription before then, they reach no one.
+- **Holding ends at the first subscription.** After that the source behaves like any other, even if that observer disposes its subscription: an observer that subscribes later receives only what is published after it subscribed.
+- **Hold only what can wait.** An occurrence meant for now, such as a sound to play, should not be held, because it would be delivered late. A message to show once, published while the view model is being set up, can be.
 
 Some events have nothing to say but that they happened: the document was saved, so play a sound. Their type is the no-value type, `OahuUnit`, whose one value is `OahuUnit.Value`:
 
@@ -226,7 +233,7 @@ public abstract record DownloadStatus
 
 The screen sees the contract through a generated native model. The model has the file name and the status from the moment the screen subscribes, before it is first drawn, because a state's current value arrives during the subscribe call. The screen draws from them: a progress bar while the status is `Running`, the reason when it is `Failed`. When the view model changes the status, the model changes in a later delivery turn, and the screen redraws. If the view model sets the same status again, nothing reaches the screen.
 
-The messages are different. The screen receives each one as it is published and shows it, for example as a banner that goes away. A message published before the screen subscribed never reaches it, and the same message published twice is shown twice.
+The messages are different. The screen receives each one as it is published and shows it, for example as a banner that goes away. A message published before the screen subscribed never reaches it, unless the view model made its source hold messages for its first observer, as [State and events](#state-and-events) says. The same message published twice is shown twice.
 
 The screen can also ask the view model to do something, such as retry the download. It does that through a method, as [Methods](#methods) says, and its [example](#methods-on-a-screen) extends this one.
 
