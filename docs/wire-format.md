@@ -2,7 +2,7 @@
 
 Oahu's C# and native code exchange values as bytes in the format this page specifies. Every implementation of the format must read and write exactly these bytes. In C#, `OahuWriter` writes the format and `OahuReader` reads it, both in the `AdamE.Oahu.Wire` namespace.
 
-This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
+This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
 ## Messages
 
@@ -114,7 +114,7 @@ A reader reads the length as a count first, and only then compares it with the b
 | 128 `a` characters | `80 01`, then 128 bytes of `61` |
 | 64 `é` characters | `80 01`, then 64 pairs of `c3 a9` |
 
-U+0000 and U+FEFF are ordinary characters. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
+U+0000 and U+FEFF are ordinary characters. The one exception, a runtime whose strings cannot hold U+0000, is given with the reader's rule below. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
 
 The bytes of a string are always well-formed UTF-8 as the Unicode standard defines it.
 
@@ -127,7 +127,9 @@ A writer writes every string, even one that is not well-formed UTF-16. It writes
 | U+DC00, then U+D800 | `06 ef bf bd ef bf bd` |
 | `a`, U+D800, `b` | `05 61 ef bf bd 62` |
 
-A reader is strict. It rejects a string whose bytes are not well-formed UTF-8 and never replaces anything with U+FFFD. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character.
+A reader is strict. It rejects a string whose bytes are not well-formed UTF-8. It never replaces anything with U+FFFD, with the one exception below. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character, except on a runtime of that exception, where a U+FFFD can also be a U+0000 of the input.
+
+The exception: a runtime whose string type cannot hold U+0000, such as a C string, which ends at its first U+0000, reads each U+0000 as U+FFFD. It does not reject the string or cut it short. A runtime whose string type holds U+0000 needs no exception, and keeps each U+0000 it reads. The replacement loses information: a string with a U+0000, read on such a runtime, is not the string that was written. So a keyed-list row key never contains U+0000, as [Rows and keys](contracts.md#rows-and-keys) says.
 
 In C#, `OahuWriter.WriteString` throws `ArgumentNullException` for `null`. A string's UTF-8 bytes, its length and the bytes written before it must fit in the writer's buffer, which holds at most `Array.MaxLength` bytes; beyond that, the writer throws `InvalidOperationException` and writes nothing. That limit is below the largest count, so a string the writer writes always has a valid length.
 
@@ -172,6 +174,28 @@ Notes for implementers. A Swift `Date` is a `Double` of seconds since 2001-01-01
 
 A Kotlin `kotlin.time.Duration` is exact to the nanosecond up to 4,611,686,018,426,999,999 nanoseconds, about ±146 years. Beyond that it holds whole milliseconds, cut towards zero, so up to 9,999 ticks are lost. `TimeSpan.MaxValue` and `TimeSpan.MinValue` arrive 5,807 and 5,808 ticks closer to zero. Two more traps: multiplying ticks by 100 to get nanoseconds overflows a `Long` beyond 92,233,720,368,547,758 ticks, about ±292 years, and `inWholeNanoseconds` saturates beyond about ±292 years. A Kotlin codec that must keep every tick keeps the count as a `Long`.
 
+## Colors
+
+A color is four bytes: its red, green, blue and alpha components, in that order, one byte each, from `00` to `ff`. The red, green and blue components are sRGB. The alpha is the color's opacity, from `00`, fully transparent, to `ff`, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha. A color has no length and no variable-length integer. Like a double, it is always the same size.
+
+| Value | Bytes |
+| --- | --- |
+| Transparent black, the C# `default` | `00 00 00 00` |
+| Opaque black | `00 00 00 ff` |
+| Opaque white | `ff ff ff ff` |
+| Opaque red | `ff 00 00 ff` |
+| Opaque green | `00 ff 00 ff` |
+| Opaque blue | `00 00 ff ff` |
+| Red at half opacity | `ff 00 00 80` |
+| Transparent white | `ff ff ff 00` |
+| Red 18, green 52, blue 86, alpha 128 | `12 34 56 80` |
+
+Every four bytes are a valid color. A writer writes the components it is given, and a reader produces the components it read; neither changes one. So a transparent color keeps its red, green and blue: transparent white and transparent black are different colors, although neither can be seen, and red at half opacity is `ff 00 00 80`, not the premultiplied `80 00 00 80`. A reader rejects a color only when fewer than four bytes remain.
+
+In C#, a color is an `OahuColor`, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#colors) says. `OahuWriter.WriteColor` writes one and `OahuReader.ReadColor` reads one. Both allocate nothing, and every `OahuColor` round-trips exactly. `OahuColor` is not a record: its codec is these two methods alone, and it adds no nesting depth.
+
+The format fixes only the bytes. How a native codec turns the four bytes into its platform's own color type, and that type back into four bytes, is specified with that codec.
+
 ## Nullable values
 
 A nullable value is one presence byte, then the value when it is present. The presence byte is `00` when the value is absent and `01` when it is present. An absent value has no more bytes. A present value is written as a value of its type would be without the presence byte.
@@ -213,7 +237,7 @@ Lists nest. An item can be any value: a list, a nullable value, a string and so 
 | A list of three lists of `int`s: empty, then 1, then 2 and 3 | `03 00 01 02 02 04 06` |
 | A list of nullable strings: absent, `x`, the empty string, absent | `04 00 01 01 78 01 00 00` |
 
-In C#, a list is an `OahuList<T>`, the list type of a contract value, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#lists) says. `OahuWriter.WriteList` takes one and `OahuReader.ReadList` returns one. Both take a delegate that writes or reads one item. Pass a method group of a static method or a `static` lambda, so the delegate is created once. `ReadList` returns a list over an array of exactly the count's length, which the list owns, so the array is not copied and nothing else can reach it. It allocates nothing else, apart from what the delegate allocates for the items, and an empty list allocates nothing. `WriteList` allocates nothing, and the list is immutable, so it cannot change while it is written. After the items, it throws `InvalidOperationException` if they wrote fewer bytes than there are items; it does not check each item on its own. It also throws `InvalidOperationException` if the delegate reset the writer. If the delegate throws, or `WriteList` does, the exception propagates. The writer's contents are then unspecified, so reset it before writing another message.
+In C#, a list is an `OahuList<T>`, the list type of a contract value, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#lists) says. `OahuWriter.WriteList` takes one and `OahuReader.ReadList` returns one. Both take a delegate that writes or reads one item. Pass a method group of a static method or a `static` lambda, so the delegate is created once. `ReadList` returns a list over an array of exactly the count's length, which the list owns, so the array is not copied and nothing else can reach it. It allocates nothing else, apart from what the delegate allocates for the items, and an empty list allocates nothing. `WriteList` allocates nothing, and the list is immutable, so it cannot change while it is written. After each item, it throws `InvalidOperationException` if that item wrote no bytes, even when other items wrote more than one, so every list it writes passes a reader's count check. It also throws `InvalidOperationException` if the delegate reset the writer. If the delegate throws, or `WriteList` does, the exception propagates. The writer's contents are then unspecified, so reset it before writing another message.
 
 ## Records
 
@@ -247,7 +271,7 @@ record Pair(Empty First, Empty Second);
 
 A field that is a record is that record's fields, in its place.
 
-A record is no bytes when all its fields are no bytes: a record with no fields, such as `Empty`, or one whose fields are all records that are no bytes, such as `Pair`. Apart from the value of the [no-value type](#the-no-value-type), which is never part of another value, every other value is at least one byte: a boolean, a number, an instant, a duration, a string, an enum, a list, a union and a nullable value each are, and so is a record with at least one field that is. A cycle made only of record fields has no value that ends: a record that holds its own type as a field, or holds it through other records' fields, as in `record A(B Next)` with `record B(A Next)`, with no list, nullable value or union on the way. No value of such a type can be built, and the contract rules forbid the cycle, so this rule never has to decide one. An implementation that works out whether a record is no bytes can rely on that.
+A record is no bytes when all its fields are no bytes: a record with no fields, such as `Empty`, or one whose fields are all records that are no bytes, such as `Pair`. Apart from the value of the [no-value type](#the-no-value-type), which is never part of another value, every other value is at least one byte: a boolean, a number, an instant, a duration, a color, a string, an enum, a list, a union and a nullable value each are, and so is a record with at least one field that is. A cycle made only of record fields has no value that ends: a record that holds its own type as a field, or holds it through other records' fields, as in `record A(B Next)` with `record B(A Next)`, with no list, nullable value or union on the way. No value of such a type can be built, and the contract rules forbid the cycle, so this rule never has to decide one. An implementation that works out whether a record is no bytes can rely on that.
 
 So any type can be the item type of a list except a record that is no bytes and the no-value type, and every list item is at least one byte, as [Lists](#lists) requires. A record that is no bytes can be a field, as in `Tagged`. A nullable value of it is one byte, its presence byte, so it can be a list item, as in the list of `Pair?`.
 
@@ -408,7 +432,7 @@ In C#, `OahuWriter.WriteBatch` and `OahuReader.ReadBatch` take a delegate that w
 
 A record or union type can contain itself, through a list, a nullable value or a union case, such as `record Node(string Name, OahuList<Node> Children)`. For such a type, the input decides how deep a value nests, so the format limits it.
 
-A value's nesting depth is the number of record and union values that enclose it, counting itself if it is one. Records and unions count because they are the only kinds of value that can contain a value of their own type. Every record and union value counts, including a value of a record type that never contains itself. Lists, nullable values, enums, strings and primitive values do not add depth, and nor do a keyed list's batches and their operations.
+A value's nesting depth is the number of record and union values that enclose it, counting itself if it is one. Records and unions count because they are the only kinds of value that can contain a value of their own type. Every record and union value counts, including a value of a record type that never contains itself. Lists, nullable values, enums, strings, colors and primitive values do not add depth, and nor do a keyed list's batches and their operations.
 
 A union value and the case it holds are one level, not two. In a contract a union's cases are records; the union value counts once, the record of its case is not counted again, and the case's fields are at the union's depth. A case is never a value on its own, as [Unions](#unions) says, so a case record is always counted as part of its union.
 
@@ -464,6 +488,7 @@ A reader rejects input that is not in the format. It never guesses at a value or
 - The input ends before a boolean, or inside a double.
 - An instant or a duration is malformed in any of the ways a `long` is, above.
 - An instant is earlier than -62,135,596,800,000 or later than 253,402,300,799,999 milliseconds from the Unix epoch.
+- The input ends inside a color.
 - A string's length is malformed in any of the ways a count is, above.
 - A string's length is larger than the number of bytes left after it. A length larger than 2,147,483,647 is rejected as a count that is too large instead, whatever follows.
 - A string's bytes are not well-formed UTF-8. This includes an overlong form, such as `c0 af` for `/`; an encoded surrogate, U+D800 to U+DFFF, such as `ed a0 80`; a code point above U+10FFFF, such as `f4 90 80 80`; a sequence cut short, such as `e2 82` at the end of the string or `c3 28`; a continuation byte (`80` to `bf`) that no lead byte comes before; and the bytes `c0`, `c1` and `f5` to `ff`, which never appear in UTF-8.

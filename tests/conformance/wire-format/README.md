@@ -35,6 +35,7 @@ A vector's type is a `whole`; a field's type is a `type`. There is no whitespace
 | `double` | Doubles |
 | `string` | Strings |
 | `instant`, `duration` | Instants and durations |
+| `color` | Colors |
 | `varuint` | Variable-length integers: an unsigned 64-bit integer |
 | `count` | Counts |
 | `unit` | The no-value type |
@@ -61,6 +62,7 @@ A value is written in JSON by its type:
 | `instant` | A decimal string of the milliseconds since the Unix epoch, such as `"1762095600123"` |
 | `varuint` | A decimal string, such as `"18446744073709551615"` |
 | `double` | Its IEEE 754 bit pattern as a string of 16 lowercase hex digits, most significant first, such as `"3ff8000000000000"` for 1.5 |
+| `color` | An object of its four components, in the order they are written, each a JSON integer from 0 to 255, such as `{"red": 255, "green": 0, "blue": 0, "alpha": 128}` for red at half opacity |
 | `string` | A JSON string when the string is well-formed UTF-16. Otherwise, an array of its UTF-16 code units as integers, such as `[97, 55296]` for `a` and a lone U+D800. |
 | `unit` | `null`, the type's one value |
 | `T?` | `null` when absent; otherwise the value of `T` |
@@ -70,9 +72,9 @@ A value is written in JSON by its type:
 | A union | An object with one key, the case's name, whose value is the case's fields as for a record, such as `{"Failed": {"Message": "x"}}` or `{"Loading": {}}` |
 | `batch<Row>` | An array of the operations, in order. Each operation is an object with one key, its name, whose value is an object of its fields in this order: `{"insert": {"index": 0, "item": row}}`, `{"remove": {"index": 1}}`, `{"move": {"from": 0, "to": 2}}`, `{"replace": {"index": 0, "item": row}}` or `{"clear": {}}`. An index is a JSON integer, and a row is a value of `Row`. A refuse vector can hold an empty array or a negative index; no other vector does. |
 
-Large integers are strings and doubles are bit patterns so that every JSON parser reads them exactly. The no-value type's value is `null`, JSON's own value that carries nothing; it cannot be mistaken for an absent value, because `unit` is never nullable, and `{}` would look like a record with no fields, which is a different type. A string is an array of code units only when it holds a lone surrogate, which a JSON string cannot carry safely.
+Large integers are strings and doubles are bit patterns so that every JSON parser reads them exactly. The no-value type's value is `null`, JSON's own value that carries nothing; it cannot be mistaken for an absent value, because `unit` is never nullable, and `{}` would look like a record with no fields, which is a different type. A string is an array of code units only when it holds a lone surrogate, which a JSON string cannot carry safely. A color names its components rather than repeating its bytes as hex digits, so each vector says which byte is which component.
 
-Two values are equal when they have the same type and the same value: doubles by their bits, so a NaN equals a NaN with the same bits and 0 does not equal -0; strings by their code units; instants by their milliseconds.
+Two values are equal when they have the same type and the same value: doubles by their bits, so a NaN equals a NaN with the same bits and 0 does not equal -0; strings by their code units; instants by their milliseconds; colors by their four components.
 
 ## Vectors
 
@@ -90,7 +92,7 @@ To write a value, a harness writes it as a message: the value alone, in a new wr
 
 A failure must be the implementation's error for malformed input or for a value it refuses, not a crash or an unrelated error. In C#, a rejection is an `OahuFormatException`.
 
-A harness for a language that cannot hold a value may skip the step that needs it, and must say so in its own code. A Swift string cannot hold a lone surrogate, so a Swift harness reads the bytes of an `encode-only` vector but cannot write its value.
+A harness for a language that cannot hold a value may skip the step that needs it, and must say so in its own code. A Swift string cannot hold a lone surrogate, so a Swift harness reads the bytes of an `encode-only` vector but cannot write its value. A runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, as the page's [Strings](../../../docs/wire-format.md#strings) says. Its harness reads the bytes of each vector whose strings contain U+0000, such as `string.nul` and `string.a-nul-b`, checks that it reads U+FFFD in place of each U+0000, and does not write their values.
 
 ### Reasons
 

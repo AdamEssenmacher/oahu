@@ -537,18 +537,19 @@ public sealed class ListTests
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
-    public void Items_that_write_nothing_are_rejected_by_the_writer(int count)
+    public void Items_that_write_nothing_are_rejected_by_the_writer_at_the_first_item(int count)
     {
         var writer = new OahuWriter();
 
         var exception = Assert.Throws<InvalidOperationException>(() =>
             writer.WriteList(OahuList.Create(new int[count]), static (_, _) => { }));
 
-        Assert.Equal(TooFewItemBytesMessage(count, 0), exception.Message);
+        Assert.Equal(NoItemBytesMessage(0), exception.Message);
+        AssertFaulted(writer);
     }
 
     [Fact]
-    public void Items_that_write_fewer_bytes_than_there_are_items_are_rejected_by_the_writer()
+    public void Items_that_write_fewer_bytes_than_there_are_items_are_rejected_at_the_first_empty_item()
     {
         var writer = new OahuWriter();
 
@@ -556,18 +557,75 @@ public sealed class ListTests
         var exception = Assert.Throws<InvalidOperationException>(() =>
             writer.WriteList([0, 2, 0], WriteThatManyBools));
 
-        Assert.Equal(TooFewItemBytesMessage(3, 2), exception.Message);
+        Assert.Equal(NoItemBytesMessage(0), exception.Message);
+        AssertFaulted(writer);
     }
 
-    [Fact]
-    public void An_item_that_writes_nothing_is_not_detected_when_the_other_items_make_up_the_bytes()
+    [Theory]
+    [InlineData(new[] { 2, 0 }, 1)]
+    [InlineData(new[] { 0, 2 }, 0)]
+    [InlineData(new[] { 3, 0, 0 }, 1)]
+    [InlineData(new[] { 1, 1, 0, 5 }, 2)]
+    public void An_item_that_writes_nothing_is_rejected_when_the_other_items_make_up_the_bytes(int[] items, int position)
     {
         var writer = new OahuWriter();
 
-        // Three items write three bytes in all, though two of them write nothing. The check is per list, not per item.
-        writer.WriteList([3, 0, 0], WriteThatManyBools);
+        // The items write at least as many bytes as there are items in all, but one of them writes nothing.
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            writer.WriteList(OahuList.Create(items), WriteThatManyBools));
 
-        Assert.Equal("03" + "010101", Hex.Of(writer.WrittenSpan));
+        Assert.Equal(NoItemBytesMessage(position), exception.Message);
+        AssertFaulted(writer);
+    }
+
+    [Fact]
+    public void An_item_that_writes_nothing_is_refused_by_WriteMessage_and_faults_the_writer()
+    {
+        var writer = new OahuWriter();
+        OahuList<int> items = [2, 0];
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            writer.WriteMessage(items, static (w, list) => w.WriteList(list, WriteThatManyBools)));
+
+        Assert.Equal(NoItemBytesMessage(1), exception.Message);
+        AssertFaulted(writer);
+    }
+
+    [Fact]
+    public void Items_that_each_write_one_byte_are_written()
+    {
+        var writer = new OahuWriter();
+        writer.WriteList([1, 1, 1], WriteThatManyBools);
+
+        Assert.Equal("03" + "010101", Hex.Of(writer.GetCompletedSpan()));
+    }
+
+    [Fact]
+    public void An_inner_list_whose_item_writes_nothing_is_refused_by_the_inner_list()
+    {
+        var writer = new OahuWriter();
+        OahuList<OahuList<int>> lists = [[2, 0], [1]];
+
+        // The first outer item writes the inner list's count and data before the inner list refuses its second item.
+        // The inner item is at position 1, while its list is at position 0 in the outer list.
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            writer.WriteList(lists, static (w, list) => w.WriteList(list, WriteThatManyBools)));
+
+        Assert.Equal(NoItemBytesMessage(1), exception.Message);
+        AssertFaulted(writer);
+    }
+
+    [Fact]
+    public void An_item_that_writes_nothing_in_a_list_within_a_batch_row_is_refused()
+    {
+        var writer = new OahuWriter();
+        ListOp<TaggedRow>[] batch = [new ListOp<TaggedRow>.Insert(0, new TaggedRow("a", [1, 0]))];
+
+        var exception = Assert.Throws<InvalidOperationException>(() =>
+            writer.WriteBatch(batch, TaggedRow.Write));
+
+        Assert.Equal(NoItemBytesMessage(1), exception.Message);
+        AssertFaulted(writer);
     }
 
     [Fact]
@@ -671,9 +729,27 @@ public sealed class ListTests
 
     private const string ResetMessage = "An item writer reset the writer while its list was being written.";
 
-    private static string TooFewItemBytesMessage(int count, int bytes) =>
-        $"The list's {count} item(s) wrote only {bytes} byte(s), fewer than there are items. " +
-        "Every item must write at least one byte.";
+    private static string NoItemBytesMessage(int position) =>
+        $"The item at position {position} of the list wrote no bytes. Every item must write at least one byte.";
+
+    private static void AssertFaulted(OahuWriter writer)
+    {
+        Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        writer.Reset();
+        Assert.True(writer.GetCompletedSpan().IsEmpty);
+    }
+
+    // A keyed row with a list whose items are written by WriteThatManyBools, so that an item can write nothing.
+    private sealed record TaggedRow(string Key, OahuList<int> Counts) : IOahuKeyed
+    {
+        public static void Write(OahuWriter writer, TaggedRow row)
+        {
+            writer.EnterNested();
+            writer.WriteString(row.Key);
+            writer.WriteList(row.Counts, WriteThatManyBools);
+            writer.ExitNested();
+        }
+    }
 
     private static void WriteThatManyBools(OahuWriter writer, int value)
     {
