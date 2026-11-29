@@ -99,7 +99,7 @@ public readonly struct OahuColor : IEquatable<OahuColor>
 
     /// <summary>Returns a hash code of the four components, consistent with <see cref="Equals(OahuColor)"/>.</summary>
     /// <remarks>
-    /// Every color has a hash code of its own, the same in every run of the process. The call allocates nothing.
+    /// The call allocates nothing.
     /// </remarks>
     /// <returns>The hash code.</returns>
     public override int GetHashCode() => (int)Packed;
