@@ -7,9 +7,17 @@ namespace AdamE.Oahu;
 /// own, such as an adapter, must keep them too, because the exporter and other observers rely on them.
 /// </para>
 /// <para>
-/// Nothing is replayed: a new observer receives only occurrences published after it subscribed. Each occurrence is
-/// delivered once to each observer that was subscribed when it was published and is still subscribed when it is
-/// delivered.
+/// By default nothing is replayed: a new observer receives only occurrences published after it subscribed. Each
+/// occurrence is delivered once to each observer it is for, if that observer is still subscribed when it is delivered.
+/// An occurrence is for each observer that was subscribed when it was published.
+/// </para>
+/// <para>
+/// The one exception is a source that the view model makes to hold the occurrences published before its first
+/// observer, the first subscription that succeeds. A held occurrence is for that observer only. The source holds a
+/// bounded number of them, the newest, and delivers them once each, in the order they were published, in a later
+/// delivery turn: never during <see cref="IObservable{T}.Subscribe(IObserver{T})"/> and not before the native call
+/// that subscribed returns. Until they are delivered, what the source publishes reaches that observer after them, in
+/// a later turn. The option and its bound are specified with the sources.
 /// </para>
 /// <para>
 /// Events are never merged. Two occurrences are two deliveries, even when their values are equal.
