@@ -284,6 +284,27 @@ public ref struct OahuReader
     /// <exception cref="OahuFormatException">The integer is malformed, as for <see cref="ReadLong"/>.</exception>
     public TimeSpan ReadDuration() => new(ReadLong());
 
+    /// <summary>Reads a color: four bytes, its red, green, blue and alpha components, in that order.</summary>
+    /// <remarks>
+    /// Every four bytes are a valid color, and the color returned has exactly the components read. The call allocates
+    /// nothing.
+    /// </remarks>
+    /// <returns>The color read.</returns>
+    /// <exception cref="OahuFormatException">Fewer than four bytes remain.</exception>
+    public OahuColor ReadColor()
+    {
+        var start = _offset;
+        if (_input.Length - start < OahuFormat.ColorSize)
+        {
+            throw new OahuFormatException(
+                $"The input ends inside a color that starts at byte offset {start}.", start);
+        }
+
+        var bytes = _input.Slice(start, OahuFormat.ColorSize);
+        _offset = start + OahuFormat.ColorSize;
+        return new OahuColor(bytes[0], bytes[1], bytes[2], bytes[3]);
+    }
+
     /// <summary>
     /// Reads a string: its UTF-8 byte length, written as a count, followed by that many bytes of strict UTF-8.
     /// </summary>

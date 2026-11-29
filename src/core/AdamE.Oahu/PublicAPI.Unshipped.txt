@@ -51,6 +51,15 @@ AdamE.Oahu.ListOp<T>.Replace.Index.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Item.get -> T
 AdamE.Oahu.ListOp<T>.Replace.Item.init -> void
 AdamE.Oahu.ListOp<T>.Replace.Replace(int Index, T Item) -> void
+AdamE.Oahu.OahuColor
+AdamE.Oahu.OahuColor.Alpha.get -> byte
+AdamE.Oahu.OahuColor.Blue.get -> byte
+AdamE.Oahu.OahuColor.Equals(AdamE.Oahu.OahuColor other) -> bool
+AdamE.Oahu.OahuColor.Green.get -> byte
+AdamE.Oahu.OahuColor.OahuColor() -> void
+AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue) -> void
+AdamE.Oahu.OahuColor.OahuColor(byte red, byte green, byte blue, byte alpha) -> void
+AdamE.Oahu.OahuColor.Red.get -> byte
 AdamE.Oahu.OahuContractAttribute
 AdamE.Oahu.OahuContractAttribute.OahuContractAttribute() -> void
 AdamE.Oahu.OahuFaultException
@@ -81,6 +90,7 @@ AdamE.Oahu.Wire.OahuReader.OahuReader() -> void
 AdamE.Oahu.Wire.OahuReader.OahuReader(System.ReadOnlySpan<byte> input) -> void
 AdamE.Oahu.Wire.OahuReader.ReadBatch<T>(AdamE.Oahu.Wire.OahuReadFunc<T>! readRow) -> System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!
 AdamE.Oahu.Wire.OahuReader.ReadBool() -> bool
+AdamE.Oahu.Wire.OahuReader.ReadColor() -> AdamE.Oahu.OahuColor
 AdamE.Oahu.Wire.OahuReader.ReadCount() -> int
 AdamE.Oahu.Wire.OahuReader.ReadDouble() -> double
 AdamE.Oahu.Wire.OahuReader.ReadDuration() -> System.TimeSpan
@@ -103,6 +113,7 @@ AdamE.Oahu.Wire.OahuWriter.GetCompletedSpan() -> System.ReadOnlySpan<byte>
 AdamE.Oahu.Wire.OahuWriter.Reset() -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBatch<T>(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteBool(bool value) -> void
+AdamE.Oahu.Wire.OahuWriter.WriteColor(AdamE.Oahu.OahuColor value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteCount(int count) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteDouble(double value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteDuration(System.TimeSpan value) -> void
@@ -142,6 +153,9 @@ override AdamE.Oahu.ListOp<T>.Replace.Equals(object? obj) -> bool
 override AdamE.Oahu.ListOp<T>.Replace.GetHashCode() -> int
 override AdamE.Oahu.ListOp<T>.Replace.ToString() -> string!
 override AdamE.Oahu.ListOp<T>.ToString() -> string!
+override AdamE.Oahu.OahuColor.Equals(object? obj) -> bool
+override AdamE.Oahu.OahuColor.GetHashCode() -> int
+override AdamE.Oahu.OahuColor.ToString() -> string!
 override AdamE.Oahu.OahuList<T>.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuList<T>.GetHashCode() -> int
 override AdamE.Oahu.OahuList<T>.ToString() -> string!
@@ -164,6 +178,8 @@ static AdamE.Oahu.ListOp<T>.Remove.operator !=(AdamE.Oahu.ListOp<T>.Remove? left
 static AdamE.Oahu.ListOp<T>.Remove.operator ==(AdamE.Oahu.ListOp<T>.Remove? left, AdamE.Oahu.ListOp<T>.Remove? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator !=(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
 static AdamE.Oahu.ListOp<T>.Replace.operator ==(AdamE.Oahu.ListOp<T>.Replace? left, AdamE.Oahu.ListOp<T>.Replace? right) -> bool
+static AdamE.Oahu.OahuColor.operator !=(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
+static AdamE.Oahu.OahuColor.operator ==(AdamE.Oahu.OahuColor left, AdamE.Oahu.OahuColor right) -> bool
 static AdamE.Oahu.OahuList.Create<T>(params System.ReadOnlySpan<T> items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.CreateRange<T>(System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>
 static AdamE.Oahu.OahuList.ToOahuList<T>(this System.Collections.Generic.IEnumerable<T>! items) -> AdamE.Oahu.OahuList<T>

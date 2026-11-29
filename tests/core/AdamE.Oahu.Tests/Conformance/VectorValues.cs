@@ -64,6 +64,34 @@ internal static partial class VectorValues
     public static string DoubleBits(double value) =>
         BitConverter.DoubleToUInt64Bits(value).ToString("x16", CultureInfo.InvariantCulture);
 
+    // The components of a color, in the order they are written and the order of the keys of its object in the file.
+    private static readonly string[] ColorComponents = ["red", "green", "blue", "alpha"];
+
+    public static OahuColor ToColor(JsonNode? value)
+    {
+        if (value is JsonObject color && color.Select(p => p.Key).SequenceEqual(ColorComponents))
+        {
+            var components = color
+                .Select(p => p.Value is JsonValue json && json.GetValueKind() == JsonValueKind.Number &&
+                    json.TryGetValue<int>(out var number) && number is >= 0 and <= 255
+                        ? (byte)number
+                        : throw Invalid("a color's component is a JSON integer from 0 to 255", value))
+                .ToArray();
+            return new OahuColor(components[0], components[1], components[2], components[3]);
+        }
+
+        throw Invalid("a color is an object of its components, in order: red, green, blue, alpha", value);
+    }
+
+    // Each component as an int, as a JSON integer read from the file is, so that ToColor reads it back.
+    public static JsonObject ColorNode(OahuColor color) => new()
+    {
+        ["red"] = (int)color.Red,
+        ["green"] = (int)color.Green,
+        ["blue"] = (int)color.Blue,
+        ["alpha"] = (int)color.Alpha,
+    };
+
     public static string ToText(JsonNode? value)
     {
         if (TextOf(value) is { } text)
@@ -289,6 +317,7 @@ internal static partial class VectorValues
                 VectorFileLayout.Quote(ToLong(value).ToString(CultureInfo.InvariantCulture)),
             Primitive.VarUInt => VectorFileLayout.Quote(ToVarUInt(value).ToString(CultureInfo.InvariantCulture)),
             Primitive.Double => VectorFileLayout.Quote(DoubleBits(ToDouble(value))),
+            Primitive.Color => VectorFileLayout.Inline(ColorNode(ToColor(value))),
             Primitive.Unit => UnitText(value),
             Primitive.String => VectorFileLayout.Inline(TextNode(ToText(value))),
             _ => throw new InvalidOperationException($"Unknown primitive {kind}."),
