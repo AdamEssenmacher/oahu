@@ -2,7 +2,7 @@
 
 A contract is what an app author writes to connect a view model to its native screen. This page describes the vocabulary a contract is written in and the rules a contract follows. The [wire format](wire-format.md) gives the bytes of the values a contract carries, and the [architecture](architecture.md) describes how the rest of Oahu uses a contract.
 
-> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Nothing implements the stream interfaces yet, nothing calls a method, nothing checks a contract and nothing is generated from one: the sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
+> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Nothing implements the stream interfaces yet, nothing calls a method, nothing checks a contract and nothing is generated from one: the sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
 
 ## What a contract is
 
@@ -357,6 +357,7 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [String](wire-format.md#strings) | `string` |
 | [Instant](wire-format.md#instants-and-durations) | `DateTimeOffset`, to the millisecond, without its offset |
 | [Duration](wire-format.md#instants-and-durations) | `TimeSpan` |
+| [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct` |
 | [Union](wire-format.md#unions) | An abstract record with its cases nested in it |
@@ -410,6 +411,28 @@ var eggs = new Item("Eggs", labels.Where(label => label.Length > 0).ToOahuList()
 - **LINQ enumerates it.** It implements no collection interface that could change it, such as `ICollection<T>`, so LINQ's `Count()` and `ToList()` go through its items one by one. Use `Count` and `AsSpan()` instead.
 - **`ToString` writes every item**, as a collection expression would, such as `[dairy, fridge]`, so the text of a large list is large.
 
+## Colors
+
+A color in a contract value is an `OahuColor`, in the `AdamE.Oahu` namespace: red, green and blue sRGB components and an alpha, each a byte from 0 to 255.
+
+```csharp
+public sealed record Category(string Name, OahuColor Color);
+
+var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
+var muted = work with { Color = work.Color with { Alpha = 128 } };
+```
+
+Use it when the view model decides a color: a color the user picks, a theme the user chooses, or a color that comes with data, such as a category's or a label's. Without it, a contract would carry a color as a string or an `int`, and each screen would read it its own way, although platforms disagree on whether the alpha comes first or last. Styles stay native: fonts, spacing, control styles and the colors a screen always uses belong in the screen, not in the contract.
+
+- **Components.** The red, green and blue are sRGB. The alpha is the opacity, from 0, fully transparent, to 255, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha.
+- **Building one.** `new OahuColor(red, green, blue)` is opaque, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast. `with` changes one component, as for any record.
+- **`default` is transparent black**, all four components 0. A color that may be absent is `OahuColor?`, which has a presence byte on the wire; an absent color and a transparent one are different values.
+- **Immutable.** It is a `readonly record struct`, so a color field is never null. It is not a record of the contract, though: the wire format writes it as a color, not field by field, and it adds no nesting depth.
+- **`ToString`** writes `#rrggbbaa`, two lowercase hex digits for each component with the alpha last, as CSS reads it: `#1e88e5ff` for the color above. It is the same in every culture.
+- **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
+
+Native code sees each platform's own color type. How a color converts to it and back is specified with each native runtime, in a later milestone of the [roadmap](roadmap.md).
+
 ## Equality
 
 A state or an editable delivers a value only when it differs from the last value that observer received, and an edit that settles on a value equal to the one held changes nothing. Equal means equal as C# compares it:
@@ -417,6 +440,7 @@ A state or an editable delivers a value only when it differs from the last value
 - **Values compare with `EqualityComparer<T>.Default`.** That is the comparison a record's compiler-generated `Equals` makes for each field, and the one an `OahuList<T>` makes for each item. So `==` on a record of a contract is exactly the comparison Oahu makes: two records are equal when they are the same type and their fields are equal, and two lists are equal when they have the same count and their items are equal in order. It holds all the way down, through records in lists, lists in records and union cases, and nullable values, because every list is an `OahuList<T>`. A record rebuilt with the same fields and items equals the one before, and setting a state to it delivers nothing.
 - **Doubles.** A NaN equals any other NaN, whatever its bits, and 0.0 equals -0.0. This is `double.Equals`, not the `==` operator on two doubles, under which a NaN differs from itself. Each pair has different bytes on the wire, so a change from 0.0 to -0.0, or from one NaN to another, delivers nothing, and the screen goes on showing the value it had: 0, not -0.
 - **Instants.** A `DateTimeOffset` compares by instant, whatever its offset: 15:00 at +00:00 equals 05:00 the next day at +14:00. The wire format does not carry the offset, so the screen loses nothing.
+- **Colors** compare by their four components: two colors are equal when their red, green, blue and alpha are. Transparent white and transparent black are different colors, though neither can be seen, so a change from one to the other is delivered.
 - **Strings** compare ordinally, by their UTF-16 code units, with no culture and no Unicode normalization. A composed é (U+00E9) and a decomposed one (`e` followed by U+0301) are different values, and a change from one to the other is delivered.
 
 Equal is not the same as having the same bytes. The doubles above are equal but have different bytes, and these values are not equal but have the same bytes, so a change from one to the other delivers a message the screen already has. Each costs at most a redundant delivery:

@@ -343,6 +343,22 @@ public sealed class OahuWriter
     /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
     public void WriteDuration(TimeSpan value) => WriteLong(value.Ticks);
 
+    /// <summary>Writes <paramref name="value"/> as four bytes: its red, green, blue and alpha components, in that order.</summary>
+    /// <remarks>
+    /// The components are written unchanged, so a transparent color keeps its red, green and blue. A color is always four
+    /// bytes, with no length. The call allocates nothing.
+    /// </remarks>
+    /// <param name="value">The color to write.</param>
+    /// <exception cref="InvalidOperationException">The message would be longer than <see cref="Array.MaxLength"/> bytes.</exception>
+    public void WriteColor(OahuColor value)
+    {
+        var span = Reserve(OahuFormat.ColorSize);
+        span[0] = value.Red;
+        span[1] = value.Green;
+        span[2] = value.Blue;
+        span[3] = value.Alpha;
+    }
+
     /// <summary>
     /// Writes <paramref name="value"/> as its UTF-8 byte length, written as a count, followed by its UTF-8 bytes.
     /// </summary>
