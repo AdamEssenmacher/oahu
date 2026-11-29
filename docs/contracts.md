@@ -2,7 +2,7 @@
 
 A contract is what an app author writes to connect a view model to its native screen. This page describes the vocabulary a contract is written in and the rules a contract follows. The [wire format](wire-format.md) gives the bytes of the values a contract carries, and the [architecture](architecture.md) describes how the rest of Oahu uses a contract.
 
-> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Nothing implements the stream interfaces yet, nothing calls a method, nothing checks a contract and nothing is generated from one: the sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
+> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Nothing implements the stream interfaces yet, nothing calls a method, nothing checks a contract and nothing is generated from one: the sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
 
 ## What a contract is
 
@@ -154,7 +154,7 @@ Each case passes its own `Key` parameter to the union's, so that the interface's
 
 - **A key is the row's identity.** An operation that names a row with a key names the same row as every earlier one with that key. A row that changes its value and keeps its key is the same row, replaced. A row whose key changes is another row: remove the old one and insert the new one.
 - **Keys are unique within a list at every moment**: before and after every operation, including between the operations of one batch. A key can be used again once the row that had it is removed, even later in the same batch. A batch that would give two rows one key is not valid, as [Batches](#batches) says.
-- **A key is never null, and is well-formed UTF-16**, with no lone surrogate. The wire format writes a lone surrogate as U+FFFD, as [Strings](wire-format.md#strings) says, so two different keys could otherwise arrive as one.
+- **A key is never null, is well-formed UTF-16, with no lone surrogate, and contains no U+0000.** The wire format writes a lone surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, as [Strings](wire-format.md#strings) says, so two different keys could otherwise arrive as one.
 - **Keys compare ordinally**, by their UTF-16 code units, with no culture and no Unicode normalization: two strings that differ only in normalization are two keys. The native runtimes compare keys the same way, so a native list has exactly the rows and the identities that the C# list has.
 - **A row has no field named `Id`.** A native row can be identified by its key under the name `id`, as a Swift `Identifiable` is, and a field named `Id` would take that name too.
 
@@ -198,7 +198,9 @@ Each notification of a keyed list is a **batch**: a list of operations, `IReadOn
 - **`Items` never changes.** A list that `Items` returned does not change afterwards; a later change gives a new list.
 - **Like the other streams.** Observers hear of a change in a later delivery turn, never during the call that changed the list. Disposing a subscription stops all delivery to it at once. A keyed list never completes and never fails. It is used only on the UI thread: `Items` is read there, observers subscribe and dispose there, and batches are delivered there; changing a keyed list on another thread is a fault. An exception thrown by an observer is a fault. [State and events](#state-and-events) gives these rules in full.
 
-The exporter writes each batch, the replay included, as one message, and the native model applies it all together or not at all, so the screen's list is never left half-changed. The wire format's [Keyed-list batches](wire-format.md#keyed-list-batches) gives a batch's bytes.
+The exporter writes each batch, the replay included, as one message. The wire format's [Keyed-list batches](wire-format.md#keyed-list-batches) gives a batch's bytes.
+
+A runtime that applies a received batch, such as the native model that applies it to the list a screen shows, applies all of it or none of it. It checks every operation against the list as the operations before it leave it, and changes a row only when the whole batch is valid. A valid batch changes the list in one update: observers of that list hear of the whole batch together and never see the list between two of its operations, so a batch that clears a list and fills it again never shows an empty list. A batch that is not valid changes nothing and notifies nothing: the screen's list is never left half-changed, and no observer of that list hears of any operation in the batch. A runtime must read the whole batch before it applies any of it, so that a batch whose bytes are malformed is rejected as a whole, as [Malformed input](wire-format.md#malformed-input) says, and none of it is applied. This rule is for a batch whose bytes are well formed but whose operations are not valid against the list, such as an index past the end, a key the list already has, or a replace that changes a key. How a runtime reports such a batch is specified with the native runtimes.
 
 `Items` is an `IReadOnlyList<T>`, and a batch an `IReadOnlyList<ListOp<T>>`, not an `OahuList<T>`, because neither is a contract value. A keyed list changes by operations, so `Items` is a read-only view of its content now, and the implementation chooses the storage behind it: a source of many rows can keep a persistent list and not copy every row on every change. So the two rules above, that a list `Items` returned and a delivered batch never change, are the implementation's duty; the type does not enforce them. The rows, and any list inside a row, are contract values, and such a list is an `OahuList<T>`.
 
@@ -385,6 +387,7 @@ A stream carries values of these types. Each links to the section of the wire fo
 | [String](wire-format.md#strings) | `string` |
 | [Instant](wire-format.md#instants-and-durations) | `DateTimeOffset`, to the millisecond, without its offset |
 | [Duration](wire-format.md#instants-and-durations) | `TimeSpan` |
+| [Color](wire-format.md#colors) | `OahuColor`, as [Colors](#colors) says |
 | [Enum](wire-format.md#enums) | An enum |
 | [Record](wire-format.md#records) | A positional `sealed record` or `readonly record struct` |
 | [Union](wire-format.md#unions) | An abstract record with its cases nested in it |
@@ -438,6 +441,28 @@ var eggs = new Item("Eggs", labels.Where(label => label.Length > 0).ToOahuList()
 - **LINQ enumerates it.** It implements no collection interface that could change it, such as `ICollection<T>`, so LINQ's `Count()` and `ToList()` go through its items one by one. Use `Count` and `AsSpan()` instead.
 - **`ToString` writes every item**, as a collection expression would, such as `[dairy, fridge]`, so the text of a large list is large.
 
+## Colors
+
+A color in a contract value is an `OahuColor`, in the `AdamE.Oahu` namespace: red, green and blue sRGB components and an alpha, each a byte from 0 to 255.
+
+```csharp
+public sealed record Category(string Name, OahuColor Color);
+
+var work = new Category("Work", new OahuColor(0x1e, 0x88, 0xe5));
+var faded = new Category("Archive", new OahuColor(0x1e, 0x88, 0xe5, 128));
+```
+
+Use it when the view model decides a color: a color the user picks, a theme the user chooses, or a color that comes with data, such as a category's or a label's. Without it, a contract would carry a color as a string or an `int`, and each screen would read it its own way, although platforms disagree on whether the alpha comes first or last. Styles stay native: fonts, spacing, control styles and the colors a screen always uses belong in the screen, not in the contract.
+
+- **Components.** The red, green and blue are sRGB. The alpha is the opacity, from 0, fully transparent, to 255, fully opaque, and it is straight, not premultiplied: the red, green and blue are the color's own, whatever its alpha.
+- **Building one.** A color has two constructors, and each names every component it sets: `new OahuColor(red, green, blue)` is opaque, with an alpha of 255, and `new OahuColor(red, green, blue, alpha)` has the alpha given. Each component is a `byte`, so it cannot be out of range: a constant outside 0 to 255 does not compile, and an `int` needs a cast.
+- **`default` is transparent black**, all four components 0, and so is `new OahuColor()`. A struct always has a default with every field zero, so this is the one way to get a color without naming its components: a color field that was never set is transparent black. A color that may be absent is `OahuColor?`, which has a presence byte on the wire; an absent color and a transparent one are different values.
+- **Immutable.** It is a `readonly struct` whose components are read-only, so a color field is never null and a color never changes; a different color is a new one. It is not a record of the contract: the wire format writes it as a color, not field by field, and it adds no nesting depth.
+- **`ToString`** writes `#rrggbbaa`, two lowercase hex digits for each component with the alpha last, as CSS reads it: `#1e88e5ff` for the color above. It is the same in every culture.
+- **On the wire**, a color is four bytes, its red, green, blue and alpha in that order, as [Colors](wire-format.md#colors) says.
+
+Native code sees each platform's own color type. How a color converts to it and back is specified with each native runtime, in a later milestone of the [roadmap](roadmap.md).
+
 ## Equality
 
 A state or an editable delivers a value only when it differs from the last value that observer received, and an edit that settles on a value equal to the one held changes nothing. Equal means equal as C# compares it:
@@ -445,12 +470,15 @@ A state or an editable delivers a value only when it differs from the last value
 - **Values compare with `EqualityComparer<T>.Default`.** That is the comparison a record's compiler-generated `Equals` makes for each field, and the one an `OahuList<T>` makes for each item. So `==` on a record of a contract is exactly the comparison Oahu makes: two records are equal when they are the same type and their fields are equal, and two lists are equal when they have the same count and their items are equal in order. It holds all the way down, through records in lists, lists in records and union cases, and nullable values, because every list is an `OahuList<T>`. A record rebuilt with the same fields and items equals the one before, and setting a state to it delivers nothing.
 - **Doubles.** A NaN equals any other NaN, whatever its bits, and 0.0 equals -0.0. This is `double.Equals`, not the `==` operator on two doubles, under which a NaN differs from itself. Each pair has different bytes on the wire, so a change from 0.0 to -0.0, or from one NaN to another, delivers nothing, and the screen goes on showing the value it had: 0, not -0.
 - **Instants.** A `DateTimeOffset` compares by instant, whatever its offset: 15:00 at +00:00 equals 05:00 the next day at +14:00. The wire format does not carry the offset, so the screen loses nothing.
+- **Colors** compare by their four components: two colors are equal when their red, green, blue and alpha are. Transparent white and transparent black are different colors, though neither can be seen, so a change from one to the other is delivered.
 - **Strings** compare ordinally, by their UTF-16 code units, with no culture and no Unicode normalization. A composed é (U+00E9) and a decomposed one (`e` followed by U+0301) are different values, and a change from one to the other is delivered.
 
 Equal is not the same as having the same bytes. The doubles above are equal but have different bytes, and these values are not equal but have the same bytes, so a change from one to the other delivers a message the screen already has. Each costs at most a redundant delivery:
 
 - two instants in the same millisecond that differ in their ticks, since the wire format writes whole milliseconds;
 - a string with a lone surrogate and the same string with U+FFFD in its place, since the writer writes a lone surrogate as U+FFFD.
+
+One more pair is not equal and has different bytes, but arrives the same on a runtime whose strings cannot hold U+0000: a string with U+0000 and the same string with U+FFFD in its place, since that runtime reads each U+0000 as U+FFFD, as [Strings](wire-format.md#strings) says. A change from one to the other is delivered, and that runtime's screen shows what it already showed.
 
 What an author must still not do: give a record of a contract its own `Equals` that does not compare all its fields. Oahu uses the record's `Equals`, as `==` does, so a wrong one is wrong for Oahu too. An `Equals` that calls two different values equal leaves the screen stale: the view model changes the value, and the screen goes on showing the old one. One that calls two equal values different only costs redundant deliveries. A record's `GetHashCode` must agree with its `Equals`, as .NET requires.
 

@@ -26,6 +26,9 @@ public static class OahuFormat
     /// </remarks>
     public const int MaxNestingDepth = 64;
 
+    // The number of bytes of a color: red, green, blue and alpha, one byte each.
+    internal const int ColorSize = 4;
+
     // The tags of a keyed list's operations in a batch, each written as a variable-length integer.
     internal const byte InsertTag = 0;
     internal const byte RemoveTag = 1;

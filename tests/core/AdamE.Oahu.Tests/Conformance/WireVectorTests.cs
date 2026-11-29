@@ -26,6 +26,7 @@ public sealed partial class WireVectorTests
         ["int-overflow"] = ["The int at byte offset {0} does not fit in 32 bits"],
         ["bool-or-double-truncated"] = ["The input ends before the bool", "The input ends inside a double"],
         ["instant-range"] = ["The instant at byte offset {0} is {0} milliseconds from the Unix epoch, outside the range"],
+        ["color-truncated"] = ["The input ends inside a color"],
         ["string-length-exceeds-bytes"] = ["The string at byte offset {0} is {0} byte(s) long, but only {0} byte(s) remain"],
         ["string-utf8"] = ["The string at byte offset {0} is not well-formed UTF-8"],
         ["presence-invalid"] = ["The input ends before the presence byte", "The presence byte at byte offset {0} is 0x{0}"],
@@ -66,6 +67,7 @@ public sealed partial class WireVectorTests
         ["Doubles"] = ["double"],
         ["Strings"] = ["string"],
         ["Instants and durations"] = ["instant", "duration"],
+        ["Colors"] = ["color"],
         ["Nullable values"] = ["nullable"],
         ["Lists"] = ["list"],
         ["Records"] = ["record"],
@@ -446,7 +448,7 @@ public sealed partial class WireVectorTests
     {
         Primitive.Int or Primitive.Long or Primitive.Count or Primitive.VarUInt or Primitive.Instant or
             Primitive.Duration => true,
-        Primitive.Bool or Primitive.Double or Primitive.String or Primitive.Unit => false,
+        Primitive.Bool or Primitive.Double or Primitive.Color or Primitive.String or Primitive.Unit => false,
     };
 #pragma warning restore CS8524
 
