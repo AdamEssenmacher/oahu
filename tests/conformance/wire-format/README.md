@@ -90,7 +90,7 @@ To write a value, a harness writes it as a message: the value alone, in a new wr
 
 A failure must be the implementation's error for malformed input or for a value it refuses, not a crash or an unrelated error. In C#, a rejection is an `OahuFormatException`.
 
-A harness for a language that cannot hold a value may skip the step that needs it, and must say so in its own code. A Swift string cannot hold a lone surrogate, so a Swift harness reads the bytes of an `encode-only` vector but cannot write its value. A runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, as the page's [Strings](../../../docs/wire-format.md#strings) says. Its harness reads the bytes of each vector whose strings contain U+0000, now `string.nul` and `string.a-nul-b`, checks that it reads U+FFFD in place of each U+0000, and does not write their values.
+A harness for a language that cannot hold a value may skip the step that needs it, and must say so in its own code. A Swift string cannot hold a lone surrogate, so a Swift harness reads the bytes of an `encode-only` vector but cannot write its value. A runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, as the page's [Strings](../../../docs/wire-format.md#strings) says. Its harness reads the bytes of each vector whose strings contain U+0000, such as `string.nul` and `string.a-nul-b`, checks that it reads U+FFFD in place of each U+0000, and does not write their values.
 
 ### Reasons
 

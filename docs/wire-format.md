@@ -114,7 +114,7 @@ A reader reads the length as a count first, and only then compares it with the b
 | 128 `a` characters | `80 01`, then 128 bytes of `61` |
 | 64 `é` characters | `80 01`, then 64 pairs of `c3 a9` |
 
-U+0000 and U+FEFF are ordinary characters. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
+U+0000 and U+FEFF are ordinary characters, with one exception for U+0000, which follows the reader's rule below. A reader keeps a U+FEFF at the start of a string; it is not taken as a byte-order mark.
 
 The bytes of a string are always well-formed UTF-8 as the Unicode standard defines it.
 
@@ -127,9 +127,9 @@ A writer writes every string, even one that is not well-formed UTF-16. It writes
 | U+DC00, then U+D800 | `06 ef bf bd ef bf bd` |
 | `a`, U+D800, `b` | `05 61 ef bf bd 62` |
 
-A reader is strict. It rejects a string whose bytes are not well-formed UTF-8. It never replaces anything with U+FFFD, with the one exception below. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character.
+A reader is strict. It rejects a string whose bytes are not well-formed UTF-8. It never replaces anything with U+FFFD, with the one exception below. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character, except on a runtime of that exception, where a U+FFFD can also be a U+0000 of the input.
 
-The exception: a runtime whose string type cannot hold U+0000, such as a C string, which ends at its first U+0000, reads each U+0000 as U+FFFD. It does not reject the string or cut it short. A runtime whose string type holds U+0000 needs no exception, and keeps each U+0000 it reads. The replacement loses information. On such a runtime, a keyed-list row key that contains U+0000 reads as a different key, and does not match when it is sent back. Two keys that differ only in a U+0000 and a U+FFFD in its place read there as one key.
+The exception: a runtime whose string type cannot hold U+0000, such as a C string, which ends at its first U+0000, reads each U+0000 as U+FFFD. It does not reject the string or cut it short. A runtime whose string type holds U+0000 needs no exception, and keeps each U+0000 it reads. The replacement loses information: a string read on such a runtime is not the string that was written. So a keyed-list row key never contains U+0000, as [Rows and keys](contracts.md#rows-and-keys) says.
 
 In C#, `OahuWriter.WriteString` throws `ArgumentNullException` for `null`. A string's UTF-8 bytes, its length and the bytes written before it must fit in the writer's buffer, which holds at most `Array.MaxLength` bytes; beyond that, the writer throws `InvalidOperationException` and writes nothing. That limit is below the largest count, so a string the writer writes always has a valid length.
 
