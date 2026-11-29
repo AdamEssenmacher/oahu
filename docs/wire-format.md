@@ -127,7 +127,9 @@ A writer writes every string, even one that is not well-formed UTF-16. It writes
 | U+DC00, then U+D800 | `06 ef bf bd ef bf bd` |
 | `a`, U+D800, `b` | `05 61 ef bf bd 62` |
 
-A reader is strict. It rejects a string whose bytes are not well-formed UTF-8 and never replaces anything with U+FFFD. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character.
+A reader is strict. It rejects a string whose bytes are not well-formed UTF-8. It never replaces anything with U+FFFD, with the one exception below. A U+FFFD it reads is the three bytes `ef bf bd` in the input, like any other character.
+
+The exception: a runtime whose string type cannot hold U+0000, such as a C string, which ends at its first U+0000, reads each U+0000 as U+FFFD. It does not reject the string or cut it short. A runtime whose string type holds U+0000 needs no exception, and keeps each U+0000 it reads. The replacement loses information. On such a runtime, a keyed-list row key that contains U+0000 reads as a different key, and does not match when it is sent back. Two keys that differ only in a U+0000 and a U+FFFD in its place read there as one key.
 
 In C#, `OahuWriter.WriteString` throws `ArgumentNullException` for `null`. A string's UTF-8 bytes, its length and the bytes written before it must fit in the writer's buffer, which holds at most `Array.MaxLength` bytes; beyond that, the writer throws `InvalidOperationException` and writes nothing. That limit is below the largest count, so a string the writer writes always has a valid length.
 
