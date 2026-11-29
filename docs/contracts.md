@@ -424,6 +424,8 @@ Equal is not the same as having the same bytes. The doubles above are equal but 
 - two instants in the same millisecond that differ in their ticks, since the wire format writes whole milliseconds;
 - a string with a lone surrogate and the same string with U+FFFD in its place, since the writer writes a lone surrogate as U+FFFD.
 
+One more pair is not equal and has different bytes, but arrives the same on a runtime whose strings cannot hold U+0000: a string with U+0000 and the same string with U+FFFD in its place, since that runtime reads each U+0000 as U+FFFD, as [Strings](wire-format.md#strings) says. A change from one to the other is delivered, and that runtime's screen shows what it already showed.
+
 What an author must still not do: give a record of a contract its own `Equals` that does not compare all its fields. Oahu uses the record's `Equals`, as `==` does, so a wrong one is wrong for Oahu too. An `Equals` that calls two different values equal leaves the screen stale: the view model changes the value, and the screen goes on showing the old one. One that calls two equal values different only costs redundant deliveries. A record's `GetHashCode` must agree with its `Equals`, as .NET requires.
 
 Comparing costs time linear in the size of the value: on each change, the new value is compared with the last one delivered, field by field and item by item. Two copies of one list, such as an unchanged list field of a record copied with `with`, compare at once, without looking at their items. A list's hash code is linear too, and is not cached. A large list that changes often belongs in a [keyed list](#keyed-lists), whose changes cost what they change.
