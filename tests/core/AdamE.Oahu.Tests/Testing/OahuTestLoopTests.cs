@@ -364,6 +364,41 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void RunUntil_returns_for_a_task_that_succeeded_while_an_earlier_continuation_still_holds_the_completing_thread()
+    {
+        using var loop = new OahuTestLoop();
+        var source = new TaskCompletionSource();
+        using var release = new ManualResetEventSlim();
+        _ = source.Task.ContinueWith(
+            _ => release.Wait(TimeSpan.FromSeconds(5)),
+            CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+        var worker = new Thread(source.SetResult);
+        worker.Start();
+        SpinWait.SpinUntil(() => source.Task.IsCompleted);
+
+        var thrown = Record.Exception(() => loop.RunUntil(source.Task, TimeSpan.FromMilliseconds(50)));
+        release.Set();
+        worker.Join();
+
+        Assert.Null(thrown);
+    }
+
+    [Fact]
+    public void An_end_of_the_app_that_work_throws_itself_is_the_works_exception_even_for_a_fault_taken()
+    {
+        using var loop = new OahuTestLoop();
+        var fault = new InvalidOperationException("The observer broke.");
+        loop.Loop.RaiseFault(fault);
+        var end = Assert.Throws<OahuFaultException>(loop.ThrowIfFaulted);
+
+        var thrown = Assert.Throws<OahuFaultException>(() => loop.Run(() => throw end));
+
+        Assert.Same(end, thrown);
+    }
+
+    [Fact]
     public void A_run_has_ten_seconds_by_default()
     {
         using var loop = new OahuTestLoop();
@@ -478,19 +513,15 @@ public sealed class OahuTestLoopTests
     {
         using var loop = new OahuTestLoop();
         var sink = (IOahuFaultSink)loop.Dispatcher;
-        var first = new EqualFault("First.");
-        var second = new EqualFault("Second.");
+        var taken = new EqualFault("Taken.");
+        var raised = new EqualFault("Raised.");
 
-        // As when two threads raise faults at once: the first is reported first, the second's end of the app is posted
-        // first.
-        sink.ReportFault(first);
-        sink.ReportFault(second);
-        loop.Dispatcher.TryPost(() => throw new OahuFaultException("The end of the app.", second));
-        loop.Dispatcher.TryPost(() => throw new OahuFaultException("The end of the app.", first));
-        Assert.Same(first, loop.TakeFault());
+        // The fault taken is equal to the one whose end of the app the run reaches, and is not it.
+        sink.ReportFault(taken);
+        loop.Loop.RaiseFault(raised);
+        Assert.Same(taken, loop.TakeFault());
 
-        Assert.Same(second, Assert.Throws<OahuFaultException>(loop.Run).InnerException);
-        loop.Run();
+        Assert.Same(raised, Assert.Throws<OahuFaultException>(loop.Run).InnerException);
     }
 
     [Fact]
@@ -552,7 +583,8 @@ public sealed class OahuTestLoopTests
         Assert.Equal(
             "This thread already has an Oahu test loop, created at " + ThisFile() + ":line " + line + ", in " +
             nameof(A_second_test_loop_on_a_thread_is_refused_naming_the_first_which_is_left_alone) +
-            ". A thread has one test loop at a time: dispose each one when its test ends.",
+            ". A thread has one test loop at a time: dispose each one when its test ends, and do not make a test " +
+            "that has one async.",
             thrown.Message);
         Assert.Same(first.Loop, OahuLoop.ForCurrentThread);
         first.Run(() => _log.Add("still works"));

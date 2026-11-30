@@ -144,7 +144,7 @@ public sealed class SearchTests : IDisposable
 }
 ```
 
-xUnit constructs the test class and runs the test on the same thread, which the test loop needs; check this for another test framework.
+xUnit constructs the test class and runs the test on the same thread, which the test loop needs; check this for another test framework. A test that has a test loop is not `async`: an `async` test gives up its thread at an `await` while its test loop is still in use, and another test that then runs on that thread is refused a test loop of its own. Run asynchronous work with `RunUntil`.
 
 - `new OahuTestLoop()` creates the loop of the calling thread, with its own dispatcher, fault sink and `SynchronizationContext`.
 - `Run()` runs the posted work, in the order posted, until none is left. `Run(Action)` first runs code as the UI thread would. Neither waits for a task.
@@ -168,14 +168,14 @@ An exception thrown by `Dispose` at the end of a `using` block replaces an excep
 The test loop creates the thread's `OahuLoop`, so the rule of [one loop per thread](#one-loop-per-thread) applies. Creating a test loop on a thread that still has one that is not disposed throws an `InvalidOperationException` that names where the earlier one was created, and leaves that one alone:
 
 ```text
-This thread already has an Oahu test loop, created at /src/Tests/SearchTests.cs:line 12, in Leaky_test. A thread has one test loop at a time: dispose each one when its test ends.
+This thread already has an Oahu test loop, created at /src/Tests/SearchTests.cs:line 12, in Leaky_test. A thread has one test loop at a time: dispose each one when its test ends, and do not make a test that has one async.
 ```
 
 The member is left out when it is a constructor. When the thread's loop was not made by a test loop, the loop's own message is thrown.
 
 ### Timeouts
 
-Each run fails with a `TimeoutException` rather than hang. `RunUntil` fails when its task has not completed, or posted work is still queued, when its timeout runs out: 10 seconds unless the test gives another, counted from the call. Any positive timeout is accepted, up to `TimeSpan.MaxValue`. If the task failed, its own exception is thrown instead. `Run` fails when posted work is still queued 10 seconds after it started. The time is checked between pieces of work, so a single piece that never returns still hangs the test.
+Each run fails with a `TimeoutException` rather than hang. `RunUntil` fails when its task has not completed, or posted work is still queued, when its timeout runs out: 10 seconds unless the test gives another, counted from the call. Any positive timeout is accepted, up to `TimeSpan.MaxValue`. If the task failed, its own exception is thrown instead. `Run` fails when posted work is still queued 10 seconds after it started. The time is checked between pieces of work, so a single piece that never returns still hangs the test. A whole delivery turn is one piece: observers that keep changing each other's sources make a turn that never ends, and that hangs the test too.
 
 ### What the test loop does not do
 
