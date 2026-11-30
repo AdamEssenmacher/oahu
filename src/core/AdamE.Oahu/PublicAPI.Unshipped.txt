@@ -79,6 +79,15 @@ AdamE.Oahu.OahuList<T>.this[int index].get -> T
 AdamE.Oahu.OahuUnit
 AdamE.Oahu.OahuUnit.Equals(AdamE.Oahu.OahuUnit other) -> bool
 AdamE.Oahu.OahuUnit.OahuUnit() -> void
+AdamE.Oahu.Testing.OahuTestLoop
+AdamE.Oahu.Testing.OahuTestLoop.Dispose() -> void
+AdamE.Oahu.Testing.OahuTestLoop.IsFaulted.get -> bool
+AdamE.Oahu.Testing.OahuTestLoop.OahuTestLoop(string! createdBy = "", string! createdInFile = "", int createdOnLine = 0) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Action! work) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! work, System.TimeSpan? timeout = null) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunUntil(System.Threading.Tasks.Task! task, System.TimeSpan? timeout = null) -> void
+AdamE.Oahu.Testing.OahuTestLoop.TakeFault() -> System.Exception!
 AdamE.Oahu.Wire.OahuFormat
 AdamE.Oahu.Wire.OahuFormatException
 AdamE.Oahu.Wire.OahuFormatException.Offset.get -> int

@@ -111,7 +111,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | --- | --- | --- |
 | Wire format | C# | The reader and writer for every value kind; the format's test vectors, which every other implementation must pass |
 | Contract vocabulary | C# | `[OahuContract]`, the four stream interfaces, keyed rows and list operations, structural equality |
-| Loop and sources | C# | `OahuLoop`, the four sources, derived state, delivery order and coalescing, the test loop |
+| Loop and sources | C# | `OahuLoop`, the four sources, derived state, delivery order and coalescing, the [test loop](loop.md#testing) (`OahuTestLoop`, in the `AdamE.Oahu.Testing` namespace) |
 | Exporter | C# | Subscription and replay, forwarding, member dispatch, the drain before a native call returns, edit settlement, failures and faults, cancellation when a screen closes |
 | Contract model | C# | The model of a contract read from C# symbols, the canonical signature and the contract hash |
 | Analyzer and C# generator | C# | Diagnostics for contracts that cannot cross the seam; the generated exporter and its registration |
@@ -126,7 +126,7 @@ The first pass is for iOS 17 and later, and for iOS alone: the iOS host and the 
 
 Three properties hold across the layers:
 
-- **The C# layers need no device, apart from the iOS host.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a test loop standing in for the UI thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift emitter and the build integration run on the build machine.
+- **The C# layers need no device, apart from the iOS host.** The layers that run inside an app (the wire format, vocabulary, loop and sources, exporter, hosting and the property-change adapter) target `net11.0`, are trim- and AOT-compatible, and are tested in plain unit tests, with a [test loop](loop.md#testing) standing in for the UI thread on the test's own thread. The contract model, the analyzer and the C# generator run inside the compiler and target `netstandard2.0`, as the compiler requires. The Swift emitter and the build integration run on the build machine.
 - **Most of the Swift runtime needs no simulator.** The reader, writer, port and sink protocols, and connection depend only on Foundation, build for macOS as well as iOS, and are tested on the build machine. Only the SwiftUI parts need a simulator.
 - **A screen's previews need no .NET.** A **preview port** in the Swift runtime plays the C# side, so a screen can be developed and previewed in Xcode from recorded or hand-written state.
 
@@ -134,7 +134,7 @@ Three properties hold across the layers:
 
 | Package | Holds |
 | --- | --- |
-| `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
+| `AdamE.Oahu` | The core: the wire format, vocabulary, loop, sources, exporter, hosting surface and property-change adapter. It also holds the test loop, in the `AdamE.Oahu.Testing` namespace, so an app's tests need no other package; an app that does not use it has it trimmed away. It also carries the analyzer and the C# generator, with the contract model they read, which run in the compiler of any project that references the package. No UI framework dependency. |
 | `AdamE.Oahu.Build` | The native code generator, which holds the contract model and the Swift emitter, and the build targets that run it. |
 | `AdamE.Oahu.iOS` | The iOS host, and the Swift runtime that the app's native library builds against. |
 

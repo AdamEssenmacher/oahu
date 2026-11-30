@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. Nothing uses the loop yet. The sources (`StateSource<T>`, `EventSource<T>`, `EditableSource<T>` and `KeyedListSource<T>`), which queue their deliveries on it, arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, the exception for a fault, `OahuFaultException`, and the [test loop](#testing), `OahuTestLoop`, which runs a loop in a plain unit test. Nothing uses the loop yet. The sources (`StateSource<T>`, `EventSource<T>`, `EditableSource<T>` and `KeyedListSource<T>`), which queue their deliveries on it, arrive next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -69,7 +69,71 @@ On CoreCLR on .NET 11, the new thread was checked in a console app whose `Main` 
 
 The loop installs no `SynchronizationContext`. Where the code after an `await` in a view model resumes is decided by the context the UI thread has, which the host must make sure of, as [For hosts](#for-hosts) says. On .NET for iOS and Android, the platform's context resumes it on the UI thread. Code that leaves the UI thread, such as code after `ConfigureAwait(false)`, must return to it before it changes a source.
 
-The test loop, which arrives next, installs a context of its own while it runs work, so that a view model's `await` resumes on the test loop's thread.
+The [test loop](#testing) installs a context of its own while it runs work, so that a view model's `await` resumes on the test loop's thread.
+
+## Testing
+
+A view model runs in a plain unit test, with no device and no UI thread. The **test loop**, `OahuTestLoop`, stands in for the UI thread. It is part of the core package, in the `AdamE.Oahu.Testing` namespace, so a test project needs no other package, and an app that does not use it has it trimmed away.
+
+The test loop makes the test's own thread the loop's thread. Work posted to that thread, such as a delivery turn or the code after an `await`, waits until the test runs it. Nothing runs on a timer, so the test decides when each turn happens.
+
+```csharp
+[Fact]
+public void Searching_shows_the_results()
+{
+    using var loop = new OahuTestLoop();
+    var viewModel = new SearchViewModel(new FakeSearchService());
+
+    loop.Run(() => viewModel.Clear());          // runs as the UI thread would, then the turns it queued
+    loop.Run(() => viewModel.SearchAsync("a")); // runs until the task completes and nothing is left
+
+    Assert.Equal(3, viewModel.Results.Items.Count);
+}
+```
+
+| Member | Does |
+| --- | --- |
+| `new OahuTestLoop()` | Creates the loop of the calling thread. |
+| `Run()` | Runs the work posted to the thread, in the order it was posted, until none is left. Work posted while it runs, such as a turn queued by an observer, runs too. |
+| `Run(Action)` | Runs code as the UI thread would, then does what `Run()` does. |
+| `Run(Func<Task>, TimeSpan?)` | Starts asynchronous code as the UI thread would, then runs posted work until its task has completed and none is left. It throws what awaiting the task would. |
+| `RunUntil(Task, TimeSpan?)` | Runs posted work until a task has completed and none is left. It throws what awaiting the task would. |
+| `TakeFault()` | Takes a fault the test expects, so that it does not fail the test. |
+| `IsFaulted` | Whether a fault has been raised on the loop. A faulted loop delivers nothing more. |
+| `Dispose()` | Disposes the loop and frees the thread. The work still posted is dropped. |
+
+A lambda that returns a task, such as `() => viewModel.SearchAsync("a")`, runs the `Func<Task>` overload of `Run`, which waits for the task. To start a task without waiting for it, use a lambda with a body, such as `() => { task = viewModel.SearchAsync("a"); }`, and later pass the task to `RunUntil`.
+
+### Its context
+
+While the test loop runs work, it installs a `SynchronizationContext` of its own, and it restores the thread's previous context when the work returns or throws. So the code after an `await` in that work is posted back to the test loop, even when what it awaited completes on another thread, and runs on the test's thread the next time the test runs posted work.
+
+Start a view model's asynchronous work inside a `Run`, not in the test method itself. An `await` in the test method resumes under the test framework's context, often on another thread, and the test loop is used only on the thread that created it, as a UI thread is: from another thread, each member but `Dispose` and `IsFaulted` throws an `InvalidOperationException`. `Run(Func<Task>)` and `RunUntil` wait for their task without blocking that rule: between runs they wait for work to be posted or for the task to complete. If neither happens within the timeout, 10 seconds unless the test gives another, they throw a `TimeoutException`, so a test that waits for something that never happens fails instead of hanging.
+
+### One test loop per thread
+
+The test loop creates the thread's `OahuLoop`, so the rule of [one loop per thread](#one-loop-per-thread) applies: creating a test loop on a thread whose loop is not disposed throws. Dispose each test loop when its test ends, for example with a `using` declaration. Disposing it disposes its loop and frees the thread for the next test.
+
+A test framework runs many tests on the same few threads. A test that forgets to dispose its test loop leaves it on its thread, and a later test on that thread fails when it creates its own. So that the cause is easy to find, a test loop records where it was created: the member, usually the test, and the file and line. A test loop created on a thread that still has one throws an `InvalidOperationException` whose message names that earlier site:
+
+```text
+This thread already has an Oahu test loop that was not disposed. It was created by Leaky_test at /src/Tests/SearchTests.cs:line 12. A thread has at most one loop: dispose each test loop when its test ends, for example with a using declaration.
+```
+
+When the thread's loop was not made by a test loop, the loop's own message is thrown, as it is for any second loop.
+
+### Faults in tests
+
+A [fault](#faults) ends the app, and in a test it fails the test. When a fault is raised, the loop posts the end of the app to its thread, and the test loop runs it like any posted work. So the run that reaches it throws the end of the app: an `OahuFaultException` whose `InnerException` is the fault, such as the exception an observer threw. The work posted after it does not run in that run.
+
+A test that expects a fault has two ways to say so:
+
+- **Catch it.** A fault raised during a run, as one from an observer is, is thrown by that run: `Assert.Throws<OahuFaultException>(() => loop.Run())`, then check its `InnerException`.
+- **Take it.** A fault raised outside a run, such as a source changed from another thread, can be taken with `TakeFault()` before the next run. It returns the fault, and that fault's end of the app then throws nothing.
+
+`Dispose` throws an `OahuFaultException` for a fault that was neither thrown by a run nor taken, with the fault as its `InnerException`, or an `AggregateException` of the faults when there are several. It disposes the loop all the same. A loop that faulted stays faulted, as in an app: it delivers nothing more.
+
+After the test loop is disposed, work posted to it is dropped, and a fault raised on its loop ends the test process, as a fault after a loop is disposed ends the app.
 
 ## For hosts
 
