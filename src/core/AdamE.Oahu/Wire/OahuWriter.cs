@@ -739,8 +739,8 @@ public sealed class OahuWriter
     // U+0000; the second looks for surrogates only before it, since the first offending char is the one reported. At a
     // surrogate, the run of well-formed pairs that starts there is stepped over a char at a time, so that a key of many
     // pairs, such as emoji, does not restart the search for each pair, and the search resumes after the run. A
-    // surrogate that ends the run is lone. IndexOfAnyInRange is not used because it allocates before the JIT optimizes
-    // it, and a valid key must allocate nothing.
+    // surrogate that ends the run is lone. IndexOfAnyInRange is not used because it was measured to allocate on
+    // .NET 11, and a valid key must allocate nothing.
     internal static int FindForbiddenKeyChar(ReadOnlySpan<char> key)
     {
         var nul = key.IndexOf('\0');
