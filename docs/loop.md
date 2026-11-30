@@ -60,7 +60,7 @@ The one exception is the end of the app: if an observer runs the loop's end of t
 
 ### The state source
 
-`StateSource<T>` delivers as [State and events](contracts.md#state-and-events) says. Its delivery is one entry of the loop's queue, which it queues at its first change since its last delivery, so sources deliver in the order they first changed since the last turn. While the source has no observers, a change queues nothing: there is no one to deliver to, and a later observer receives the current value during its subscribe. Its delivery gives each observer the value current when the delivery starts, if it differs from the last value that observer received.
+`StateSource<T>` delivers as [State and events](contracts.md#state-and-events) says. Its delivery is one entry of the loop's queue, which it queues at its first change since its last delivery, so sources deliver in the order they first changed since the last turn. While the source has no observers, a change queues nothing and does not count towards that order: there is no one to deliver to, and a later observer receives the current value during its subscribe. Its delivery gives each observer the value current when the delivery starts, if it differs from the last value that observer received.
 
 A set of a value equal to the current one changes nothing, queues nothing and binds nothing, but once the source is bound, such a set on another thread is still a fault. Once the loop has stopped, faulted or been disposed, a set on its thread still changes `Current` and a subscribe still gives the current value at once, as [above](#sources-and-their-loop) says; no further delivery turn runs, and nothing is thrown.
 

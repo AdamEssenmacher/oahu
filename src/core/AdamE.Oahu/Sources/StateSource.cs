@@ -18,8 +18,9 @@ namespace AdamE.Oahu;
 /// receives a value only in a delivery turn, and only when that value differs from the last one it received. In a turn
 /// the source delivers the value current when its delivery starts. So several sets between turns reach an observer as
 /// one value, and a change and its reversal as none. Sources deliver in the order they first changed since the last
-/// turn. While the source has no observers, a change queues nothing: there is no one to deliver to, and a later
-/// observer receives the current value during <see cref="Subscribe"/>. A state never completes and never fails.
+/// turn. While the source has no observers, a change queues nothing and does not count towards that order: there is no
+/// one to deliver to, and a later observer receives the current value during <see cref="Subscribe"/>. A state never
+/// completes and never fails.
 /// </para>
 /// <para>
 /// <b>Changes during a delivery.</b> An observer that sets the source during its callback changes

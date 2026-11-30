@@ -153,6 +153,25 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void A_change_made_while_a_source_has_no_observers_does_not_count_towards_the_order()
+    {
+        using var host = new LoopHarness();
+        var a = new StateSource<int>(0);
+        var b = new StateSource<int>(0);
+        using var bSubscription = b.Subscribe(new RecordingObserver<int>("b", _log));
+        _log.Clear();
+
+        // a changes first, but with no observers; its first change that counts comes after b's.
+        a.Set(1);
+        b.Set(1);
+        using var aSubscription = a.Subscribe(new RecordingObserver<int>("a", _log));
+        a.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["a:1", "b:1", "a:2"], _log);
+    }
+
+    [Fact]
     public void Disposing_a_subscription_before_the_turn_stops_delivery_to_it()
     {
         using var host = new LoopHarness();
