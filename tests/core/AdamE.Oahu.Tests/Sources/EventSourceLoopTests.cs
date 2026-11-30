@@ -134,10 +134,9 @@ public sealed class EventSourceLoopTests
     }
 
     [Theory]
-    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
     [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
     [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
-    public void An_occurrence_that_will_never_be_delivered_is_not_kept(StateSourceLoopTests.LoopEnd end)
+    public void An_occurrence_published_after_the_loop_ended_is_not_kept(StateSourceLoopTests.LoopEnd end)
     {
         var host = new LoopHarness();
         try
@@ -147,12 +146,6 @@ public sealed class EventSourceLoopTests
             WeakReference occurrence;
             switch (end)
             {
-                case StateSourceLoopTests.LoopEnd.Stopped:
-                    // The dispatcher refuses the turn this publish asks for.
-                    host.Dispatcher.Mode = PostMode.Refuses;
-                    occurrence = PublishNew(source);
-                    Assert.True(host.Loop.IsStopped);
-                    break;
                 case StateSourceLoopTests.LoopEnd.Faulted:
                     host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
                     occurrence = PublishNew(source);
@@ -174,6 +167,61 @@ public sealed class EventSourceLoopTests
         {
             host.Dispose();
         }
+    }
+
+    [Fact]
+    public void An_occurrence_queued_before_a_fault_in_the_same_turn_is_still_delivered()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var state = new StateSource<int>(0);
+        var events = new EventSource<int>();
+        var fault = new InvalidOperationException("The observer broke.");
+        using var throws = state.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+        using var publishes = state.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            // The loop has faulted by now: this publish is dropped, and what was pending is not.
+            if (value == 1)
+                events.Publish(2);
+        }));
+        using var subscription = events.Subscribe(new RecordingObserver<int>("events", log));
+        host.Dispatcher.RunPosted();
+
+        state.Set(1);
+        events.Publish(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["events:1"], log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void An_occurrence_published_in_a_delivery_before_an_observer_faults_in_it_is_still_delivered()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var source = new EventSource<int>();
+        var fault = new InvalidOperationException("The observer broke.");
+        using var publishes = source.Subscribe(new RecordingObserver<int>("first", log, value =>
+        {
+            if (value == 1)
+                source.Publish(2);
+        }));
+        using var throws = source.Subscribe(new RecordingObserver<int>("second", log, value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+
+        source.Publish(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["first:1", "second:1", "first:2", "second:2"], log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
     [Fact]

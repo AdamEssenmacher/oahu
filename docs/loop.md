@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -85,7 +85,7 @@ A value whose own `Equals` throws is handled by where it throws. As a set compar
 
 ### The event source
 
-`EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. What differs from the state source:
+`EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. It cannot yet hold occurrences for its first observer: that arrives in a later change. What differs from the state source:
 
 - **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet.
 - **A subscribe delivers nothing**, at once or later, that was published before it. Once the loop has stopped, faulted or been disposed, a publish does nothing, and a subscribe succeeds and receives nothing.

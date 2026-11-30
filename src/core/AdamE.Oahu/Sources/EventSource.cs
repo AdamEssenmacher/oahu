@@ -122,16 +122,10 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         loop.CheckThread(PublishedOffThreadMessage);
 
-        // A loop that has stopped, faulted or been disposed delivers nothing more: the occurrence is dropped, and so is
-        // what was pending, unless a delivery is still going through it.
-        if (!loop.TakesWork)
-        {
-            if (!_delivering)
-                _pending.Clear();
-            return;
-        }
-
-        if (_live == 0)
+        // A publish on a loop that has stopped, faulted or been disposed is dropped. Without this, occurrences published
+        // to such a loop would pile up without limit, since its entry never runs again. What was pending before is left
+        // alone: a loop that is only faulted still finishes the entries queued in the turn it is running, this one too.
+        if (_live == 0 || !loop.TakesWork)
             return;
 
         _pending.Enqueue((++_published, occurrence));
@@ -140,10 +134,6 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         _queued = true;
         loop.Enqueue(this);
-
-        // The dispatcher refused the turn: the loop has stopped and dropped the entry.
-        if (!loop.TakesWork && !_delivering)
-            _pending.Clear();
     }
 
     /// <summary>
@@ -209,11 +199,6 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         finally
         {
             _delivering = false;
-
-            // What is still pending on a loop that takes no more work will never be delivered: the occurrences the end
-            // of the app left behind, and those published during this delivery.
-            if (!loop.TakesWork)
-                _pending.Clear();
             if (_disposedWhileDelivering)
             {
                 _disposedWhileDelivering = false;

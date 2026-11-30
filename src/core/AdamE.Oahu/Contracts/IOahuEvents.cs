@@ -4,8 +4,9 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// These rules are requirements on every implementation. Oahu's own sources keep them, except that
-/// <c>EventSource&lt;T&gt;</c> can hold occurrences for its first observer, as below. An implementation of your own,
-/// such as an adapter, must keep them all, because the exporter and other observers rely on them.
+/// <c>EventSource&lt;T&gt;</c> will hold occurrences for its first observer, as below; it cannot yet, and that
+/// arrives in a later change. An implementation of your own, such as an adapter, must keep them all, because the
+/// exporter and other observers rely on them.
 /// </para>
 /// <para>
 /// Nothing is replayed: a new observer receives only occurrences published after it subscribed. Each occurrence is
