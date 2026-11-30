@@ -85,9 +85,11 @@ AdamE.Oahu.Testing.OahuTestLoop.IsFaulted.get -> bool
 AdamE.Oahu.Testing.OahuTestLoop.OahuTestLoop(string! createdBy = "", string! createdInFile = "", int createdOnLine = 0) -> void
 AdamE.Oahu.Testing.OahuTestLoop.Run() -> void
 AdamE.Oahu.Testing.OahuTestLoop.Run(System.Action! work) -> void
-AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! work, System.TimeSpan? timeout = null) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunUntil(System.Func<System.Threading.Tasks.Task!>! work, System.TimeSpan? timeout = null) -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunUntil(System.Threading.Tasks.Task! task, System.TimeSpan? timeout = null) -> void
 AdamE.Oahu.Testing.OahuTestLoop.TakeFault() -> System.Exception!
+AdamE.Oahu.Testing.OahuTestLoop.ThrowIfFaulted() -> void
+AdamE.Oahu.Testing.OahuTestLoop.TryTakeFault(out System.Exception? fault) -> bool
 AdamE.Oahu.Wire.OahuFormat
 AdamE.Oahu.Wire.OahuFormatException
 AdamE.Oahu.Wire.OahuFormatException.Offset.get -> int
