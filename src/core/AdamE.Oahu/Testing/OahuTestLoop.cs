@@ -29,13 +29,15 @@ public sealed class OahuTestLoop : IDisposable
     // 2. Run, RunUntil, ThrowIfFaulted and TakeFault are called only on that thread, and not from inside work the test
     //    loop is running. Otherwise they throw InvalidOperationException.
     // 3. Exactly three things may happen on any thread: posting work (the dispatcher's TryPost, the context's Post),
-    //    reporting a fault (the sink), and Dispose. Checking which thread the caller is on reads nothing shared.
+    //    reporting a fault (the sink), and Dispose. Dispose is refused from inside work the test loop is running.
+    //    Checking which thread the caller is on reads nothing shared.
     // 4. One lock, _gate, guards exactly the queue of posted work, the faults not yet thrown or taken and the list of
     //    taken ones, and the disposed flag. It is pulsed when work is posted or the test loop is disposed. Everything
     //    else is touched only by the test's thread.
     // 5. Faults are compared by reference, never with Equals.
-    // 6. The context's Send runs the callback inline on the test loop's thread. On any other thread it throws
-    //    NotSupportedException.
+    // 6. The context overrides Post, Send and CreateCopy, and nothing else. Send runs the callback on the test loop's
+    //    thread, as posted work is run when no run is in progress; on any other thread it throws NotSupportedException.
+    //    A copy is the context itself. Async void operations are not tracked.
     // 7. After Dispose, a post is accepted and dropped, and a fault reported is dropped. So nothing can make the loop
     //    end the test process: a fault raised before Dispose is thrown by Dispose; one raised after fails no test.
 
@@ -139,8 +141,8 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>
     /// Starts <paramref name="work"/> under the test loop's context, as the UI thread would, then does what
-    /// <see cref="RunUntil(Task, TimeSpan?)"/> does with the task it returns. Code in <paramref name="work"/> that awaits
-    /// anything has run when this returns.
+    /// <see cref="RunUntil(Task, TimeSpan?)"/> does with the task it returns. It waits only for what that task waits
+    /// for: an asynchronous call the work starts and does not await may not have finished.
     /// </summary>
     /// <param name="work">The work to start, such as a call to a view model's <see langword="async"/> method.</param>
     /// <param name="timeout">How long it may take, from the call: any positive time. The default is 10 seconds.</param>
@@ -172,10 +174,9 @@ public sealed class OahuTestLoop : IDisposable
     /// the task would if it failed or was cancelled.
     /// </summary>
     /// <remarks>
-    /// If <paramref name="task"/> had not completed when this was called, code that began awaiting it before the call
-    /// has run when this returns. Nothing is guaranteed for code that awaits it later, or when the task had completed
-    /// already, since the thread that completed it may still be posting that code: await the task inside the work passed
-    /// to <see cref="RunUntil(Func{Task}, TimeSpan?)"/> instead. The time is checked between pieces of work.
+    /// It guarantees nothing about other code that awaits the same task: such code may not have run when this returns.
+    /// To be sure code after an <see langword="await"/> has run, await the task inside the work passed to
+    /// <see cref="RunUntil(Func{Task}, TimeSpan?)"/>. The time is checked between pieces of work.
     /// </remarks>
     /// <param name="task">The task to wait for.</param>
     /// <param name="timeout">How long it may take, from the call: any positive time. The default is 10 seconds.</param>
@@ -242,6 +243,14 @@ public sealed class OahuTestLoop : IDisposable
     /// </exception>
     public void Dispose()
     {
+        // Inside work the test loop is running, a throw from here would be caught as a fault of the turn and lost.
+        if (IsOnThread && (_running || _loop.IsTurnRunning))
+        {
+            throw new InvalidOperationException(
+                "An Oahu test loop cannot be disposed from inside work it is running, such as an observer in a " +
+                "delivery turn. Dispose it from the test itself.");
+        }
+
         Exception[] faults;
         lock (_gate)
         {
@@ -468,7 +477,15 @@ public sealed class OahuTestLoop : IDisposable
                     "An Oahu test loop's context cannot run work for another thread. Post the work instead.");
             }
 
-            d(state);
+            // Inside a run the callback is already under the test loop's context. Between runs it is run as posted
+            // work is, so that it has the context and cannot run the test loop from inside itself.
+            if (owner._running)
+                d(state);
+            else
+                owner.RunOne(() => d(state));
         }
+
+        // A copy must post to the same test loop: the base class returns a plain context, which runs on the pool.
+        public override SynchronizationContext CreateCopy() => this;
     }
 }

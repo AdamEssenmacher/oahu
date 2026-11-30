@@ -625,6 +625,62 @@ public sealed class OahuTestLoopTests
         Assert.Equal(1, ran);
     }
 
+    [Fact]
+    public void Dispose_from_inside_work_the_test_loop_is_running_is_refused()
+    {
+        var loop = new OahuTestLoop();
+        try
+        {
+            var thrown = Assert.Throws<InvalidOperationException>(() => loop.Run(loop.Dispose));
+            Assert.Contains("cannot be disposed from inside work it is running", thrown.Message);
+
+            // It is not disposed: it still runs work.
+            var ran = false;
+            loop.Run(() => ran = true);
+            Assert.True(ran);
+        }
+        finally
+        {
+            loop.Dispose();
+        }
+    }
+
+    [Fact]
+    public void A_copy_of_the_context_posts_to_the_same_test_loop()
+    {
+        using var loop = new OahuTestLoop();
+        SynchronizationContext? copy = null;
+        Thread? ranOn = null;
+        loop.Run(() => copy = SynchronizationContext.Current!.CreateCopy());
+
+        copy!.Post(_ => ranOn = Thread.CurrentThread, null);
+        Assert.Null(ranOn);
+
+        loop.Run();
+        Assert.Same(Thread.CurrentThread, ranOn);
+    }
+
+    [Fact]
+    public void Send_between_runs_runs_the_work_under_the_context_and_refuses_a_run_inside_it()
+    {
+        using var loop = new OahuTestLoop();
+        SynchronizationContext? context = null;
+        loop.Run(() => context = SynchronizationContext.Current);
+        SynchronizationContext? seen = null;
+        Exception? nested = null;
+
+        context!.Send(
+            _ =>
+            {
+                seen = SynchronizationContext.Current;
+                nested = Record.Exception(loop.Run);
+            },
+            null);
+
+        Assert.Same(context, seen);
+        Assert.IsType<InvalidOperationException>(nested);
+    }
+
     // Each round, three threads post work and raise faults while the test's thread runs the test loop, takes a fault
     // and disposes it. The barrier starts them together and ends the round.
     [Fact]
@@ -633,7 +689,8 @@ public sealed class OahuTestLoopTests
         const int Workers = 3;
         const int Rounds = 3000;
         var testThread = Thread.CurrentThread;
-        var cancellation = TestContext.Current.CancellationToken;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var cancellation = stop.Token;
         var violations = new ConcurrentQueue<string>();
         var raised = new ConcurrentQueue<(Exception Fault, bool BeforeDispose)>();
         using var barrier = new Barrier(Workers + 1);
@@ -651,6 +708,20 @@ public sealed class OahuTestLoopTests
         }
 
         var workers = Enumerable.Range(0, Workers).Select(_ => new Thread(() =>
+        {
+            // A cancelled or failed run ends the workers quietly: an exception leaving a thread would end the process.
+            try
+            {
+                RunRounds();
+            }
+            catch (Exception ended) when (ended is OperationCanceledException or BarrierPostPhaseException
+                or ObjectDisposedException)
+            {
+            }
+        })
+        { IsBackground = true }).ToArray();
+
+        void RunRounds()
         {
             for (var round = 0; round < Rounds; round++)
             {
@@ -673,77 +744,92 @@ public sealed class OahuTestLoopTests
 
                 barrier.SignalAndWait(cancellation);
             }
-        })
-        { IsBackground = true }).ToArray();
-        foreach (var worker in workers)
-            worker.Start();
-
-        for (var round = 0; round < Rounds; round++)
-        {
-            var reached = new List<Exception>();
-            var loop = new OahuTestLoop();
-            loop.Loop.EndOnNewThread = _ => Interlocked.Increment(ref ends);
-            Volatile.Write(ref current, loop);
-            Volatile.Write(ref disposing, false);
-            Volatile.Write(ref disposed, false);
-            raised.Clear();
-            barrier.SignalAndWait(cancellation);
-            try
-            {
-                for (var run = 0; run < 2; run++)
-                {
-                    try
-                    {
-                        loop.Run();
-                    }
-                    catch (OahuFaultException end)
-                    {
-                        reached.Add(end.InnerException!);
-                    }
-                }
-
-                try
-                {
-                    reached.Add(loop.TakeFault());
-                }
-                catch (InvalidOperationException)
-                {
-                    // No fault was waiting.
-                }
-
-                Volatile.Write(ref disposing, true);
-                try
-                {
-                    loop.Dispose();
-                }
-                catch (OahuFaultException end)
-                {
-                    reached.AddRange(
-                        end.InnerException is AggregateException all ? all.InnerExceptions : [end.InnerException!]);
-                }
-
-                Volatile.Write(ref disposed, true);
-            }
-            catch (Exception unexpected)
-            {
-                violations.Enqueue(unexpected.ToString());
-            }
-
-            barrier.SignalAndWait(cancellation);
-
-            var raisedInRound = raised.ToList();
-            if (reached.Distinct(ReferenceEqualityComparer.Instance).Count() != reached.Count)
-                violations.Enqueue("A fault was reported twice in round " + round + ".");
-            if (reached.Any(fault => !raisedInRound.Any(each => ReferenceEquals(each.Fault, fault))))
-                violations.Enqueue("A fault that was not raised was reported in round " + round + ".");
-            if (raisedInRound.Any(each => each.BeforeDispose && !reached.Any(fault => ReferenceEquals(fault, each.Fault))))
-                violations.Enqueue("A fault raised before Dispose was lost in round " + round + ".");
         }
 
         foreach (var worker in workers)
-            worker.Join();
+            worker.Start();
+
+        try
+        {
+            RunTestThread();
+        }
+        finally
+        {
+            // Also when the test's thread leaves early: the workers stop waiting on the barrier before it is disposed.
+            stop.Cancel();
+            foreach (var worker in workers)
+                worker.Join();
+        }
+
         Assert.Empty(violations);
         Assert.Equal(0, ends);
+        return;
+
+        void RunTestThread()
+        {
+
+            for (var round = 0; round < Rounds; round++)
+            {
+                var reached = new List<Exception>();
+                var loop = new OahuTestLoop();
+                loop.Loop.EndOnNewThread = _ => Interlocked.Increment(ref ends);
+                Volatile.Write(ref current, loop);
+                Volatile.Write(ref disposing, false);
+                Volatile.Write(ref disposed, false);
+                raised.Clear();
+                barrier.SignalAndWait(cancellation);
+                try
+                {
+                    for (var run = 0; run < 2; run++)
+                    {
+                        try
+                        {
+                            loop.Run();
+                        }
+                        catch (OahuFaultException end)
+                        {
+                            reached.Add(end.InnerException!);
+                        }
+                    }
+
+                    try
+                    {
+                        reached.Add(loop.TakeFault());
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // No fault was waiting.
+                    }
+
+                    Volatile.Write(ref disposing, true);
+                    try
+                    {
+                        loop.Dispose();
+                    }
+                    catch (OahuFaultException end)
+                    {
+                        reached.AddRange(
+                            end.InnerException is AggregateException all ? all.InnerExceptions : [end.InnerException!]);
+                    }
+
+                    Volatile.Write(ref disposed, true);
+                }
+                catch (Exception unexpected)
+                {
+                    violations.Enqueue(unexpected.ToString());
+                }
+
+                barrier.SignalAndWait(cancellation);
+
+                var raisedInRound = raised.ToList();
+                if (reached.Distinct(ReferenceEqualityComparer.Instance).Count() != reached.Count)
+                    violations.Enqueue("A fault was reported twice in round " + round + ".");
+                if (reached.Any(fault => !raisedInRound.Any(each => ReferenceEquals(each.Fault, fault))))
+                    violations.Enqueue("A fault that was not raised was reported in round " + round + ".");
+                if (raisedInRound.Any(each => each.BeforeDispose && !reached.Any(fault => ReferenceEquals(fault, each.Fault))))
+                    violations.Enqueue("A fault raised before Dispose was lost in round " + round + ".");
+            }
+        }
     }
 
     private static Action[] Uses(OahuTestLoop loop) =>
