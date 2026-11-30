@@ -26,7 +26,11 @@ internal sealed class ForeignLoop : IDisposable
             }
 
             _harness.Dispose();
-        });
+        })
+        {
+            // So that a test that never disposes this, such as a cancelled one, does not keep the process alive.
+            IsBackground = true,
+        };
         _thread.Start();
         _ready.Wait(TestContext.Current.CancellationToken);
     }

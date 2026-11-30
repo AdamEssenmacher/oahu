@@ -198,7 +198,7 @@ Each notification of a keyed list is a **batch**: a list of operations, `IReadOn
 - **A delivered batch never changes.** It never changes afterwards, contains no null operation, and may be one list instance shared by several observers.
 - **What the observer holds.** Applying every batch an observer has received, in order, to an empty list gives the rows `Items` had after the last operation that observer received.
 - **`Items` never changes.** A list that `Items` returned does not change afterwards; a later change gives a new list.
-- **Like the other streams.** Observers hear of a change in a later delivery turn, never during the call that changed the list. Disposing a subscription stops all delivery to it at once. A keyed list never completes and never fails. It is used only on the UI thread: `Items` is read there, observers subscribe and dispose there, and batches are delivered there; changing a keyed list on another thread is a fault. An exception thrown by an observer is a fault. [State and events](#state-and-events) gives these rules in full.
+- **Like the other streams.** Observers hear of a change in a later delivery turn, never during the call that changed the list. Disposing a subscription stops all delivery to it at once. A keyed list never completes and never fails. It is used only on the UI thread: `Items` is read there, observers subscribe and dispose there, and batches are delivered there; changing a keyed list on another thread is a fault once its source is bound to a loop. An exception thrown by an observer is a fault. [State and events](#state-and-events) gives these rules in full.
 
 The exporter writes each batch, the replay included, as one message. The wire format's [Keyed-list batches](wire-format.md#keyed-list-batches) gives a batch's bytes.
 
@@ -341,7 +341,7 @@ Nothing about a failure is returned to the screen. A failure is for what the vie
 
 ### Threading and re-entrancy
 
-A method is called on the UI thread, like everything on the seam, as the [architecture](architecture.md#invariants) says. A change it makes to a source must be made on the UI thread too, after an `await` as before one. Where the code after an `await` resumes is specified with [the loop](loop.md#where-code-after-an-await-resumes). A method's code that continues off the UI thread, as it may after `ConfigureAwait(false)`, must not change a source there: that is a fault.
+A method is called on the UI thread, like everything on the seam, as the [architecture](architecture.md#invariants) says. A change it makes to a source must be made on the UI thread too, after an `await` as before one. Where the code after an `await` resumes is specified with [the loop](loop.md#where-code-after-an-await-resumes). A method's code that continues off the UI thread, as it may after `ConfigureAwait(false)`, must not change a source there: once the source is bound to a loop, that is a fault.
 
 A call the screen makes while it is receiving a message is not outermost. What it changes is delivered later in the delivery turn already running, not before the call returns, as the [architecture](architecture.md#the-path-of-one-change) says. The one exception is what an event source publishes while it waits to release the occurrences it held for its first observer, as [Holding events for the first observer](#holding-events-for-the-first-observer) says.
 

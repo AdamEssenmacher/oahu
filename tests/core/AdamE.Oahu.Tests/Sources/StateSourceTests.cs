@@ -421,8 +421,8 @@ public sealed class StateSourceTests
         Assert.Same(fuse.Thrown, Assert.Single(host.Sink.Faults));
 
         // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
-        // would, shows the second observer's last value is still 0: a set back to 0 reaches only it, and the next
-        // change reaches everyone.
+        // would, shows the second observer's last value is still 0: a set back to 0 reaches the others and not it, and
+        // the next change reaches everyone.
         _log.Clear();
         source.Set(new Fragile(0, fuse));
         ((IOahuLoopEntry)source).Run();

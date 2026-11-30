@@ -46,7 +46,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// A stream of events is used only on the UI thread: observers subscribe and dispose their subscriptions there, and
 /// occurrences are delivered there. Publishing an occurrence on
-/// another thread is a fault. Subscribing or disposing a subscription on another thread is a mistake too; whether
+/// another thread is a fault once its source is bound to a loop. Subscribing or disposing a subscription on another thread is a mistake too; whether
 /// Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed.
 /// </para>
 /// <para>
