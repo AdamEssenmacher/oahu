@@ -76,7 +76,7 @@ A value whose own `Equals` throws is handled by where it throws. As a set compar
 
 `EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. What differs from the state source:
 
-- **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet. Such a publish and the binding never overlap, as for a state's change.
+- **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet.
 - **A subscribe delivers nothing**, at once or later, that was published before it. Once the loop has stopped, faulted or been disposed, a publish does nothing, and a subscribe succeeds and receives nothing.
 - **Its delivery is one entry of the loop's queue**, queued at its first publish since its last delivery, unless it has no observers; then a publish queues nothing. The delivery gives each pending occurrence, in the order published, to each observer still subscribed that was subscribed when it was published. A publish during an observer's callback is delivered later in the same turn, after the entries already queued, as a state's set is.
 
