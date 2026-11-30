@@ -66,8 +66,8 @@ public interface IOahuDispatcher
     /// <see langword="false"/> when the dispatcher has stopped taking work, as a UI thread does while the app shuts
     /// down, and the action will never run. A platform API that reports whether it took the work, such as Android's
     /// <c>Handler.post</c> or WinUI's <c>DispatcherQueue.TryEnqueue</c>, gives the answer to return. A dispatcher that
-    /// returns <see langword="true"/> must run the action: the loop posts no other turn while one is pending, so a turn
-    /// that never runs makes the loop stop delivering, and nothing reports it.
+    /// returns <see langword="true"/> must run the action while its loop is not disposed: the loop posts no other turn
+    /// while one is pending, so a turn that never runs makes the loop stop delivering, and nothing reports it.
     /// </returns>
     bool TryPost(Action action);
 }

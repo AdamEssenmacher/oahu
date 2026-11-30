@@ -250,10 +250,13 @@ public sealed class OahuTestLoop : IDisposable
             _disposed = true;
             _posted.Clear();
             faults = [.. _faults];
+
+            // Under the lock, so that the dispatcher accepts and drops work only once its loop is disposed: a loop that
+            // is still alive never has a turn that was taken and will not run.
+            _loop.Dispose();
             Monitor.PulseAll(_gate);
         }
 
-        _loop.Dispose();
         if (faults is [var fault])
             throw EndOfApp(fault);
         if (faults.Length > 1)
