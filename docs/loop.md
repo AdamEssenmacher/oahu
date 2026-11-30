@@ -17,7 +17,6 @@ A delivery turn is one drain of the loop's queue. It runs the entries in the que
 - **First in, first out.** Entries run in the order they were queued.
 - **Until empty.** An entry queued during a turn, such as one queued by an observer that changes something, runs in that same turn, after the entries already queued. When a turn ends, every change it caused has been delivered, except what an event source keeps back until its release, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. So an entry that always queues another makes a turn that never ends, and keeps the thread busy forever: the run loop never gets another pass. An observer that changes what it observes on every delivery does this.
 - **One at a time.** Only one turn runs on a thread. Asking for a turn while one is running does nothing more than let the running one finish the queue. This holds when an observer pumps a nested run loop, such as a modal dialog: a turn that run loop would start finds a turn already running, and does nothing.
-- **Nothing else inside a turn.** Nothing of the loop's runs inside a turn but its entries. [Posted work](#posting-work) that a nested run loop runs during a turn is held until the turn ends, as [Inside a turn](#inside-a-turn) says. The one exception is the [end of the app](#faults), which is not the loop's work but its way out.
 
 What each entry delivers is the business of the source that queued it: a state delivers its current value, a keyed list its operations, events each occurrence. The loop runs the entries in order.
 
@@ -30,32 +29,14 @@ A turn runs in one of two ways.
 
 ## Posting work
 
-Some work must run on the loop's thread but is not a delivery turn, such as an event source's release, or work a host has to do on the UI thread. Code inside Oahu, on any thread, posts that work to the loop, and the loop posts it to its thread through the dispatcher. It is not public API.
+Some work must run on the loop's thread but is not a delivery turn, such as an event source's release. Code inside Oahu posts that work to the loop, and the loop posts it to its thread through the dispatcher. It is not public API.
 
-- **Later.** Posted work runs in a later pass of the run loop, never during the call that posted it, even when that call is made on the loop's thread. A drain does not run it before its pass, though work whose pass came during the drain's turn runs as that turn ends, as [Inside a turn](#inside-a-turn) says.
-- **On the loop's thread.** Work posted from another thread runs on the loop's thread.
-- **In order.** Work posted from one thread runs in the order it was posted, because the dispatcher runs what it is given in that order. Work posted from different threads at once each runs once, in the order the dispatcher took it.
-- **Relative to delivery turns.** On the loop's thread, an entry queued before the post is delivered before the work runs: its turn is already pending ahead of the work, or, inside a turn, that turn delivers it first, even when a nested run loop runs the work during that turn. An entry queued after the post may be delivered before the work runs or after it: before, if a turn was already pending or running. Work posted from another thread has no order relative to delivery turns, except that it never runs inside one.
-- **Refused.** If the dispatcher does not take the work, the loop stops, as it does for a delivery turn the thread refuses: the work never runs, nothing is reported, and the code that posted it receives no exception. A turn running then stops after the entry it is running.
-- **On a loop that has ended.** Work posted to a loop that is disposed, stopped or faulted is dropped, and nothing is posted, as entries are. Work posted earlier does not run if the loop was disposed, stopped or faulted before that work starts. A loop disposed from another thread at the very moment the work starts can still run it.
-- **Throwing.** Posted work that throws is a [fault](#faults), raised as an entry that throws is.
-
-Posted work may queue entries and run a turn, like any code on the loop's thread outside a turn. It always runs outside a turn, held work included.
-
-### Inside a turn
-
-If an observer pumps a nested run loop, such as a modal dialog, that run loop may run posted work while the turn is still running. The loop does not run it there. It holds it, and runs it when the turn ends:
-
-- **After the queue.** Held work runs once the turn has emptied the queue and ended, so every entry queued before the turn ends is delivered first, even one queued after the work was posted.
-- **At once.** It runs on the loop's thread straight after the turn, before the call that ran the turn returns: the pass of the run loop that ran the posted turn, or the call that [drained](#when-a-turn-runs). This holds for a turn run by a drain as for a posted turn.
-- **In order.** Held actions run in the order the dispatcher ran them, so in the order they were posted from one thread. Each runs as posted work does, with the same rules.
-- **Nothing overtakes it.** Until all the held work has run, the loop is still inside the turn as far as posted work and posted turns go. If held work pumps a nested run loop, posted work that run loop runs is held behind the work already held, and a posted turn it runs is held there too, in the order the dispatcher ran them. That turn then runs in its place and delivers every entry queued until it runs, so an entry queued before work was posted is still delivered before that work runs, and no entry is left waiting.
-- **Before later turns.** Held work runs before any later turn, except one its own code runs. An entry it queues is delivered by the turn that queue posts, in a later pass, or in its place after the held work if a nested run loop ran that turn, or by a drain it calls; work it posts runs in a later pass of the run loop, through the dispatcher as usual, or after the held work if a nested run loop ran it.
-- **Running a turn.** Held work may drain, and that turn runs as any other, inside the held work, before the drain returns. Work a nested run loop runs during that turn is held too, and runs after the work already held, not inside the held work that drained; a posted turn it runs does nothing, because the drain delivers the queue.
-- **Throwing.** Held work that throws is a [fault](#faults), and the work held after it does not run, because work does not run on a [faulted](#after-a-fault) loop.
-- **On a loop that has ended.** Held work does not run if the loop is disposed, stopped or faulted before it starts, as for any posted work.
-
-The end of the app is not held. It is not posted work, and it goes on out of the turn, as [Faults](#faults) says.
+- **From any thread, later.** Work can be posted from any thread. It runs on the loop's thread in a later pass of the run loop, never during the call that posted it.
+- **Refused.** If the dispatcher does not take the work, the loop stops, as it does for a delivery turn the thread refuses. The work never runs, and the code that posted it receives no exception.
+- **On a loop that has ended.** Work posted to a loop that is disposed, stopped or faulted is dropped, and so is work that has not started when the loop ends.
+- **During a run.** Posted work runs as a run of its own, like a turn, and entries it queues are delivered in that run. Work that arrives while a run is in progress, as in a nested run loop such as a modal dialog, waits: it runs at the end of that run, after the entries queued so far, in the order it arrived.
+- **No more turns.** A turn or a drain asked for during a run, by an entry or by posted work, does nothing more: the run delivers the queue.
+- **Throwing.** Posted work that throws is a [fault](#faults).
 
 ## One loop per thread
 
@@ -74,11 +55,11 @@ A **fault** is a broken rule of the seam, as the [architecture](architecture.md#
 - **An entry that throws.** This is how an exception thrown by an observer becomes a fault. The turn goes on with the next entry, so one broken observer does not stop the others from hearing about their changes.
 - **[Posted work](#posting-work) that throws.**
 - **Running a turn off the loop's thread.** Running a delivery turn on another thread is a fault, and the code that tried receives an `OahuFaultException` as well. The sources, when they arrive, apply the same rule to changing a source, subscribing and disposing a subscription.
-- **A dispatcher that breaks its rules.** A dispatcher that runs a delivery turn or posted work off its thread, or before `TryPost` returns on the loop's thread, raises a fault, as [For hosts](#for-hosts) describes. The turn or the work does not run. A dispatcher that runs either inside a turn, in a nested run loop, breaks no rule: the turn does nothing, and the work is [held](#inside-a-turn).
+- **A dispatcher that breaks its rules.** A dispatcher that runs a delivery turn or posted work off its thread, or before `TryPost` returns on the loop's thread, raises a fault, as [For hosts](#for-hosts) describes. The turn or the work does not run.
 
 Each fault is reported once, to the host, on the thread where it was raised. The loop then posts the end of the app to its thread, for the next pass of the run loop. The end of the app throws an `OahuFaultException`. Its message names the fault, and its `InnerException` is the fault itself, with the stack trace from where the fault was raised. So a crash report shows an `OahuFaultException` first, and the cause inside it.
 
-A running turn does not catch the end of the app, and does not hold it as it holds [posted work](#inside-a-turn). If an observer pumps a nested run loop, such as a modal dialog, and the end of the app runs there, it goes on out of the turn and is not reported as a second fault.
+A running turn does not catch the end of the app. If an observer pumps a nested run loop, such as a modal dialog, and the end of the app runs there, it goes on out of the turn and is not reported as a second fault.
 
 When the loop checks a rule, such as the thread, it reports one `OahuFaultException`, with the stack trace of the call that broke the rule, and throws another with the same message to that call. Code that catches the one thrown to it does not stop the app ending: the fault was reported and the end of the app posted before it was thrown. If that code throws it again, or lets it go from an entry, it is not reported a second time.
 

@@ -36,12 +36,6 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
 
-    /// <summary>
-    /// Runs on the posting thread after an action is queued and before <see cref="TryPost"/> returns, so that a test can
-    /// act while a post is still inside the dispatcher.
-    /// </summary>
-    public Action? AfterQueued { get; set; }
-
     public int PostedCount
     {
         get
@@ -53,10 +47,9 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public bool TryPost(Action action)
     {
-        var mode = Mode;
         lock (_gate)
         {
-            switch (mode)
+            switch (Mode)
             {
                 case PostMode.Refuses:
                     Refusals++;
@@ -66,15 +59,11 @@ internal sealed class FakeDispatcher : IOahuDispatcher
                     throw new InvalidOperationException("The run loop has stopped.");
                 case PostMode.Queues:
                     _posted.Enqueue(action);
-                    break;
+                    return true;
             }
         }
 
-        // Outside the lock, so that the hook can wait for the dispatcher's thread to run what was queued.
-        if (mode == PostMode.RunsInline)
-            action();
-        else
-            AfterQueued?.Invoke();
+        action();
         return true;
     }
 
