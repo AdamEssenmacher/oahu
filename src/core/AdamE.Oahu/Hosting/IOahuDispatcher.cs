@@ -18,7 +18,8 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// The host must also make sure the dispatcher's thread has a <see cref="SynchronizationContext"/> that posts back to
 /// that thread, because the loop installs none. An app needs it: the code after an <see langword="await"/> in a view
-/// model's method must resume on the loop's thread, since changing a source on another thread is a fault.
+/// model's method must resume on the loop's thread, since changing a source bound to the loop on another thread is a
+/// fault.
 /// </para>
 /// <para>
 /// A fault on a loop whose dispatcher has stopped taking work still ends the process, from a new thread, as

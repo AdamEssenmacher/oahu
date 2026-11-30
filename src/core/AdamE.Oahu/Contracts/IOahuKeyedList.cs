@@ -57,7 +57,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// Disposing a subscription stops all delivery to it at once, even later in a delivery turn that is already running,
-/// and even when the observer disposes it during its own callback. Disposing it again does nothing.
+/// and even when the observer disposes it during its own callback. Disposing it again on the UI thread does nothing.
 /// </para>
 /// <para>
 /// A keyed list never completes and never fails: it never calls <see cref="IObserver{T}.OnCompleted"/> or
@@ -65,9 +65,10 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// A keyed list is used only on the UI thread: <see cref="Items"/> is read there, observers subscribe and dispose
-/// their subscriptions there, and batches are delivered there. Changing a keyed list on another thread is a fault.
-/// Reading <see cref="Items"/>, subscribing or disposing a subscription on another thread is a mistake too; whether
-/// Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed.
+/// their subscriptions there, and batches are delivered there. Changing a keyed list on another thread is a fault
+/// once its source is bound to a loop. Reading <see cref="Items"/>, subscribing or disposing a subscription on another
+/// thread is a mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation
+/// must not rely on it being allowed.
 /// </para>
 /// <para>
 /// An exception thrown by an observer is a fault. The details arrive with the sources.
