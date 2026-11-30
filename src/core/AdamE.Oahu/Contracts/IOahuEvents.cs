@@ -48,9 +48,11 @@ namespace AdamE.Oahu;
 /// occurrences are delivered there. Publishing an occurrence on
 /// another thread is a fault once its source is bound to a loop. Subscribing or disposing a subscription on another thread is a mistake too; whether
 /// Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed.
+/// <see cref="EventSource{T}"/> says what Oahu's own event source does.
 /// </para>
 /// <para>
-/// An exception thrown by an observer is a fault. The details arrive with the sources.
+/// An exception thrown by an observer is a fault. <see cref="EventSource{T}"/> gives the details for Oahu's own
+/// event source.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>

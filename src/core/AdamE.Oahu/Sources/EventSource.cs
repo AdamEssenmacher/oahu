@@ -80,6 +80,10 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     // occurrences with a greater number. The loop's thread only.
     private long _published;
 
+    // The subscriptions not disposed. The list also holds, during a delivery, those disposed in it. The loop's thread
+    // only.
+    private int _live;
+
     // The loop's thread only.
     private bool _queued;
     private bool _delivering;
@@ -118,9 +122,16 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         loop.CheckThread(PublishedOffThreadMessage);
 
-        // A loop that has stopped, faulted or been disposed drops the entry, and the flag would stay set: occurrences
-        // queued now would pile up for good, never delivered.
-        if (_subscriptions.Count == 0 || !loop.TakesWork)
+        // A loop that has stopped, faulted or been disposed delivers nothing more: the occurrence is dropped, and so is
+        // what was pending, unless a delivery is still going through it.
+        if (!loop.TakesWork)
+        {
+            if (!_delivering)
+                _pending.Clear();
+            return;
+        }
+
+        if (_live == 0)
             return;
 
         _pending.Enqueue((++_published, occurrence));
@@ -129,6 +140,10 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         _queued = true;
         loop.Enqueue(this);
+
+        // The dispatcher refused the turn: the loop has stopped and dropped the entry.
+        if (!loop.TakesWork && !_delivering)
+            _pending.Clear();
     }
 
     /// <summary>
@@ -162,6 +177,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         var subscription = new Subscription(this, observer, _published);
         _subscriptions.Add(subscription);
+        _live++;
         return subscription;
     }
 
@@ -193,6 +209,11 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         finally
         {
             _delivering = false;
+
+            // What is still pending on a loop that takes no more work will never be delivered: the occurrences the end
+            // of the app left behind, and those published during this delivery.
+            if (!loop.TakesWork)
+                _pending.Clear();
             if (_disposedWhileDelivering)
             {
                 _disposedWhileDelivering = false;
@@ -203,6 +224,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
     private void Remove(Subscription subscription)
     {
+        _live--;
         if (_delivering)
             _disposedWhileDelivering = true;
         else

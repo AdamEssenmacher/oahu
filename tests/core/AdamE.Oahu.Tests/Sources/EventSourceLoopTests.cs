@@ -137,6 +137,77 @@ public sealed class EventSourceLoopTests
     [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
     [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
     [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void An_occurrence_that_will_never_be_delivered_is_not_kept(StateSourceLoopTests.LoopEnd end)
+    {
+        var host = new LoopHarness();
+        try
+        {
+            var source = new EventSource<object>();
+            using var subscription = source.Subscribe(new RecordingObserver<object>());
+            WeakReference occurrence;
+            switch (end)
+            {
+                case StateSourceLoopTests.LoopEnd.Stopped:
+                    // The dispatcher refuses the turn this publish asks for.
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    occurrence = PublishNew(source);
+                    Assert.True(host.Loop.IsStopped);
+                    break;
+                case StateSourceLoopTests.LoopEnd.Faulted:
+                    host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+                    occurrence = PublishNew(source);
+                    break;
+                default:
+                    host.Dispose();
+                    occurrence = PublishNew(source);
+                    break;
+            }
+
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            Assert.False(occurrence.IsAlive);
+            GC.KeepAlive(source);
+        }
+        finally
+        {
+            host.Dispose();
+        }
+    }
+
+    [Fact]
+    public void A_publish_when_the_only_observer_has_disposed_in_its_callback_queues_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        IDisposable? subscription = null;
+        var queued = -1;
+        subscription = source.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            subscription!.Dispose();
+            source.Publish(2);
+            queued = host.Loop.QueuedCount;
+        }));
+
+        source.Publish(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, queued);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference PublishNew(EventSource<object> source)
+    {
+        var occurrence = new object();
+        source.Publish(occurrence);
+        return new WeakReference(occurrence);
+    }
+
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
     public void After_the_loop_ends_a_publish_does_nothing_and_a_subscribe_succeeds_and_receives_nothing(
         StateSourceLoopTests.LoopEnd end)
     {
