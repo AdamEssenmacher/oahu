@@ -17,19 +17,23 @@ namespace AdamE.Oahu.Testing;
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
-    private readonly int _threadId = Environment.CurrentManagedThreadId;
+    private readonly Thread _thread = Thread.CurrentThread;
     private readonly SynchronizationContext? _previousContext;
 
-    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is thrown, under it.
+    // Guards _queue, _over and _unthrownFault, and is pulsed when work is queued. No user code runs, and nothing is
+    // thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
+
+    // The end of the app the loop posted for the first fault that no run has thrown yet. A run clears it when it takes
+    // it from the queue; Finish throws it otherwise, also when it was dropped from the queue.
+    private Action? _unthrownFault;
 
     // The test loop's thread only, except that Dispose reads _ended first on any thread.
     private volatile bool _ended;
     private bool _running;
 
-    private volatile bool _faultReported;
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Makes the calling thread the UI thread of a test: creates its loop and installs the context.</summary>
@@ -73,8 +77,9 @@ public sealed class OahuTestLoop : IDisposable
         CheckRun();
         InRun(() =>
         {
+            var clock = Stopwatch.StartNew();
             action();
-            RunQueued(until: null);
+            RunQueued(clock, until: null);
         });
     }
 
@@ -92,6 +97,7 @@ public sealed class OahuTestLoop : IDisposable
         CheckRun();
         InRun(() =>
         {
+            var clock = Stopwatch.StartNew();
             var task = asyncCode() ?? throw new InvalidOperationException("The async code returned no task.");
 
             // When the task ends, a marker is queued behind the work already queued; the run ends once it has run and
@@ -103,16 +109,16 @@ public sealed class OahuTestLoop : IDisposable
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            RunQueued(until: () => markerRan);
+            RunQueued(clock, until: () => markerRan);
             task.GetAwaiter().GetResult();
         });
     }
 
     /// <summary>
-    /// Checks that nothing is left queued, then ends the test loop, as <see cref="Dispose"/> does, whether or not the
-    /// check passes.
+    /// Ends the test loop, as <see cref="Dispose"/> does, then throws if a fault was reported that no run threw, or if
+    /// work was still queued. It runs no queued work.
     /// </summary>
-    /// <exception cref="OahuFaultException">A fault was reported, and its end of the app is still queued.</exception>
+    /// <exception cref="OahuFaultException">A fault was reported, and no run threw it.</exception>
     /// <exception cref="InvalidOperationException">
     /// Work was queued and never run; or it was called on another thread, or inside a run.
     /// </exception>
@@ -122,24 +128,24 @@ public sealed class OahuTestLoop : IDisposable
         CheckThreadAndNotRunning(nameof(Finish));
         if (_ended)
             throw Over();
-        try
+
+        Action? fault;
+        bool left;
+        lock (_gate)
         {
-            lock (_gate)
-            {
-                if (_queue.Count == 0)
-                    return;
-            }
+            fault = _unthrownFault;
+            _unthrownFault = null;
+            left = _queue.Count > 0;
+        }
 
-            // The loop posted the end of the app after the fault it reported: running the queue throws it.
-            if (_faultReported)
-                InRun(() => RunQueued(until: null));
+        End();
 
+        // The end of the app only throws the fault.
+        fault?.Invoke();
+        if (left)
+        {
             throw new InvalidOperationException(
                 "Work was posted to the test loop and never run. Run it with RunPosted or Run before Finish.");
-        }
-        finally
-        {
-            End();
         }
     }
 
@@ -156,7 +162,7 @@ public sealed class OahuTestLoop : IDisposable
         End();
     }
 
-    private bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+    private bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
 
     private void CheckRun()
     {
@@ -190,10 +196,9 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     // Runs queued work until the queue is empty and, if until is given, until it returns true; waits for work to arrive
-    // while it is false.
-    private void RunQueued(Func<bool>? until)
+    // while it is false. The clock started before the test's own call.
+    private void RunQueued(Stopwatch clock, Func<bool>? until)
     {
-        var clock = Stopwatch.StartNew();
         while (true)
         {
             if (clock.Elapsed > RunTimeout)
@@ -211,6 +216,9 @@ public sealed class OahuTestLoop : IDisposable
                         break;
                     Monitor.Wait(_gate, (int)Math.Ceiling(Math.Min(left.TotalMilliseconds, int.MaxValue)));
                 }
+
+                if (ReferenceEquals(next, _unthrownFault))
+                    _unthrownFault = null;
             }
 
             if (next is null)
@@ -242,10 +250,12 @@ public sealed class OahuTestLoop : IDisposable
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
-    private void Enqueue(Action action)
+    private void Enqueue(Action action, bool endOfApp = false)
     {
         lock (_gate)
         {
+            if (endOfApp)
+                _unthrownFault ??= action;
             if (_over)
                 return;
             _queue.Enqueue(action);
@@ -275,15 +285,21 @@ public sealed class OahuTestLoop : IDisposable
     {
         public bool IsOnThread => owner.IsOnThread;
 
+        // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
+        // thread, right after the sink returns.
+        [ThreadStatic]
+        private static bool t_endOfAppIsNext;
+
         // Always true, and never throws, so that the loop never ends the process: after the end, the work is dropped.
         public bool TryPost(Action action)
         {
-            owner.Enqueue(action);
+            var endOfApp = t_endOfAppIsNext;
+            t_endOfAppIsNext = false;
+            owner.Enqueue(action, endOfApp);
             return true;
         }
 
-        // The fault comes out of a run as the end of the app the loop posts; Finish only needs to know there was one.
-        public void ReportFault(Exception exception) => owner._faultReported = true;
+        public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
 
         public override void Post(SendOrPostCallback d, object? state) => owner.Enqueue(() => d(state));
 

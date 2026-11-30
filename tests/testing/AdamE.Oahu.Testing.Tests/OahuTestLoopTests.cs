@@ -206,7 +206,9 @@ public sealed class OahuTestLoopTests
         Context.Post(_ => ran++, null);
         Func<Task> throwsAtOnce = () => throw new ArgumentException("Bad input.");
 
-        Assert.Throws<InvalidOperationException>(() => test.Run(() => throw new InvalidOperationException("Own.")));
+        Action throwsToo = () => throw new InvalidOperationException("Own.");
+
+        Assert.Throws<InvalidOperationException>(() => test.Run(throwsToo));
         Assert.Throws<ArgumentException>(() => test.Run(throwsAtOnce));
 
         Assert.Equal(0, ran);
@@ -226,6 +228,34 @@ public sealed class OahuTestLoopTests
         var never = new TaskCompletionSource();
 
         Assert.Throws<TimeoutException>(() => test.Run(() => never.Task));
+    }
+
+    [Fact]
+    public void The_time_of_the_test_s_own_call_counts()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        Action slow = () => Thread.Sleep(200);
+
+        Assert.Throws<TimeoutException>(() => test.Run(slow));
+    }
+
+    [Fact]
+    public void A_fault_reported_in_a_run_that_timed_out_is_thrown_by_Finish()
+    {
+        var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 0)
+                return;
+            Thread.Sleep(200);
+            throw new ArgumentException("The observer failed.");
+        }));
+
+        Assert.Throws<TimeoutException>(() => test.Run(() => source.Set(1)));
+
+        var fault = Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.IsType<ArgumentException>(fault.InnerException);
     }
 
     [Fact]
@@ -308,6 +338,28 @@ public sealed class OahuTestLoopTests
         Assert.IsType<OahuFaultException>(offThread);
         Assert.Equal(offThread.Message, fault.InnerException!.Message);
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
+    }
+
+    [Fact]
+    public void Finish_throws_a_fault_no_run_threw_without_running_the_work_queued_before_it()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        test.RunPosted();
+        var ran = false;
+        Context.Post(
+            _ =>
+            {
+                ran = true;
+                throw new ArgumentException("Left over.");
+            },
+            null);
+
+        OnOtherThread(() => source.Set(1));
+
+        Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.False(ran);
     }
 
     // Dispose.
