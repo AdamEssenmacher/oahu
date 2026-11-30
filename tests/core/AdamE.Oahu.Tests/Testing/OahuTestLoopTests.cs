@@ -10,15 +10,57 @@ namespace AdamE.Oahu.Tests.Testing;
 // One collection with the field tests: a fault raised after a test loop is disposed fails the next test loop created in
 // the process, so the tests that create test loops do not run in parallel.
 [Collection(OahuTestLoopTests.Collection)]
-public sealed class OahuTestLoopTests
+public sealed class OahuTestLoopTests : IDisposable
 {
     public const string Collection = "Oahu test loop";
 
     private readonly List<string> _log = [];
+    private readonly List<OahuTestLoop> _loops = [];
+
+    // Disposes the test loops the test kept, which a test that passes has disposed already. One that fails before it
+    // disposes its test loop would otherwise leave it on the thread, and the next test's would throw for it.
+    public void Dispose()
+    {
+        foreach (var loop in _loops)
+            loop.Dispose();
+    }
+
+    private OahuTestLoop Keep(OahuTestLoop loop)
+    {
+        _loops.Add(loop);
+        return loop;
+    }
 
     private static int Line([CallerLineNumber] int line = 0) => line;
 
     private static string ThisFile([CallerFilePath] string path = "") => path;
+
+    private static SynchronizationContext ContextOf(OahuTestLoop loop)
+    {
+        SynchronizationContext? context = null;
+        loop.Run(() => context = SynchronizationContext.Current);
+        return context!;
+    }
+
+    // Posts an InvalidOperationException with the message to the context from another thread, as async void work whose
+    // await completed elsewhere does, and returns once it is posted. An async void method posts the exception that leaves
+    // it to the context that was current when it started, at once as it throws, so one that throws before it awaits
+    // anything incomplete has posted it before the other thread ends. Completing a task such a method awaits would not
+    // do: the runtime may run the code after that await later, on the thread pool.
+    private static void PostAsyncVoidException(SynchronizationContext context, string message)
+    {
+        async void Handler()
+        {
+            await Task.CompletedTask;
+            throw new InvalidOperationException(message);
+        }
+
+        OtherThread.Run(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            Handler();
+        });
+    }
 
     [Fact]
     public void A_turn_queued_by_an_entry_runs_when_the_test_runs_the_loop()
@@ -204,7 +246,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_fault_in_a_turn_fails_the_run_with_the_end_of_the_app_which_carries_the_fault()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         var fault = new InvalidOperationException("The observer broke.");
         loop.Loop.Enqueue(new LoggingEntry("throws", _log, () => throw fault));
         loop.Loop.Enqueue(new LoggingEntry("after", _log));
@@ -239,7 +281,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void An_expected_fault_can_be_taken_and_then_fails_nothing()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         OtherThread.Catch(loop.Loop.Drain);
 
         var fault = loop.TakeFault();
@@ -265,7 +307,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Disposing_with_a_fault_neither_thrown_nor_taken_throws_it_and_still_frees_the_thread()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         var caught = OtherThread.Catch(loop.Loop.Drain);
 
         var thrown = Assert.Throws<OahuFaultException>(loop.Dispose);
@@ -279,7 +321,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Disposing_with_several_faults_throws_them_together()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         OtherThread.Catch(loop.Loop.Drain);
         OtherThread.Catch(loop.Loop.Drain);
 
@@ -292,7 +334,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Disposing_frees_the_thread_for_a_new_test_loop()
     {
-        var first = new OahuTestLoop();
+        var first = Keep(new OahuTestLoop());
         first.Dispose();
 
         Assert.Null(OahuLoop.ForCurrentThread);
@@ -304,7 +346,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Disposing_drops_the_work_still_posted_and_what_is_posted_afterwards()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         loop.Loop.Enqueue(new LoggingEntry("turn", _log));
         loop.Dispatcher.TryPost(() => _log.Add("posted"));
 
@@ -320,7 +362,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_test_loop_left_undisposed_is_named_and_disposed_by_the_next_one_which_throws_once()
     {
-        var leaked = new OahuTestLoop(); var line = Line();
+        var leaked = Keep(new OahuTestLoop()); var line = Line();
 
         var thrown = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
 
@@ -342,7 +384,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_leaked_test_loops_fault_is_carried_by_the_exception_that_names_it()
     {
-        var leaked = new OahuTestLoop();
+        var leaked = Keep(new OahuTestLoop());
         OtherThread.Catch(leaked.Loop.Drain);
 
         var thrown = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
@@ -389,7 +431,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_test_loop_disposed_on_another_thread_frees_its_own_thread()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
 
         OtherThread.Run(loop.Dispose);
 
@@ -559,7 +601,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void ThrowIfFaulted_throws_a_fault_once_as_a_run_would_and_then_disposing_throws_nothing()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         loop.ThrowIfFaulted();
         OtherThread.Catch(loop.Loop.Drain);
 
@@ -576,7 +618,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void TryTakeFault_takes_a_waiting_fault_and_says_when_there_is_none()
     {
-        var loop = new OahuTestLoop();
+        var loop = Keep(new OahuTestLoop());
         Assert.False(loop.TryTakeFault(out var none));
         Assert.Null(none);
         OtherThread.Catch(loop.Loop.Drain);
@@ -592,18 +634,9 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void An_exception_from_async_void_work_that_no_run_reached_is_thrown_by_Dispose()
     {
-        var loop = new OahuTestLoop();
-        var gate = new TaskCompletionSource();
+        var loop = Keep(new OahuTestLoop());
 
-        async void Handler()
-        {
-            await gate.Task.ConfigureAwait(false);
-            throw new InvalidOperationException("The handler broke.");
-        }
-
-        loop.Run(Handler);
-        // On a new thread, so that the code after the await runs there before this goes on.
-        OtherThread.Run(gate.SetResult);
+        PostAsyncVoidException(ContextOf(loop), "The handler broke.");
 
         var thrown = Assert.Throws<OahuFaultException>(loop.Dispose);
 
@@ -617,19 +650,11 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void An_exception_from_async_void_work_is_thrown_once_by_ThrowIfFaulted_or_by_a_run()
     {
-        var loop = new OahuTestLoop();
-        var gate = new TaskCompletionSource();
+        var loop = Keep(new OahuTestLoop());
+        var context = ContextOf(loop);
 
-        async void Handler(string message)
-        {
-            await gate.Task.ConfigureAwait(false);
-            throw new InvalidOperationException(message);
-        }
-
-        loop.Run(() => Handler("first"));
-        loop.Run(() => Handler("second"));
-        // On a new thread, so that the code after the await runs there before this goes on.
-        OtherThread.Run(gate.SetResult);
+        PostAsyncVoidException(context, "first");
+        PostAsyncVoidException(context, "second");
 
         var first = Assert.Throws<InvalidOperationException>(loop.ThrowIfFaulted);
         var second = Assert.Throws<InvalidOperationException>(loop.Run);
@@ -644,18 +669,9 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Disposing_with_a_fault_and_an_exception_from_async_void_work_throws_them_together()
     {
-        var loop = new OahuTestLoop();
-        var gate = new TaskCompletionSource();
+        var loop = Keep(new OahuTestLoop());
 
-        async void Handler()
-        {
-            await gate.Task.ConfigureAwait(false);
-            throw new InvalidOperationException("The handler broke.");
-        }
-
-        loop.Run(Handler);
-        // On a new thread, so that the code after the await runs there before this goes on.
-        OtherThread.Run(gate.SetResult);
+        PostAsyncVoidException(ContextOf(loop), "The handler broke.");
         OtherThread.Catch(loop.Loop.Drain);
 
         var thrown = Assert.Throws<OahuFaultException>(loop.Dispose);
@@ -670,7 +686,7 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_fault_raised_after_disposal_fails_the_next_test_loop_created_once_naming_where_its_loop_was_created()
     {
-        var loop = new OahuTestLoop(); var line = Line();
+        var loop = Keep(new OahuTestLoop()); var line = Line();
         loop.Dispose();
         var caught = OtherThread.Catch(loop.Loop.Drain);
 
@@ -689,9 +705,9 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Several_faults_raised_after_disposal_fail_the_next_test_loop_together()
     {
-        var first = new OahuTestLoop();
+        var first = Keep(new OahuTestLoop());
         first.Dispose();
-        var second = new OahuTestLoop();
+        var second = Keep(new OahuTestLoop());
         second.Dispose();
         OtherThread.Catch(first.Loop.Drain);
         OtherThread.Catch(second.Loop.Drain);
@@ -706,18 +722,9 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void ThrowIfFaulted_throws_faults_before_exceptions_from_async_void_work()
     {
-        var loop = new OahuTestLoop();
-        var gate = new TaskCompletionSource();
+        var loop = Keep(new OahuTestLoop());
 
-        async void Handler()
-        {
-            await gate.Task.ConfigureAwait(false);
-            throw new InvalidOperationException("The handler broke.");
-        }
-
-        loop.Run(Handler);
-        // On a new thread, so that the code after the await runs there before this goes on.
-        OtherThread.Run(gate.SetResult);
+        PostAsyncVoidException(ContextOf(loop), "The handler broke.");
         OtherThread.Catch(loop.Loop.Drain);
 
         Assert.Throws<OahuFaultException>(loop.ThrowIfFaulted);
@@ -730,19 +737,11 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void An_exception_from_async_void_work_posted_after_disposal_fails_the_next_test_loop_created()
     {
-        var loop = new OahuTestLoop(); var line = Line();
-        var gate = new TaskCompletionSource();
+        var loop = Keep(new OahuTestLoop()); var line = Line();
+        var context = ContextOf(loop);
 
-        async void Handler()
-        {
-            await gate.Task.ConfigureAwait(false);
-            throw new InvalidOperationException("The handler broke late.");
-        }
-
-        loop.Run(Handler);
         loop.Dispose();
-        // On a new thread, so that the code after the await runs there before this goes on.
-        OtherThread.Run(gate.SetResult);
+        PostAsyncVoidException(context, "The handler broke late.");
 
         var thrown = Assert.Throws<OahuFaultException>(() => new OahuTestLoop());
 
