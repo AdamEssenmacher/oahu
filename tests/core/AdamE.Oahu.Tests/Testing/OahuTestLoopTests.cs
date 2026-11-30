@@ -184,41 +184,6 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void RunUntil_runs_code_that_awaited_the_task_before_the_call_when_the_task_completes_during_a_run()
-    {
-        using var loop = new OahuTestLoop();
-        var source = new TaskCompletionSource();
-        using var release = new ManualResetEventSlim();
-        var resumed = false;
-
-        // Registered first, this holds the completing thread after the task has completed and before it posts the
-        // code after the await registered next: a wait that trusts IsCompleted returns in that window.
-        _ = source.Task.ContinueWith(
-            _ => release.Wait(TimeSpan.FromMilliseconds(200)),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
-
-        async Task Awaits()
-        {
-            await source.Task;
-            resumed = true;
-        }
-
-        loop.Run(() => { _ = Awaits(); });
-        loop.Dispatcher.TryPost(() =>
-        {
-            _ = Task.Run(source.SetResult);
-            SpinWait.SpinUntil(() => source.Task.IsCompleted);
-        });
-
-        loop.RunUntil(source.Task);
-        release.Set();
-
-        Assert.True(resumed);
-    }
-
-    [Fact]
     public void RunUntil_throws_what_awaiting_the_task_would()
     {
         using var loop = new OahuTestLoop();
@@ -328,6 +293,51 @@ public sealed class OahuTestLoopTests
             "when the time ran out.",
             thrown.Message);
         Assert.Equal(thrown.Message, withWork.Message);
+    }
+
+    [Fact]
+    public void RunUntil_does_not_time_out_when_the_task_succeeded_and_no_work_is_left()
+    {
+        using var loop = new OahuTestLoop();
+
+        loop.RunUntil(
+            () =>
+            {
+                Thread.Sleep(100);
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromMilliseconds(20));
+    }
+
+    [Fact]
+    public void A_timeout_carries_a_fault_that_was_waiting_to_be_thrown()
+    {
+        using var loop = new OahuTestLoop { Timeout = TimeSpan.FromMilliseconds(20) };
+        var fault = new InvalidOperationException("The observer broke.");
+        loop.Dispatcher.TryPost(() =>
+        {
+            // The end of the app is posted, and the time runs out before the run reaches it.
+            loop.Loop.RaiseFault(fault);
+            Thread.Sleep(100);
+        });
+
+        var thrown = Assert.Throws<TimeoutException>(loop.Run);
+
+        Assert.Same(fault, thrown.InnerException);
+        Assert.Contains("A fault was raised: ", thrown.Message);
+        Assert.Same(fault, loop.TakeFault());
+    }
+
+    [Fact]
+    public void A_run_during_which_another_thread_disposes_the_test_loop_throws()
+    {
+        using var loop = new OahuTestLoop();
+        loop.Dispatcher.TryPost(() => Task.Run(loop.Dispose).Wait());
+        loop.Dispatcher.TryPost(() => _log.Add("dropped"));
+
+        Assert.Throws<ObjectDisposedException>(loop.Run);
+
+        Assert.Empty(_log);
     }
 
     [Fact]

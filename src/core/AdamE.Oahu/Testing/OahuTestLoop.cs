@@ -206,6 +206,7 @@ public sealed class OahuTestLoop : IDisposable
     /// Throws, once, the end of the app for the oldest fault that no run has thrown and the test has not taken. Its end
     /// of the app then throws nothing. With no such fault, it does nothing.
     /// </summary>
+    /// <remarks>The loop stays faulted, as <see cref="TakeFault"/> says.</remarks>
     /// <exception cref="OahuFaultException">The end of the app for a fault: the fault is the inner exception.</exception>
     /// <exception cref="InvalidOperationException">
     /// Called from another thread, or from inside work the test loop is running.
@@ -222,6 +223,10 @@ public sealed class OahuTestLoop : IDisposable
     /// Takes the oldest fault that no run has thrown and the test has not taken, so that it does not fail the test: its
     /// end of the app then throws nothing.
     /// </summary>
+    /// <remarks>
+    /// The loop stays faulted: taking the fault does not undo it. A faulted loop delivers nothing more, so sources set
+    /// afterwards reach no observer, and nothing is thrown for that. Create a new test loop to go on.
+    /// </remarks>
     /// <returns>The fault.</returns>
     /// <exception cref="InvalidOperationException">
     /// No fault is waiting; or called from another thread, or from inside work the test loop is running.
@@ -260,6 +265,11 @@ public sealed class OahuTestLoop : IDisposable
             _posted.Clear();
             faults = [.. _faults];
 
+            // Thrown from here, so a run on the test's thread that is reaching the end of the app of one of them does
+            // not throw it too.
+            _taken.AddRange(faults);
+            _faults.Clear();
+
             // Under the lock, so that the dispatcher accepts and drops work only once its loop is disposed: a loop that
             // is still alive never has a turn that was taken and will not run.
             _loop.Dispose();
@@ -284,9 +294,19 @@ public sealed class OahuTestLoop : IDisposable
     private static long DeadlineAfter(TimeSpan limit) =>
         Environment.TickCount64 + (long)Math.Ceiling(limit.TotalMilliseconds);
 
-    private static TimeoutException TimedOut(TimeSpan limit, Task? task, string state) =>
-        new((task is { IsCompleted: false } ? "The task did not complete" : "The run did not end") + " within " + limit +
-            ", and " + state + ".");
+    // Called under the lock. A task that failed throws its own exception instead. A fault waiting to be thrown is the
+    // inner exception, so that the timeout does not hide it.
+    private TimeoutException TimedOut(TimeSpan limit, Task? task, string state)
+    {
+        if (task is { IsCompleted: true, IsCompletedSuccessfully: false })
+            task.GetAwaiter().GetResult();
+
+        var fault = _faults.Count > 0 ? _faults[0] : null;
+        return new(
+            (task is { IsCompleted: false } ? "The task did not complete" : "The run did not end") + " within " + limit +
+            ", and " + state + "." + (fault is null ? "" : " A fault was raised: " + OahuLoop.Describe(fault)),
+            fault);
+    }
 
     private TimeSpan CheckTimeout(TimeSpan? timeout)
     {
@@ -330,14 +350,20 @@ public sealed class OahuTestLoop : IDisposable
 
     private void RunUntil(Task task, long deadline, TimeSpan limit)
     {
-        // The mark is posted by a continuation of the task, which usually runs after the continuations registered
-        // before it, so code that awaited the task earlier has usually been posted first. That is not guaranteed: the
-        // task may complete as this is registered, or have completed already, and the mark is then posted at once,
-        // while the completing thread may still be posting the earlier ones. So the documentation promises nothing
-        // about other code that awaits the task.
+        // Set by a continuation of the task, which usually runs after the continuations registered before it, so code
+        // that awaited the task earlier has usually been posted first. That is not guaranteed: the task may complete as
+        // this is registered, or have completed already. So the documentation promises nothing about other code that
+        // awaits the task. It is not posted work: a run that only has this left has nothing left to run.
         var finished = false;
         task.ContinueWith(
-            _ => _host.TryPost(() => finished = true),
+            _ =>
+            {
+                lock (_gate)
+                {
+                    finished = true;
+                    Monitor.PulseAll(_gate);
+                }
+            },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -354,8 +380,6 @@ public sealed class OahuTestLoop : IDisposable
                     break;
 
                 var remaining = deadline - Environment.TickCount64;
-                if (remaining <= 0 && task is { IsCompleted: true, IsCompletedSuccessfully: false })
-                    task.GetAwaiter().GetResult();
                 if (remaining <= 0)
                     throw TimedOut(limit, task, "no work posted to the Oahu test loop was left to run");
 
@@ -375,14 +399,12 @@ public sealed class OahuTestLoop : IDisposable
             Action action;
             lock (_gate)
             {
+                // Another thread disposed the test loop during the run: the work still queued was dropped.
+                ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_posted.Count == 0)
                     return;
                 if (Environment.TickCount64 >= deadline)
-                {
-                    if (task is { IsCompleted: true, IsCompletedSuccessfully: false })
-                        task.GetAwaiter().GetResult();
                     throw TimedOut(limit, task, "work posted to the Oahu test loop was still queued when the time ran out");
-                }
 
                 action = _posted.Dequeue();
             }

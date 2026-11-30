@@ -159,7 +159,7 @@ While it runs work, the test loop installs its own `SynchronizationContext`, and
 
 ### Faults in tests
 
-A [fault](#faults) fails the test. The run that reaches the fault's end of the app throws it: an `OahuFaultException` whose `InnerException` is the fault. A test that expects a fault catches that exception, or takes the fault with `TakeFault()`, after which its end of the app throws nothing. `ThrowIfFaulted()` throws a fault no run has reached. `Dispose()` throws for a fault that was neither thrown nor taken: that fault's end of the app, or for several, one `OahuFaultException` carrying them all.
+A [fault](#faults) fails the test. The run that reaches the fault's end of the app throws it: an `OahuFaultException` whose `InnerException` is the fault. A test that expects a fault catches that exception, or takes the fault with `TakeFault()`, after which its end of the app throws nothing. Taking a fault does not undo it: the loop stays [faulted](#after-a-fault) and delivers nothing more, and nothing is thrown for what it then drops. `ThrowIfFaulted()` throws a fault no run has reached. `Dispose()` throws for a fault that was neither thrown nor taken: that fault's end of the app, or for several, one `OahuFaultException` carrying them all.
 
 An exception thrown by `Dispose` at the end of a `using` block replaces an exception already leaving the block, such as a failed assertion. So prefer the field pattern above, for which xUnit reports both.
 
