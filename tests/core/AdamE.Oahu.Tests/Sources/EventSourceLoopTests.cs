@@ -134,6 +134,7 @@ public sealed class EventSourceLoopTests
     }
 
     [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
     [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
     [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
     public void An_occurrence_published_after_the_loop_ended_is_not_kept(StateSourceLoopTests.LoopEnd end)
@@ -146,6 +147,12 @@ public sealed class EventSourceLoopTests
             WeakReference occurrence;
             switch (end)
             {
+                case StateSourceLoopTests.LoopEnd.Stopped:
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    source.Publish(new object());
+                    Assert.True(host.Loop.IsStopped);
+                    occurrence = PublishNew(source);
+                    break;
                 case StateSourceLoopTests.LoopEnd.Faulted:
                     host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
                     occurrence = PublishNew(source);
@@ -250,6 +257,25 @@ public sealed class EventSourceLoopTests
         var occurrence = new object();
         source.Publish(occurrence);
         return new WeakReference(occurrence);
+    }
+
+    [Fact]
+    public void Disposing_a_subscription_again_off_the_loops_thread_is_still_a_fault()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var subscription = source.Subscribe(new RecordingObserver<int>());
+        subscription.Dispose();
+
+        var thrown = OtherThread.Catch(subscription.Dispose);
+
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("disposed off its loop's thread", caught.Message);
+        Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
+
+        // Again on the loop's thread, it does nothing.
+        subscription.Dispose();
+        Assert.Single(host.Sink.Faults);
     }
 
     [Theory]

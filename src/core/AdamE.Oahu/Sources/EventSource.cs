@@ -15,9 +15,11 @@ namespace AdamE.Oahu;
 /// The events never complete and never fail.
 /// </para>
 /// <para>
-/// <b>When.</b> Observers receive an occurrence in a later delivery turn of the source's loop, never during
-/// <see cref="Publish"/>. An occurrence published during an observer's callback is delivered later in the same turn,
-/// after the entries already queued.
+/// <b>When.</b> Observers receive an occurrence in a delivery turn of the source's loop, never during
+/// <see cref="Publish"/>. A publish made while a delivery turn is running is delivered in that turn; any other publish
+/// is delivered in the next turn. The source has one place in the loop's queue, set when its first pending occurrence
+/// is published; an occurrence published while the source is already queued is delivered at that place, after the
+/// source's earlier occurrences.
 /// </para>
 /// <para>
 /// <b>Disposal.</b> Disposing a subscription stops all delivery to it at once, also later in a delivery that is
@@ -99,8 +101,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// <remarks>
     /// <para>
     /// The occurrence is never compared with another: each publish is one delivery to each observer. While the source
-    /// has no observers, it reaches no one and nothing is queued. A publish during an observer's callback is delivered
-    /// later in the same turn.
+    /// has no observers, it reaches no one and nothing is queued. A publish made while a delivery turn is running is
+    /// delivered in that turn; any other publish is delivered in the next turn.
     /// </para>
     /// <para>
     /// The first publish on a thread that has a loop binds the source to that loop. On a thread with no loop, before

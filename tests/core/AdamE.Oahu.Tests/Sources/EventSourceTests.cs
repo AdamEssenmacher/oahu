@@ -131,6 +131,25 @@ public sealed class EventSourceTests
     }
 
     [Fact]
+    public void A_publish_from_an_observer_to_a_source_already_queued_is_delivered_at_that_sources_place()
+    {
+        using var host = new LoopHarness();
+        var a = new EventSource<int>();
+        var b = new EventSource<int>();
+        var c = new EventSource<int>();
+        using var aSubscription = a.Subscribe(new RecordingObserver<int>("a", _log, _ => b.Publish(2)));
+        using var bSubscription = b.Subscribe(new RecordingObserver<int>("b", _log));
+        using var cSubscription = c.Subscribe(new RecordingObserver<int>("c", _log));
+
+        a.Publish(1);
+        b.Publish(1);
+        c.Publish(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["a:1", "b:1", "b:2", "c:1"], _log);
+    }
+
+    [Fact]
     public void A_subscription_disposed_between_publish_and_turn_receives_nothing_and_disposing_again_does_nothing()
     {
         using var host = new LoopHarness();
@@ -149,6 +168,23 @@ public sealed class EventSourceTests
     }
 
     [Fact]
+    public void Disposing_a_subscription_twice_leaves_the_other_observers_subscribed()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var subscription = source.Subscribe(new RecordingObserver<int>());
+        var other = new RecordingObserver<int>();
+        using var otherSubscription = source.Subscribe(other);
+
+        subscription.Dispose();
+        subscription.Dispose();
+        source.Publish(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1], other.Values);
+    }
+
+    [Fact]
     public void An_observer_that_disposes_its_own_subscription_during_its_callback_receives_nothing_more()
     {
         using var host = new LoopHarness();
@@ -162,6 +198,21 @@ public sealed class EventSourceTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal(["own:1", "other:1", "other:2"], _log);
+    }
+
+    [Fact]
+    public void A_subscription_disposed_during_a_delivery_is_not_held_by_the_source_after_it()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+
+        var subscription = SubscribeDisposingInCallback(source, host);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(subscription.IsAlive);
+        GC.KeepAlive(source);
     }
 
     [Fact]
@@ -198,6 +249,16 @@ public sealed class EventSourceTests
         Assert.Same(fault, end.InnerException);
         Assert.Equal(["throws:1", "modal:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference SubscribeDisposingInCallback(EventSource<int> source, LoopHarness host)
+    {
+        IDisposable? own = null;
+        own = source.Subscribe(new RecordingObserver<int>(then: _ => own!.Dispose()));
+        source.Publish(1);
+        host.Dispatcher.RunPosted();
+        return new WeakReference(own);
     }
 
     [Fact]
