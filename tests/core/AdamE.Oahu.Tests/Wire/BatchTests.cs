@@ -941,7 +941,7 @@ public sealed class BatchTests
             new ListOp<TaskRow>.Replace(0, Eggs),
             new ListOp<TaskRow>.Remove(0),
 
-            // Keys with a surrogate pair, which the check scans a char at a time from the pair on, U+FFFD after a pair
+            // Keys with a surrogate pair, from which the check reads the key a char at a time, U+FFFD after a pair
             // included, and a key of U+FFFD alone.
             new ListOp<TaskRow>.Insert(0, new TaskRow("\uD83D\uDE00", "", false)),
             new ListOp<TaskRow>.Replace(0, new TaskRow("x\uD83D\uDE00\uFFFDy\uD83D\uDE00", "", true)),
