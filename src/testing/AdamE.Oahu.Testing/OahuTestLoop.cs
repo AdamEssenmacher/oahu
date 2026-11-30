@@ -11,7 +11,8 @@ namespace AdamE.Oahu.Testing;
 /// Creating one makes the calling thread the UI thread: it creates that thread's <see cref="OahuLoop"/>, with itself as
 /// the loop's dispatcher and fault sink, and installs a <see cref="SynchronizationContext"/> that posts to it. Work
 /// posted from any thread waits for a run, which runs it on this thread in the order posted. A run throws what the work
-/// throws; after an exception from queued work, the rest of the queue and later posts are dropped. Posting may happen
+/// throws; after an exception from queued work, or a run that timed out, the rest of the queue and later posts are
+/// dropped. Posting may happen
 /// on any thread; everything else happens on this thread, and not inside a run.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
@@ -29,6 +30,7 @@ public sealed class OahuTestLoop : IDisposable
     private bool _running;
 
     private volatile bool _faultReported;
+    private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Makes the calling thread the UI thread of a test: creates its loop and installs the context.</summary>
     /// <exception cref="InvalidOperationException">The calling thread already has a loop that is not disposed.</exception>
@@ -44,7 +46,16 @@ public sealed class OahuTestLoop : IDisposable
     public OahuLoop Loop { get; }
 
     /// <summary>How long a run may last. Ten seconds unless set.</summary>
-    public TimeSpan RunTimeout { get; set; } = TimeSpan.FromSeconds(10);
+    /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
+    public TimeSpan RunTimeout
+    {
+        get => _runTimeout;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(value, TimeSpan.Zero);
+            _runTimeout = value;
+        }
+    }
 
     /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
     /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
@@ -223,8 +234,13 @@ public sealed class OahuTestLoop : IDisposable
     private static ObjectDisposedException Over() =>
         new(nameof(OahuTestLoop), "The test loop is over: posted work threw, or it was finished or disposed.");
 
-    private TimeoutException TimedOut() =>
-        new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
+    // A run that timed out leaves the test loop over, as queued work that threw does: what the run was waiting for may
+    // still post.
+    private TimeoutException TimedOut()
+    {
+        Drop();
+        return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
+    }
 
     private void Enqueue(Action action)
     {

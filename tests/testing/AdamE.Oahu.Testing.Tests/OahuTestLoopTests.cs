@@ -229,6 +229,30 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void After_a_run_timed_out_the_test_loop_is_over()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var late = new TaskCompletionSource();
+        Assert.Throws<TimeoutException>(() => test.Run(() => late.Task));
+
+        late.SetResult();
+
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void RunTimeout_must_be_positive(int milliseconds)
+    {
+        using var test = new OahuTestLoop();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.RunTimeout = TimeSpan.FromMilliseconds(milliseconds));
+        Assert.Equal(TimeSpan.FromSeconds(10), test.RunTimeout);
+    }
+
+    [Fact]
     public void A_run_whose_queue_never_empties_throws_TimeoutException()
     {
         using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
