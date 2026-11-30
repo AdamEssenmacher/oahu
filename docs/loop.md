@@ -73,11 +73,9 @@ The [test loop](#testing) installs a context of its own while it runs work, so t
 
 ## Testing
 
-A view model runs in a plain unit test, with no device and no UI thread. The **test loop**, `OahuTestLoop`, stands in for the UI thread. It is part of the core package, in the `AdamE.Oahu.Testing` namespace, so a test project needs no other package, and an app that does not use it has it trimmed away.
+A view model runs in a plain unit test, with no device and no UI thread. The **test loop**, `OahuTestLoop`, stands in for the UI thread on the test's own thread. It is part of the core package, in the `AdamE.Oahu.Testing` namespace, so a test project needs no other package, and an app that does not use it has it trimmed away.
 
-The test loop makes the test's own thread the loop's thread. Work posted to that thread, such as a delivery turn or the code after an `await`, waits until the test runs it. Nothing runs on a timer, so the test decides when each turn happens.
-
-Keep the test loop in a field of the test class, and dispose it in the class's own `Dispose`:
+Work posted to the test loop's thread, such as a delivery turn or the code after an `await`, waits until the test runs it. Keep the test loop in a field of the test class, and dispose it in the class's own `Dispose`:
 
 ```csharp
 public sealed class SearchTests : IDisposable
@@ -99,85 +97,44 @@ public sealed class SearchTests : IDisposable
 }
 ```
 
-Why a field and not a `using` declaration is under [Faults in tests](#faults-in-tests). xUnit constructs the test class and runs the test on the same thread, which the test loop needs; check this for another test framework.
+xUnit constructs the test class and runs the test on the same thread, which the test loop needs; check this for another test framework.
 
-| Member | Does |
-| --- | --- |
-| `new OahuTestLoop()` | Creates the loop of the calling thread. |
-| `Run()` | Runs the work posted to the thread, in the order it was posted, until none is left. Work posted while it runs, such as a turn queued by an observer, runs too. It never waits for a task. |
-| `Run(Action)` | Runs code as the UI thread would, then does what `Run()` does. It never waits for a task. |
-| `RunUntil(Func<Task>, TimeSpan?)` | Starts asynchronous code as the UI thread would, then runs posted work until its task has completed and none is left. It throws what awaiting the task would. |
-| `RunUntil(Task, TimeSpan?)` | Runs posted work until a task has completed and none is left. It throws what awaiting the task would. |
-| `ThrowIfFaulted()` | Throws a fault that no run has thrown and the test has not taken, once. |
-| `TakeFault()` | Takes a fault the test expects, so that it does not fail the test. It throws when none is waiting. |
-| `TryTakeFault(out Exception?)` | Takes a fault the test expects, or returns false when none is waiting. |
-| `IsFaulted` | Whether a fault has been raised on the loop. A faulted loop delivers nothing more. |
-| `Dispose()` | Disposes the loop and frees the thread. The work still posted is dropped. |
+- `new OahuTestLoop()` creates the loop of the calling thread, with its own dispatcher, fault sink and `SynchronizationContext`.
+- `Run()` runs the posted work, in the order posted, until none is left. `Run(Action)` first runs code as the UI thread would. Neither waits for a task.
+- `RunUntil(Func<Task>)` starts asynchronous code as the UI thread would and runs posted work until its task has completed and none is left; `RunUntil(Task)` does the same for a task already started. Each throws what awaiting the task would.
+- `ThrowIfFaulted()` throws the oldest fault that no run has thrown and the test has not taken, once.
+- `TakeFault()` takes the oldest such fault, so that it does not fail the test. It throws when none is waiting.
+- `Dispose()` disposes the loop and frees the thread.
 
-### Running and waiting
+While it runs work, the test loop installs its own `SynchronizationContext`, and restores the previous one afterwards, also when the work throws. So the code after an `await` in that work runs on the test's thread the next time the test runs the test loop. `RunUntil(Task)` guarantees that code which began awaiting the task before the call has run only when the task had not completed by the call; await the task inside the work passed to `RunUntil(Func<Task>)` to be sure.
 
-`Run` runs until no posted work is left; `RunUntil` runs until a task completes. The names differ so that a test says which it means.
-
-A lambda that returns a task, such as `() => viewModel.SearchAsync("a")`, can still be passed to `Run`: it compiles, because a lambda whose value is discarded is an `Action`. `Run` then starts the task and does not wait for it, which is what `Run` means. The compiler warns (CS4014) only when the method called is declared `async` in the same project, so a view model's method usually binds without a warning. To wait for the task, use `RunUntil`.
-
-An `async` lambda passed to `Run`, such as `async () => { await viewModel.SearchAsync("a"); }`, is an `async void` method, as an event handler is. `Run` does not wait for it. An exception it throws after its first `await` is posted to the test loop's thread, as it would be to a UI thread, where it ends the app; the run that reaches it throws it, and if no run does, `ThrowIfFaulted` or `Dispose` does, as [Faults in tests](#faults-in-tests) says.
-
-### Its context
-
-While the test loop runs work, it installs a `SynchronizationContext` of its own, and it restores the thread's previous context when the work returns or throws. So the code after an `await` in that work is posted back to the test loop, even when what it awaited completes on another thread, and runs on the test's thread the next time the test runs posted work.
-
-Start a view model's asynchronous work inside a `Run` or `RunUntil`, not in the test method itself. An `await` in the test method resumes under the test framework's context, often on another thread, and the test loop is used only on the thread that created it, as a UI thread is: from another thread, each member but `Dispose` and `IsFaulted` throws an `InvalidOperationException`. `RunUntil` waits for its task without breaking that rule: between runs it waits for work to be posted or for the task to complete.
-
-### Fail rather than hang
-
-Each way of running work fails with a `TimeoutException` rather than hang:
-
-- **`RunUntil`** fails when its task has not completed within the timeout, 10 seconds unless the test gives another, counted from the call. It fails both when no posted work is left and the task waits for something that never happens, and when posted work keeps posting more, such as a loop of `await Task.Yield()`, so the test loop never runs out of work.
-- **`Run`** fails when posted work is still left 10 seconds after it started: something posts work forever, such as an observer that changes what it observes on every delivery. The bound is fixed; `Run` takes no timeout, because work that runs out never comes near it.
-
-The time is checked between pieces of posted work. A single piece that never returns, such as a synchronous wait, still hangs the test.
-
-### Running work inside work is refused
-
-Nothing of the loop runs inside a delivery turn: what is posted during a turn runs after it. So work the test loop is running, such as an observer in a delivery turn or the code after an `await`, cannot run posted work itself: `Run` and `RunUntil` called from inside it throw an `InvalidOperationException`, and the work posted runs after the work running now. Call them from the test itself.
-
-### One test loop per thread
-
-The test loop creates the thread's `OahuLoop`, so the rule of [one loop per thread](#one-loop-per-thread) applies. Disposing a test loop disposes its loop and frees the thread for the next test.
-
-A test framework runs many tests on the same few threads. A test that forgets to dispose its test loop leaves it on its thread. The next test loop created on that thread finds it, disposes it, and throws an `InvalidOperationException` that names where the forgotten one was created: the file and line, and the member when it is not a constructor. A test loop created in a field initializer names the field. When the forgotten test loop had faults it had not thrown, they are the exception's `InnerException`. So one test fails, with the cause in its message, and the test loop after it is created as usual.
-
-```text
-This thread had an Oahu test loop that was not disposed. It was created at /src/Tests/SearchTests.cs:line 12, in Leaky_test. It is disposed now, so the next test loop created on this thread works. Dispose each test loop when its test ends, as the documentation of OahuTestLoop shows.
-```
-
-When the thread's loop was not made by a test loop, the loop's own message is thrown, as it is for any second loop, and that loop is left alone.
+`Run`, `RunUntil`, `ThrowIfFaulted` and `TakeFault` are for the test's own code: each throws an `InvalidOperationException` when it is called from another thread, or from inside work the test loop is running, such as an observer. `Dispose` may be called on any thread.
 
 ### Faults in tests
 
-A [fault](#faults) ends the app, and in a test it fails the test. When a fault is raised, the loop posts the end of the app to its thread, and the test loop runs it like any posted work. So the run that reaches it throws the end of the app: an `OahuFaultException` whose `InnerException` is the fault, such as the exception an observer threw. The work posted after it does not run in that run.
+A [fault](#faults) fails the test. The run that reaches the fault's end of the app throws it: an `OahuFaultException` whose `InnerException` is the fault. A test that expects a fault catches that exception, or takes the fault with `TakeFault()`, after which its end of the app throws nothing. `ThrowIfFaulted()` throws a fault no run has reached. `Dispose()` throws for a fault that was neither thrown nor taken: that fault's end of the app, or for several, one `OahuFaultException` carrying them all.
 
-A test that expects a fault has two ways to say so:
+An exception thrown by `Dispose` at the end of a `using` block replaces an exception already leaving the block, such as a failed assertion. So prefer the field pattern above, for which xUnit reports both.
 
-- **Catch it.** A fault raised during a run, as one from an observer is, is thrown by that run: `Assert.Throws<OahuFaultException>(() => loop.Run())`, then check its `InnerException`.
-- **Take it.** A fault raised outside a run, such as a source changed from another thread, can be taken with `TakeFault()` or `TryTakeFault(out var fault)` before the next run. It returns the fault, and that fault's end of the app then throws nothing. `TakeFault()` throws an `InvalidOperationException` when no fault is waiting; `TryTakeFault` returns false.
+### One test loop per thread
 
-A fault that is neither thrown by a run nor taken fails the test in one of two places:
+The test loop creates the thread's `OahuLoop`, so the rule of [one loop per thread](#one-loop-per-thread) applies. Creating a test loop on a thread that still has one that is not disposed throws an `InvalidOperationException` that names where the earlier one was created, and leaves that one alone:
 
-- **`ThrowIfFaulted()`** throws the oldest such fault, as the run that reaches its end of the app would. It throws each fault once: afterwards no run throws it, and `Dispose` does not either. With no fault waiting, it does nothing.
-- **`Dispose()`** throws an `OahuFaultException` for each fault still left, with the fault as its `InnerException`, or an `AggregateException` of the faults when there are several. It disposes the loop all the same.
+```text
+This thread already has an Oahu test loop, created at /src/Tests/SearchTests.cs:line 12, in Leaky_test. A thread has one test loop at a time: dispose each one when its test ends.
+```
 
-An exception from `async void` work, which on a UI thread ends the app, is treated alike. Normally the run that reaches it throws it. If no run does, because the test never runs posted work again, `ThrowIfFaulted` throws it, as it was thrown, once there is no fault before it, and `Dispose` throws it inside an `OahuFaultException`.
+The member is left out when it is a constructor. When the thread's loop was not made by a test loop, the loop's own message is thrown.
 
-An exception thrown by `Dispose` inside a `using` block replaces an exception already leaving the block. So with `using var loop = new OahuTestLoop();`, a test whose assertion fails and whose loop has a fault left reports only the fault, and the failed assertion is lost. Keep the test loop in a field and dispose it in the test class's `Dispose`, as the example above does: xUnit then reports both. Or call `ThrowIfFaulted()` before the test's assertions.
+### Timeouts
 
-A loop that faulted stays faulted, as in an app: it delivers nothing more.
+Each run fails with a `TimeoutException` rather than hang. `RunUntil` fails when its task has not completed, or posted work is still queued, when its timeout runs out: 10 seconds unless the test gives another, counted from the call. Any positive timeout is accepted, up to `TimeSpan.MaxValue`. If the task failed, its own exception is thrown instead. `Run` fails when posted work is still queued 10 seconds after it started. The time is checked between pieces of work, so a single piece that never returns still hangs the test.
 
-### When the test loop is disposed
+### What the test loop does not do
 
-`Dispose` drops the work still posted, without running it, and work posted afterwards is dropped too, as for any disposed loop. Dropped work fails nothing: a test may well end with a turn it did not need still queued. The one exception is an exception from `async void` work, which `Dispose` throws, as above.
-
-A fault raised on a test loop's loop after the test loop is disposed, such as one from a source changed on another thread, does not end the test process, as it would end an app. The test loop records it, and the next test loop created in the process, on any thread, throws an `OahuFaultException` that names where the disposed test loop was created, with the fault as its `InnerException`, or an `AggregateException` when there are several. It throws each such fault once, and the test loop after it is created as usual. An exception from `async void` work posted to a test loop after it was disposed is recorded in the same way. When no test loop is created afterwards, such a fault is not reported.
+- Work still queued at `Dispose` is dropped and never runs.
+- An exception from `async void` work, such as an `async` lambda passed to `Run`, leaves the run that reaches it. One that no run reached is dropped with the queue at `Dispose`.
+- A fault raised after `Dispose` is not reported to the test: the loop's own behaviour applies, as for any disposed loop, and it ends the process.
 
 ## For hosts
 

@@ -441,7 +441,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The fault's type and message. A fault whose Message throws is described by its type alone.
-    private static string Describe(Exception fault)
+    internal static string Describe(Exception fault)
     {
         var type = fault.GetType().FullName ?? fault.GetType().Name;
         try
