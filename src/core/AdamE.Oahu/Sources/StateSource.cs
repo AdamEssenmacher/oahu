@@ -50,9 +50,10 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
-/// changes <see cref="Current"/>, and <see cref="Subscribe"/> still delivers the current value at once, but nothing is
-/// delivered after that, and nothing is thrown. On another thread, a set, a subscribe or disposing a subscription is
-/// still a fault. A source bound to a disposed loop stays bound to it, even when its thread has a new loop.
+/// changes <see cref="Current"/>, and <see cref="Subscribe"/> still delivers the current value at once, but the loop
+/// runs no further delivery turn, and nothing is thrown. A delivery already running goes on to its remaining observers.
+/// On another thread, a set, a subscribe or disposing a subscription is still a fault. A source bound to a disposed
+/// loop stays bound to it, even when its thread has a new loop.
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws, in a delivery turn or during <see cref="Subscribe"/>,
@@ -148,7 +149,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// </para>
     /// <para>
     /// Once the source's loop has stopped, faulted or been disposed, a set on its thread still changes
-    /// <see cref="Current"/>, but nothing is delivered and nothing is thrown.
+    /// <see cref="Current"/>, but no further delivery turn runs and nothing is thrown.
     /// </para>
     /// </remarks>
     /// <param name="value">The new value.</param>
@@ -161,15 +162,28 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            loop = SetUnbound(value);
+            loop = SetUnbound(value, out var boundHere);
             if (loop is null)
                 return;
+
+            // This call bound the source, on this thread, after finding the value different. A set compares the value
+            // once: a second comparison that threw would leave the source bound and unchanged.
+            if (boundHere)
+            {
+                Change(loop, value);
+                return;
+            }
         }
 
         loop.CheckThread(SetOffThreadMessage);
         if (EqualityComparer<T>.Default.Equals(_current, value))
             return;
 
+        Change(loop, value);
+    }
+
+    private void Change(OahuLoop loop, T value)
+    {
         _current = value;
         if (_queued || _subscriptions.Count == 0)
             return;
@@ -302,8 +316,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     // A set that found the source unbound. Under the binding lock: returns the loop to go on with, the one the source
     // is bound to now or that this set binds it to, or null when the set is done, because the value is equal or was
     // written on a thread with no loop.
-    private OahuLoop? SetUnbound(T value)
+    private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
+        boundHere = false;
         lock (_subscriptions)
         {
             var loop = _loop;
@@ -320,6 +335,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             }
 
             Volatile.Write(ref _loop, here);
+            boundHere = true;
             return here;
         }
     }

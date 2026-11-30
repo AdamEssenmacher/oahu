@@ -460,6 +460,21 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void The_set_that_binds_a_source_compares_the_value_once()
+    {
+        using var host = new LoopHarness();
+        var fuse = new Fuse();
+        var source = new StateSource<Fragile>(new Fragile(0, fuse));
+
+        // A second comparison in this set would throw after the source had bound, leaving it bound and unchanged.
+        fuse.ThrowOnCall(2);
+        source.Set(new Fragile(1, fuse));
+
+        Assert.Null(fuse.Thrown);
+        Assert.Equal(1, source.Current.N);
+    }
+
+    [Fact]
     public void A_values_Equals_that_throws_in_Set_before_binding_goes_to_the_caller_and_changes_and_binds_nothing()
     {
         var fuse = new Fuse();
