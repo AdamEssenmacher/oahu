@@ -23,25 +23,38 @@ namespace AdamE.Oahu.Testing;
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
+    // Threads. The contract:
+    // 1. One thread runs work: the thread that created the test loop. It is kept as its Thread object and compared by
+    //    reference, not by managed thread id, which the runtime reuses.
+    // 2. Run, RunUntil, ThrowIfFaulted and TakeFault are called only on that thread, and not from inside work the test
+    //    loop is running. Otherwise they throw InvalidOperationException.
+    // 3. Exactly three things may happen on any thread: posting work (the dispatcher's TryPost, the context's Post),
+    //    reporting a fault (the sink), and Dispose. Checking which thread the caller is on reads nothing shared.
+    // 4. One lock, _gate, guards exactly the queue of posted work, the faults not yet thrown or taken and the list of
+    //    taken ones, and the disposed flag. It is pulsed when work is posted or the test loop is disposed. Everything
+    //    else is touched only by the test's thread.
+    // 5. Faults are compared by reference, never with Equals.
+    // 6. The context's Send runs the callback inline on the test loop's thread. On any other thread it throws
+    //    NotSupportedException.
+    // 7. After Dispose, a post is accepted and dropped, and a fault reported is dropped. So nothing can make the loop
+    //    end the test process: a fault raised before Dispose is thrown by Dispose; one raised after fails no test.
+
     // The last test loop created on the calling thread: how a second one names the first.
     [ThreadStatic]
     private static OahuTestLoop? t_current;
 
-    private readonly int _threadId = Environment.CurrentManagedThreadId;
+    private readonly Thread _thread = Thread.CurrentThread;
     private readonly string _createdAt;
     private readonly Host _host;
     private readonly OahuLoop _loop;
 
-    // Guards the fields below it, and is pulsed when work is posted, a task RunUntil waits for completes, or the test
-    // loop is disposed.
     private readonly object _gate = new();
     private readonly Queue<Action> _posted = new();
     private readonly List<Exception> _faults = []; // raised, and neither thrown nor taken
     private readonly List<Exception> _taken = []; // taken, or thrown by ThrowIfFaulted, before their end of the app ran
     private bool _disposed;
 
-    // Whether the test loop is running work now. The test loop's thread only.
-    private bool _running;
+    private bool _running; // whether the test loop is running work now
 
     /// <summary>
     /// Creates the test loop of the calling thread, and with it the thread's <see cref="OahuLoop"/>, its dispatcher, its
@@ -86,7 +99,7 @@ public sealed class OahuTestLoop : IDisposable
     /// <summary>How long a run may take, and the default timeout of RunUntil: 10 seconds. Tests of the core shorten it.</summary>
     internal TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(10);
 
-    private bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+    private bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
 
     /// <summary>
     /// Runs the delivery turns and other work posted to the test loop's thread, in the order posted, until none is left,
@@ -305,19 +318,12 @@ public sealed class OahuTestLoop : IDisposable
 
     private void RunUntil(Task task, long deadline, TimeSpan limit)
     {
-        // A task runs its continuations in the order they were registered, so when this one has run, code that awaited
-        // the task before the call has been posted; IsCompleted is true before that. On a task completed already, this
-        // one runs at once, even while the completing thread still runs the earlier ones.
+        // A task runs its continuations in the order they were registered, so this one posts its mark after code that
+        // awaited the task before the call has been posted; IsCompleted is true before that. On a task completed
+        // already, this one runs at once, even while the completing thread still runs the earlier ones.
         var finished = false;
         task.ContinueWith(
-            _ =>
-            {
-                lock (_gate)
-                {
-                    finished = true;
-                    Monitor.PulseAll(_gate);
-                }
-            },
+            _ => _host.TryPost(() => finished = true),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -334,6 +340,8 @@ public sealed class OahuTestLoop : IDisposable
                     break;
 
                 var remaining = deadline - Environment.TickCount64;
+                if (remaining <= 0 && task is { IsCompleted: true, IsCompletedSuccessfully: false })
+                    task.GetAwaiter().GetResult();
                 if (remaining <= 0)
                     throw TimedOut(limit, task, "no work posted to the Oahu test loop was left to run");
 
@@ -399,9 +407,16 @@ public sealed class OahuTestLoop : IDisposable
 
         lock (_gate)
         {
-            if (_taken.Remove(fault))
+            var taken = _taken.FindIndex(each => ReferenceEquals(each, fault));
+            if (taken >= 0)
+            {
+                _taken.RemoveAt(taken);
                 return true;
-            _faults.Remove(fault);
+            }
+
+            var waiting = _faults.FindIndex(each => ReferenceEquals(each, fault));
+            if (waiting >= 0)
+                _faults.RemoveAt(waiting);
             return false;
         }
     }
@@ -419,14 +434,13 @@ public sealed class OahuTestLoop : IDisposable
             lock (owner._gate)
             {
                 if (owner._disposed)
-                    return false;
+                    return true;
                 owner._posted.Enqueue(action);
                 Monitor.PulseAll(owner._gate);
                 return true;
             }
         }
 
-        // A fault raised after the test loop is disposed is left to the loop, which ends the process.
         public void ReportFault(Exception exception)
         {
             lock (owner._gate)
@@ -440,6 +454,18 @@ public sealed class OahuTestLoop : IDisposable
         {
             ArgumentNullException.ThrowIfNull(d);
             TryPost(() => d(state));
+        }
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            ArgumentNullException.ThrowIfNull(d);
+            if (!owner.IsOnThread)
+            {
+                throw new NotSupportedException(
+                    "An Oahu test loop's context cannot run work for another thread. Post the work instead.");
+            }
+
+            d(state);
         }
     }
 }

@@ -108,7 +108,7 @@ xUnit constructs the test class and runs the test on the same thread, which the 
 
 While it runs work, the test loop installs its own `SynchronizationContext`, and restores the previous one afterwards, also when the work throws. So the code after an `await` in that work runs on the test's thread the next time the test runs the test loop. `RunUntil(Task)` guarantees that code which began awaiting the task before the call has run only when the task had not completed by the call; await the task inside the work passed to `RunUntil(Func<Task>)` to be sure.
 
-`Run`, `RunUntil`, `ThrowIfFaulted` and `TakeFault` are for the test's own code: each throws an `InvalidOperationException` when it is called from another thread, or from inside work the test loop is running, such as an observer. `Dispose` may be called on any thread.
+**Threads.** The thread that creates the test loop is the only one that runs its work. `Run`, `RunUntil`, `ThrowIfFaulted` and `TakeFault` are for the test's own code: each throws an `InvalidOperationException` when it is called from another thread, or from inside work the test loop is running, such as an observer. Only three things may happen on any thread: posting work, reporting a fault, and `Dispose`. The context's `Send` runs the work at once on the test loop's thread, and throws a `NotSupportedException` on any other, which must post instead. After `Dispose`, work posted is accepted and dropped, and a fault raised is dropped, so the test loop never ends the test process: a fault raised on another thread before `Dispose` is thrown by `Dispose`.
 
 ### Faults in tests
 
@@ -134,7 +134,7 @@ Each run fails with a `TimeoutException` rather than hang. `RunUntil` fails when
 
 - Work still queued at `Dispose` is dropped and never runs.
 - An exception from `async void` work, such as an `async` lambda passed to `Run`, leaves the run that reaches it. One that no run reached is dropped with the queue at `Dispose`.
-- A fault raised after `Dispose` is not reported to the test: the loop's own behaviour applies, as for any disposed loop, and it ends the process.
+- A fault raised after `Dispose` is dropped and fails no test.
 
 ## For hosts
 
