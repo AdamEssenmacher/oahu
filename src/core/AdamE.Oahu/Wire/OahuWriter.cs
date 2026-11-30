@@ -30,14 +30,13 @@ public sealed class OahuWriter
     // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
     private const int KeyContextChars = 32;
 
-    // The chars a row key may hold only as half of a surrogate pair, or never: U+0000 and the surrogates, U+D800 to
-    // U+DFFF. A key with none of them is valid, and the search for them is vectorized.
-    private static readonly SearchValues<char> KeyCheckChars =
-        SearchValues.Create(string.Create(0x801, 0, static (chars, _) =>
+    // The surrogates, U+D800 to U+DFFF: the chars a row key may hold only as half of a surrogate pair. U+0000, which a
+    // key may never hold, is searched for on its own; see FindForbiddenKeyChar.
+    private static readonly SearchValues<char> Surrogates =
+        SearchValues.Create(string.Create(0x800, 0, static (chars, _) =>
         {
-            chars[0] = '\0';
-            for (var i = 1; i < chars.Length; i++)
-                chars[i] = (char)(0xD800 + i - 1);
+            for (var i = 0; i < chars.Length; i++)
+                chars[i] = (char)(0xD800 + i);
         }));
 
     private byte[] _buffer;
@@ -713,8 +712,8 @@ public sealed class OahuWriter
 
     // A row key is not null, holds no lone surrogate and holds no U+0000, as IOahuKeyed says: the format writes a lone
     // surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads each U+0000 as U+FFFD, so two keys would
-    // arrive as one. The key is scanned once, from the first char that could break the rule, and nothing is allocated unless
-    // it does. The first offending char from the left is reported; a high surrogate that U+0000 follows is lone.
+    // arrive as one. Nothing is allocated unless the key breaks the rule. The first offending char from the left is
+    // reported; a high surrogate that U+0000 follows is lone.
     private static void CheckKey(string? key, int position)
     {
         if (key is null)
@@ -723,26 +722,46 @@ public sealed class OahuWriter
                 $"The operation at position {position} of the batch has a row with a null key.", "batch");
         }
 
-        var first = key.AsSpan().IndexOfAny(KeyCheckChars);
-        if (first < 0)
+        var index = FindForbiddenKeyChar(key);
+        if (index < 0)
             return;
 
-        for (var i = first; i < key.Length; i++)
+        var c = key[index];
+        throw c == '\0'
+            ? KeyCharacterError(key, index, position, "U+0000")
+            : KeyCharacterError(key, index, position, $"a lone surrogate, U+{(int)c:X4},");
+    }
+
+    // The index of the first U+0000 or lone surrogate in key, or -1 when it holds neither. It takes two vectorized
+    // searches rather than one search for U+0000 and the surrogates together: SearchValues falls back to a char at a
+    // time test for each non-ASCII char of a set that mixes U+0000 with the surrogates, which makes keys with non-ASCII
+    // text several times slower, while a set of the surrogates alone is one range. The first search finds the first
+    // U+0000; the second looks for surrogates only before it, since the first offending char is the one reported. At a
+    // surrogate, the run of well-formed pairs that starts there is stepped over a char at a time, so that a key of many
+    // pairs, such as emoji, does not restart the search for each pair, and the search resumes after the run. A
+    // surrogate that ends the run is lone. IndexOfAnyInRange is not used because it allocates before the JIT optimizes
+    // it, and a valid key must allocate nothing.
+    internal static int FindForbiddenKeyChar(ReadOnlySpan<char> key)
+    {
+        var nul = key.IndexOf('\0');
+        var head = nul < 0 ? key : key[..nul];
+
+        var i = 0;
+        while (true)
         {
-            var c = key[i];
-            if (c == '\0')
-                throw KeyCharacterError(key, i, position, "U+0000");
+            var found = head[i..].IndexOfAny(Surrogates);
+            if (found < 0)
+                return nul;
 
-            if (!char.IsSurrogate(c))
-                continue;
+            i += found;
+            while (i + 1 < head.Length && char.IsHighSurrogate(head[i]) && char.IsLowSurrogate(head[i + 1]))
+                i += 2;
 
-            if (char.IsHighSurrogate(c) && i + 1 < key.Length && char.IsLowSurrogate(key[i + 1]))
-            {
-                i++;
-                continue;
-            }
+            if (i == head.Length)
+                return nul;
 
-            throw KeyCharacterError(key, i, position, $"a lone surrogate, U+{(int)c:X4},");
+            if (char.IsSurrogate(head[i]))
+                return i;
         }
     }
 
