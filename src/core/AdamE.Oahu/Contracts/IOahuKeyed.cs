@@ -13,12 +13,13 @@ namespace AdamE.Oahu;
 /// row's fields, and it crosses the seam like any other field. In a union, each case passes its own <c>Key</c>
 /// parameter, unchanged, to the union's base record, as in <c>Card(string Key, string Text) : BoardRow(Key)</c>, so
 /// that the interface's <see cref="Key"/> is the case's <c>Key</c> field. <c>Card(string Key, string Text) :
-/// BoardRow(Text)</c> is a mistake that the compiler reports only as warning CS8907, an unread parameter. Where warnings
-/// are not errors it builds, and then <see cref="Key"/> returns the text. A row has no field named <c>Id</c>, compared
-/// ignoring letter case, so no field named <c>ID</c>, <c>id</c> or <c>iD</c> either: a native row can be identified by
-/// its key under the name <c>id</c>, as a Swift <c>Identifiable</c> is, and native code writes field names in its own
-/// casing, so a field with any of these names could take that name too. Names in docs/contracts.md says how names are
-/// compared. The analyzer, which comes in a later milestone, will enforce these rules. Nothing enforces them yet.
+/// BoardRow(Text)</c> is a mistake that the compiler reports only as warning CS8907, an unread parameter. Where
+/// warnings are not errors it builds, and then <see cref="Key"/> returns the text. A row has no field named <c>Id</c>,
+/// compared ignoring letter case and underscores, so no field named, for example, <c>ID</c>, <c>id</c>, <c>iD</c>,
+/// <c>I_d</c> or <c>Id_</c> either: a native row can be identified by its key under the name <c>id</c>, as a Swift
+/// <c>Identifiable</c> is, and native code writes field names in its own casing and splits and joins their words, so a
+/// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared. The
+/// analyzer, which comes in a later milestone, will enforce these rules. Nothing enforces them yet.
 /// </para>
 /// <para>
 /// The key is the row's identity: a later operation that names a row with this key names the same row, which a native
