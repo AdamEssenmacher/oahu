@@ -379,6 +379,185 @@ public sealed class LoopPostTests
         Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Work_a_nested_run_loop_runs_during_a_turn_is_held_until_the_turn_has_emptied_the_queue(bool drained)
+    {
+        // A nested run loop, such as a modal pumped from an entry, runs the posted work inside the turn.
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Enqueue(new LoggingEntry("b", _log));
+            host.Loop.Post(() =>
+            {
+                _log.Add("posted");
+                Assert.False(host.Loop.IsTurnRunning);
+            });
+            host.Dispatcher.RunPosted();
+            _log.Add("pump returned");
+        }));
+
+        if (drained)
+            host.Loop.Drain();
+        else
+            host.Dispatcher.RunNext();
+
+        // Held work runs as the turn ends, before the call that ran the turn returns.
+        Assert.Equal(["a", "pump returned", "b", "posted"], _log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Held_work_runs_in_the_order_posted_and_what_it_posts_or_queues_runs_later()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() =>
+            {
+                _log.Add("first");
+                host.Loop.Enqueue(new LoggingEntry("queued by the first", _log));
+                host.Loop.Post(() => _log.Add("posted by the first"));
+            });
+            host.Loop.Post(() => _log.Add("second"));
+            host.Dispatcher.RunPosted();
+        }));
+
+        host.Dispatcher.RunNext();
+        Assert.Equal(["a", "first", "second"], _log);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["a", "first", "second", "queued by the first", "posted by the first"], _log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Held_work_can_run_a_turn_and_work_held_in_that_turn_runs_after_the_rest_of_the_held_work()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() =>
+            {
+                _log.Add("first");
+                host.Loop.Enqueue(new LoggingEntry("drained", _log, () =>
+                {
+                    host.Loop.Post(() => _log.Add("held in the drain"));
+                    host.Dispatcher.RunPosted();
+                }));
+                host.Loop.Drain();
+                _log.Add("drain returned");
+            });
+            host.Loop.Post(() => _log.Add("second"));
+            host.Dispatcher.RunPosted();
+        }));
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["a", "first", "drained", "drain returned", "second", "held in the drain"], _log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Held_work_that_throws_is_a_fault_and_the_work_held_after_it_does_not_run()
+    {
+        using var host = new LoopHarness();
+        var fault = new InvalidOperationException("The held work broke.");
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() => throw fault);
+            host.Loop.Post(() => _log.Add("after"));
+            host.Dispatcher.RunPosted();
+        }));
+
+        var escaped = Record.Exception(host.Dispatcher.RunNext);
+
+        Assert.Null(escaped);
+        Assert.Equal(["a"], _log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Theory]
+    [InlineData(Ending.Disposed)]
+    [InlineData(Ending.Stopped)]
+    [InlineData(Ending.Faulted)]
+    public void Work_held_when_the_loop_ends_does_not_run(Ending ending)
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() => _log.Add("posted"));
+            host.Dispatcher.RunNext();
+            switch (ending)
+            {
+                case Ending.Disposed:
+                    host.Loop.Dispose();
+                    break;
+                case Ending.Stopped:
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(() => _log.Add("refused"));
+                    host.Dispatcher.Mode = PostMode.Queues;
+                    break;
+                case Ending.Faulted:
+                    OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Elsewhere.")));
+                    break;
+            }
+        }));
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["a"], _log);
+        Assert.False(host.Loop.IsTurnRunning);
+        Assert.Equal(ending == Ending.Faulted ? 1 : 0, host.Sink.Faults.Count);
+    }
+
+    [Fact]
+    public void The_end_of_the_app_run_by_a_nested_run_loop_during_a_turn_is_not_held_and_goes_out_of_the_turn()
+    {
+        using var host = new LoopHarness();
+        var fault = new InvalidOperationException("Broken.");
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() => _log.Add("posted"));
+            host.Dispatcher.RunNext();
+            host.Loop.RaiseFault(fault);
+            host.Dispatcher.RunPosted();
+            _log.Add("pump returned");
+        }));
+        host.Loop.Enqueue(new LoggingEntry("b", _log));
+
+        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+
+        Assert.Same(fault, end.InnerException);
+        Assert.Contains(nameof(FakeDispatcher.RunPosted), end.StackTrace);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(["a"], _log);
+        Assert.False(host.Loop.IsTurnRunning);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_loop_stopped_by_a_refused_post_drops_its_queue_when_the_next_entry_is_queued()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log));
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Loop.Post(() => _log.Add("refused"));
+        host.Dispatcher.Mode = PostMode.Queues;
+        Assert.True(host.Loop.IsStopped);
+
+        // The turn posted for "a" has not run, and never does here.
+        host.Loop.Enqueue(new LoggingEntry("b", _log));
+
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Empty(_log);
+    }
+
     [Fact]
     public void Posting_needs_an_action()
     {
