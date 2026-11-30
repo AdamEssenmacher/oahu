@@ -578,13 +578,19 @@ public sealed class OahuWriter
     /// and U+0000 can be read as U+FFFD, so two keys could arrive as one; the method refuses such a key rather than
     /// write it. The message of the refusal names the operation's position in the batch and the first char, from the
     /// left, that breaks the rule, and its index in the key, counted in UTF-16 code units; a high surrogate that U+0000
-    /// follows is that char, as a lone surrogate. The message shows the key with control characters, surrogates,
-    /// backslashes, double quotes and ellipses (U+2026) escaped, but at most 32 chars before the reported char and 32
-    /// after it, with an unescaped ellipsis where the key is cut, one char fewer at an edge that would split a surrogate
-    /// pair; a key that fits is shown whole. An ellipsis in the key is escaped so that a cut key is never mistaken for an
-    /// uncut one. The check
-    /// scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
-    /// not the bytes <paramref name="writeRow"/> writes for it.
+    /// follows is that char, as a lone surrogate. The message shows the key with backslashes and double quotes escaped,
+    /// and each of these chars written as \uXXXX: control characters, surrogates (both halves of a pair too), ellipses
+    /// (U+2026), format characters (Unicode category Cf, such as U+200B, U+200D, U+FEFF, U+00AD and the bidirectional
+    /// controls), U+2028, U+2029 and every space separator (Zs) other than U+0020, such as U+00A0 and U+3000. Letters
+    /// up to U+FFFF of every script and U+0020 print as themselves, and so do combining marks, private-use and
+    /// unassigned chars up to U+FFFF; a character beyond U+FFFF is escaped as its two surrogates. The joiners U+200C
+    /// and U+200D inside a word of Arabic, Persian or Indic text are format characters, so they are escaped too. The
+    /// message shows at most 32 chars of the key before the reported char and 32 after it, counted in the key, not in
+    /// the printed text, with an unescaped ellipsis where the key is cut, one char fewer at an edge that would split a
+    /// surrogate pair; a key that fits is shown whole. An ellipsis in the key is escaped so that a cut key is never
+    /// mistaken for an uncut one, and a format char or unusual space is escaped so the reported index can be counted in
+    /// the printed key. The check scans the key once and allocates nothing for a valid key. It checks what <see
+    /// cref="IOahuKeyed.Key"/> returns, not the bytes <paramref name="writeRow"/> writes for it.
     /// </para>
     /// <para>
     /// Pass a method group of a static method or a <see langword="static"/> lambda for <paramref name="writeRow"/>, so
@@ -753,8 +759,8 @@ public sealed class OahuWriter
             "can reach a native runtime as U+FFFD, and two keys would then be one.",
             "batch");
 
-    // The key around index, with each control character, each surrogate and each ellipsis (U+2026) written as \uXXXX,
-    // and each backslash and double quote escaped. At most KeyContextChars chars before index and as many after it are
+    // The key around index, with each char that IsEscapedInKey names written as \uXXXX, and each backslash and double
+    // quote escaped. At most KeyContextChars chars before index and as many after it are
     // shown, so that a long key does not make a long message; where the key is cut, an unescaped ellipsis stands for the
     // rest. Since an ellipsis in the key is escaped, an unescaped one always means a cut. A cut never splits a surrogate
     // pair: the window then shrinks by one char at that edge.
@@ -778,7 +784,7 @@ public sealed class OahuWriter
                 builder.Append(@"\\");
             else if (c == '"')
                 builder.Append("\\\"");
-            else if (char.IsControl(c) || char.IsSurrogate(c) || c == '\u2026')
+            else if (IsEscapedInKey(c))
                 builder.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:X4}");
             else
                 builder.Append(c);
@@ -789,6 +795,18 @@ public sealed class OahuWriter
 
         return builder.ToString();
     }
+
+    // Whether a char of a key prints as \uXXXX: a control character, a surrogate (each half of a pair too, so a format
+    // character beyond U+FFFF is escaped as its two halves), U+2026, a format character (Cf), U+2028, U+2029 and every
+    // space separator but U+0020. These would otherwise print as nothing, as a line break or as a plain space. Letters
+    // of every script, combining marks, private-use and unassigned chars print as themselves, up to U+FFFF.
+    private static bool IsEscapedInKey(char c) =>
+        char.IsControl(c) || char.IsSurrogate(c) || c == '\u2026' || char.GetUnicodeCategory(c) switch
+        {
+            UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator => true,
+            UnicodeCategory.SpaceSeparator => c != ' ',
+            _ => false,
+        };
 
     // The parts of one operation that the format writes. Of names each of the five cases and has no discard arm, so
     // the compiler checks that it handles every case of the closed ListOp<T>.

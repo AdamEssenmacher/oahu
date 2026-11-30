@@ -469,7 +469,55 @@ public sealed class BatchTests
 
         // Control characters are escaped, and so are a backslash and a double quote; other characters are not.
         ("q\"\\\t\u0001\u007f\u0085\u00e9\0", "q\\\"\\\\\\u0009\\u0001\\u007F\\u0085\u00e9\\u0000", "U+0000", 8),
+
+        // An invisible char before the reported one is escaped, so the reported index can be counted in the printed key.
+        ("ab\u200B\0", "ab\\u200B\\u0000", "U+0000", 3),
+
+        // A key mixing format characters, separators, a space, a control character, a backslash and a letter.
+        ("\u200D \u00A0\u2028x\u2029\u3000\\\u202E\t\u00AD\0", "\\u200D \\u00A0\\u2028x\\u2029\\u3000\\\\\\u202E\\u0009\\u00AD\\u0000", "U+0000", 11),
+
+        // A space and letters of other scripts print as themselves.
+        (" \u0434\u4E2D\u0639\u05E9 \0", " \u0434\u4E2D\u0639\u05E9 \\u0000", "U+0000", 6),
+
+        // A format character beyond U+FFFF is escaped as the two halves of its surrogate pair, as any pair is.
+        ("\U000E0001\U0001D173\0", "\\uDB40\\uDC01\\uD834\\uDD73\\u0000", "U+0000", 4),
     ];
+
+    // A char that prints as \uXXXX for being invisible or a separator, one of each kind: format characters (Cf), the
+    // line and paragraph separators, and the space separators other than U+0020.
+    [Theory]
+    [InlineData("\u200B", "200B")]
+    [InlineData("\u200C", "200C")]
+    [InlineData("\u200D", "200D")]
+    [InlineData("\u2060", "2060")]
+    [InlineData("\uFEFF", "FEFF")]
+    [InlineData("\u00AD", "00AD")]
+    [InlineData("\u200E", "200E")]
+    [InlineData("\u202E", "202E")]
+    [InlineData("\u2066", "2066")]
+    [InlineData("\u2028", "2028")]
+    [InlineData("\u2029", "2029")]
+    [InlineData("\u00A0", "00A0")]
+    [InlineData("\u1680", "1680")]
+    [InlineData("\u2000", "2000")]
+    [InlineData("\u2005", "2005")]
+    [InlineData("\u200A", "200A")]
+    [InlineData("\u202F", "202F")]
+    [InlineData("\u205F", "205F")]
+    [InlineData("\u3000", "3000")]
+    public void A_refused_key_shows_a_format_character_or_a_separator_other_than_U0020_as_an_escape(
+        string character, string hex)
+    {
+        var writer = new OahuWriter();
+
+        var exception = Assert.Throws<ArgumentException>(() =>
+            writer.WriteBatch([new ListOp<TaskRow>.Insert(0, new TaskRow("k" + character + "\0", "", false))], TaskRow.Write));
+
+        Assert.Equal(
+            $"The operation at position 0 of the batch has the row key \"k\\u{hex}\\u0000\", which has U+0000 at index 2. " +
+            $"{KeyRule} (Parameter 'batch')",
+            exception.Message);
+    }
 
     public static TheoryData<string, string, string, int, bool> RefusedKeyCases()
     {
@@ -608,6 +656,27 @@ public sealed class BatchTests
 
         // An ellipsis in the key at the start of the window of a cut key: the cut's own ellipsis, then the escaped one.
         { new string('a', 8) + "\u2026" + new string('a', 31) + "\0", "\u2026" + "\\u2026" + new string('a', 31) + "\\u0000", 40 },
+
+        // An escaped char as the first shown char of a key cut at the start: the cut's ellipsis, then the escape.
+        { new string('a', 8) + "\u200B" + new string('a', 31) + "\0", "\u2026" + "\\u200B" + new string('a', 31) + "\\u0000", 40 },
+
+        // An escaped char just before the window is left out like any other.
+        { new string('a', 7) + "\u200B" + new string('a', 32) + "\0", "\u2026" + new string('a', 32) + "\\u0000", 40 },
+
+        // An escaped char as the last shown char of a key cut at the end: the escape, then the cut's ellipsis.
+        { "\0" + new string('b', 31) + "\u00A0" + "bbb", "\\u0000" + new string('b', 31) + "\\u00A0" + "\u2026", 0 },
+
+        // An escaped char just after the window is left out like any other.
+        { "\0" + new string('b', 32) + "\u3000", "\\u0000" + new string('b', 32) + "\u2026", 0 },
+
+        // The window counts chars of the key, not of the printed text: 32 escaped chars before the U+0000 fit.
+        { string.Concat(Enumerable.Repeat("\u200B", 32)) + "\0", string.Concat(Enumerable.Repeat("\\u200B", 32)) + "\\u0000", 32 },
+        { string.Concat(Enumerable.Repeat("\u2028", 33)) + "\0", "\u2026" + string.Concat(Enumerable.Repeat("\\u2028", 32)) + "\\u0000", 33 },
+
+        // A format character beyond U+FFFF at the start of the window is shown as both halves of its pair, and one
+        // whose pair the start would split is left out.
+        { new string('a', 8) + "\U000E0001" + new string('a', 30) + "\0", "\u2026" + "\\uDB40\\uDC01" + new string('a', 30) + "\\u0000", 40 },
+        { new string('a', 7) + "\U000E0001" + new string('a', 31) + "\0", "\u2026" + new string('a', 31) + "\\u0000", 40 },
 
         // A lone surrogate far into a long key is reported at its index in the whole key.
         { new string('a', 100) + "\uDC00" + new string('b', 100), "\u2026" + new string('a', 32) + "\\uDC00" + new string('b', 32) + "\u2026", 100 },
