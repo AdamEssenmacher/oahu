@@ -66,17 +66,17 @@ namespace AdamE.Oahu;
 /// work already queued in the turn running.
 /// </para>
 /// <para>
+/// The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such
+/// as a modal dialog, it leaves the turn at once, and the observers after it do not receive that value in that turn.
+/// The loop is faulted by then, so it delivers nothing more. During <see cref="Subscribe"/>, the end of the app is the
+/// only exception that reaches the subscriber, and then nothing is subscribed.
+/// </para>
+/// <para>
 /// <b>A value's own Equals that throws.</b> When it throws as <see cref="Set"/> compares the value with
 /// <see cref="Current"/>, the exception goes to the caller of <see cref="Set"/>, as any exception would, and nothing
 /// changes, is queued or is bound. When it throws in a delivery, as the source compares the value with the last one an
 /// observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the
 /// value, and the others still do.
-/// </para>
-/// <para>
-/// The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such
-/// as a modal dialog, it leaves the turn at once, and the observers after it do not receive that value in that turn.
-/// The loop is faulted by then, so it delivers nothing more. During <see cref="Subscribe"/>, the end of the app is the
-/// only exception that reaches the subscriber, and then nothing is subscribed.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>

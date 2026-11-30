@@ -460,6 +460,26 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void A_set_made_by_an_observer_during_its_replay_reaches_it_in_the_next_turn()
+    {
+        using var host = new LoopHarness();
+        StateSource<int> source = null!;
+        var observer = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+                source.Set(2);
+        });
+        source = new StateSource<int>(1);
+
+        // The subscription is in place before the replay, so the set made during it is queued for this observer.
+        using var subscription = source.Subscribe(observer);
+        Assert.Equal([1], observer.Values);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1, 2], observer.Values);
+    }
+
+    [Fact]
     public void The_set_that_binds_a_source_compares_the_value_once()
     {
         using var host = new LoopHarness();
