@@ -30,11 +30,12 @@ namespace AdamE.Oahu.Hosting;
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn, by returning <see langword="false"/> from
 /// <see cref="IOahuDispatcher.TryPost"/> or throwing from it, has stopped taking work, as a UI thread does while an
 /// app shuts down. The loop then stops: it drops its queue and takes no more work, as if it were disposed. That is not
-/// a fault, and nothing is reported. A stopped loop stays its thread's loop until it is disposed.
+/// a fault, and nothing is reported. A stopped loop stays its thread's loop until it is disposed. Other work the loop
+/// posts to its thread is refused in the same way, and stops the loop in the same way.
 /// </para>
 /// <para>
 /// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws is a fault, and the
-/// turn goes on with the next entry. Asking for a turn off the loop's thread is a fault that also throws an
+/// turn goes on with the next entry. Other work posted to the loop's thread that throws is a fault too. Asking for a turn off the loop's thread is a fault that also throws an
 /// <see cref="OahuFaultException"/> to the caller, and the sources keep the same rule for their own use. A dispatcher
 /// that runs a delivery turn before <see cref="IOahuDispatcher.TryPost"/> returns, or off its thread, is a fault too.
 /// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
@@ -62,8 +63,8 @@ namespace AdamE.Oahu.Hosting;
 /// </para>
 /// <para>
 /// <b>Threads.</b> The constructor is called on the loop's thread, and <see cref="Dispose"/> on any thread. Everything
-/// else the loop does runs on its thread too, except checking the thread and reporting a fault, which can happen on
-/// any thread: there the loop calls only the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and
+/// else the loop does runs on its thread too, except checking the thread, posting work and reporting a fault, which
+/// can happen on any thread: there the loop calls only the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and
 /// <see cref="IOahuDispatcher.TryPost"/> and the sink's <see cref="IOahuFaultSink.ReportFault"/>, starts a thread to
 /// end the process if the end of the app cannot be posted, and takes no lock of its own.
 /// </para>
@@ -85,6 +86,16 @@ public sealed class OahuLoop : IDisposable
         "The dispatcher ran an Oahu delivery turn before IOahuDispatcher.TryPost returned. TryPost must always queue " +
         "the action for a later pass of the run loop, even when it is called on the dispatcher's thread. The usual " +
         "cause is a platform API that runs the action at once when called on the UI thread, such as MAUI's " +
+        "MainThread.BeginInvokeOnMainThread or Android's Activity.RunOnUiThread.";
+
+    private const string PostedWorkOffThreadMessage =
+        "The dispatcher ran work posted to an Oahu loop off the loop's thread. IOahuDispatcher.TryPost must run each " +
+        "action on the dispatcher's thread.";
+
+    private const string PostedWorkRanInsideTryPostMessage =
+        "The dispatcher ran work posted to an Oahu loop before IOahuDispatcher.TryPost returned. TryPost must always " +
+        "queue the action for a later pass of the run loop, even when it is called on the dispatcher's thread. The " +
+        "usual cause is a platform API that runs the action at once when called on the UI thread, such as MAUI's " +
         "MainThread.BeginInvokeOnMainThread or Android's Activity.RunOnUiThread.";
 
     private const string LastResortThreadName = "Oahu fault";
@@ -269,30 +280,48 @@ public sealed class OahuLoop : IDisposable
         // how the posted turn knows it was run inside TryPost.
         _turnPosted = true;
         _posting = true;
-        bool accepted;
-        try
-        {
-            accepted = _dispatcher.TryPost(_postedTurn);
-        }
-        catch (Exception)
-        {
-            accepted = false;
-        }
-        finally
-        {
-            _posting = false;
-        }
-
+        var accepted = TryPostOrStop(_postedTurn);
+        _posting = false;
         if (!accepted)
-        {
             _turnPosted = false;
-            Interlocked.Or(ref _state, Stopped);
-        }
 
         // A refusal stops the loop, and a turn run inside TryPost faults it: either way the queue goes. No turn is
         // running here, since the loop posts only between turns.
         if (!TakesWork)
             _queue.Clear();
+    }
+
+    /// <summary>
+    /// Posts <paramref name="action"/> to run on the loop's thread, in a later pass of its run loop. Any thread.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// It is how work that is not a delivery turn reaches the loop's thread, such as an event source's release. The
+    /// action never runs during this call, even when it is made on the loop's thread. Actions posted from one thread
+    /// run in the order they were posted, because the dispatcher runs what it is given in that order.
+    /// </para>
+    /// <para>
+    /// A dispatcher that refuses the action stops the loop, as it does when it refuses a delivery turn: the action
+    /// never runs, nothing is reported, and nothing is thrown. On a loop that is disposed, stopped or faulted, the
+    /// action is dropped and nothing is posted. An action posted earlier does not run if the loop has been disposed,
+    /// stopped or faulted by the time the dispatcher runs it.
+    /// </para>
+    /// <para>
+    /// An exception the action throws is a fault, raised as an entry's is. A dispatcher that runs the action off the
+    /// loop's thread, or before <see cref="IOahuDispatcher.TryPost"/> returns to a caller on the loop's thread, is a
+    /// fault too, and the action does not run.
+    /// </para>
+    /// </remarks>
+    /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
+    internal void Post(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        if (!TakesWork)
+            return;
+
+        var work = new PostedWork(this, action);
+        TryPostOrStop(work.Run);
+        work.Returned();
     }
 
     /// <summary>
@@ -532,6 +561,53 @@ public sealed class OahuLoop : IDisposable
         RunTurn();
     }
 
+    // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
+    // loop stops. Any thread. The queue is not touched here: it is dropped on the loop's thread, by the turn that is
+    // running or pending, or by the next call that queues work or drains.
+    private bool TryPostOrStop(Action action)
+    {
+        bool accepted;
+        try
+        {
+            accepted = _dispatcher.TryPost(action);
+        }
+        catch (Exception)
+        {
+            accepted = false;
+        }
+
+        if (!accepted)
+            Interlocked.Or(ref _state, Stopped);
+        return accepted;
+    }
+
+    private void RunPostedWork(Action action, bool ranInsideTryPost)
+    {
+        if (!_dispatcher.IsOnThread)
+        {
+            RaiseTraced(PostedWorkOffThreadMessage);
+            return;
+        }
+
+        if (ranInsideTryPost)
+        {
+            RaiseTraced(PostedWorkRanInsideTryPostMessage);
+            return;
+        }
+
+        if (!TakesWork)
+            return;
+
+        try
+        {
+            action();
+        }
+        catch (Exception fault) when (!IsEndOfApp(fault))
+        {
+            RaiseFault(fault);
+        }
+    }
+
     // Raises a fault the loop detected itself, with the stack trace of the call that detected it.
     private void RaiseTraced(string message)
     {
@@ -545,8 +621,9 @@ public sealed class OahuLoop : IDisposable
         _turnRunning = true;
         try
         {
-            // A fault lets the turn finish what is queued; disposal stops it after the entry that is running.
-            while (!Is(Disposed) && _queue.TryDequeue(out var entry))
+            // A fault lets the turn finish what is queued; disposal, or a stop because the dispatcher refused work posted
+            // during the turn, stops it after the entry that is running.
+            while (!Is(Disposed | Stopped) && _queue.TryDequeue(out var entry))
             {
                 try
                 {
@@ -566,5 +643,18 @@ public sealed class OahuLoop : IDisposable
             if (!TakesWork)
                 _queue.Clear();
         }
+    }
+
+    // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a
+    // dispatcher that runs it before TryPost returns to a caller on the loop's thread. Another thread may still be
+    // inside TryPost when the loop's thread runs the action, and that is allowed.
+    private sealed class PostedWork(OahuLoop loop, Action action)
+    {
+        private int _postingThread = Environment.CurrentManagedThreadId;
+
+        public void Returned() => Volatile.Write(ref _postingThread, 0);
+
+        public void Run() => loop.RunPostedWork(
+            action, Volatile.Read(ref _postingThread) == Environment.CurrentManagedThreadId);
     }
 }

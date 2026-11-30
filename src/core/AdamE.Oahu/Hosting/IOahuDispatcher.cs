@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+
 namespace AdamE.Oahu.Hosting;
 
 /// <summary>
@@ -40,24 +42,29 @@ public interface IOahuDispatcher
     /// <remarks>
     /// <para>
     /// May be called on any thread; it must be thread-safe. Actions run in the order they were posted. The loop posts
-    /// its delivery turns with it, and the end of the app after a fault.
+    /// its delivery turns with it, other work that must run on the dispatcher's thread, and the end of the app after a
+    /// fault.
     /// </para>
     /// <para>
     /// It must never run the action before it returns, even when it is called on the dispatcher's thread: it always
     /// queues. Some platform APIs that post to the UI thread run the action at once when they are called on that
     /// thread, such as MAUI's <c>MainThread.BeginInvokeOnMainThread</c> and Android's <c>Activity.RunOnUiThread</c>,
-    /// so they cannot be used for it. The loop treats a delivery turn run inside <see cref="TryPost"/> as a fault, and
-    /// when the end of the app runs inside it, the loop ends the process from a new thread.
+    /// so they cannot be used for it. The loop treats a delivery turn or other work run inside <see cref="TryPost"/> on
+    /// the dispatcher's thread as a fault, and when the end of the app runs inside it, the loop ends the process from a
+    /// new thread.
     /// </para>
     /// <para>
     /// An exception the action throws must end the process as an unhandled exception: the dispatcher must not catch it
     /// and carry on. The end of the app throws one on purpose. Where posted actions run under native frames that a
     /// managed exception must not cross, the host catches the exception at that boundary and ends the process there
-    /// itself. Either way the loop has reported the fault to its <see cref="IOahuFaultSink"/> before then.
+    /// itself. Either way the loop has reported the fault to its <see cref="IOahuFaultSink"/> before then. A host that
+    /// ends the process itself, because the platform will not, first raises <see cref="AppDomain.UnhandledException"/>
+    /// with the exception, through <see cref="ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(object)"/>, so
+    /// that the app's own crash reporting sees the fault.
     /// </para>
     /// <para>
     /// An exception thrown by <see cref="TryPost"/> itself is treated as <see langword="false"/>. A loop whose delivery
-    /// turn is refused stops, as <see cref="OahuLoop"/> describes.
+    /// turn or other work is refused stops, as <see cref="OahuLoop"/> describes.
     /// </para>
     /// </remarks>
     /// <param name="action">The work to run.</param>
