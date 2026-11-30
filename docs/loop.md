@@ -49,12 +49,12 @@ Before it is bound, a state source does this; the other sources give their own r
 Once a source is bound, it is used only on its loop's thread:
 
 - **A change on another thread is a fault, and changes nothing.** The fault is reported, and the code that tried is thrown an `OahuFaultException`, as for [running a turn off the loop's thread](#faults). For a state, setting it on another thread is a fault whether or not the value would change.
-- **Subscribing, or disposing a subscription, on another thread is a fault too**, in the same way, and subscribes or disposes nothing.
+- **Subscribing, or disposing a subscription, on another thread is a fault too**, in the same way, and subscribes or disposes nothing. Disposing a subscription that is disposed already is a fault on another thread as well; only on the loop's thread does disposing it again do nothing.
 - **Reading a state's `Current` is not checked.** A read on another thread can see a stale value, or, for a struct too large to be read in one step, a torn one, mixing parts of two values. Do not rely on it.
 
-**A source follows its loop.** Once its loop has stopped, faulted or been disposed, a change still changes the source's value, and a new observer of a state still receives the current value during its subscribe, but nothing is delivered after that, and nothing is thrown. The loop drops the work, as [One loop per thread](#one-loop-per-thread) says. A change on another thread is still a fault.
+**A source follows its loop.** Once its loop has stopped, faulted or been disposed, a change still changes the source's value, and a new observer of a state still receives the current value during its subscribe, but nothing is delivered after that, and nothing is thrown. The loop drops the work, as [One loop per thread](#one-loop-per-thread) says. A change, a subscribe or disposing a subscription on another thread is still a fault.
 
-**An observer that throws** is a fault of the source's loop, reported once for each observer that throws, and it is not thrown to the code that changed the source or subscribed. The source catches what its observers throw by the rule the loop's turn keeps for its entries, so an `OahuFaultException` that another loop threw to the observer, because it broke that loop's rules, is a fault of this loop too. The other observers of that source still receive the value in that delivery, as a faulted loop finishes the entries already queued in the turn running. A state's observer that throws during its subscribe, as it receives the current value, is a fault in the same way.
+**An observer that throws** is a fault of the source's loop, reported once for each observer that throws, unless the loop has reported that same exception instance already: one instance that two observers throw is reported once, and an `OahuFaultException` that this loop threw to the observer, because it broke this loop's rules, was reported when it was thrown and is not reported again. It is not thrown to the code that changed the source or subscribed. The source catches what its observers throw by the rule the loop's turn keeps for its entries, so an `OahuFaultException` that another loop threw to the observer, because it broke that loop's rules, is a fault of this loop too. The other observers of that source still receive the value in that delivery, as a faulted loop finishes the entries already queued in the turn running. A state's observer that throws during its subscribe, as it receives the current value, is a fault in the same way.
 
 The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such as a modal dialog, it leaves the turn at once, and the observers after it do not receive that value in that turn. The loop is faulted by then, so it delivers nothing more. During a subscribe, the end of the app is the only exception that reaches the code that subscribed, and then nothing is subscribed.
 
@@ -68,7 +68,9 @@ An observer can use the source during its callback:
 
 - **A set** changes the value at once. The observers after it in the delivery running still receive the value that delivery started with. Every observer receives the new value later in the same turn, after the entries already queued, if it differs from the last one that observer received. So each observer sees the values in the same order. A set and its reversal during the callback deliver nothing more.
 - **A subscribe** gives the new observer the current value at once, during the subscribe, and nothing from the delivery running.
-- **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running.
+- **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. Disposing it again does nothing.
+
+A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the value, the others still do, and a later value that differs from the last one it received still reaches it.
 
 ## Faults
 
@@ -115,7 +117,7 @@ A host is the Oahu package for one platform. It creates the loop of its UI threa
 
 `IsOnThread` must be true exactly on the thread the loop was created on, and false on every other.
 
-The host must make sure the UI thread has a `SynchronizationContext` that posts back to the UI thread, because the loop installs none. An app needs it: the code after an `await` in a view model's method must resume on the loop's thread, because changing a source on another thread is a fault.
+The host must make sure the UI thread has a `SynchronizationContext` that posts back to the UI thread, because the loop installs none. An app needs it: the code after an `await` in a view model's method must resume on the loop's thread, because changing a source bound to the loop on another thread is a fault.
 
 `TryPost` returns true when the action will run later on the UI thread, exactly once. A `TryPost` that returns true must run the action. The loop posts no other turn while one is pending, so a posted turn that never runs makes the loop stop delivering, and nothing reports it. It returns false when the dispatcher has stopped taking work, and then the action never runs. Platform APIs that post to the UI thread often say whether they took the work, as Android's `Handler.post` and WinUI's `DispatcherQueue.TryEnqueue` do: pass that answer on. An exception thrown by `TryPost` counts as false.
 

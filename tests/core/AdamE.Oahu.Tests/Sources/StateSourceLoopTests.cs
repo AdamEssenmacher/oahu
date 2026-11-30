@@ -78,7 +78,11 @@ public sealed class StateSourceLoopTests
     public void A_set_on_a_thread_with_no_loop_racing_the_first_subscribe_is_either_replayed_or_refused()
     {
         const int Iterations = 3_000;
-        var token = TestContext.Current.CancellationToken;
+
+        // Cancelled when the test ends, however it ends, so that a setter left spinning, because the subscribe failed
+        // before the source bound, stops and the test fails rather than hangs.
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var token = stop.Token;
         using var start = new Barrier(2);
         using var finish = new Barrier(2);
         StateSource<int>? shared = null;
@@ -88,50 +92,68 @@ public sealed class StateSourceLoopTests
         var refused = new int[Iterations];
         var setter = new Thread(() =>
         {
-            for (var i = 0; i < Iterations; i++)
+            try
             {
-                start.SignalAndWait(token);
-                var source = shared!;
-                for (var value = 1; ; value++)
+                for (var i = 0; i < Iterations; i++)
                 {
-                    try
+                    start.SignalAndWait(token);
+                    var source = shared!;
+                    for (var value = 1; ; value++)
                     {
-                        source.Set(value);
-                    }
-                    catch (OahuFaultException)
-                    {
-                        refused[i] = value;
-                        break;
+                        token.ThrowIfCancellationRequested();
+                        try
+                        {
+                            source.Set(value);
+                        }
+                        catch (OahuFaultException)
+                        {
+                            refused[i] = value;
+                            break;
+                        }
+
+                        written[i] = value;
                     }
 
-                    written[i] = value;
+                    finish.SignalAndWait(token);
                 }
-
-                finish.SignalAndWait(token);
             }
-        });
+            catch (OperationCanceledException)
+            {
+                // The test ended early; it has failed already.
+            }
+        })
+        {
+            IsBackground = true,
+        };
         setter.Start();
 
         var replayed = new List<int>[Iterations];
         var current = new int[Iterations];
         var faults = new int[Iterations];
-        for (var i = 0; i < Iterations; i++)
+        try
         {
-            using var host = new LoopHarness();
-            var source = new StateSource<int>(0);
-            shared = source;
-            var observer = new RecordingObserver<int>();
+            for (var i = 0; i < Iterations; i++)
+            {
+                using var host = new LoopHarness();
+                var source = new StateSource<int>(0);
+                shared = source;
+                var observer = new RecordingObserver<int>();
 
-            start.SignalAndWait(token);
-            using var subscription = source.Subscribe(observer);
-            finish.SignalAndWait(token);
+                start.SignalAndWait(token);
+                using var subscription = source.Subscribe(observer);
+                finish.SignalAndWait(token);
 
-            replayed[i] = observer.Values;
-            current[i] = source.Current;
-            faults[i] = host.Sink.Faults.Count;
+                replayed[i] = observer.Values;
+                current[i] = source.Current;
+                faults[i] = host.Sink.Faults.Count;
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            setter.Join();
         }
 
-        setter.Join();
         for (var i = 0; i < Iterations; i++)
         {
             // Every value the setter wrote before the bind is in the replay; the first after it was refused, and
@@ -344,6 +366,63 @@ public sealed class StateSourceLoopTests
     }
 
     [Fact]
+    public void Disposing_a_subscription_again_off_the_loops_thread_is_still_a_fault()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var subscription = source.Subscribe(new RecordingObserver<int>());
+        subscription.Dispose();
+
+        var thrown = OtherThread.Catch(subscription.Dispose);
+
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("disposed off its loop's thread", caught.Message);
+        Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
+
+        // Again on the loop's thread, it does nothing.
+        subscription.Dispose();
+        Assert.Single(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(LoopEnd.Stopped)]
+    [InlineData(LoopEnd.Faulted)]
+    [InlineData(LoopEnd.Disposed)]
+    public void After_the_loop_ends_disposing_a_subscription_off_its_thread_is_still_a_fault_and_disposes_nothing(
+        LoopEnd end)
+    {
+        var host = new LoopHarness();
+        try
+        {
+            var source = new StateSource<int>(0);
+            var observer = new RecordingObserver<int>();
+            var subscription = source.Subscribe(observer);
+            var disposed = source.Subscribe(new RecordingObserver<int>());
+            disposed.Dispose();
+            var faultsBefore = End(host, source, end);
+
+            var thrown = OtherThread.Catch(subscription.Dispose);
+            var thrownAgain = OtherThread.Catch(disposed.Dispose);
+
+            var caught = Assert.IsType<OahuFaultException>(thrown);
+            Assert.Contains("disposed off its loop's thread", caught.Message);
+            Assert.IsType<OahuFaultException>(thrownAgain);
+            Assert.Equal(faultsBefore + 2, host.Sink.Faults.Count);
+
+            // Still subscribed: running the source's delivery by hand, as a loop that lived on would, reaches it.
+            source.Set(5);
+            ((IOahuLoopEntry)source).Run();
+            Assert.Equal(5, observer.Values[^1]);
+            subscription.Dispose();
+            Assert.Equal(faultsBefore + 2, host.Sink.Faults.Count);
+        }
+        finally
+        {
+            host.Dispose();
+        }
+    }
+
+    [Fact]
     public void Current_can_be_read_on_another_thread_without_a_fault()
     {
         using var host = new LoopHarness();
@@ -443,5 +522,34 @@ public sealed class StateSourceLoopTests
         Assert.Single(host.Sink.Faults);
         Assert.Equal(0, source.Current);
         Assert.Null(OahuLoop.ForCurrentThread);
+    }
+
+    /// <summary>How a loop ends.</summary>
+    public enum LoopEnd
+    {
+        Stopped,
+        Faulted,
+        Disposed,
+    }
+
+    // Ends the host's loop the given way, with the source bound to it; returns the faults reported by then.
+    private static int End(LoopHarness host, StateSource<int> source, LoopEnd end)
+    {
+        switch (end)
+        {
+            case LoopEnd.Stopped:
+                host.Dispatcher.Mode = PostMode.Refuses;
+                source.Set(1);
+                Assert.True(host.Loop.IsStopped);
+                break;
+            case LoopEnd.Faulted:
+                host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+                break;
+            case LoopEnd.Disposed:
+                host.Dispose();
+                break;
+        }
+
+        return host.Sink.Faults.Count;
     }
 }

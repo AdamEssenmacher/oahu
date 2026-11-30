@@ -342,6 +342,160 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void One_exception_instance_thrown_by_two_observers_is_reported_once()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var fault = new InvalidOperationException("Cached.");
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log, value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+        using var third = source.Subscribe(new RecordingObserver<int>("third", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["first:1", "second:1", "third:1"], _log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void An_observer_that_lets_this_loops_own_thread_check_go_adds_no_second_report()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var other = new StateSource<int>(0);
+        using var otherSubscription = other.Subscribe(new RecordingObserver<int>());
+        Exception? thrownToObserver = null;
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value != 1)
+                return;
+            thrownToObserver = OtherThread.Catch(() => other.Set(1));
+            throw thrownToObserver!;
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunNext();
+
+        // The thread check reported its fault when it threw; the observer letting it go reports nothing more.
+        Assert.IsType<OahuFaultException>(thrownToObserver);
+        Assert.Equal(["first:1", "second:1"], _log);
+        var fault = Assert.Single(host.Sink.Faults);
+        Assert.NotSame(thrownToObserver, fault);
+        Assert.Equal(thrownToObserver!.Message, fault.Message);
+    }
+
+    [Fact]
+    public void A_values_Equals_that_throws_in_a_delivery_is_a_fault_for_that_observer_and_the_others_still_receive_the_value()
+    {
+        using var host = new LoopHarness();
+        var fuse = new Fuse();
+        var source = new StateSource<Fragile>(new Fragile(0, fuse));
+        var observers = new[]
+        {
+            new RecordingObserver<Fragile>("first", _log),
+            new RecordingObserver<Fragile>("second", _log),
+            new RecordingObserver<Fragile>("third", _log),
+        };
+        var subscriptions = observers.Select(source.Subscribe).ToList();
+        _log.Clear();
+
+        // The set compares once, then the delivery once for each observer: the second observer's comparison throws.
+        fuse.ThrowOnCall(3);
+        source.Set(new Fragile(1, fuse));
+        var escaped = Record.Exception(host.Dispatcher.RunNext);
+
+        Assert.Null(escaped);
+        Assert.Equal(["first:1", "third:1"], _log);
+        Assert.Same(fuse.Thrown, Assert.Single(host.Sink.Faults));
+
+        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
+        // would, shows the second observer's last value is still 0: a set back to 0 reaches only it, and the next
+        // change reaches everyone.
+        _log.Clear();
+        source.Set(new Fragile(0, fuse));
+        ((IOahuLoopEntry)source).Run();
+        Assert.Equal(["first:0", "third:0"], _log);
+
+        _log.Clear();
+        source.Set(new Fragile(2, fuse));
+        ((IOahuLoopEntry)source).Run();
+        Assert.Equal(["first:2", "second:2", "third:2"], _log);
+        subscriptions.ForEach(subscription => subscription.Dispose());
+    }
+
+    [Fact]
+    public void A_values_Equals_that_throws_in_Set_goes_to_the_caller_and_changes_and_queues_nothing()
+    {
+        using var host = new LoopHarness();
+        var fuse = new Fuse();
+        var initial = new Fragile(0, fuse);
+        var source = new StateSource<Fragile>(initial);
+        var observer = new RecordingObserver<Fragile>();
+        using var subscription = source.Subscribe(observer);
+
+        fuse.ThrowOnCall(1);
+        var thrown = Record.Exception(() => source.Set(new Fragile(1, fuse)));
+
+        Assert.Same(fuse.Thrown, thrown);
+        Assert.Same(initial, source.Current);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+        Assert.False(host.Loop.IsFaulted);
+
+        source.Set(new Fragile(2, fuse));
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 2], observer.Values.Select(value => value.N));
+    }
+
+    [Fact]
+    public void A_values_Equals_that_throws_in_Set_before_binding_goes_to_the_caller_and_changes_and_binds_nothing()
+    {
+        var fuse = new Fuse();
+        var initial = new Fragile(0, fuse);
+        var source = new StateSource<Fragile>(initial);
+
+        // On a thread with no loop.
+        fuse.ThrowOnCall(1);
+        var thrown = OtherThread.Catch(() => source.Set(new Fragile(1, fuse)));
+        Assert.Same(fuse.Thrown, thrown);
+        Assert.Same(initial, source.Current);
+
+        // On a thread with a loop: it does not bind, so another thread's loop can still bind the source.
+        using (var host = new LoopHarness())
+        {
+            fuse.ThrowOnCall(1);
+            thrown = Record.Exception(() => source.Set(new Fragile(1, fuse)));
+            Assert.Same(fuse.Thrown, thrown);
+            Assert.Same(initial, source.Current);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            Assert.Empty(host.Sink.Faults);
+        }
+
+        var observer = new RecordingObserver<Fragile>();
+        IReadOnlyList<Exception>? faultsThere = null;
+        OtherThread.Run(() =>
+        {
+            using var there = new LoopHarness();
+            source.Subscribe(observer).Dispose();
+            faultsThere = there.Sink.Faults;
+        });
+        Assert.Same(initial, Assert.Single(observer.Values));
+        Assert.Empty(faultsThere!);
+    }
+
+    [Fact]
     public void An_observer_that_throws_during_Subscribe_is_a_fault_and_is_not_thrown_to_the_subscriber()
     {
         using var host = new LoopHarness();
@@ -651,5 +805,37 @@ public sealed class StateSourceTests
         public bool Equals(Labelled? other) => other is not null && Key == other.Key;
 
         public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+    }
+
+    // Counts the comparisons of the values that share it, and makes one of them throw when armed.
+    private sealed class Fuse
+    {
+        private int _remaining;
+
+        public Exception? Thrown { get; private set; }
+
+        public void ThrowOnCall(int call) => _remaining = call;
+
+        public void Tick()
+        {
+            if (_remaining == 0 || --_remaining > 0)
+                return;
+            Thrown = new InvalidOperationException("Equals broke.");
+            throw Thrown;
+        }
+    }
+
+    // Equal when the numbers are; each comparison ticks the fuse. It prints as its number, for the log.
+    private sealed record Fragile(int N, Fuse Fuse)
+    {
+        public bool Equals(Fragile? other)
+        {
+            Fuse.Tick();
+            return other is not null && N == other.N;
+        }
+
+        public override int GetHashCode() => N;
+
+        public override string ToString() => N.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 }

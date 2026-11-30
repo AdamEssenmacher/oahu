@@ -28,8 +28,8 @@ namespace AdamE.Oahu;
 /// observer received. So each observer sees the values in the same order. An observer that subscribes during a
 /// delivery receives the current value at once, during <see cref="Subscribe"/>, and nothing more from the delivery
 /// running. Disposing a subscription stops delivery to it at once, also later in a delivery that is running, and also
-/// when the observer disposes its own or another observer's subscription during its callback. Disposing it again does
-/// nothing.
+/// when the observer disposes its own or another observer's subscription during its callback. Disposing it again on
+/// the loop's thread does nothing; disposing it on another thread, the first time or again, is a fault, as below.
 /// </para>
 /// <para>
 /// <b>The loop.</b> A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop,
@@ -44,21 +44,32 @@ namespace AdamE.Oahu;
 /// <b>Threads.</b> Once the source is bound, it is used only on its loop's thread. <see cref="Set"/>,
 /// <see cref="Subscribe"/> or disposing a subscription on another thread is a fault: it is reported to the loop's
 /// host, the caller is thrown an <see cref="OahuFaultException"/>, and nothing changes, is subscribed or is disposed.
-/// <see cref="Set"/> is checked whether or not the value would change. Reading <see cref="Current"/> is not checked;
-/// read on another thread, it can be stale, or torn for a large struct, and must not be relied on.
+/// <see cref="Set"/> is checked whether or not the value would change, and disposing a subscription whether or not it
+/// is disposed already. Reading <see cref="Current"/> is not checked; read on another thread, it can be stale, or torn
+/// for a large struct, and must not be relied on.
 /// </para>
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
 /// changes <see cref="Current"/>, and <see cref="Subscribe"/> still delivers the current value at once, but nothing is
-/// delivered after that, and nothing is thrown. A source bound to a disposed loop stays bound to it, even when its
-/// thread has a new loop.
+/// delivered after that, and nothing is thrown. On another thread, a set, a subscribe or disposing a subscription is
+/// still a fault. A source bound to a disposed loop stays bound to it, even when its thread has a new loop.
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws, in a delivery turn or during <see cref="Subscribe"/>,
-/// is a fault of the loop, reported once for each observer that throws. That includes an
-/// <see cref="OahuFaultException"/> that another loop threw to the observer because it broke that loop's rules. It is
-/// not thrown to the code that set the source or subscribed. The other observers still receive the value in that
-/// delivery, as a faulted loop finishes the work already queued in the turn running.
+/// is a fault of the loop, reported once for each observer that throws, unless the loop has reported that same
+/// exception instance already: one instance that two observers throw is reported once, and an
+/// <see cref="OahuFaultException"/> this loop threw to the observer because it broke this loop's rules was reported
+/// when it was thrown, and is not reported again. An <see cref="OahuFaultException"/> that another loop threw to the
+/// observer because it broke that loop's rules is a fault of this loop too. It is not thrown to the code that set the
+/// source or subscribed. The other observers still receive the value in that delivery, as a faulted loop finishes the
+/// work already queued in the turn running.
+/// </para>
+/// <para>
+/// <b>A value's own Equals that throws.</b> When it throws as <see cref="Set"/> compares the value with
+/// <see cref="Current"/>, the exception goes to the caller of <see cref="Set"/>, as any exception would, and nothing
+/// changes, is queued or is bound. When it throws in a delivery, as the source compares the value with the last one an
+/// observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the
+/// value, the others still do, and a later value that differs from the last one it received still reaches it.
 /// </para>
 /// <para>
 /// The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such
@@ -126,7 +137,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// nothing, queues nothing and binds nothing. Otherwise <see cref="Current"/> changes at once, and, if the source
     /// has observers, its delivery is queued on its loop at the first change since its last delivery. While it has
     /// none, nothing is queued: a later observer receives the current value during <see cref="Subscribe"/>. A set
-    /// during an observer's callback is delivered later in the same turn.
+    /// during an observer's callback is delivered later in the same turn. If the value's own Equals throws as it is
+    /// compared with <see cref="Current"/>, the exception goes to the caller, and nothing changes, is queued or is
+    /// bound.
     /// </para>
     /// <para>
     /// The first change on a thread that has a loop binds the source to that loop. On a thread with no loop, before
@@ -237,12 +250,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             for (var i = 0; i < count; i++)
             {
                 var subscription = _subscriptions[i];
-                var observer = subscription.Observer;
-                if (observer is null || EqualityComparer<T>.Default.Equals(subscription.Last, value))
-                    continue;
-
-                subscription.Last = value;
-                Deliver(loop, observer, value);
+                if (subscription.Observer is { } observer)
+                    DeliverIfDifferent(loop, subscription, observer, value);
             }
         }
         finally
@@ -253,6 +262,24 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
                 _disposedWhileDelivering = false;
                 _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
             }
+        }
+    }
+
+    // As Deliver, when the value differs from the last one the observer received. A value's Equals that throws is a
+    // fault for this observer in the same way, and its last value stays as it was: it did not receive this one.
+    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, IObserver<T> observer, T value)
+    {
+        try
+        {
+            if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
+                return;
+
+            subscription.Last = value;
+            observer.OnNext(value);
+        }
+        catch (Exception fault) when (!loop.IsEndOfApp(fault))
+        {
+            loop.RaiseFault(fault);
         }
     }
 

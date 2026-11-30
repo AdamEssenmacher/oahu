@@ -37,7 +37,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// Disposing a subscription stops all delivery to it at once, even later in a delivery turn that is already running,
-/// and even when the observer disposes it during its own callback. Disposing it again does nothing.
+/// and even when the observer disposes it during its own callback. Disposing it again on the UI thread does nothing.
 /// </para>
 /// <para>
 /// A stream of events never completes and never fails: it never calls <see cref="IObserver{T}.OnCompleted"/> or

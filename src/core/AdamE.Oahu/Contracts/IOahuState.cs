@@ -31,7 +31,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// Disposing a subscription stops all delivery to it at once, even later in a delivery turn that is already running,
-/// and even when the observer disposes it during its own callback. Disposing it again does nothing.
+/// and even when the observer disposes it during its own callback. Disposing it again on the UI thread does nothing.
 /// </para>
 /// <para>
 /// A state never completes and never fails: it never calls <see cref="IObserver{T}.OnCompleted"/> or
@@ -39,10 +39,11 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// A state is used only on the UI thread: <see cref="Current"/> is read there, observers subscribe and dispose their
-/// subscriptions there, and values are delivered there. Changing a state's value on another
-/// thread is a fault. Reading <see cref="Current"/>, subscribing or disposing a subscription on another thread is a
-/// mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation must not
-/// rely on it being allowed. <see cref="StateSource{T}"/> says what Oahu's own state does.
+/// subscriptions there, and values are delivered there. Changing a state's value on another thread is a fault once
+/// its source is bound to a loop, which it is from its first subscribe or change on a thread that has a loop; before
+/// that, <see cref="StateSource{T}"/> accepts a change on a thread with no loop. Reading <see cref="Current"/>,
+/// subscribing or disposing a subscription on another thread is a mistake too; whether Oahu reports it as a fault is
+/// specified with the sources, so an implementation must not rely on it being allowed. <see cref="StateSource{T}"/> says what Oahu's own state does.
 /// </para>
 /// <para>
 /// An exception thrown by an observer is a fault. <see cref="StateSource{T}"/> gives the details for Oahu's own state.
