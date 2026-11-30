@@ -61,6 +61,31 @@ public sealed class EventSourceTests
     }
 
     [Fact]
+    public void An_observer_subscribed_during_a_delivery_receives_only_what_is_published_after_it_subscribed()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var late = new RecordingObserver<int>();
+        IDisposable? lateSubscription = null;
+        using var subscription = source.Subscribe(
+            new RecordingObserver<int>(then: _ => lateSubscription ??= source.Subscribe(late)));
+
+        // 2 is still pending when the first observer, receiving 1, subscribes the late one.
+        source.Publish(1);
+        source.Publish(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.NotNull(lateSubscription);
+        Assert.Empty(late.Values);
+
+        source.Publish(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([3], late.Values);
+        lateSubscription.Dispose();
+    }
+
+    [Fact]
     public void Equal_occurrences_are_two_deliveries()
     {
         using var host = new LoopHarness();

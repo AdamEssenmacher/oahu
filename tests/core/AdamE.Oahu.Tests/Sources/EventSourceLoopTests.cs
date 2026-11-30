@@ -7,6 +7,30 @@ namespace AdamE.Oahu.Tests.Sources;
 public sealed class EventSourceLoopTests
 {
     [Fact]
+    public void Subscribe_needs_an_observer_and_binds_nothing_without_one()
+    {
+        var source = new EventSource<int>();
+        LoopHarness? there = null;
+        OtherThread.Run(() =>
+        {
+            there = new LoopHarness();
+            Assert.Throws<ArgumentNullException>("observer", () => source.Subscribe(null!));
+        });
+
+        try
+        {
+            using var host = new LoopHarness();
+            using var subscription = source.Subscribe(new RecordingObserver<int>());
+            Assert.Empty(host.Sink.Faults);
+            Assert.Empty(there!.Sink.Faults);
+        }
+        finally
+        {
+            there!.Dispose();
+        }
+    }
+
+    [Fact]
     public void Subscribe_on_a_thread_with_no_loop_throws_and_subscribes_and_binds_nothing()
     {
         var source = new EventSource<int>();
