@@ -18,6 +18,15 @@ public sealed class OahuTestLoopTests
 
     private static string ThisFile([CallerFilePath] string path = "") => path;
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference TimeOutAndDispose(Task pending)
+    {
+        var loop = new OahuTestLoop();
+        Assert.Throws<TimeoutException>(() => loop.RunUntil(pending, TimeSpan.FromMilliseconds(20)));
+        loop.Dispose();
+        return new WeakReference(loop);
+    }
+
     [Fact]
     public void Posted_work_and_turns_run_in_the_order_they_were_posted_including_work_posted_while_they_run()
     {
@@ -324,7 +333,7 @@ public sealed class OahuTestLoopTests
         var thrown = Assert.Throws<TimeoutException>(loop.Run);
 
         Assert.Same(fault, thrown.InnerException);
-        Assert.Contains("A fault was raised: ", thrown.Message);
+        Assert.EndsWith(" A fault was raised: it is the inner exception.", thrown.Message);
         Assert.Same(fault, loop.TakeFault());
     }
 
@@ -332,12 +341,26 @@ public sealed class OahuTestLoopTests
     public void A_run_during_which_another_thread_disposes_the_test_loop_throws()
     {
         using var loop = new OahuTestLoop();
-        loop.Dispatcher.TryPost(() => Task.Run(loop.Dispose).Wait());
+        loop.Dispatcher.TryPost(() => OtherThread.Run(loop.Dispose));
         loop.Dispatcher.TryPost(() => _log.Add("dropped"));
 
         Assert.Throws<ObjectDisposedException>(loop.Run);
 
         Assert.Empty(_log);
+    }
+
+    [Fact]
+    public void A_disposed_test_loop_is_not_kept_by_its_thread_or_by_a_task_a_run_stopped_waiting_for()
+    {
+        var pending = new TaskCompletionSource();
+
+        var loop = TimeOutAndDispose(pending.Task);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(loop.IsAlive);
+        GC.KeepAlive(pending);
     }
 
     [Fact]

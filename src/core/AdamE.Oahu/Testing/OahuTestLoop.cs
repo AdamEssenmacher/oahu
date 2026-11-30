@@ -41,9 +41,10 @@ public sealed class OahuTestLoop : IDisposable
     // 7. After Dispose, a post is accepted and dropped, and a fault reported is dropped. So nothing can make the loop
     //    end the test process: a fault raised before Dispose is thrown by Dispose; one raised after fails no test.
 
-    // The last test loop created on the calling thread: how a second one names the first.
+    // The last test loop created on the calling thread: how a second one names the first. Weak, so that an idle thread
+    // does not keep a disposed test loop; one not disposed is kept by its loop, which the thread holds.
     [ThreadStatic]
-    private static OahuTestLoop? t_current;
+    private static WeakReference<OahuTestLoop>? t_current;
 
     private readonly Thread _thread = Thread.CurrentThread;
     private readonly string _createdAt;
@@ -78,7 +79,8 @@ public sealed class OahuTestLoop : IDisposable
         [CallerFilePath] string createdInFile = "",
         [CallerLineNumber] int createdOnLine = 0)
     {
-        if (t_current is { } earlier && ReferenceEquals(OahuLoop.ForCurrentThread, earlier._loop))
+        if (t_current is { } last && last.TryGetTarget(out var earlier) &&
+            ReferenceEquals(OahuLoop.ForCurrentThread, earlier._loop))
         {
             throw new InvalidOperationException(
                 "This thread already has an Oahu test loop, " + earlier._createdAt + ". A thread has one test loop " +
@@ -89,7 +91,7 @@ public sealed class OahuTestLoop : IDisposable
             (createdBy is ".ctor" or ".cctor" ? "" : ", in " + createdBy);
         _host = new Host(this);
         _loop = new OahuLoop(_host, _host);
-        t_current = this;
+        t_current = new WeakReference<OahuTestLoop>(this);
     }
 
     /// <summary>The loop the test loop runs. The core's tests use it to queue entries.</summary>
@@ -294,8 +296,9 @@ public sealed class OahuTestLoop : IDisposable
     private static long DeadlineAfter(TimeSpan limit) =>
         Environment.TickCount64 + (long)Math.Ceiling(limit.TotalMilliseconds);
 
-    // Called under the lock. A task that failed throws its own exception instead. A fault waiting to be thrown is the
-    // inner exception, so that the timeout does not hide it.
+    // Called under the lock, so it runs no code of the test's: a fault is not described here, since reading its message
+    // is. A task that failed throws its own exception instead. A fault waiting to be thrown is the inner exception, so
+    // that the timeout does not hide it.
     private TimeoutException TimedOut(TimeSpan limit, Task? task, string state)
     {
         if (task is { IsCompleted: true, IsCompletedSuccessfully: false })
@@ -304,7 +307,7 @@ public sealed class OahuTestLoop : IDisposable
         var fault = _faults.Count > 0 ? _faults[0] : null;
         return new(
             (task is { IsCompleted: false } ? "The task did not complete" : "The run did not end") + " within " + limit +
-            ", and " + state + "." + (fault is null ? "" : " A fault was raised: " + OahuLoop.Describe(fault)),
+            ", and " + state + "." + (fault is null ? "" : " A fault was raised: it is the inner exception."),
             fault);
     }
 
@@ -355,6 +358,7 @@ public sealed class OahuTestLoop : IDisposable
         // this is registered, or have completed already. So the documentation promises nothing about other code that
         // awaits the task. It is not posted work: a run that only has this left has nothing left to run.
         var finished = false;
+        using var registration = new CancellationTokenSource();
         task.ContinueWith(
             _ =>
             {
@@ -364,10 +368,25 @@ public sealed class OahuTestLoop : IDisposable
                     Monitor.PulseAll(_gate);
                 }
             },
-            CancellationToken.None,
+            registration.Token,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
+        try
+        {
+            WaitFor(task, deadline, limit, () => finished);
+        }
+        finally
+        {
+            // Detaches the continuation, so that a task that outlives a run that failed does not keep the test loop.
+            registration.Cancel();
+        }
+
+        task.GetAwaiter().GetResult();
+    }
+
+    private void WaitFor(Task task, long deadline, TimeSpan limit, Func<bool> finished)
+    {
         while (true)
         {
             RunPosted(deadline, limit, task);
@@ -376,8 +395,8 @@ public sealed class OahuTestLoop : IDisposable
                 ObjectDisposedException.ThrowIf(_disposed, this);
                 if (_posted.Count > 0)
                     continue;
-                if (finished)
-                    break;
+                if (finished())
+                    return;
 
                 var remaining = deadline - Environment.TickCount64;
                 if (remaining <= 0)
@@ -387,8 +406,6 @@ public sealed class OahuTestLoop : IDisposable
                 Monitor.Wait(_gate, (int)Math.Min(remaining, int.MaxValue));
             }
         }
-
-        task.GetAwaiter().GetResult();
     }
 
     // Runs posted work until none is left. The deadline is checked between pieces of work.
