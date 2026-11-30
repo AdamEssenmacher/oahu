@@ -1,0 +1,239 @@
+using AdamE.Oahu.Hosting;
+
+namespace AdamE.Oahu;
+
+/// <summary>
+/// Events a view model owns and publishes: the source behind an <see cref="IOahuEvents{T}"/> of a contract, such as a
+/// message to show once.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Delivery.</b> An occurrence is delivered once to each observer that was subscribed when it was published, in the
+/// order published, unless that observer's subscription is disposed first. Nothing is replayed: a later observer
+/// receives only what is published after it subscribed. Occurrences are never merged: two publishes are two deliveries,
+/// even when their values are equal. A publish while the source has no observers reaches no one, and queues nothing.
+/// The events never complete and never fail.
+/// </para>
+/// <para>
+/// <b>When.</b> Observers receive an occurrence in a delivery turn of the source's loop, never during
+/// <see cref="Publish"/>. A publish made while a delivery turn is running is delivered in that turn; any other publish
+/// is delivered in the next turn. The source has one place in the loop's queue, set when its first pending occurrence
+/// is published; an occurrence published while the source is already queued is delivered at that place, after the
+/// source's earlier occurrences.
+/// </para>
+/// <para>
+/// <b>Disposal.</b> Disposing a subscription stops all delivery to it at once, also later in a delivery that is
+/// running, and also when the observer disposes it during its own callback. Disposing it again on the loop's thread
+/// does nothing.
+/// </para>
+/// <para>
+/// <b>The loop and threads.</b> The source binds and keeps to its loop as <see cref="StateSource{T}"/> does, with a
+/// publish in place of a change: it binds at its first subscribe or publish on a thread that has a loop, and never
+/// binds to another. <see cref="Subscribe"/> on a thread with no loop, before the source is bound, throws an
+/// <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Publish"/> there drops the occurrence,
+/// since no one can have subscribed yet, and leaves the source unbound. Once the source is bound, publishing,
+/// subscribing or disposing a subscription on another thread is a fault: it is reported to the loop's host, the caller
+/// is thrown an <see cref="OahuFaultException"/>, and nothing is published, subscribed or disposed.
+/// </para>
+/// <para>
+/// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Publish"/> does
+/// nothing and <see cref="Subscribe"/> succeeds, but the observer receives nothing, and nothing is thrown. On another
+/// thread they are still faults.
+/// </para>
+/// <para>
+/// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, and the other observers still
+/// receive the occurrence, as for <see cref="StateSource{T}"/>; it is not thrown to the code that published. The one
+/// exception is the loop's end of the app, run by an observer in a nested run loop: it leaves the turn at once.
+/// </para>
+/// </remarks>
+/// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
+public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
+{
+    private const string NoLoopMessage =
+        "An EventSource was subscribed to on a thread that has no Oahu loop. A source binds to the loop of the thread " +
+        "it is first subscribed to or published to on: subscribe on the UI thread.";
+
+    private const string PublishedOffThreadMessage =
+        "An EventSource was published to off its loop's thread. A source is published to only on the thread of the " +
+        "loop it is bound to: the UI thread.";
+
+    private const string SubscribedOffThreadMessage =
+        "An EventSource was subscribed to off its loop's thread. A source is subscribed to only on the thread of the " +
+        "loop it is bound to: the UI thread.";
+
+    private const string DisposedOffThreadMessage =
+        "A subscription to an EventSource was disposed off its loop's thread. A subscription is disposed only on the " +
+        "thread of the loop its source is bound to: the UI thread.";
+
+    // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
+    // so that the delivery's indexes hold. The loop's thread only. Its monitor is also the binding lock, as in
+    // StateSource: taken only while the source is unbound, so the bound path takes no lock.
+    private readonly List<Subscription> _subscriptions = [];
+
+    // The occurrences published and not yet delivered, each with its number. Its array is reused, so publishing
+    // allocates nothing once it has grown. The loop's thread only.
+    private readonly Queue<(long Number, T Occurrence)> _pending = new();
+
+    // Written once, under the binding lock, by the first subscribe or publish on a thread that has a loop; read on any
+    // thread, with Volatile.Read.
+    private OahuLoop? _loop;
+
+    // The number of the last occurrence queued. A subscription remembers it as it subscribes, and receives only
+    // occurrences with a greater number. The loop's thread only.
+    private long _published;
+
+    // The subscriptions not disposed. The list also holds, during a delivery, those disposed in it. The loop's thread
+    // only.
+    private int _live;
+
+    // The loop's thread only.
+    private bool _queued;
+    private bool _delivering;
+    private bool _disposedWhileDelivering;
+
+    /// <summary>Creates a source of events.</summary>
+    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or publish.</remarks>
+    public EventSource()
+    {
+    }
+
+    /// <summary>Publishes an occurrence. Each observer subscribed now receives it in a later delivery turn.</summary>
+    /// <remarks>
+    /// <para>
+    /// The occurrence is never compared with another: each publish is one delivery to each observer. While the source
+    /// has no observers, it reaches no one and nothing is queued. A publish made while a delivery turn is running is
+    /// delivered in that turn; any other publish is delivered in the next turn.
+    /// </para>
+    /// <para>
+    /// The first publish on a thread that has a loop binds the source to that loop. On a thread with no loop, before
+    /// the source is bound, the occurrence is dropped and the source stays unbound; such a publish either completes
+    /// before the source binds or is a fault, never both. Once the source's loop has stopped, faulted or been
+    /// disposed, a publish on its thread does nothing.
+    /// </para>
+    /// </remarks>
+    /// <param name="occurrence">The occurrence's value.</param>
+    /// <exception cref="OahuFaultException">
+    /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
+    /// published.
+    /// </exception>
+    public void Publish(T occurrence)
+    {
+        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_subscriptions, ref _loop);
+        if (loop is null)
+            return;
+
+        loop.CheckThread(PublishedOffThreadMessage);
+
+        // A publish on a loop that has stopped, faulted or been disposed is dropped. Without this, occurrences published
+        // to such a loop would pile up without limit, since its entry never runs again. What was pending before is left
+        // alone: a loop that is only faulted still finishes the entries queued in the turn it is running, this one too.
+        if (_live == 0 || !loop.TakesWork)
+            return;
+
+        _pending.Enqueue((++_published, occurrence));
+        if (_queued)
+            return;
+
+        _queued = true;
+        loop.Enqueue(this);
+    }
+
+    /// <summary>
+    /// Subscribes <paramref name="observer"/>, which receives each occurrence published from now on, in a later
+    /// delivery turn.
+    /// </summary>
+    /// <remarks>
+    /// The first subscribe on a thread that has a loop binds the source to that loop, unless a publish has bound it
+    /// already. The observer receives nothing during this call, nothing published before it, and never
+    /// <see cref="IObserver{T}.OnCompleted"/> or <see cref="IObserver{T}.OnError"/>. Once the loop has stopped,
+    /// faulted or been disposed, the subscribe succeeds and the observer receives nothing.
+    /// </remarks>
+    /// <param name="observer">The observer.</param>
+    /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="observer"/> is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop. Nothing is subscribed.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
+    /// subscribed.
+    /// </exception>
+    public IDisposable Subscribe(IObserver<T> observer)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+
+        var loop = Volatile.Read(ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? throw new InvalidOperationException(NoLoopMessage);
+        loop.CheckThread(SubscribedOffThreadMessage);
+
+        var subscription = new Subscription(this, observer, _published);
+        _subscriptions.Add(subscription);
+        _live++;
+        return subscription;
+    }
+
+    /// <summary>Delivers the occurrences pending now, in the order published.</summary>
+    void IOahuLoopEntry.Run()
+    {
+        _queued = false;
+        var loop = _loop!;
+
+        // Only the occurrences pending when the delivery starts: one published during it queues the source again, so it
+        // is delivered later in the same turn, after the entries already queued, as a state's set is.
+        var count = _pending.Count;
+        _delivering = true;
+        try
+        {
+            for (; count > 0; count--)
+            {
+                var (number, occurrence) = _pending.Dequeue();
+
+                // A subscription added during the delivery comes after the others, and its Since is too great.
+                for (var i = 0; i < _subscriptions.Count; i++)
+                {
+                    var subscription = _subscriptions[i];
+                    if (subscription.Since < number && subscription.Observer is { } observer)
+                        SourceLoop.Deliver(loop, observer, occurrence);
+                }
+            }
+        }
+        finally
+        {
+            _delivering = false;
+            if (_disposedWhileDelivering)
+            {
+                _disposedWhileDelivering = false;
+                _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
+            }
+        }
+    }
+
+    private void Remove(Subscription subscription)
+    {
+        _live--;
+        if (_delivering)
+            _disposedWhileDelivering = true;
+        else
+            _subscriptions.Remove(subscription);
+    }
+
+    private sealed class Subscription(EventSource<T> source, IObserver<T> observer, long since) : IDisposable
+    {
+        // Null once disposed, so that the source holds the observer no longer.
+        public IObserver<T>? Observer { get; private set; } = observer;
+
+        // The number of the last occurrence queued before this subscription.
+        public long Since { get; } = since;
+
+        public void Dispose()
+        {
+            Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
+            if (Observer is null)
+                return;
+
+            Observer = null;
+            source.Remove(this);
+        }
+    }
+}
