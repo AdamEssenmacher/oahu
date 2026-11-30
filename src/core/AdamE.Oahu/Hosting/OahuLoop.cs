@@ -321,7 +321,8 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// The action runs as a run of its own, like a turn, so that entries it queues are delivered in that run. It never
     /// runs inside another run: if one is in progress when the dispatcher reaches it, as in a nested run loop an entry
-    /// pumps, the loop posts it again when that run ends. An exception it throws is a fault.
+    /// pumps, the loop posts it again when that run ends, behind work posted in the meantime. An exception it throws is
+    /// a fault.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>

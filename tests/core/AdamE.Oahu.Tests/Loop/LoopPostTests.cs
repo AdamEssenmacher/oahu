@@ -179,7 +179,7 @@ public sealed class LoopPostTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_waiting_work_goes_out_of_the_run()
+    public void The_end_of_the_app_run_by_a_nested_run_loop_in_posted_work_goes_out_of_the_run()
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
@@ -255,6 +255,44 @@ public sealed class LoopPostTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal(["a", "pump returned", "b", "c", "first", "second"], _log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Work_the_dispatcher_reaches_while_other_posted_work_runs_is_posted_again()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Post(() =>
+        {
+            host.Loop.Post(() => _log.Add("second"));
+            host.Dispatcher.RunNext();
+            _log.Add("first done");
+        });
+
+        host.Dispatcher.RunNext();
+        Assert.Equal(["first done"], _log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunNext();
+        Assert.Equal(["first done", "second"], _log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Work_posted_again_runs_after_work_posted_in_the_meantime()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() => _log.Add("first"));
+            host.Dispatcher.RunNext();
+            host.Loop.Post(() => _log.Add("second"));
+        }));
+
+        host.Dispatcher.RunPosted();
+
+        // "first" was reached during the run, so it is posted again when the run ends, behind "second".
+        Assert.Equal(["a", "second", "first"], _log);
         Assert.Empty(host.Sink.Faults);
     }
 
