@@ -447,7 +447,8 @@ public sealed class OahuLoop : IDisposable
     /// <summary>The default <see cref="EndOnNewThread"/>: starts the thread <see cref="CreateLastResortThread"/> makes.</summary>
     internal static void EndOnNewThreadByDefault(OahuFaultException end) => CreateLastResortThread(end).Start();
 
-    private bool TakesWork => Volatile.Read(ref _state) == 0;
+    /// <summary>Whether the loop still takes work: it has not stopped, faulted or been disposed. Any thread.</summary>
+    internal bool TakesWork => Volatile.Read(ref _state) == 0;
 
     private bool Is(int bit) => (Volatile.Read(ref _state) & bit) != 0;
 

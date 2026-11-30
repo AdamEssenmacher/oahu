@@ -4,8 +4,9 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// These rules are requirements on every implementation. Oahu's own sources keep them, except that
-/// <c>EventSource&lt;T&gt;</c> can hold occurrences for its first observer, as below. An implementation of your own,
-/// such as an adapter, must keep them all, because the exporter and other observers rely on them.
+/// <c>EventSource&lt;T&gt;</c> will hold occurrences for its first observer, as below; it cannot yet, and that
+/// arrives in a later change. An implementation of your own, such as an adapter, must keep them all, because the
+/// exporter and other observers rely on them.
 /// </para>
 /// <para>
 /// Nothing is replayed: a new observer receives only occurrences published after it subscribed. Each occurrence is
@@ -48,9 +49,11 @@ namespace AdamE.Oahu;
 /// occurrences are delivered there. Publishing an occurrence on
 /// another thread is a fault once its source is bound to a loop. Subscribing or disposing a subscription on another thread is a mistake too; whether
 /// Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed.
+/// <see cref="EventSource{T}"/> says what Oahu's own event source does.
 /// </para>
 /// <para>
-/// An exception thrown by an observer is a fault. The details arrive with the sources.
+/// An exception thrown by an observer is a fault. <see cref="EventSource{T}"/> gives the details for Oahu's own
+/// event source.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>

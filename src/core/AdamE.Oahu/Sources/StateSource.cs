@@ -228,7 +228,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = Volatile.Read(ref _loop) ?? BindForSubscribe();
+        var loop = Volatile.Read(ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
         // Added before the replay, so that a set from inside the replay is delivered to this observer later.
@@ -237,7 +239,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         _subscriptions.Add(subscription);
         try
         {
-            Deliver(loop, observer, value);
+            SourceLoop.Deliver(loop, observer, value);
         }
         catch
         {
@@ -280,8 +282,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         }
     }
 
-    // As Deliver, when the value differs from the last one the observer received. A value's Equals that throws is a
-    // fault for this observer in the same way, and its last value stays as it was: it did not receive this one.
+    // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
+    // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
+    // one.
     private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, IObserver<T> observer, T value)
     {
         try
@@ -290,22 +293,6 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
                 return;
 
             subscription.Last = value;
-            observer.OnNext(value);
-        }
-        catch (Exception fault) when (!loop.IsEndOfApp(fault))
-        {
-            loop.RaiseFault(fault);
-        }
-    }
-
-    // An observer that throws is a fault, and the delivery goes on with the next observer: the rule the loop's turn
-    // keeps for its entries. An OahuFaultException another loop threw to the observer is a fault here too; raising one
-    // this loop reported already reports nothing. Only this loop's end of the app goes on out, as it goes out of the
-    // turn: it is there to end the app.
-    private static void Deliver(OahuLoop loop, IObserver<T> observer, T value)
-    {
-        try
-        {
             observer.OnNext(value);
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
@@ -338,22 +325,6 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             Volatile.Write(ref _loop, here);
             boundHere = true;
             return here;
-        }
-    }
-
-    // Under the binding lock, so that a set on a thread with no loop is not halfway through when the source binds. The
-    // first binding wins, so a source never binds to a second loop; a loser's thread check then fails.
-    private OahuLoop BindForSubscribe()
-    {
-        lock (_subscriptions)
-        {
-            var loop = _loop;
-            if (loop is not null)
-                return loop;
-
-            loop = OahuLoop.ForCurrentThread ?? throw new InvalidOperationException(NoLoopMessage);
-            Volatile.Write(ref _loop, loop);
-            return loop;
         }
     }
 
