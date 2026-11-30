@@ -581,14 +581,16 @@ public sealed class OahuWriter
     /// follows is that char, as a lone surrogate. The message shows the key with backslashes and double quotes escaped,
     /// and each of these chars written as \uXXXX: control characters, surrogates (both halves of a pair too), ellipses
     /// (U+2026), format characters (Unicode category Cf, such as U+200B, U+200D, U+FEFF, U+00AD and the bidirectional
-    /// controls), U+2028, U+2029 and every space separator (Zs) other than U+0020, such as U+00A0 and U+3000. Letters of
-    /// every script and U+0020 print as themselves, and so do combining marks, private-use and unassigned chars, which
-    /// are not escaped. The message shows at most 32 chars of the key before the reported char and 32 after it, counted
-    /// in the key, not in the printed text, with an unescaped ellipsis where the key is cut, one char fewer at an edge
-    /// that would split a surrogate pair; a key that fits is shown whole. An ellipsis in the key is escaped so that a cut
-    /// key is never mistaken for an uncut one, and an invisible char is escaped so that the reported index can be
-    /// counted in the printed key. The check scans the key once and allocates nothing for a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns,
-    /// not the bytes <paramref name="writeRow"/> writes for it.
+    /// controls), U+2028, U+2029 and every space separator (Zs) other than U+0020, such as U+00A0 and U+3000. Letters
+    /// of every script and U+0020 print as themselves, and so do combining marks, private-use and unassigned chars,
+    /// which are not escaped. The joiners U+200C and U+200D inside a word of Arabic, Persian or Indic text are format
+    /// characters, so they are escaped too. The message shows at most 32 chars of the key before the reported char and
+    /// 32 after it, counted in the key, not in the printed text, with an unescaped ellipsis where the key is cut, one
+    /// char fewer at an edge that would split a surrogate pair; a key that fits is shown whole. An ellipsis in the key
+    /// is escaped so that a cut key is never mistaken for an uncut one, and a format char or unusual space is escaped
+    /// so the reported index can be counted in the printed key. The check scans the key once and allocates nothing for
+    /// a valid key. It checks what <see cref="IOahuKeyed.Key"/> returns, not the bytes <paramref name="writeRow"/>
+    /// writes for it.
     /// </para>
     /// <para>
     /// Pass a method group of a static method or a <see langword="static"/> lambda for <paramref name="writeRow"/>, so
