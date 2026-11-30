@@ -229,9 +229,9 @@ public sealed class LoopPostTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Work_that_arrives_during_a_run_waits_for_the_entries_queued_so_far_then_runs_in_order(bool drained)
+    public void Work_the_dispatcher_reaches_during_a_run_is_posted_again_and_runs_in_a_later_pass(bool drained)
     {
-        // A nested run loop, such as a modal pumped from an entry, runs the posted work during the run.
+        // A nested run loop, such as a modal pumped from an entry, reaches the posted work during the run.
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
         {
@@ -248,14 +248,36 @@ public sealed class LoopPostTests
         else
             host.Dispatcher.RunNext();
 
-        // The waiting work runs before the call that ran the run returns, a drain included.
+        // Posted work never runs inside a run, a drain included: it is posted again when the run ends.
+        Assert.Equal(["a", "pump returned", "b", "c"], _log);
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+
         Assert.Equal(["a", "pump returned", "b", "c", "first", "second"], _log);
-        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
-    public void Entries_queued_by_waiting_work_are_delivered_before_the_next_waiting_action()
+    public void A_dispatcher_that_refuses_work_posted_again_stops_the_loop()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Loop.Post(() => _log.Add("waiting"));
+            host.Dispatcher.RunNext();
+            host.Dispatcher.Mode = PostMode.Refuses;
+        }));
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(["a"], _log);
+        Assert.True(host.Loop.IsStopped);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Entries_queued_by_posted_work_are_delivered_in_its_own_run()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
@@ -270,7 +292,13 @@ public sealed class LoopPostTests
         }));
 
         host.Dispatcher.RunNext();
+        Assert.Equal(["a"], _log);
 
+        // Each piece of work is a run of its own, and the entries it queues are delivered in that run.
+        host.Dispatcher.RunNext();
+        Assert.Equal(["a", "first", "queued by the first"], _log);
+
+        host.Dispatcher.RunNext();
         Assert.Equal(["a", "first", "queued by the first", "second"], _log);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
@@ -289,11 +317,11 @@ public sealed class LoopPostTests
         });
         host.Loop.Enqueue(new LoggingEntry("a", _log));
 
-        // The posted work's run delivers "a", queued so far, first. Inside the work, the drain and the posted turn,
-        // which the nested run loop runs, deliver nothing: the run delivers "b" after the work.
+        // Inside the work, the drain and the posted turn, which the nested run loop runs, deliver nothing: the work's
+        // run delivers the entries after the work.
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["a", "work done", "b"], _log);
+        Assert.Equal(["work done", "a", "b"], _log);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }

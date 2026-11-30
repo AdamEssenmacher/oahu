@@ -34,7 +34,7 @@ Some work must run on the loop's thread but is not a delivery turn, such as an e
 - **From any thread, later.** Work can be posted from any thread. It runs on the loop's thread in a later pass of the run loop, never during the call that posted it.
 - **Refused.** If the dispatcher does not take the work, the loop stops, as it does for a delivery turn the thread refuses. The work never runs, and the code that posted it receives no exception.
 - **On a loop that has ended.** Work posted to a loop that is disposed, stopped or faulted is dropped, and so is work that has not started when the loop ends.
-- **During a run.** Posted work runs as a run of its own, like a turn, and entries it queues are delivered in that run. Work that arrives while a run is in progress, as in a nested run loop such as a modal dialog, waits: it runs at the end of that run, after the entries queued so far, in the order it arrived.
+- **A run of its own.** Posted work runs as a run of its own, like a turn, and entries it queues are delivered in that run. It never runs inside another run. If the dispatcher reaches it while a run is in progress, as in a nested run loop such as a modal dialog, the loop posts it again when that run ends, so it runs in a later pass.
 - **No more turns.** A turn or a drain asked for during a run, by an entry or by posted work, does nothing more: the run delivers the queue.
 - **Throwing.** Posted work that throws is a [fault](#faults).
 
