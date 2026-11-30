@@ -2,7 +2,7 @@
 
 A contract is what an app author writes to connect a view model to its native screen. This page describes the vocabulary a contract is written in and the rules a contract follows. The [wire format](wire-format.md) gives the bytes of the values a contract carries, and the [architecture](architecture.md) describes how the rest of Oahu uses a contract.
 
-> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Nothing implements the stream interfaces yet, nothing calls a method, nothing checks a contract and nothing is generated from one: the sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
+> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Of the sources that implement the stream interfaces, only the state source, `StateSource<T>`, exists yet, as [the loop](loop.md#sources-and-their-loop) says. Nothing calls a method, nothing checks a contract and nothing is generated from one: the other sources, the exporter, the analyzer and the generators arrive in later milestones of the [roadmap](roadmap.md).
 
 ## What a contract is
 
@@ -57,8 +57,8 @@ Each occurrence is still delivered once, and two are still two deliveries, thoug
 State and events both follow these rules too:
 
 - **Disposal.** Disposing a subscription stops all delivery to it at once, even later in a delivery turn that is already running, and even when the observer disposes it during its own callback. Disposing it again does nothing.
-- **One thread.** A stream is used only on the UI thread: `Current` is read there, observers subscribe and dispose their subscriptions there, and values are delivered there. Changing a state's value or publishing an occurrence on another thread is a fault, as the [architecture](architecture.md#invariants) says. Reading `Current`, subscribing or disposing a subscription on another thread is a mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed.
-- **Observer exceptions.** An exception thrown by an observer is a fault, as the [architecture](architecture.md#other-operations) says. The details arrive with the sources.
+- **One thread.** A stream is used only on the UI thread: `Current` is read there, observers subscribe and dispose their subscriptions there, and values are delivered there. Changing a state's value or publishing an occurrence on another thread is a fault, as the [architecture](architecture.md#invariants) says. Reading `Current`, subscribing or disposing a subscription on another thread is a mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation must not rely on it being allowed. `StateSource<T>` reports subscribing and disposing on another thread as faults, and does not check a read of `Current`, which can then be stale, as [Sources and their loop](loop.md#sources-and-their-loop) says.
+- **Observer exceptions.** An exception thrown by an observer is a fault, as the [architecture](architecture.md#other-operations) says. [Sources and their loop](loop.md#sources-and-their-loop) gives the details for the sources that exist.
 
 The [architecture](architecture.md#the-path-of-one-change) describes delivery turns and [the loop](loop.md) that runs them.
 
@@ -66,7 +66,7 @@ The [architecture](architecture.md#the-path-of-one-change) describes delivery tu
 
 `EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The option, and the source's capacity, the most occurrences it holds, are specified with the sources.
 
-The **first observer** is the first subscription to the source that succeeds, whoever makes it. A subscribe that fails takes nothing and ends nothing: the occurrences stay held for the next subscribe. A source uses the loop of the thread it is first subscribed on, as [the loop](loop.md#one-loop-per-thread) says. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
+The **first observer** is the first subscription to the source that succeeds, whoever makes it. A subscribe that fails takes nothing and ends nothing: the occurrences stay held for the next subscribe. A source binds to a loop at its first subscribe, or its first publish, on a thread that has a loop, as [the loop](loop.md#sources-and-their-loop) says. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
 
 A holding source passes through these phases, in this order, each at most once; one that holds nothing when the first observer subscribes has no waiting phase:
 
@@ -86,7 +86,7 @@ What is delivered, and when:
 
 These points are not decided yet. They are specified with the sources, and an implementation must not rely on any answer:
 
-- Which thread a publish made before the first observer subscribes is checked against, since the source learns its loop only then: whether a publish from another thread, such as a worker thread that sets up the view model, is held or is a fault.
+- What a publish made before the source is bound does on a thread with no loop, such as a worker thread that sets up the view model: whether it is held or is a fault.
 - Whether a subscribe on a thread with no loop is a fault or a failure that leaves the source holding.
 - Whether the release may run in a nested pass of the run loop, such as one a modal dialog pumps.
 - Whether an implementation of `IOahuEvents<T>` that forwards a holding source may pass its held occurrences on.

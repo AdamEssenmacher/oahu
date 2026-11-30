@@ -42,10 +42,10 @@ namespace AdamE.Oahu;
 /// subscriptions there, and values are delivered there. Changing a state's value on another
 /// thread is a fault. Reading <see cref="Current"/>, subscribing or disposing a subscription on another thread is a
 /// mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation must not
-/// rely on it being allowed.
+/// rely on it being allowed. <see cref="StateSource{T}"/> says what Oahu's own state does.
 /// </para>
 /// <para>
-/// An exception thrown by an observer is a fault. The details arrive with the sources.
+/// An exception thrown by an observer is a fault. <see cref="StateSource{T}"/> gives the details for Oahu's own state.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>

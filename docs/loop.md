@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. Nothing uses the loop yet. The sources (`StateSource<T>`, `EventSource<T>`, `EditableSource<T>` and `KeyedListSource<T>`), which queue their deliveries on it, arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The first source exists too: the state source, `StateSource<T>`, which queues its deliveries on the loop. The other sources (`EventSource<T>`, `EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -29,7 +29,7 @@ A turn runs in one of two ways.
 
 ## One loop per thread
 
-A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform creates the loop; the hosts arrive in later milestones. There is no loop shared by the whole process, and an app never passes a loop to a source: when the sources arrive, a source uses the loop of the thread it is first subscribed on.
+A loop belongs to one thread, and a thread has at most one loop. In an app, the loop's thread is the UI thread, and the host for the platform creates the loop; the hosts arrive in later milestones. There is no loop shared by the whole process, and an app never passes a loop to a source: a source binds to a loop on its own, as [Sources and their loop](#sources-and-their-loop) says.
 
 Creating a second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another one, so a test can create a fresh loop and discard it.
 
@@ -37,12 +37,41 @@ A loop can be disposed on any thread, such as the thread an `async` test finishe
 
 A disposed loop drops any work it is given, without throwing. So a view model that outlives its window, or a continuation that runs while the app shuts down, can still set a source; no observer hears of it, because none can be reached. A loop that has [faulted](#after-a-fault), or [stopped](#for-hosts) because its thread refused work, drops work in the same way. An event source that holds occurrences for its first observer drops them too, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says.
 
+## Sources and their loop
+
+A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop. It never binds to another loop after that, not even a new loop on the same thread once its own is disposed. For a state, a change is a set that changes the value: setting it to a value equal to its current one changes nothing, and binds nothing.
+
+Before it is bound, a state source does this; the other sources give their own rules when they arrive:
+
+- **A subscribe on a thread with no loop throws** an `InvalidOperationException`, and subscribes and binds nothing. This is not a fault: no loop is involved, so there is no host to report it to.
+- **A change on a thread with no loop changes the value**, and the source stays unbound. No one can have subscribed yet, so there is no one to deliver to. This lets a view model be set up on a thread with no loop, such as a worker thread, before anything subscribes.
+
+Once a source is bound, it is used only on its loop's thread:
+
+- **A change on another thread is a fault, and changes nothing.** The fault is reported, and the code that tried is thrown an `OahuFaultException`, as for [running a turn off the loop's thread](#faults). For a state, setting it on another thread is a fault whether or not the value would change.
+- **Subscribing, or disposing a subscription, on another thread is a fault too**, in the same way, and subscribes or disposes nothing.
+- **Reading a state's `Current` is not checked.** A read on another thread can see a stale value, or, for a struct too large to be read in one step, a torn one, mixing parts of two values. Do not rely on it.
+
+**A source follows its loop.** Once its loop has stopped, faulted or been disposed, a change still changes the source's value, and a new observer of a state still receives the current value during its subscribe, but nothing is delivered after that, and nothing is thrown. The loop drops the work, as [One loop per thread](#one-loop-per-thread) says. A change on another thread is still a fault.
+
+**An observer that throws** is a fault of the source's loop, reported once for each observer that throws, and it is not thrown to the code that changed the source or subscribed. The other observers of that source still receive the value in that delivery, as a faulted loop finishes the entries already queued in the turn running. A state's observer that throws during its subscribe, as it receives the current value, is a fault in the same way.
+
+### The state source
+
+`StateSource<T>` delivers as [State and events](contracts.md#state-and-events) says. Its delivery is one entry of the loop's queue, which it queues at its first change since its last delivery, so sources deliver in the order they first changed since the last turn. Its delivery gives each observer the value current when the delivery starts, if it differs from the last value that observer received.
+
+An observer can use the source during its callback:
+
+- **A set** changes the value at once. The observers after it in the delivery running still receive the value that delivery started with. Every observer receives the new value later in the same turn, after the entries already queued, if it differs from the last one that observer received. So each observer sees the values in the same order. A set and its reversal during the callback deliver nothing more.
+- **A subscribe** gives the new observer the current value at once, during the subscribe, and nothing from the delivery running.
+- **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running.
+
 ## Faults
 
 A **fault** is a broken rule of the seam, as the [architecture](architecture.md#other-operations) says. A fault is never swallowed: it ends the app. The loop raises these faults:
 
-- **An entry that throws.** This is how an exception thrown by an observer becomes a fault. The turn goes on with the next entry, so one broken observer does not stop the others from hearing about their changes.
-- **Running a turn off the loop's thread.** Running a delivery turn on another thread is a fault, and the code that tried receives an `OahuFaultException` as well. The sources, when they arrive, apply the same rule to changing a source, subscribing and disposing a subscription.
+- **An entry that throws.** The turn goes on with the next entry, so one broken entry does not stop the others. An exception thrown by an observer is a fault too: the source catches it, raises it, and goes on with its next observer, as [Sources and their loop](#sources-and-their-loop) says, so one broken observer does not stop the others from hearing about their changes.
+- **Running a turn off the loop's thread.** Running a delivery turn on another thread is a fault, and the code that tried receives an `OahuFaultException` as well. A source applies the same rule to changing it, subscribing to it and disposing a subscription, as [Sources and their loop](#sources-and-their-loop) says.
 - **A dispatcher that breaks its rules.** A dispatcher that runs a delivery turn off its thread, or before `TryPost` returns, raises a fault, as [For hosts](#for-hosts) describes.
 
 Each fault is reported once, to the host, on the thread where it was raised. The loop then posts the end of the app to its thread, for the next pass of the run loop. The end of the app throws an `OahuFaultException`. Its message names the fault, and its `InnerException` is the fault itself, with the stack trace from where the fault was raised. So a crash report shows an `OahuFaultException` first, and the cause inside it.

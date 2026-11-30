@@ -1,0 +1,503 @@
+using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Wire;
+using Xunit;
+
+namespace AdamE.Oahu.Tests.Sources;
+
+public sealed class StateSourceTests
+{
+    private readonly List<string> _log = [];
+
+    [Fact]
+    public void A_new_observer_receives_the_current_value_during_Subscribe()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(7);
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = source.Subscribe(observer);
+
+        Assert.Equal([7], observer.Values);
+        Assert.Equal(7, source.Current);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_set_changes_Current_at_once_and_reaches_observers_in_a_later_turn()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(1);
+
+        Assert.Equal(1, source.Current);
+        Assert.Equal([0], observer.Values);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 1], observer.Values);
+        Assert.Equal(0, observer.Completions);
+        Assert.Equal(0, observer.Errors);
+    }
+
+    [Fact]
+    public void A_drained_turn_delivers_too()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(1);
+        host.Loop.Drain();
+
+        Assert.Equal([0, 1], observer.Values);
+    }
+
+    [Fact]
+    public void Several_sets_between_turns_deliver_only_the_last()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(1);
+        source.Set(2);
+        source.Set(3);
+
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 3], observer.Values);
+    }
+
+    [Fact]
+    public void A_change_and_its_reversal_before_a_turn_deliver_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(1);
+        source.Set(0);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([0], observer.Values);
+    }
+
+    [Fact]
+    public void Setting_a_value_equal_to_Current_changes_nothing_and_queues_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(5);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(5);
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(5, source.Current);
+        Assert.Equal([5], observer.Values);
+    }
+
+    [Fact]
+    public void A_source_with_no_observers_queues_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+
+        source.Set(1);
+
+        Assert.Equal(1, source.Current);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void Each_observer_receives_a_value_only_when_it_differs_from_the_last_one_it_received()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var early = new RecordingObserver<int>();
+        var late = new RecordingObserver<int>();
+        using var earlySubscription = source.Subscribe(early);
+
+        source.Set(1);
+        using var lateSubscription = source.Subscribe(late);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([0, 1], early.Values);
+        Assert.Equal([1], late.Values);
+    }
+
+    [Fact]
+    public void Sources_deliver_in_the_order_they_first_changed_since_the_last_turn()
+    {
+        using var host = new LoopHarness();
+        var a = new StateSource<int>(0);
+        var b = new StateSource<int>(0);
+        using var aSubscription = a.Subscribe(new RecordingObserver<int>("a", _log));
+        using var bSubscription = b.Subscribe(new RecordingObserver<int>("b", _log));
+        _log.Clear();
+
+        b.Set(1);
+        a.Set(1);
+        b.Set(2);
+        host.Dispatcher.RunPosted();
+        a.Set(2);
+        b.Set(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["b:2", "a:1", "a:2", "b:3"], _log);
+    }
+
+    [Fact]
+    public void Disposing_a_subscription_before_the_turn_stops_delivery_to_it()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        var subscription = source.Subscribe(observer);
+
+        source.Set(1);
+        subscription.Dispose();
+        host.Dispatcher.RunPosted();
+        source.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([0], observer.Values);
+    }
+
+    [Fact]
+    public void Disposing_a_subscription_again_does_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        var subscription = source.Subscribe(observer);
+        using var other = source.Subscribe(new RecordingObserver<int>());
+
+        subscription.Dispose();
+        subscription.Dispose();
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([0], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_observer_that_disposes_another_during_a_turn_stops_delivery_to_it_at_once()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        IDisposable? second = null;
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+                second!.Dispose();
+        }));
+        var secondObserver = new RecordingObserver<int>("second", _log);
+        second = source.Subscribe(secondObserver);
+        using var third = source.Subscribe(new RecordingObserver<int>("third", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+        source.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first:1", "third:1", "first:2", "third:2"], _log);
+        Assert.Equal([0], secondObserver.Values);
+    }
+
+    [Fact]
+    public void An_observer_that_disposes_its_own_subscription_during_its_callback_receives_nothing_more()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        IDisposable? own = null;
+        var observer = new RecordingObserver<int>("own", _log, value =>
+        {
+            if (value == 1)
+            {
+                own!.Dispose();
+                source.Set(2);
+            }
+        });
+        own = source.Subscribe(observer);
+        using var other = source.Subscribe(new RecordingObserver<int>("other", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["own:1", "other:1", "other:2"], _log);
+        Assert.Equal([0, 1], observer.Values);
+    }
+
+    [Fact]
+    public void A_set_from_an_observer_is_delivered_later_in_the_same_turn_and_each_observer_sees_the_values_in_order()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var other = new StateSource<int>(0);
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+                source.Set(2);
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log));
+        using var otherSubscription = other.Subscribe(new RecordingObserver<int>("other", _log));
+        _log.Clear();
+
+        source.Set(1);
+        other.Set(1);
+        host.Dispatcher.RunNext();
+
+        // The second observer still receives 1, the value the delivery started with; then both receive 2, after the
+        // entry already queued.
+        Assert.Equal(["first:1", "second:1", "other:1", "first:2", "second:2"], _log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_change_and_its_reversal_from_an_observer_deliver_nothing_more()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+            {
+                source.Set(2);
+                source.Set(1);
+            }
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first:1", "second:1"], _log);
+    }
+
+    [Fact]
+    public void An_observer_subscribed_during_a_delivery_receives_the_current_value_and_nothing_older()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var late = new RecordingObserver<int>("late", _log);
+        IDisposable? lateSubscription = null;
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+            {
+                source.Set(2);
+                lateSubscription = source.Subscribe(late);
+            }
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log));
+        _log.Clear();
+
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first:1", "late:2", "second:1", "first:2", "second:2"], _log);
+        Assert.Equal([2], late.Values);
+        lateSubscription!.Dispose();
+    }
+
+    [Fact]
+    public void An_observer_that_throws_is_a_fault_for_each_observer_and_the_others_still_receive_the_value()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var firstFault = new InvalidOperationException("First.");
+        var thirdFault = new InvalidOperationException("Third.");
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value == 1)
+                throw firstFault;
+        }));
+        var secondObserver = new RecordingObserver<int>("second", _log);
+        using var second = source.Subscribe(secondObserver);
+        using var third = source.Subscribe(new RecordingObserver<int>("third", _log, value =>
+        {
+            if (value == 1)
+                throw thirdFault;
+        }));
+        _log.Clear();
+
+        source.Set(1);
+        var escaped = Record.Exception(host.Dispatcher.RunNext);
+
+        Assert.Null(escaped);
+        Assert.Equal(["first:1", "second:1", "third:1"], _log);
+        Assert.Equal([firstFault, thirdFault], host.Sink.Faults);
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Same(firstFault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Fact]
+    public void An_observer_that_throws_during_Subscribe_is_a_fault_and_is_not_thrown_to_the_subscriber()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var fault = new InvalidOperationException("The observer broke.");
+
+        var subscription = source.Subscribe(new RecordingObserver<int>(then: _ => throw fault));
+
+        Assert.NotNull(subscription);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsFaulted);
+        subscription.Dispose();
+    }
+
+    [Fact]
+    public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_observer_goes_out_of_the_turn()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var fault = new InvalidOperationException("The observer broke.");
+        using var first = source.Subscribe(new RecordingObserver<int>("throws", _log, value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("modal", _log, value =>
+        {
+            if (value == 1)
+                host.Dispatcher.RunPosted();
+        }));
+        using var third = source.Subscribe(new RecordingObserver<int>("after", _log));
+        _log.Clear();
+
+        source.Set(1);
+        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+
+        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(["throws:1", "modal:1"], _log);
+        Assert.False(host.Loop.IsTurnRunning);
+    }
+
+    [Fact]
+    public void Setting_an_equal_value_allocates_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        using var subscription = source.Subscribe(new CountingObserver<int>());
+
+        var allocated = Allocations.Smallest(() => source.Set(1));
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_set_and_its_delivery_in_steady_state_allocate_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new CountingObserver<int>();
+        using var first = source.Subscribe(observer);
+        using var second = source.Subscribe(new CountingObserver<int>());
+        var next = 0;
+
+        var allocated = Allocations.Smallest(() =>
+        {
+            source.Set(++next);
+            host.Dispatcher.RunPosted();
+        });
+
+        Assert.Equal(0, allocated);
+        Assert.Equal(next + 1, observer.Count);
+    }
+
+    [Fact]
+    public void A_struct_value_is_delivered_when_it_differs()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<Point>(new Point(0, 0));
+        var observer = new RecordingObserver<Point>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(new Point(0, 0));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        source.Set(new Point(1, 2));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Point(0, 0), new Point(1, 2)], observer.Values);
+    }
+
+    [Fact]
+    public void A_double_compares_as_CSharp_compares_it()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<double>(double.NaN);
+        var observer = new RecordingObserver<double>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(-double.NaN);
+        source.Set(0.0);
+        host.Dispatcher.RunPosted();
+        source.Set(-0.0);
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([double.NaN, 0.0], observer.Values);
+    }
+
+    [Fact]
+    public void A_nullable_reference_value_can_be_null()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<string?>(null);
+        var observer = new RecordingObserver<string?>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set("a");
+        source.Set(null);
+        host.Dispatcher.RunPosted();
+        source.Set("a");
+        host.Dispatcher.RunPosted();
+        source.Set(null);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([null, "a", null], observer.Values);
+        Assert.Null(source.Current);
+    }
+
+    [Fact]
+    public void A_value_equal_by_its_own_Equals_changes_nothing_and_Current_keeps_the_value_it_had()
+    {
+        using var host = new LoopHarness();
+        var original = new Labelled("a", "first");
+        var source = new StateSource<Labelled>(original);
+        var observer = new RecordingObserver<Labelled>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Set(new Labelled("a", "second"));
+
+        Assert.Same(original, source.Current);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+
+        var changed = new Labelled("b", "third");
+        source.Set(changed);
+        host.Dispatcher.RunPosted();
+        Assert.Same(changed, source.Current);
+        Assert.Equal(2, observer.Values.Count);
+        Assert.Same(changed, observer.Values[1]);
+    }
+
+    private readonly record struct Point(int X, int Y);
+
+    // Equal when the keys are: the note does not count.
+    private sealed record Labelled(string Key, string Note)
+    {
+        public bool Equals(Labelled? other) => other is not null && Key == other.Key;
+
+        public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+    }
+}

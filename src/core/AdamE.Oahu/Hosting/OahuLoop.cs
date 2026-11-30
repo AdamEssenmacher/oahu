@@ -14,8 +14,8 @@ namespace AdamE.Oahu.Hosting;
 /// time. A host creates the loop on the thread its <see cref="IOahuDispatcher"/> serves, before anything on that thread
 /// needs one, and keeps it for as long as the thread runs Oahu code: in an app, for the life of the app. Creating a
 /// second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another, which is
-/// how a test creates and discards many loops on one thread. There is no loop shared by the process: a source uses
-/// the loop of the thread it is first subscribed on.
+/// how a test creates and discards many loops on one thread. There is no loop shared by the process: a source binds
+/// to a loop at its first subscribe, or its first change, on a thread that has one, and never to another.
 /// </para>
 /// <para>
 /// <b>Delivery turns.</b> A delivery turn is one drain of the loop's queue: it runs the queued entries in the order
