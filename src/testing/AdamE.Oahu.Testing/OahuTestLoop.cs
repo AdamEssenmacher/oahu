@@ -1,0 +1,283 @@
+using System.Diagnostics;
+using AdamE.Oahu.Hosting;
+
+namespace AdamE.Oahu.Testing;
+
+/// <summary>
+/// The UI thread of a unit test: it makes the thread that creates it the loop's thread, and runs the work posted to
+/// that thread only when the test asks.
+/// </summary>
+/// <remarks>
+/// Creating one makes the calling thread the UI thread: it creates that thread's <see cref="OahuLoop"/>, with itself as
+/// the loop's dispatcher and fault sink, and installs a <see cref="SynchronizationContext"/> that posts to it. Work
+/// posted from any thread waits for a run, which runs it on this thread in the order posted. A run throws what the work
+/// throws; after an exception from queued work, the rest of the queue and later posts are dropped. Posting may happen
+/// on any thread; everything else happens on this thread, and not inside a run.
+/// </remarks>
+public sealed class OahuTestLoop : IDisposable
+{
+    private readonly int _threadId = Environment.CurrentManagedThreadId;
+    private readonly SynchronizationContext? _previousContext;
+
+    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is thrown, under it.
+    private readonly object _gate = new();
+    private readonly Queue<Action> _queue = new();
+    private bool _over;
+
+    // The test loop's thread only, except that Dispose reads _ended first on any thread.
+    private volatile bool _ended;
+    private bool _running;
+
+    private volatile bool _faultReported;
+
+    /// <summary>Makes the calling thread the UI thread of a test: creates its loop and installs the context.</summary>
+    /// <exception cref="InvalidOperationException">The calling thread already has a loop that is not disposed.</exception>
+    public OahuTestLoop()
+    {
+        var host = new Host(this);
+        Loop = new OahuLoop(host, host);
+        _previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(host);
+    }
+
+    /// <summary>The loop of the test loop's thread, which sources on that thread bind to.</summary>
+    public OahuLoop Loop { get; }
+
+    /// <summary>How long a run may last. Ten seconds unless set.</summary>
+    public TimeSpan RunTimeout { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
+    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
+    /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
+    public void RunPosted() => Run(() => { });
+
+    /// <summary>Calls <paramref name="action"/> as the UI thread, then runs queued work until the queue is empty.</summary>
+    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
+    /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
+    public void Run(Action action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        CheckRun();
+        InRun(() =>
+        {
+            action();
+            RunQueued(until: null);
+        });
+    }
+
+    /// <summary>
+    /// Starts <paramref name="asyncCode"/> as the UI thread, then runs queued work, waiting for more to arrive, until the
+    /// task has ended and the queue is empty. Then it throws what the task threw, as itself, or an
+    /// <see cref="OperationCanceledException"/> if it was canceled.
+    /// </summary>
+    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
+    /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
+    public void Run(Func<Task> asyncCode)
+    {
+        ArgumentNullException.ThrowIfNull(asyncCode);
+        CheckRun();
+        InRun(() =>
+        {
+            var task = asyncCode() ?? throw new InvalidOperationException("The async code returned no task.");
+
+            // When the task ends, a marker is queued behind the work already queued; the run ends once it has run and
+            // the queue is empty.
+            var markerRan = false;
+            task.ContinueWith(
+                _ => Enqueue(() => markerRan = true),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            RunQueued(until: () => markerRan);
+            task.GetAwaiter().GetResult();
+        });
+    }
+
+    /// <summary>
+    /// Checks that nothing is left queued, then ends the test loop, as <see cref="Dispose"/> does, whether or not the
+    /// check passes.
+    /// </summary>
+    /// <exception cref="OahuFaultException">A fault was reported, and its end of the app is still queued.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Work was queued and never run; or it was called on another thread, or inside a run.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
+    public void Finish()
+    {
+        CheckThreadAndNotRunning(nameof(Finish));
+        if (_ended)
+            throw Over();
+        try
+        {
+            lock (_gate)
+            {
+                if (_queue.Count == 0)
+                    return;
+            }
+
+            // The loop posted the end of the app after the fault it reported: running the queue throws it.
+            if (_faultReported)
+                InRun(() => RunQueued(until: null));
+
+            throw new InvalidOperationException(
+                "Work was posted to the test loop and never run. Run it with RunPosted or Run before Finish.");
+        }
+        finally
+        {
+            End();
+        }
+    }
+
+    /// <summary>
+    /// Ends the test loop without checking: drops what is queued, disposes the loop and puts back the thread's previous
+    /// context. After <see cref="Finish"/>, or a second time, it does nothing.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
+    public void Dispose()
+    {
+        if (_ended)
+            return;
+        CheckThreadAndNotRunning(nameof(Dispose));
+        End();
+    }
+
+    private bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+
+    private void CheckRun()
+    {
+        CheckThreadAndNotRunning("A run");
+        bool over;
+        lock (_gate)
+            over = _over;
+        if (over)
+            throw Over();
+    }
+
+    private void InRun(Action body)
+    {
+        _running = true;
+        try
+        {
+            body();
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    private void CheckThreadAndNotRunning(string what)
+    {
+        if (!IsOnThread)
+            throw new InvalidOperationException(what + " must be called on the thread that created the test loop.");
+        if (_running)
+            throw new InvalidOperationException(what + " cannot be called inside a run of the test loop.");
+    }
+
+    // Runs queued work until the queue is empty and, if until is given, until it returns true; waits for work to arrive
+    // while it is false.
+    private void RunQueued(Func<bool>? until)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            if (clock.Elapsed > RunTimeout)
+                throw TimedOut();
+
+            Action? next = null;
+            lock (_gate)
+            {
+                while (!_queue.TryDequeue(out next))
+                {
+                    if (until is null || until())
+                        return;
+                    var left = RunTimeout - clock.Elapsed;
+                    if (left <= TimeSpan.Zero)
+                        break;
+                    Monitor.Wait(_gate, (int)Math.Ceiling(Math.Min(left.TotalMilliseconds, int.MaxValue)));
+                }
+            }
+
+            if (next is null)
+                throw TimedOut();
+
+            var ran = false;
+            try
+            {
+                next();
+                ran = true;
+            }
+            finally
+            {
+                // Queued work threw: the test loop is over, as the app would be.
+                if (!ran)
+                    Drop();
+            }
+        }
+    }
+
+    private static ObjectDisposedException Over() =>
+        new(nameof(OahuTestLoop), "The test loop is over: posted work threw, or it was finished or disposed.");
+
+    private TimeoutException TimedOut() =>
+        new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
+
+    private void Enqueue(Action action)
+    {
+        lock (_gate)
+        {
+            if (_over)
+                return;
+            _queue.Enqueue(action);
+            Monitor.Pulse(_gate);
+        }
+    }
+
+    private void Drop()
+    {
+        lock (_gate)
+        {
+            _over = true;
+            _queue.Clear();
+        }
+    }
+
+    private void End()
+    {
+        _ended = true;
+        Drop();
+        Loop.Dispose();
+        SynchronizationContext.SetSynchronizationContext(_previousContext);
+    }
+
+    // The loop's dispatcher and fault sink, and the thread's context: kept out of the public surface.
+    private sealed class Host(OahuTestLoop owner) : SynchronizationContext, IOahuDispatcher, IOahuFaultSink
+    {
+        public bool IsOnThread => owner.IsOnThread;
+
+        // Always true, and never throws, so that the loop never ends the process: after the end, the work is dropped.
+        public bool TryPost(Action action)
+        {
+            owner.Enqueue(action);
+            return true;
+        }
+
+        // The fault comes out of a run as the end of the app the loop posts; Finish only needs to know there was one.
+        public void ReportFault(Exception exception) => owner._faultReported = true;
+
+        public override void Post(SendOrPostCallback d, object? state) => owner.Enqueue(() => d(state));
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            if (!owner.IsOnThread)
+                throw new NotSupportedException("The test loop's context cannot send from another thread.");
+            d(state);
+        }
+
+        public override SynchronizationContext CreateCopy() => this;
+    }
+}
