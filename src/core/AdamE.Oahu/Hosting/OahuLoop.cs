@@ -30,7 +30,9 @@ namespace AdamE.Oahu.Hosting;
 /// <b>Nothing runs inside a turn.</b> If an entry pumps a nested run loop, such as a modal dialog, a turn that run
 /// loop runs finds one running and does nothing, and posted work that it runs is held: the loop keeps it, in the order
 /// the dispatcher ran it, and runs it on the same thread as soon as the running turn has emptied the queue and ended,
-/// before the call that ran the turn returns.
+/// before the call that ran the turn returns. Until the held work has all run, nothing overtakes it: if held work
+/// pumps a nested run loop, posted work that run loop runs is held behind the work already held, and so is a turn it
+/// runs, which then delivers what was queued until it runs. Held work that drains runs that turn inside itself.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -134,17 +136,36 @@ public sealed class OahuLoop : IDisposable
     // thread only.
     private readonly Queue<IOahuLoopEntry> _queue = new();
 
-    // Posted work the dispatcher ran while a turn was running, such as in a nested run loop an entry pumps, in the
-    // order the dispatcher ran it. It runs when that turn ends. The loop's thread only.
+    // Posted work the dispatcher ran while a turn or held work was running, such as in a nested run loop an entry or
+    // held work pumps, in the order the dispatcher ran it, and _heldTurn in the place of a posted turn it ran while
+    // held work was running. It runs when the outermost turn ends. The loop's thread only.
     private readonly Queue<Action> _held = new();
 
-    // Cached, so that posting a turn allocates no delegate.
+    // Cached, so that posting or holding a turn allocates no delegate.
     private readonly Action _postedTurn;
+    private readonly Action _heldTurn;
 
     // Stopped, Faulted and Disposed. Read and written on any thread, with Volatile and Interlocked.
     private int _state;
 
-    // Read and written on the loop's thread only.
+    // Read and written on the loop's thread only. _turnPosted means a turn is pending, with the dispatcher or in
+    // _held; so entries are queued only while a turn is pending or running, or on a loop that has ended, and no
+    // delivery is lost. _runningHeld is set while RunHeldWork runs, and held work that drains sets _turnRunning too.
+    //
+    // What each event does in each state. "Work runs" and "Turn runs" mean the dispatcher runs posted work or a posted
+    // turn, in its run loop or in a nested one that an entry or posted work pumps.
+    //
+    //               | Work runs         | Turn runs         | Enqueue           | Drain           | Post
+    // Idle          | runs it           | runs a turn       | queues; posts (1) | runs a turn     | posts it
+    // Turn running  | holds it          | nothing (2)       | queues            | nothing         | posts it
+    // Held running  | holds it, at end  | holds it, at end  | queues; posts (1) | runs a turn (3) | posts it
+    // Ended         | drops it, _held   | drops the queue   | drops it, queue   | drops the queue | drops it
+    //
+    // (1) A turn, unless one is posted. A turn held while held work runs stays posted, so entries queued before it
+    // runs join it. (2) The running turn empties the queue. (3) Inside the held work, which is "Turn running" until
+    // the drain returns. Posted work that is not held is the dispatcher's to order, which is the order posted. Held
+    // work runs in the order it was held, so nothing overtakes it; and nothing is lost or run twice, except that a
+    // loop that ends drops its queue and _held (a turn running on a loop that is only faulted finishes the queue).
     private bool _turnPosted;
     private bool _turnRunning;
     private bool _posting;
@@ -191,6 +212,7 @@ public sealed class OahuLoop : IDisposable
         _dispatcher = dispatcher;
         _faultSink = faultSink;
         _postedTurn = RunPostedTurn;
+        _heldTurn = RunHeldTurn;
         t_current = this;
     }
 
@@ -334,8 +356,9 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// If the dispatcher runs the action while a delivery turn is running, as a nested run loop that an entry pumps
     /// does, the loop holds it and runs it when that turn ends, after the turn has emptied the queue, as the class
-    /// remarks say. Held actions run in the order the dispatcher ran them, each as if the dispatcher ran it then. One
-    /// that throws faults the loop, and the actions held after it do not run.
+    /// remarks say. Held actions run in the order the dispatcher ran them, each as if the dispatcher ran it then. An
+    /// action the dispatcher runs while held actions are still running, in a nested run loop one of them pumps, is
+    /// held too, behind them. One that throws faults the loop, and the actions held after it do not run.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
@@ -595,6 +618,22 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
+        // Held work is still running, and a nested run loop it pumps ran the turn: the turn takes its place behind the
+        // work held before it, and stays the pending turn, so that entries queued meanwhile join it.
+        if (_runningHeld)
+        {
+            _turnPosted = true;
+            _held.Enqueue(_heldTurn);
+            return;
+        }
+
+        RunTurn();
+    }
+
+    // A posted turn that was held: it runs as a drain would, and delivers what was queued until it ran.
+    private void RunHeldTurn()
+    {
+        _turnPosted = false;
         RunTurn();
     }
 
@@ -639,8 +678,9 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        // Nothing of the loop's runs inside a turn: work a nested run loop runs during one waits for it to end.
-        if (_turnRunning)
+        // Nothing of the loop's runs inside a turn: work a nested run loop runs during one waits for it to end. Nor
+        // ahead of work already held: work a nested run loop runs while held work runs waits behind it.
+        if (_turnRunning || _runningHeld)
         {
             _held.Enqueue(action);
             return;
@@ -663,7 +703,8 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Runs the work held during the turn that just ended, in order, each as posted work runs. Held work may run a turn
-    // of its own; work held in that turn joins the end of this run instead of running inside the work that ran it.
+    // of its own; work held in that turn, and work and turns a nested run loop in held work runs, join the end of this
+    // run instead of running inside the work that ran them.
     private void RunHeldWork()
     {
         if (_runningHeld)
@@ -680,6 +721,9 @@ public sealed class OahuLoop : IDisposable
             _runningHeld = false;
             if (!TakesWork)
                 DropQueueUnlessFinishing();
+            Debug.Assert(
+                !TakesWork || (_held.Count == 0 && (_queue.Count == 0 || _turnPosted)),
+                "Held work leaves nothing held, and a turn posted for whatever it left queued.");
         }
     }
 
