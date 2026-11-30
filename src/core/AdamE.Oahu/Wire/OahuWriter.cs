@@ -30,6 +30,9 @@ public sealed class OahuWriter
     // The most chars of a refused key that its message shows before the reported char, and the most it shows after.
     private const int KeyContextChars = 32;
 
+    // How many chars after a surrogate pair FindForbiddenKeyChar reads one at a time before it searches again.
+    internal const int KeyScanStretch = 64;
+
     // The surrogates, U+D800 to U+DFFF: the chars a row key may hold only as half of a surrogate pair. U+0000, which a
     // key may never hold, is searched for on its own; see FindForbiddenKeyChar.
     private static readonly SearchValues<char> Surrogates =
@@ -736,11 +739,13 @@ public sealed class OahuWriter
     // searches rather than one search for U+0000 and the surrogates together: SearchValues falls back to a char at a
     // time test for each non-ASCII char of a set that mixes U+0000 with the surrogates, which makes keys with non-ASCII
     // text several times slower, while a set of the surrogates alone is one range. The first search finds the first
-    // U+0000; the second looks for surrogates only before it, since the first offending char is the one reported. At a
-    // surrogate, the run of well-formed pairs that starts there is stepped over a char at a time, so that a key of many
-    // pairs, such as emoji, does not restart the search for each pair, and the search resumes after the run. A
-    // surrogate that ends the run is lone. IndexOfAnyInRange is not used because it was measured to allocate on
-    // .NET 11, and a valid key must allocate nothing.
+    // U+0000; the second looks for surrogates only before it, since the first offending char is the one reported. From
+    // a surrogate the second search finds, the key is read a char at a time, stepping over each well-formed pair, until
+    // KeyScanStretch chars in a row after a pair hold no surrogate; the search then resumes. A search costs more to
+    // start than a few chars cost to read, so pairs a few chars apart, such as emoji in text, are read through rather
+    // than searched for one by one. A surrogate that is not half of a pair is lone. The search uses SearchValues because
+    // IndexOfAnyInRange allocates before the JIT optimizes it, which the tests that check that a valid key allocates
+    // nothing would see.
     internal static int FindForbiddenKeyChar(ReadOnlySpan<char> key)
     {
         var nul = key.IndexOf('\0');
@@ -754,14 +759,26 @@ public sealed class OahuWriter
                 return nul;
 
             i += found;
-            while (i + 1 < head.Length && char.IsHighSurrogate(head[i]) && char.IsLowSurrogate(head[i + 1]))
-                i += 2;
+            var end = i + 1;
+            while (i < end)
+            {
+                var c = head[i];
+                if (char.IsSurrogate(c))
+                {
+                    if (!char.IsHighSurrogate(c) || i + 1 == head.Length || !char.IsLowSurrogate(head[i + 1]))
+                        return i;
+
+                    i += 2;
+                    end = Math.Min(head.Length, i + KeyScanStretch);
+                }
+                else
+                {
+                    i++;
+                }
+            }
 
             if (i == head.Length)
                 return nul;
-
-            if (char.IsSurrogate(head[i]))
-                return i;
         }
     }
 

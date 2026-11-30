@@ -84,6 +84,47 @@ public sealed class KeyCheckTests
         }
     }
 
+    // After a surrogate pair, the next KeyScanStretch chars are read one at a time, and the vectorized search resumes
+    // after them. A lone surrogate is found as the last char read that way, as the first char searched and as the
+    // second, whether the chars before it are ASCII or not, and so is a lone surrogate after a pair at that place.
+    [Theory]
+    [InlineData(OahuWriter.KeyScanStretch - 1)]
+    [InlineData(OahuWriter.KeyScanStretch)]
+    [InlineData(OahuWriter.KeyScanStretch + 1)]
+    public void A_lone_surrogate_at_the_end_of_the_stretch_read_after_a_pair_is_found(int gap)
+    {
+        foreach (var filler in new[] { 'x', 'ж' })
+        {
+            var beforeIt = "ab\U0001F600" + new string(filler, gap);
+            AssertFinds(-1, beforeIt + "\U0001F680" + new string(filler, 100));
+
+            foreach (var lone in new[] { '\uD800', '\uDBFF', '\uDC00', '\uDFFF' })
+            {
+                AssertFinds(beforeIt.Length, beforeIt + lone + new string(filler, 100));
+                AssertFinds(beforeIt.Length, beforeIt + lone);
+
+                var afterAPair = beforeIt + "\U0001F680" + new string(filler, gap);
+                AssertFinds(afterAPair.Length, afterAPair + lone + filler);
+            }
+        }
+    }
+
+    // U+0000 in the chars read one at a time after a pair is found, before a lone surrogate after it; a high surrogate
+    // just before it is lone, and is found first.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(OahuWriter.KeyScanStretch - 1)]
+    [InlineData(OahuWriter.KeyScanStretch)]
+    public void U0000_in_the_stretch_read_after_a_pair_is_found(int gap)
+    {
+        var beforeIt = "ab\U0001F600" + new string('x', gap);
+        AssertFinds(beforeIt.Length, beforeIt + "\0cd");
+        AssertFinds(beforeIt.Length, beforeIt + "\0");
+        AssertFinds(beforeIt.Length, beforeIt + "\0\uDC00");
+        AssertFinds(beforeIt.Length, beforeIt + "\uD800\0");
+    }
+
     [Fact]
     public void Long_valid_keys_with_non_ASCII_text_and_surrogate_pairs_allocate_nothing()
     {
@@ -92,6 +133,8 @@ public sealed class KeyCheckTests
             string.Concat(Enumerable.Repeat("заказ-注文-café-", 250)),
             string.Concat(Enumerable.Repeat("\U0001F600", 2_000)),
             string.Concat(Enumerable.Repeat("tasks \U0001F600 done ", 300)),
+            string.Concat(Enumerable.Repeat("a\U0001F600", 1_000)),
+            string.Concat(Enumerable.Repeat("\U0001F469\u200D\U0001F4BB\U0001F3F3\uFE0F\u200D\U0001F308", 400)),
         ];
 
         foreach (var key in keys)
@@ -137,6 +180,14 @@ public sealed class KeyCheckTests
             chars[random.Next(chars.Count)] = Alphabet[random.Next(1, 6)];
 
         return new string([.. chars]);
+    }
+
+    private static void AssertFinds(int expected, string key)
+    {
+        Assert.Equal(expected, Reference(key));
+        Assert.True(
+            expected == OahuWriter.FindForbiddenKeyChar(key),
+            $"The key {Describe(key)} gets {OahuWriter.FindForbiddenKeyChar(key)}, not {expected}.");
     }
 
     private static string Describe(string key) =>
