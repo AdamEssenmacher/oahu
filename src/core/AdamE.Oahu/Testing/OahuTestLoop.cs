@@ -330,9 +330,11 @@ public sealed class OahuTestLoop : IDisposable
 
     private void RunUntil(Task task, long deadline, TimeSpan limit)
     {
-        // A task runs its continuations in the order they were registered, so this one posts its mark after code that
-        // awaited the task before the call has been posted; IsCompleted is true before that. On a task completed
-        // already, this one runs at once, even while the completing thread still runs the earlier ones.
+        // The mark is posted by a continuation of the task, which usually runs after the continuations registered
+        // before it, so code that awaited the task earlier has usually been posted first. That is not guaranteed: the
+        // task may complete as this is registered, or have completed already, and the mark is then posted at once,
+        // while the completing thread may still be posting the earlier ones. So the documentation promises nothing
+        // about other code that awaits the task.
         var finished = false;
         task.ContinueWith(
             _ => _host.TryPost(() => finished = true),
