@@ -1,3 +1,4 @@
+using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
@@ -384,6 +385,114 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void A_fault_exception_from_another_loop_in_an_observer_is_a_fault_here_and_the_others_still_receive_the_value()
+    {
+        using var host = new LoopHarness();
+        using var elsewhere = new ForeignLoop();
+        var source = new StateSource<int>(0);
+        Exception? thrownToObserver = null;
+        using var first = source.Subscribe(new RecordingObserver<int>("first", _log, value =>
+        {
+            if (value != 1)
+                return;
+            thrownToObserver = Record.Exception(() => elsewhere.Source.Set(1));
+            throw thrownToObserver!;
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("second", _log));
+        _log.Clear();
+
+        source.Set(1);
+        var escaped = Record.Exception(host.Dispatcher.RunNext);
+
+        Assert.Null(escaped);
+        Assert.IsType<OahuFaultException>(thrownToObserver);
+        Assert.Equal(["first:1", "second:1"], _log);
+        Assert.Same(thrownToObserver, Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Single(elsewhere.Harness.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_fault_exception_from_another_loop_during_Subscribe_is_a_fault_here_and_not_thrown_to_the_subscriber()
+    {
+        using var host = new LoopHarness();
+        using var elsewhere = new ForeignLoop();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>(then: _ => elsewhere.Source.Set(1));
+
+        IDisposable? subscription = null;
+        var escaped = Record.Exception(() => subscription = source.Subscribe(observer));
+
+        Assert.Null(escaped);
+        Assert.NotNull(subscription);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal([0], observer.Values);
+        subscription.Dispose();
+    }
+
+    [Fact]
+    public void The_end_of_the_app_run_by_a_nested_run_loop_during_Subscribe_goes_out_of_it_and_subscribes_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var fault = new InvalidOperationException("Elsewhere.");
+        host.Loop.RaiseFault(fault);
+        var modal = new RecordingObserver<int>(then: _ => host.Dispatcher.RunPosted());
+
+        var end = Assert.Throws<OahuFaultException>(() => source.Subscribe(modal));
+
+        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+
+        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
+        // would, shows that the observer is not subscribed.
+        var watcher = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(watcher);
+        source.Set(1);
+        ((IOahuLoopEntry)source).Run();
+        Assert.Equal([0], modal.Values);
+        Assert.Equal([0, 1], watcher.Values);
+    }
+
+    [Fact]
+    public void When_the_end_of_the_app_leaves_a_delivery_the_observers_after_it_miss_the_value_and_the_source_stays_consistent()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var fault = new InvalidOperationException("The observer broke.");
+        using var first = source.Subscribe(new RecordingObserver<int>("throws", _log, value =>
+        {
+            if (value == 1)
+                throw fault;
+        }));
+        using var second = source.Subscribe(new RecordingObserver<int>("modal", _log, value =>
+        {
+            if (value == 1)
+                host.Dispatcher.RunPosted();
+        }));
+        using var third = source.Subscribe(new RecordingObserver<int>("after", _log));
+        _log.Clear();
+
+        source.Set(1);
+        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        Assert.Equal(["throws:1", "modal:1"], _log);
+
+        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
+        // would, shows the source was left consistent: the value "after" last received is 0, so a set back to 0
+        // reaches only the others, and the next change reaches everyone.
+        _log.Clear();
+        source.Set(0);
+        ((IOahuLoopEntry)source).Run();
+        Assert.Equal(["throws:0", "modal:0"], _log);
+
+        _log.Clear();
+        source.Set(2);
+        ((IOahuLoopEntry)source).Run();
+        Assert.Equal(["throws:2", "modal:2", "after:2"], _log);
+    }
+
+    [Fact]
     public void Setting_an_equal_value_allocates_nothing()
     {
         using var host = new LoopHarness();
@@ -413,6 +522,49 @@ public sealed class StateSourceTests
         });
 
         Assert.Equal(0, allocated);
+        Assert.Equal(next + 1, observer.Count);
+    }
+
+    [Fact]
+    public void A_long_set_and_its_delivery_and_an_equal_set_allocate_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<long>(0);
+        var observer = new CountingObserver<long>();
+        using var subscription = source.Subscribe(observer);
+        var next = 0L;
+
+        var rounds = Allocations.Smallest(() =>
+        {
+            source.Set(++next);
+            host.Dispatcher.RunPosted();
+        });
+        var equal = Allocations.Smallest(() => source.Set(next));
+
+        Assert.Equal(0, rounds);
+        Assert.Equal(0, equal);
+        Assert.Equal(next + 1, observer.Count);
+    }
+
+    [Fact]
+    public void A_string_set_and_its_delivery_and_an_equal_set_allocate_nothing()
+    {
+        using var host = new LoopHarness();
+        string[] values = ["first", "second"];
+        var source = new StateSource<string>(values[0]);
+        var observer = new CountingObserver<string>();
+        using var subscription = source.Subscribe(observer);
+        var next = 0;
+
+        var rounds = Allocations.Smallest(() =>
+        {
+            source.Set(values[++next & 1]);
+            host.Dispatcher.RunPosted();
+        });
+        var equal = Allocations.Smallest(() => source.Set(values[next & 1]));
+
+        Assert.Equal(0, rounds);
+        Assert.Equal(0, equal);
         Assert.Equal(next + 1, observer.Count);
     }
 

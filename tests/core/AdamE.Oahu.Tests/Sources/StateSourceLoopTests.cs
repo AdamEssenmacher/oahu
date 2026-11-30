@@ -75,6 +75,75 @@ public sealed class StateSourceLoopTests
     }
 
     [Fact]
+    public void A_set_on_a_thread_with_no_loop_racing_the_first_subscribe_is_either_replayed_or_refused()
+    {
+        const int Iterations = 3_000;
+        var token = TestContext.Current.CancellationToken;
+        using var start = new Barrier(2);
+        using var finish = new Barrier(2);
+        StateSource<int>? shared = null;
+
+        // For each iteration: the last value the setter wrote without a fault, and the value it was refused.
+        var written = new int[Iterations];
+        var refused = new int[Iterations];
+        var setter = new Thread(() =>
+        {
+            for (var i = 0; i < Iterations; i++)
+            {
+                start.SignalAndWait(token);
+                var source = shared!;
+                for (var value = 1; ; value++)
+                {
+                    try
+                    {
+                        source.Set(value);
+                    }
+                    catch (OahuFaultException)
+                    {
+                        refused[i] = value;
+                        break;
+                    }
+
+                    written[i] = value;
+                }
+
+                finish.SignalAndWait(token);
+            }
+        });
+        setter.Start();
+
+        var replayed = new List<int>[Iterations];
+        var current = new int[Iterations];
+        var faults = new int[Iterations];
+        for (var i = 0; i < Iterations; i++)
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(0);
+            shared = source;
+            var observer = new RecordingObserver<int>();
+
+            start.SignalAndWait(token);
+            using var subscription = source.Subscribe(observer);
+            finish.SignalAndWait(token);
+
+            replayed[i] = observer.Values;
+            current[i] = source.Current;
+            faults[i] = host.Sink.Faults.Count;
+        }
+
+        setter.Join();
+        for (var i = 0; i < Iterations; i++)
+        {
+            // Every value the setter wrote before the bind is in the replay; the first after it was refused, and
+            // changed nothing.
+            Assert.Equal([written[i]], replayed[i]);
+            Assert.Equal(written[i], current[i]);
+            Assert.Equal(written[i] + 1, refused[i]);
+            Assert.Equal(1, faults[i]);
+        }
+    }
+
+    [Fact]
     public void A_source_binds_at_its_first_subscribe_and_never_to_another_loop()
     {
         using var host = new LoopHarness();

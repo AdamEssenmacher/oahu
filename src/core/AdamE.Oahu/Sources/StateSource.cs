@@ -10,15 +10,16 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Values.</b> <see cref="Current"/> is the value now. <see cref="Set"/> changes it at once, and observers hear of
 /// the change later, in a delivery turn of the source's loop. Setting a value equal to <see cref="Current"/>, as
-/// <see cref="EqualityComparer{T}.Default"/> compares them, changes nothing and queues nothing: <see cref="Current"/>
-/// keeps the value it had.
+/// <see cref="EqualityComparer{T}.Default"/> compares them, changes nothing, queues nothing and binds nothing:
+/// <see cref="Current"/> keeps the value it had.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A new observer receives the current value at once, during <see cref="Subscribe"/>. After that it
 /// receives a value only in a delivery turn, and only when that value differs from the last one it received. In a turn
 /// the source delivers the value current when its delivery starts. So several sets between turns reach an observer as
 /// one value, and a change and its reversal as none. Sources deliver in the order they first changed since the last
-/// turn. A state never completes and never fails.
+/// turn. While the source has no observers, a change queues nothing: there is no one to deliver to, and a later
+/// observer receives the current value during <see cref="Subscribe"/>. A state never completes and never fails.
 /// </para>
 /// <para>
 /// <b>Changes during a delivery.</b> An observer that sets the source during its callback changes
@@ -35,7 +36,9 @@ namespace AdamE.Oahu;
 /// and never binds to another. <see cref="Subscribe"/> on a thread with no loop, before the source is bound, throws an
 /// <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Set"/> on a thread with no loop, before
 /// the source is bound, changes <see cref="Current"/> and leaves the source unbound: no one can have subscribed yet, so
-/// there is no one to deliver to.
+/// there is no one to deliver to. Such a set and the binding never overlap: a set that races the first subscribe
+/// either completes before the source binds, and the new observer receives its value, or finds the source bound, and is
+/// a fault that changes nothing.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Once the source is bound, it is used only on its loop's thread. <see cref="Set"/>,
@@ -52,9 +55,16 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws, in a delivery turn or during <see cref="Subscribe"/>,
-/// is a fault of the loop, reported once for each observer that throws. It is not thrown to the code that set the
-/// source or subscribed. The other observers still receive the value in that delivery, as a faulted loop finishes the
-/// work already queued in the turn running.
+/// is a fault of the loop, reported once for each observer that throws. That includes an
+/// <see cref="OahuFaultException"/> that another loop threw to the observer because it broke that loop's rules. It is
+/// not thrown to the code that set the source or subscribed. The other observers still receive the value in that
+/// delivery, as a faulted loop finishes the work already queued in the turn running.
+/// </para>
+/// <para>
+/// The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such
+/// as a modal dialog, it leaves the turn at once, and the observers after it do not receive that value in that turn.
+/// The loop is faulted by then, so it delivers nothing more. During <see cref="Subscribe"/>, the end of the app is the
+/// only exception that reaches the subscriber, and then nothing is subscribed.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
@@ -78,9 +88,15 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 
     // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
     // so that the delivery's indexes hold. The loop's thread only.
+    //
+    // Its monitor is also the binding lock, taken only while the source is unbound: by a set or subscribe that finds
+    // _loop null. Binding happens under it, and so does a set on a thread with no loop, so that such a set either
+    // completes before the bind, and the first subscriber's replay sees its value, or sees the source bound and takes
+    // the off-thread fault. Once bound, nothing takes it, so the bound path takes no lock.
     private readonly List<Subscription> _subscriptions = [];
 
-    // Set once, by the first subscribe or change on a thread that has a loop; read on any thread.
+    // Written once, under the binding lock, by the first subscribe or change on a thread that has a loop; read on any
+    // thread, with Volatile.Read.
     private OahuLoop? _loop;
 
     private T _current;
@@ -107,35 +123,34 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// <remarks>
     /// <para>
     /// A value equal to <see cref="Current"/>, as <see cref="EqualityComparer{T}.Default"/> compares them, changes
-    /// nothing and queues nothing. Otherwise <see cref="Current"/> changes at once, and the source's delivery is queued
-    /// on its loop at the first change since its last delivery.
+    /// nothing, queues nothing and binds nothing. Otherwise <see cref="Current"/> changes at once, and, if the source
+    /// has observers, its delivery is queued on its loop at the first change since its last delivery. While it has
+    /// none, nothing is queued: a later observer receives the current value during <see cref="Subscribe"/>. A set
+    /// during an observer's callback is delivered later in the same turn.
     /// </para>
     /// <para>
     /// The first change on a thread that has a loop binds the source to that loop. On a thread with no loop, before
-    /// the source is bound, the value changes and the source stays unbound.
+    /// the source is bound, the value changes and the source stays unbound; such a set either completes before the
+    /// source binds or is a fault, never both.
+    /// </para>
+    /// <para>
+    /// Once the source's loop has stopped, faulted or been disposed, a set on its thread still changes
+    /// <see cref="Current"/>, but nothing is delivered and nothing is thrown.
     /// </para>
     /// </remarks>
     /// <param name="value">The new value.</param>
     /// <exception cref="OahuFaultException">
-    /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and the value does not
-    /// change.
+    /// The source is bound and the caller is not on its loop's thread, even when the value is equal to
+    /// <see cref="Current"/>. The fault is reported too, and the value does not change.
     /// </exception>
     public void Set(T value)
     {
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            if (EqualityComparer<T>.Default.Equals(_current, value))
+            loop = SetUnbound(value);
+            if (loop is null)
                 return;
-
-            var here = OahuLoop.ForCurrentThread;
-            if (here is null)
-            {
-                _current = value;
-                return;
-            }
-
-            loop = Bind(here);
         }
 
         loop.CheckThread(SetOffThreadMessage);
@@ -157,9 +172,18 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// and later values in delivery turns.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change has bound it
     /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
-    /// <see cref="IObserver{T}.OnError"/>.
+    /// <see cref="IObserver{T}.OnError"/>. An observer subscribed during a delivery receives only the current value,
+    /// during this call, and nothing from the delivery running.
+    /// </para>
+    /// <para>
+    /// An exception the observer throws as it receives the current value is a fault of the loop and is not thrown
+    /// here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and then
+    /// nothing is subscribed. Once the loop has stopped, faulted or been disposed, the observer still receives the
+    /// current value here, and nothing after that.
+    /// </para>
     /// </remarks>
     /// <param name="observer">The observer.</param>
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
@@ -169,21 +193,31 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
-    /// subscribed.
+    /// subscribed. Or the observer ran the loop's end of the app as it received the current value; nothing is
+    /// subscribed then either.
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = Volatile.Read(ref _loop)
-            ?? Bind(OahuLoop.ForCurrentThread ?? throw new InvalidOperationException(NoLoopMessage));
+        var loop = Volatile.Read(ref _loop) ?? BindForSubscribe();
         loop.CheckThread(SubscribedOffThreadMessage);
 
         // Added before the replay, so that a set from inside the replay is delivered to this observer later.
         var value = _current;
         var subscription = new Subscription(this, observer, value);
         _subscriptions.Add(subscription);
-        Deliver(loop, observer, value);
+        try
+        {
+            Deliver(loop, observer, value);
+        }
+        catch
+        {
+            // Only the end of the app gets here. The caller gets no subscription to dispose, so none may stay.
+            subscription.Detach();
+            throw;
+        }
+
         return subscription;
     }
 
@@ -222,24 +256,62 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         }
     }
 
-    // An observer that throws is a fault, and the delivery goes on with the next observer. An OahuFaultException is
-    // Oahu's own, reported already where it was raised; it goes on out to the loop, which lets the end of the app go
-    // out of the turn and raises any other.
+    // An observer that throws is a fault, and the delivery goes on with the next observer: the rule the loop's turn
+    // keeps for its entries. An OahuFaultException another loop threw to the observer is a fault here too; raising one
+    // this loop reported already reports nothing. Only this loop's end of the app goes on out, as it goes out of the
+    // turn: it is there to end the app.
     private static void Deliver(OahuLoop loop, IObserver<T> observer, T value)
     {
         try
         {
             observer.OnNext(value);
         }
-        catch (Exception fault) when (fault is not OahuFaultException)
+        catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
             loop.RaiseFault(fault);
         }
     }
 
-    // The first binding wins, so a source never binds to a second loop, even when two threads race to bind it; the
-    // loser's thread check then fails.
-    private OahuLoop Bind(OahuLoop loop) => Interlocked.CompareExchange(ref _loop, loop, null) ?? loop;
+    // A set that found the source unbound. Under the binding lock: returns the loop to go on with, the one the source
+    // is bound to now or that this set binds it to, or null when the set is done, because the value is equal or was
+    // written on a thread with no loop.
+    private OahuLoop? SetUnbound(T value)
+    {
+        lock (_subscriptions)
+        {
+            var loop = _loop;
+            if (loop is not null)
+                return loop;
+            if (EqualityComparer<T>.Default.Equals(_current, value))
+                return null;
+
+            var here = OahuLoop.ForCurrentThread;
+            if (here is null)
+            {
+                _current = value;
+                return null;
+            }
+
+            Volatile.Write(ref _loop, here);
+            return here;
+        }
+    }
+
+    // Under the binding lock, so that a set on a thread with no loop is not halfway through when the source binds. The
+    // first binding wins, so a source never binds to a second loop; a loser's thread check then fails.
+    private OahuLoop BindForSubscribe()
+    {
+        lock (_subscriptions)
+        {
+            var loop = _loop;
+            if (loop is not null)
+                return loop;
+
+            loop = OahuLoop.ForCurrentThread ?? throw new InvalidOperationException(NoLoopMessage);
+            Volatile.Write(ref _loop, loop);
+            return loop;
+        }
+    }
 
     private void Remove(Subscription subscription)
     {
@@ -259,7 +331,13 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 
         public void Dispose()
         {
-            source._loop!.CheckThread(DisposedOffThreadMessage);
+            Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
+            Detach();
+        }
+
+        // The loop's thread only.
+        public void Detach()
+        {
             if (Observer is null)
                 return;
 

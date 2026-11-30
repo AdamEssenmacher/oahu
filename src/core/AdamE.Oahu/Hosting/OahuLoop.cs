@@ -410,8 +410,9 @@ public sealed class OahuLoop : IDisposable
     private bool Is(int bit) => (Volatile.Read(ref _state) & bit) != 0;
 
     // Whether the exception is an end of the app this loop posted, which a turn lets go rather than catch: it is there
-    // to end the app, and its fault was reported already.
-    private bool IsEndOfApp(Exception exception) =>
+    // to end the app, and its fault was reported already. Any other exception, an OahuFaultException that another loop
+    // threw to a caller included, is caught. Sources catch what an observer throws by the same rule. Any thread.
+    internal bool IsEndOfApp(Exception exception) =>
         _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
     // The loop's thread only: clears the thread's registration and drops the queue.
