@@ -69,8 +69,8 @@ public interface IOahuEditable<T> : IOahuState<T>
     /// not the edit's result.
     /// </para>
     /// <para>
-    /// <see cref="Edit"/> is called on the UI thread. Calling it on another thread is a fault, even if the edit would
-    /// be refused.
+    /// <see cref="Edit"/> is called on the UI thread. Calling it on another thread is a fault once its source is bound
+    /// to a loop, even if the edit would be refused.
     /// </para>
     /// <para>
     /// Whether an exception thrown by <see cref="Edit"/> is a failure or a fault is not decided yet: it is specified
