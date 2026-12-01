@@ -1,0 +1,32 @@
+name: Check Kotlin device names on Windows
+
+on:
+  push:
+    branches: [codex/123-kotlin-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  compile-and-load:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        output: [classes, probe.jar]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compile and load Aux
+        working-directory: tests/conformance/kotlin/windows-device-name
+        shell: pwsh
+        run: |
+          [Environment]::OSVersion.VersionString
+          java -version
+          kotlinc -version
+          kotlinc Aux_.kt Probe.kt -d ${{ matrix.output }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          kotlin -classpath ${{ matrix.output }} devicecheck.ProbeKt
