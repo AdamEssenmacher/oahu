@@ -89,8 +89,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     {
     }
 
-    // For tests: how many subscriptions are not disposed, and how many operations are kept for observers.
+    // For tests: how many subscriptions are not disposed, how many the list holds, and how many operations are kept
+    // for observers.
     internal int ObserverCount => _live;
+
+    internal int SubscriptionCount => _subscriptions.Count;
 
     internal int PendingCount => _pending.Count;
 
@@ -308,12 +311,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         _pendingStart = seen;
     }
 
-    private void ForgetPending()
-    {
-        _pending.Clear();
-        _pendingStart = _pendingEnd;
-    }
-
     // A batch that found the source unbound. Under the binding lock: returns the loop the source turns out to be bound
     // to, for the caller to go on with, or null when the batch is done. No one has subscribed to an unbound source, so
     // there is nothing to queue; the batch is applied here so that it either completes before a subscribe binds the
@@ -430,9 +427,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
     private void Remove(Subscription subscription)
     {
-        // With no observer left there is no one to deliver to, also when the loop dropped the delivery.
-        if (--_live == 0)
-            ForgetPending();
+        // What only this observer was owed is owed to no one now, also when the loop dropped the delivery.
+        _live--;
+        ForgetSeen();
 
         if (_delivering)
             _disposedWhileDelivering = true;

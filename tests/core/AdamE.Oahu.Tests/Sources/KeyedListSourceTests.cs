@@ -564,6 +564,69 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void When_an_observer_leaves_what_only_it_was_owed_is_not_kept()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var first = source.Subscribe(new RecordingObserver<Batch>());
+        source.Apply([new Op.Insert(0, A), new Op.Clear()]);
+        using var second = source.Subscribe(new RecordingObserver<Batch>());
+        Assert.Equal(2, source.PendingCount);
+
+        first.Dispose();
+
+        Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void A_bound_source_with_no_observers_queues_and_keeps_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        source.Subscribe(new RecordingObserver<Batch>()).Dispose();
+
+        source.Apply([new Op.Insert(0, A)]);
+
+        Assert.Equal([A], source.Items);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void Keys_compare_ordinally()
+    {
+        var source = new KeyedListSource<Row>();
+        var upper = new Row("A", "Upper");
+
+        source.Apply([new Op.Insert(0, A), new Op.Insert(1, upper)]);
+
+        Assert.Equal([A, upper], source.Items);
+        Assert.Equal(1, source.IndexOf("A"));
+    }
+
+    [Fact]
+    public void A_subscription_disposed_during_a_delivery_leaves_the_source_when_the_delivery_ends()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        IDisposable? second = null;
+        using var first = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert])
+                second!.Dispose();
+        }));
+        second = source.Subscribe(new RecordingObserver<Batch>());
+        var third = source.Subscribe(new RecordingObserver<Batch>());
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, source.SubscriptionCount);
+
+        third.Dispose();
+        Assert.Equal(1, source.SubscriptionCount);
+    }
+
+    [Fact]
     public void After_the_loop_stops_operations_are_not_kept()
     {
         using var host = new LoopHarness();
