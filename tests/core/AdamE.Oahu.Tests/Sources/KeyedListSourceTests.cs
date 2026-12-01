@@ -343,6 +343,106 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void An_observer_that_disposes_another_during_a_delivery_stops_delivery_to_it_at_once()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        IDisposable? secondSubscription = null;
+        using var first = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert])
+                secondSubscription!.Dispose();
+        }));
+        var second = new RecordingObserver<Batch>();
+        secondSubscription = source.Subscribe(second);
+        var third = new RecordingObserver<Batch>();
+        using var thirdSubscription = source.Subscribe(third);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+        source.Apply([new Op.Insert(1, B)]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Single(second.Values);
+        Assert.Equal([A, B], Held(third));
+    }
+
+    [Fact]
+    public void An_observer_subscribed_during_a_delivery_receives_the_rows_and_nothing_from_that_delivery()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var late = new RecordingObserver<Batch>();
+        IDisposable? lateSubscription = null;
+        using var first = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert { Item.Key: "a" }])
+                lateSubscription = source.Subscribe(late);
+        }));
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], Assert.Single(late.Values));
+
+        source.Apply([new Op.Insert(1, B)]);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([A, B], Held(late));
+        lateSubscription!.Dispose();
+    }
+
+    [Fact]
+    public void The_last_observer_can_dispose_itself_and_subscribe_another_in_its_callback()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var next = new RecordingObserver<Batch>();
+        IDisposable? subscription = null;
+        IDisposable? nextSubscription = null;
+        var only = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert { Item.Key: "a" }])
+            {
+                source.Apply([new Op.Insert(1, B)]);
+                subscription!.Dispose();
+                nextSubscription = source.Subscribe(next);
+                source.Apply([new Op.Insert(2, C)]);
+            }
+        });
+        subscription = source.Subscribe(only);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+
+        // The new observer has A and B in its rows, and receives C once.
+        Assert.Equal(2, only.Values.Count);
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A), new Op.Insert(1, B)], next.Values[0]);
+        Assert.Equal([new Op.Insert(2, C)], next.Values[1]);
+        Assert.Equal(2, next.Values.Count);
+        Assert.Equal(source.Items, Held(next));
+        nextSubscription!.Dispose();
+    }
+
+    [Fact]
+    public void The_end_of_the_app_run_by_a_nested_run_loop_during_Subscribe_goes_out_of_it_and_subscribes_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var fault = new InvalidOperationException("Elsewhere.");
+        host.Loop.RaiseFault(fault);
+        var modal = new RecordingObserver<Batch>(then: _ => host.Dispatcher.RunPosted());
+
+        var end = Assert.Throws<OahuFaultException>(() => source.Subscribe(modal));
+
+        Assert.Same(fault, end.InnerException);
+
+        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
+        // would, shows that the observer is not subscribed: with no observer, the batch queues nothing for it.
+        source.Apply([new Op.Insert(0, A)]);
+        ((AdamE.Oahu.Hosting.IOahuLoopEntry)source).Run();
+        Assert.Single(modal.Values);
+    }
+
+    [Fact]
     public void A_source_with_no_observers_queues_nothing_and_a_later_observer_receives_the_rows()
     {
         using var host = new LoopHarness();

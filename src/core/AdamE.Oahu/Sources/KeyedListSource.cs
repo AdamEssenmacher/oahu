@@ -330,7 +330,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                     var key = CheckRow(row, position).Key;
                     CheckKey(key, position);
                     if (!rowKeys.Add(key))
-                        throw NotValid(position, $"the list already has a row with the key \"{Printable(key)}\"");
+                    {
+                        var same = rows.FindIndex(other => string.Equals(other.Key, key, StringComparison.Ordinal));
+                        throw NotValid(position, $"the row at index {same} already has the key of the row it inserts");
+                    }
+
                     rows.Insert(index, row);
                     break;
 
@@ -371,7 +375,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private static void CheckIndex(int index, int count, int position)
     {
         if ((uint)index >= (uint)count)
-            throw NotValid(position, $"the index {index} is not from 0 to {count - 1}");
+        {
+            throw NotValid(
+                position,
+                count == 0 ? $"the index is {index}, and the list has no rows" : $"the index {index} is not from 0 to {count - 1}");
+        }
     }
 
     private static T CheckRow(T row, int position) =>
@@ -391,8 +399,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 $"its row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}");
         }
     }
-
-    private static string Printable(string key) => OahuWriter.PrintableKey(key, 0);
 
     private static ArgumentException NotValid(int position, string why) =>
         new($"The operation at position {position} of the batch is not valid: {why}. Nothing was changed.", "batch");
