@@ -246,15 +246,40 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void A_batch_applied_by_an_observer_during_a_delivery_arrives_later_in_the_same_turn()
+    public void A_batch_applied_by_an_observer_during_a_delivery_reaches_each_observer_once_in_the_same_turn()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
+        var second = new RecordingObserver<Batch>();
         var first = new RecordingObserver<Batch>(then: batch =>
         {
             if (batch is [Op.Insert { Item.Key: "a" }])
                 source.Apply([new Op.Insert(1, B)]);
         });
+        using var firstSubscription = source.Subscribe(first);
+        using var secondSubscription = source.Subscribe(second);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+
+        // The observer that applied it had its batch already, so it receives another, later in the turn. The one
+        // after it had received nothing yet, so it receives both operations as one batch.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(3, first.Values.Count);
+        Assert.Equal([new Op.Insert(0, A)], first.Values[1]);
+        Assert.Equal([new Op.Insert(1, B)], first.Values[2]);
+        Assert.Equal(2, second.Values.Count);
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], second.Values[1]);
+        Assert.Equal([A, B], Held(first));
+        Assert.Equal([A, B], Held(second));
+    }
+
+    [Fact]
+    public void Observers_owed_the_same_operations_share_one_batch()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var first = new RecordingObserver<Batch>();
         var second = new RecordingObserver<Batch>();
         using var firstSubscription = source.Subscribe(first);
         using var secondSubscription = source.Subscribe(second);
@@ -262,12 +287,23 @@ public sealed class KeyedListSourceTests
         source.Apply([new Op.Insert(0, A)]);
         host.Dispatcher.RunPosted();
 
-        Assert.Equal(0, host.Dispatcher.PostedCount);
-        Assert.Equal(3, second.Values.Count);
-        Assert.Equal([new Op.Insert(0, A)], second.Values[1]);
-        Assert.Equal([new Op.Insert(1, B)], second.Values[2]);
-        Assert.Equal([A, B], Held(first));
-        Assert.Equal([A, B], Held(second));
+        Assert.Same(first.Values[1], second.Values[1]);
+    }
+
+    [Fact]
+    public void When_the_last_observer_leaves_what_was_pending_is_not_delivered_to_a_later_one()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var subscription = source.Subscribe(new RecordingObserver<Batch>());
+        source.Apply([new Op.Insert(0, A)]);
+
+        subscription.Dispose();
+        var late = new RecordingObserver<Batch>();
+        using var lateSubscription = source.Subscribe(late);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], Assert.Single(late.Values));
     }
 
     [Fact]

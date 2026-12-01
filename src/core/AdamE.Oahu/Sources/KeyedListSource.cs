@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.InteropServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Wire;
 
@@ -17,8 +18,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Delivery.</b> A new observer receives the rows at once, during <see cref="Subscribe"/>, as one batch: a
 /// <see cref="ListOp{T}.Clear"/>, then a <see cref="ListOp{T}.Insert"/> of each row. After that, in a delivery turn,
-/// it receives every operation applied since its last delivery, or since its subscribe, in order, as one batch.
-/// Operations applied during a delivery arrive as another batch later in the same turn. While the source has no
+/// it receives every operation applied since its last delivery, or since its subscribe, in order, as one batch: all
+/// of them up to its own callback. Operations applied after that, as when an observer applies a batch during its
+/// callback, arrive as another batch later in the same turn. While the source has no
 /// observers, a batch queues nothing: a later observer receives the rows during <see cref="Subscribe"/>. A keyed list
 /// never completes and never fails.
 /// </para>
@@ -61,8 +63,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     // StateSource: binding happens under it, and so does a batch applied while the source is unbound.
     private readonly List<Subscription> _subscriptions = [];
 
-    // The operations applied since the last delivery, while the source had observers. The loop's thread only.
-    private readonly ImmutableArray<ListOp<T>>.Builder _pending = ImmutableArray.CreateBuilder<ListOp<T>>();
+    // The operations some observer has yet to receive, applied while the source had observers. The loop's thread only.
+    private readonly List<ListOp<T>> _pending = [];
 
     // Written once, under the binding lock; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
@@ -71,8 +73,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private ImmutableList<T> _items = ImmutableList<T>.Empty;
     private ImmutableHashSet<string> _keys = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
 
-    // The loop's thread only. _pendingEnd counts every operation ever added to _pending; a subscription's Seen is its
-    // value when the subscription last received a batch, so the operations it has yet to receive are those after it.
+    // The loop's thread only. Every operation added to _pending has a number, counted from the first ever added:
+    // _pending holds those from _pendingStart up to _pendingEnd. A subscription's Seen is _pendingEnd as it was when
+    // the subscription last received a batch, so the operations it has yet to receive are those from Seen on.
+    private long _pendingStart;
     private long _pendingEnd;
     private int _live;
     private bool _queued;
@@ -234,11 +238,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         _queued = false;
         var loop = _loop!;
 
-        // Only the operations pending when the delivery starts: a batch applied during it queues the source again.
-        var operations = _pending.DrainToImmutable();
-        var end = _pendingEnd;
-        var first = end - operations.Length;
-        IReadOnlyList<ListOp<T>> all = operations;
+        // The batch last built, which the observers owed the same operations share.
+        IReadOnlyList<ListOp<T>>? batch = null;
+        long batchFrom = 0;
+        long batchTo = 0;
 
         var count = _subscriptions.Count;
         _delivering = true;
@@ -250,13 +253,23 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 if (subscription.Observer is not { } observer)
                     continue;
 
-                // An observer that subscribed after some of these were applied received them in its rows.
-                var skip = (int)Math.Max(0, subscription.Seen - first);
-                if (skip >= operations.Length)
+                // Everything applied up to now, so that an observer receives in one batch also what an observer before
+                // it applied during this delivery. That observer is behind then, and its batch queued the source again.
+                var from = Math.Max(subscription.Seen, _pendingStart);
+                var to = _pendingEnd;
+                if (from >= to)
                     continue;
 
-                subscription.Seen = end;
-                SourceLoop.Deliver(loop, observer, skip == 0 ? all : operations[skip..]);
+                if (batch is null || from != batchFrom || to != batchTo)
+                {
+                    var pending = CollectionsMarshal.AsSpan(_pending);
+                    batch = ImmutableArray.Create(pending[(int)(from - _pendingStart)..(int)(to - _pendingStart)]);
+                    batchFrom = from;
+                    batchTo = to;
+                }
+
+                subscription.Seen = to;
+                SourceLoop.Deliver(loop, observer, batch);
             }
         }
         finally
@@ -267,7 +280,17 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 _disposedWhileDelivering = false;
                 _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
             }
+
+            // Not queued again: nothing was applied during the delivery, so every observer has received everything.
+            if (!_queued)
+                ForgetPending();
         }
+    }
+
+    private void ForgetPending()
+    {
+        _pending.Clear();
+        _pendingStart = _pendingEnd;
     }
 
     // A batch that found the source unbound. Under the binding lock: returns the loop the source turns out to be bound
@@ -376,7 +399,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
     private void Remove(Subscription subscription)
     {
-        _live--;
+        // With no observer left there is no one to deliver to, also when the loop dropped the delivery.
+        if (--_live == 0)
+            ForgetPending();
+
         if (_delivering)
             _disposedWhileDelivering = true;
         else
