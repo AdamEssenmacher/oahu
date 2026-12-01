@@ -77,6 +77,41 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
+    [Theory]
+    [InlineData(100)]
+    [InlineData(101)]
+    public void A_turn_can_settle_in_100_rounds_and_faults_if_another_is_needed(int target)
+    {
+        using var host = new LoopHarness();
+        var rounds = 0;
+        void Next()
+        {
+            if (++rounds < target)
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Next));
+        }
+
+        // A wide first round must count only once.
+        for (var i = 0; i < 150; i++)
+            host.Loop.Enqueue(new LoggingEntry("initial", _log));
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Next));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, rounds);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        if (target == 100)
+        {
+            Assert.Empty(host.Sink.Faults);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+        }
+        else
+        {
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.Contains("100 rounds", fault.Message);
+            Assert.Contains(nameof(LoggingEntry), fault.Message);
+            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        }
+    }
+
     [Fact]
     public void A_turn_reports_that_it_is_running_only_while_it_runs()
     {

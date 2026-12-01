@@ -25,7 +25,8 @@ namespace AdamE.Oahu.Hosting;
 /// loop's thread inside Oahu can also run a turn at once, without waiting for the posted one, which then finds the
 /// queue empty and does nothing. Only one turn runs at a time: asking for a turn while one is running only lets the
 /// running one finish the queue. Posted work runs the same way, as a run of its own, so asking for a turn while it runs
-/// does the same.
+/// does the same. The entries queued at the start of a round run in that round. A turn that still has deliveries
+/// queued after 100 rounds faults the loop and drops the remaining entries.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -106,6 +107,7 @@ public sealed class OahuLoop : IDisposable
     // The bits of _state. Any bit set means the loop takes no more work and runs no more turns.
     private const int Stopped = 1;
     private const int Faulted = 2;
+    private const int MaxDeliveryRounds = 100;
     private const int Disposed = 4;
 
     // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
@@ -666,15 +668,36 @@ public sealed class OahuLoop : IDisposable
                 }
             }
 
-            while (!Is(Disposed | Stopped) && _queue.TryDequeue(out var entry))
+            for (var round = 1; _queue.Count > 0; round++)
             {
-                try
+                // FIFO keeps entries added during these deliveries behind everything in this round.
+                var remaining = _queue.Count;
+                IOahuLoopEntry? lastToQueue = null;
+                while (remaining-- > 0)
                 {
-                    entry.Run();
+                    if (Is(Disposed | Stopped))
+                        return;
+
+                    var entry = _queue.Dequeue();
+                    var pending = _queue.Count;
+                    try
+                    {
+                        entry.Run();
+                    }
+                    catch (Exception fault) when (!IsEndOfApp(fault))
+                    {
+                        RaiseFault(fault);
+                    }
+
+                    if (round == MaxDeliveryRounds && _queue.Count > pending)
+                        lastToQueue = entry;
                 }
-                catch (Exception fault) when (!IsEndOfApp(fault))
+
+                if (lastToQueue is not null && TakesWork && _queue.TryPeek(out var next))
                 {
-                    RaiseFault(fault);
+                    RaiseTraced($"The delivery turn did not settle after {MaxDeliveryRounds} rounds. " +
+                        $"{lastToQueue.GetType()} queued more work. The next pending entry is {next.GetType()}.");
+                    return;
                 }
             }
         }
