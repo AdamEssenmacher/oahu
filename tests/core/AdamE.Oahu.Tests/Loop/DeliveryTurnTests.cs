@@ -1,6 +1,7 @@
 using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
+using Compared = AdamE.Oahu.Tests.Sources.StateSourceTests.Compared;
 using Row = AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row;
 
 namespace AdamE.Oahu.Tests.Loop;
@@ -178,6 +179,36 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunPosted();
         Assert.Equal(999_999 + 999, eventObserver.Count);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false, 3, 3)]
+    [InlineData(true, 2, 1)]
+    public void A_state_source_stops_comparing_values_for_later_observers_at_the_delivery_limit(
+        bool oneDeliveryLeft, int expectedComparisons, int expectedCallbacks)
+    {
+        using var host = new LoopHarness();
+        if (oneDeliveryLeft)
+            QueueEventBurst(new CountingObserver<int>());
+
+        var comparisons = 0;
+        void OnComparison() => comparisons++;
+        var state = new StateSource<Compared>(new Compared(0, OnComparison));
+        var observer = new CountingObserver<Compared>();
+        for (var i = 0; i < 3; i++)
+            state.Subscribe(observer);
+        var replayCallbacks = observer.Count;
+        state.Set(new Compared(1, OnComparison));
+        comparisons = 0; // Exclude the comparison made by Set.
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(expectedComparisons, comparisons);
+        Assert.Equal(expectedCallbacks, observer.Count - replayCallbacks);
+        if (oneDeliveryLeft)
+            Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
+        else
+            Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
