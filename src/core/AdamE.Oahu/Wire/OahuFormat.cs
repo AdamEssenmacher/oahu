@@ -15,9 +15,8 @@ public static class OahuFormat
     /// Every record and union value counts, including a value of a record type that never contains itself.
     /// </para>
     /// <para>
-    /// A union value and the case it holds are one level, not two: the union value counts once, the record of its case
-    /// is not counted again, and the case's fields are at the union's depth. A record type that is also a union case
-    /// counts as a record when it is a field's value, and not again when it is the case of a union value.
+    /// A union value and its selected case count as one level. The case's fields are at the union's depth.
+    /// A field carrying a union case is declared with the union type and uses the union's encoding.
     /// </para>
     /// <para>
     /// A value at a depth greater than this is not valid in the format. <see cref="OahuWriter.EnterNested"/> refuses to

@@ -323,6 +323,20 @@ public sealed class BatchTests
             "The index 2 at byte offset 3 is not below 2, the number of values or cases of its type.", exception.Message);
     }
 
+    [Theory]
+    [InlineData("00")]
+    [InlineData("03")]
+    public void A_row_reader_that_leaves_the_cursor_at_the_row_is_refused(string tag)
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() =>
+        {
+            var reader = new OahuReader(Hex.Bytes("02" + "04" + tag + "00" + MilkHex));
+            reader.ReadBatch(static (ref OahuReader r) => Milk);
+        });
+
+        Assert.Contains("byte offset 4", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_end_check_rejects_bytes_left_over_after_a_batch()
     {
@@ -419,6 +433,36 @@ public sealed class BatchTests
     }
 
     [Fact]
+    public void The_batch_count_cannot_expose_a_partial_manual_encode()
+    {
+        var writer = new OahuWriter();
+        writer.WriteBool(true);
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], () =>
+        {
+            Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        });
+
+        writer.WriteBatch(batch, TaskRow.Write);
+
+        Assert.Equal("010104", Hex.Of(writer.GetCompletedSpan()));
+    }
+
+    [Fact]
+    public void Reset_from_the_batch_count_refuses_the_batch_and_allows_reuse_after_reset()
+    {
+        var writer = new OahuWriter();
+        writer.WriteBool(true);
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], writer.Reset);
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteBatch(batch, TaskRow.Write));
+
+        Assert.Contains("reset", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(batch.Reads);
+        Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Fact]
     public void Each_operation_is_read_once_and_checked_just_before_it_is_written()
     {
         // The insert is read and written before the remove is read and refused.
@@ -467,8 +511,8 @@ public sealed class BatchTests
         // An ellipsis in the key is escaped, so that it cannot be taken for a cut.
         ("a\u2026b\0", "a\\u2026b\\u0000", "U+0000", 3),
 
-        // Control characters are escaped, and so are a backslash and a double quote; other characters are not.
-        ("q\"\\\t\u0001\u007f\u0085\u00e9\0", "q\\\"\\\\\\u0009\\u0001\\u007F\\u0085\u00e9\\u0000", "U+0000", 8),
+        // The ends of printable ASCII stay visible. Quotes, backslashes and code units outside it are escaped.
+        (" ~\"\\\u001F\u007F\u0085\u00E9\0", " ~\\\"\\\\\\u001F\\u007F\\u0085\\u00E9\\u0000", "U+0000", 8),
 
         // An invisible char before the reported one is escaped, so the reported index can be counted in the printed key.
         ("ab\u200B\0", "ab\\u200B\\u0000", "U+0000", 3),
@@ -476,8 +520,11 @@ public sealed class BatchTests
         // A key mixing format characters, separators, a space, a control character, a backslash and a letter.
         ("\u200D \u00A0\u2028x\u2029\u3000\\\u202E\t\u00AD\0", "\\u200D \\u00A0\\u2028x\\u2029\\u3000\\\\\\u202E\\u0009\\u00AD\\u0000", "U+0000", 11),
 
-        // A space and letters of other scripts print as themselves.
-        (" \u0434\u4E2D\u0639\u05E9 \0", " \u0434\u4E2D\u0639\u05E9 \\u0000", "U+0000", 6),
+        // A space prints as itself. Each letter outside ASCII occupies one escaped code unit here.
+        (" \u0434\u4E2D\u0639\u05E9 \0", " \\u0434\\u4E2D\\u0639\\u05E9 \\u0000", "U+0000", 6),
+
+        // Invisible letters and marks, private-use and unassigned characters follow the same rule.
+        ("\u115F\u1160\u3164\uFFA0\u034F\uFE0F\uE000\u0378\0", "\\u115F\\u1160\\u3164\\uFFA0\\u034F\\uFE0F\\uE000\\u0378\\u0000", "U+0000", 8),
 
         // A format character beyond U+FFFF is escaped as the two halves of its surrogate pair, as any pair is.
         ("\U000E0001\U0001D173\0", "\\uDB40\\uDC01\\uD834\\uDD73\\u0000", "U+0000", 4),
@@ -780,11 +827,18 @@ public sealed class BatchTests
     }
 
     // A batch that records which positions are read, to show that each operation is read once.
-    private sealed class RecordingBatch(ListOp<TaskRow>[] operations) : IReadOnlyList<ListOp<TaskRow>>
+    private sealed class RecordingBatch(ListOp<TaskRow>[] operations, Action? onCount = null) : IReadOnlyList<ListOp<TaskRow>>
     {
         public List<int> Reads { get; } = [];
 
-        public int Count => operations.Length;
+        public int Count
+        {
+            get
+            {
+                onCount?.Invoke();
+                return operations.Length;
+            }
+        }
 
         public ListOp<TaskRow> this[int index]
         {
@@ -836,6 +890,31 @@ public sealed class BatchTests
             }));
 
         Assert.Equal("A row writer reset the writer while its batch was being written.", exception.Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_row_that_writes_no_bytes_is_refused_at_its_operation(bool insert)
+    {
+        var writer = new OahuWriter();
+        ListOp<TaskRow>[] batch =
+        [
+            new ListOp<TaskRow>.Insert(0, Milk),
+            insert ? new ListOp<TaskRow>.Insert(1, Eggs) : new ListOp<TaskRow>.Replace(0, Eggs),
+        ];
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteMessage(batch,
+            static (w, operations) => w.WriteBatch(operations, static (rowWriter, row) =>
+            {
+                if (row == Milk)
+                    TaskRow.Write(rowWriter, row);
+            })));
+
+        Assert.Contains("position 1", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("no bytes", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        AssertWritesAgainAfterReset(writer);
     }
 
     [Fact]

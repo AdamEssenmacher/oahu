@@ -172,6 +172,35 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void A_set_after_the_last_observer_detaches_during_delivery_does_not_reserve_a_queue_position()
+    {
+        using var host = new LoopHarness();
+        var a = new StateSource<int>(0);
+        var b = new StateSource<int>(0);
+        IDisposable? original = null;
+        IDisposable? replacement = null;
+        using var bSubscription = b.Subscribe(new RecordingObserver<int>("b", _log));
+        original = a.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+            {
+                original!.Dispose();
+                a.Set(2);
+                b.Set(1);
+                replacement = a.Subscribe(new RecordingObserver<int>("a", _log));
+                a.Set(3);
+            }
+        }));
+        _log.Clear();
+
+        a.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["a:2", "b:1", "a:3"], _log);
+        replacement!.Dispose();
+    }
+
+    [Fact]
     public void Disposing_a_subscription_before_the_turn_stops_delivery_to_it()
     {
         using var host = new LoopHarness();
@@ -413,6 +442,39 @@ public sealed class StateSourceTests
         var fault = Assert.Single(host.Sink.Faults);
         Assert.NotSame(thrownToObserver, fault);
         Assert.Equal(thrownToObserver!.Message, fault.Message);
+    }
+
+    [Fact]
+    public void A_subscription_disposed_during_the_delivery_comparison_receives_no_callback()
+    {
+        using var host = new LoopHarness();
+        Action? comparing = null;
+        var first = new Compared(0, () => comparing?.Invoke());
+        var next = new Compared(1, () => { });
+        var source = new StateSource<Compared>(first);
+        var observer = new RecordingObserver<Compared>();
+        using var subscription = source.Subscribe(observer);
+        var other = new RecordingObserver<Compared>();
+        using var otherSubscription = source.Subscribe(other);
+
+        source.Set(next);
+        comparing = subscription.Dispose;
+        host.Dispatcher.RunPosted();
+
+        Assert.Single(observer.Values);
+        Assert.Same(next, other.Values[1]);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private sealed record Compared(int Value, Action Comparing)
+    {
+        public bool Equals(Compared? other)
+        {
+            Comparing();
+            return other is not null && Value == other.Value;
+        }
+
+        public override int GetHashCode() => Value;
     }
 
     [Fact]

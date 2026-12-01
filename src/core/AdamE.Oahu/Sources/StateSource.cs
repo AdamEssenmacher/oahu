@@ -115,6 +115,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private T _current;
 
     // The loop's thread only.
+    private int _live;
     private bool _queued;
     private bool _delivering;
     private bool _disposedWhileDelivering;
@@ -186,7 +187,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private void Change(OahuLoop loop, T value)
     {
         _current = value;
-        if (_queued || _subscriptions.Count == 0)
+        if (_queued || _live == 0)
             return;
 
         // Once per change since the last delivery, so that sources deliver in the order they first changed. A loop that
@@ -237,6 +238,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         var value = _current;
         var subscription = new Subscription(this, observer, value);
         _subscriptions.Add(subscription);
+        _live++;
         try
         {
             SourceLoop.Deliver(loop, observer, value);
@@ -277,8 +279,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             for (var i = 0; i < count; i++)
             {
                 var subscription = _subscriptions[i];
-                if (subscription.Observer is { } observer)
-                    DeliverIfDifferent(loop, subscription, observer, value);
+                if (subscription.Observer is not null)
+                    DeliverIfDifferent(loop, subscription, value);
             }
         }
         finally
@@ -295,15 +297,19 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
     // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
     // one.
-    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, IObserver<T> observer, T value)
+    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, T value)
     {
         try
         {
             if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
                 return;
 
-            subscription.Last = value;
-            observer.OnNext(value);
+            // Equals runs user code and may have disposed this subscription.
+            if (subscription.Observer is { } observer)
+            {
+                subscription.Last = value;
+                observer.OnNext(value);
+            }
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
@@ -340,6 +346,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 
     private void Remove(Subscription subscription)
     {
+        _live--;
         if (_delivering)
             _disposedWhileDelivering = true;
         else
