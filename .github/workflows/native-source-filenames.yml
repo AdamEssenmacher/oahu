@@ -1,0 +1,66 @@
+name: Native source filenames
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-source-filenames.yml'
+      - 'src/build/AdamE.Oahu.Build/**'
+      - 'tests/conformance/native-device-names/**'
+      - 'global.json'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/native-source-filenames.yml'
+      - 'src/build/AdamE.Oahu.Build/**'
+      - 'tests/conformance/native-device-names/**'
+      - 'global.json'
+
+permissions:
+  contents: read
+
+jobs:
+  swift:
+    name: Compile Swift device names
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Compile and run the Swift consumer
+        run: |
+          dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$RUNNER_TEMP/sources"
+          swiftc "$RUNNER_TEMP"/sources/*.swift -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe"
+
+  kotlin:
+    name: Load Kotlin device names (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Compile directly to a JAR and run its consumer
+        shell: pwsh
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+          $sources = Join-Path $env:RUNNER_TEMP sources
+          $jar = Join-Path $env:RUNNER_TEMP probe.jar
+          dotnet run --file tests/conformance/native-device-names/Generate.cs -- kotlin $sources
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = (Get-ChildItem $sources -Filter *.kt).FullName
+          kotlinc @files -d $jar
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          kotlin -classpath $jar devicecheck.ProbeKt

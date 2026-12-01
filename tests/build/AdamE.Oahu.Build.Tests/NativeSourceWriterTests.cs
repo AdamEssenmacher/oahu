@@ -1,0 +1,131 @@
+using Xunit;
+
+namespace AdamE.Oahu.Build.Tests;
+
+public sealed class NativeSourceWriterTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-native-source-");
+
+    public void Dispose() => _directory.Delete(recursive: true);
+
+    public static TheoryData<string, string> FileNames()
+    {
+        var cases = new TheoryData<string, string>();
+        string[] deviceNames =
+        [
+            "Aux", "Con", "Nul", "Prn",
+            "Com1", "Com2", "Com3", "Com4", "Com5", "Com6", "Com7", "Com8", "Com9",
+            "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
+            "AUX", "CoN", "NUl", "PrN", "CoM1", "LpT9"
+        ];
+        foreach (var name in deviceNames)
+            cases.Add(name, name + "_");
+
+        string[] ordinaryNames =
+        [
+            "A_ux", "Aux_", "Nul__", "Auxiliary", "Com0", "Com10", "Lpt0", "Lpt10", "Lpt09", "Order2"
+        ];
+        foreach (var name in ordinaryNames)
+            cases.Add(name, name);
+
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(FileNames))]
+    public void Both_targets_write_the_expected_filename_and_keep_the_declaration(string typeName, string stem)
+    {
+        var swift = _directory.CreateSubdirectory("swift");
+        var swiftSource = $"struct {typeName} {{}}\n";
+        new NativeSourceWriter(swift.FullName).WriteSwift(typeName, swiftSource);
+        AssertSingleFile(swift, stem + ".swift", swiftSource);
+
+        var kotlin = _directory.CreateSubdirectory("kotlin");
+        var kotlinSource = $"class {typeName}\n";
+        new NativeSourceWriter(kotlin.FullName).WriteKotlin(typeName, kotlinSource);
+        AssertSingleFile(kotlin, stem + ".kt", kotlinSource);
+    }
+
+    [Theory]
+    [InlineData("Aux", "Aux_")]
+    [InlineData("Aux_", "Aux")]
+    [InlineData("Aux", "AUX_")]
+    [InlineData("AUX_", "Aux")]
+    public void A_collision_preserves_the_first_declaration(string first, string second)
+    {
+        var stem = first.EndsWith('_') ? first : first + "_";
+        var swift = _directory.CreateSubdirectory("swift");
+        var swiftWriter = new NativeSourceWriter(swift.FullName);
+        var swiftSource = $"struct {first} {{}}\n";
+        swiftWriter.WriteSwift(first, swiftSource);
+        Assert.Throws<IOException>(() => swiftWriter.WriteSwift(second, $"struct {second} {{}}\n"));
+        AssertSingleFile(swift, stem + ".swift", swiftSource);
+
+        var kotlin = _directory.CreateSubdirectory("kotlin");
+        var kotlinWriter = new NativeSourceWriter(kotlin.FullName);
+        var kotlinSource = $"class {first}\n";
+        kotlinWriter.WriteKotlin(first, kotlinSource);
+        Assert.Throws<IOException>(() => kotlinWriter.WriteKotlin(second, $"class {second}\n"));
+        AssertSingleFile(kotlin, stem + ".kt", kotlinSource);
+    }
+
+    [Fact]
+    public void A_writer_preserves_case_aliases_already_in_the_staging_directory()
+    {
+        var swift = _directory.CreateSubdirectory("swift");
+        File.WriteAllText(Path.Combine(swift.FullName, "AUX_.SWIFT"), "struct AUX_ {}");
+        var swiftWriter = new NativeSourceWriter(swift.FullName);
+        Assert.Throws<IOException>(() => swiftWriter.WriteSwift("Aux", "struct Aux {}"));
+        AssertSingleFile(swift, "AUX_.SWIFT", "struct AUX_ {}");
+
+        var kotlin = _directory.CreateSubdirectory("kotlin");
+        File.WriteAllText(Path.Combine(kotlin.FullName, "AUX_.KT"), "class AUX_");
+        var kotlinWriter = new NativeSourceWriter(kotlin.FullName);
+        Assert.Throws<IOException>(() => kotlinWriter.WriteKotlin("Aux", "class Aux"));
+        AssertSingleFile(kotlin, "AUX_.KT", "class AUX_");
+    }
+
+    [Fact]
+    public void A_failed_write_can_be_retried_after_the_directory_is_restored()
+    {
+        var output = _directory.CreateSubdirectory("staging");
+        var writer = new NativeSourceWriter(output.FullName);
+        var moved = Path.Combine(_directory.FullName, "moved");
+        Directory.Move(output.FullName, moved);
+        Assert.ThrowsAny<IOException>(() => writer.WriteKotlin("Aux", "class Aux"));
+
+        Directory.Move(moved, output.FullName);
+        writer.WriteKotlin("Aux", "class Aux");
+        AssertSingleFile(output, "Aux_.kt", "class Aux");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("aux")]
+    [InlineData("_Aux")]
+    [InlineData("1Aux")]
+    [InlineData("A.ux")]
+    [InlineData("Aux ")]
+    [InlineData("A-ux")]
+    [InlineData("Åux")]
+    [InlineData("Com¹")]
+    [InlineData("../Escaped")]
+    [InlineData("A/../Escaped")]
+    [InlineData(@"A\..\Escaped")]
+    public void Invalid_type_names_fail_before_writing_any_files(string typeName)
+    {
+        var swift = new NativeSourceWriter(_directory.CreateSubdirectory("swift").FullName);
+        var kotlin = new NativeSourceWriter(_directory.CreateSubdirectory("kotlin").FullName);
+
+        Assert.Throws<ArgumentException>(() => swift.WriteSwift(typeName, "struct Value {}"));
+        Assert.Throws<ArgumentException>(() => kotlin.WriteKotlin(typeName, "class Value"));
+        Assert.Empty(_directory.EnumerateFiles("*", SearchOption.AllDirectories));
+    }
+
+    private static void AssertSingleFile(DirectoryInfo directory, string name, string source)
+    {
+        var file = Assert.Single(directory.EnumerateFiles());
+        Assert.Equal(name, file.Name);
+        Assert.Equal(source, File.ReadAllText(file.FullName));
+    }
+}
