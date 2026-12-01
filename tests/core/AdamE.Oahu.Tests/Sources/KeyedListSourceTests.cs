@@ -494,7 +494,7 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void The_first_batch_that_changes_the_rows_on_a_thread_with_a_loop_binds_the_source()
+    public void The_first_nonempty_valid_batch_on_a_thread_with_a_loop_binds_the_source()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
@@ -507,6 +507,20 @@ public sealed class KeyedListSourceTests
         // The empty batch bound nothing, so the batch on the thread with no loop was applied; the next one bound.
         Assert.IsType<OahuFaultException>(thrown);
         Assert.Equal([A, B], source.Items);
+    }
+
+    [Fact]
+    public void Clearing_an_empty_list_binds_it_to_the_current_loop()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+
+        source.Apply([new Op.Clear()]);
+        var thrown = OtherThread.Catch(() => source.Apply([new Op.Insert(0, A)]));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Single(host.Sink.Faults);
+        Assert.Empty(source.Items);
     }
 
     [Fact]
