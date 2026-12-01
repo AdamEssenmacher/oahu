@@ -323,6 +323,20 @@ public sealed class BatchTests
             "The index 2 at byte offset 3 is not below 2, the number of values or cases of its type.", exception.Message);
     }
 
+    [Theory]
+    [InlineData("00")]
+    [InlineData("03")]
+    public void A_row_reader_that_leaves_the_cursor_at_the_row_is_refused(string tag)
+    {
+        var failure = Assert.Throws<InvalidOperationException>(() =>
+        {
+            var reader = new OahuReader(Hex.Bytes("02" + "04" + tag + "00" + MilkHex));
+            reader.ReadBatch(static (ref OahuReader r) => Milk);
+        });
+
+        Assert.Contains("byte offset 4", failure.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_end_check_rejects_bytes_left_over_after_a_batch()
     {

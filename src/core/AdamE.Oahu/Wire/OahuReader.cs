@@ -394,7 +394,7 @@ public ref struct OahuReader
     /// different number of times. That is a fault in the item's codec, not in the input. The check is made after each
     /// item, so an item codec that enters without exiting is reported as such and not as a value nested too deep. An item
     /// that is nested too deep throws <see cref="OahuFormatException"/> from inside <paramref name="readItem"/>,
-    /// before the check.
+    /// before the check. Each item reader must also advance the supplied reader past the start of the item.
     /// </para>
     /// <para>
     /// The items are returned as an <see cref="OahuList{T}"/> over an array of exactly the count's length, which the
@@ -419,7 +419,7 @@ public ref struct OahuReader
     /// <paramref name="readItem"/> may throw it too, for a malformed item.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// An item left the nesting depth different from what it was before it.
+    /// An item reader changed the nesting depth or failed to advance past the start of the item.
     /// </exception>
     public OahuList<T> ReadList<T>(OahuReadFunc<T> readItem)
     {
@@ -447,12 +447,19 @@ public ref struct OahuReader
         var items = new T[count];
         for (var i = 0; i < items.Length; i++)
         {
+            var itemStart = _offset;
             items[i] = readItem(ref this);
             if (_depth != depth)
             {
                 throw new InvalidOperationException(
                     $"An item of the list at byte offset {start} left the nesting depth at {_depth}, not {depth} as " +
                     "before it. Every item must call ExitNested once for each EnterNested.");
+            }
+
+            if (_offset <= itemStart)
+            {
+                throw new InvalidOperationException(
+                    $"The reader for list item {i} at byte offset {itemStart} did not advance past its start.");
             }
         }
 
@@ -482,7 +489,8 @@ public ref struct OahuReader
     /// A batch and its operations do not add nesting depth and do not call <see cref="EnterNested"/>: a row is a record
     /// or a union, and its codec does that itself. After each row, the method throws
     /// <see cref="InvalidOperationException"/> if the row left the depth different from what it was before it. That is a
-    /// fault in the row's codec, not in the input.
+    /// fault in the row's codec, not in the input. A row reader must also advance the supplied reader past the start
+    /// of the row, since even an empty key occupies a length byte.
     /// </para>
     /// <para>
     /// The operations are returned in an array of exactly the count's length. Apart from what
@@ -505,7 +513,9 @@ public ref struct OahuReader
     /// it; a tag is malformed, as for <see cref="ReadVarUInt"/>, or larger than 4; or an index is malformed, as for
     /// <see cref="ReadCount"/>. <paramref name="readRow"/> may throw it too, for a malformed row.
     /// </exception>
-    /// <exception cref="InvalidOperationException">A row left the nesting depth different from what it was before it.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// A row reader changed the nesting depth or failed to advance past the start of the row.
+    /// </exception>
     public IReadOnlyList<ListOp<T>> ReadBatch<T>(OahuReadFunc<T> readRow)
         where T : IOahuKeyed
     {
@@ -566,12 +576,19 @@ public ref struct OahuReader
     // Reads the row of an insert or a replace, and checks that it left the depth as it was, as ReadList checks an item.
     private T ReadRow<T>(OahuReadFunc<T> readRow, int batchStart, int depth)
     {
+        var rowStart = _offset;
         var row = readRow(ref this);
         if (_depth != depth)
         {
             throw new InvalidOperationException(
                 $"A row of the batch at byte offset {batchStart} left the nesting depth at {_depth}, not {depth} as " +
                 "before it. Every row must call ExitNested once for each EnterNested.");
+        }
+
+        if (_offset <= rowStart)
+        {
+            throw new InvalidOperationException(
+                $"The reader for the batch row at byte offset {rowStart} did not advance past its start.");
         }
 
         return row;
