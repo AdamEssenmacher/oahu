@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <Compile Include="Contracts.cs" />
+        <Compile Include="Values.cs" Condition="'$(ReferenceValues)' != 'true'" />
+        <ProjectReference Include="metadata/Values.csproj" Condition="'$(ReferenceValues)' == 'true'" />
+    </ItemGroup>
+</Project>
