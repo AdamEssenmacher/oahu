@@ -12,8 +12,11 @@ These compilable C# inputs specify the expected analyzer results for **No setter
 | `IExplicitPositionalInit` | `Label.Text` | Refuse the explicit redeclaration under **Records** | Accept the indistinguishable positional shape |
 | `IMutableStruct` | `MutableReading` | Refuse the mutable record struct | Refuse |
 | `IPrivateSetter` | `PrivateSetter.Computed` | Refuse the private `set` | Refuse (this value stays in source) |
+| `IReferencedPrivateSetter` | `ReferencedPrivateSetter.Computed` | Refuse the private `set` | Accept the visible get-only property |
 
 The accepted contract exercises the compiler-generated positional `init` on a class and a readonly record struct, a computed getter, a get-only indexer, a static setter and an abstract getter with a computed override. The mutable record `Unused` is in the same input files and is outside every contract. It should produce no contract diagnostic. In the referenced-values build, a public positional auto-property redeclared with `init` has the same observable accessor shape as a compiler-generated positional property. The source build retains the declaration that distinguishes them.
+
+Both private setters violate the contract rule. The analyzer can see both declarations in the source build. In the referenced-values build it still sees `PrivateSetter` in [Contracts.cs](Contracts.cs). The .NET 11 reference assembly for [Values.cs](Values.cs) exposes only the getter of `ReferencedPrivateSetter.Computed`, so the analyzer has no setter to diagnose there.
 
 ## Compile the inputs
 

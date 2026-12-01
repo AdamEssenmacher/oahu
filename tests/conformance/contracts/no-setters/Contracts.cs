@@ -52,6 +52,12 @@ public interface IPrivateSetter
     IOahuState<PrivateSetter> Current { get; }
 }
 
+[OahuContract]
+public interface IReferencedPrivateSetter
+{
+    IOahuState<ReferencedPrivateSetter> Current { get; }
+}
+
 // This declaration stays in the contract's compilation in both builds, so its private setter is always visible.
 public sealed record PrivateSetter(int Value)
 {

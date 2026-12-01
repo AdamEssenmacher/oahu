@@ -58,3 +58,8 @@ public sealed record Label(string Text)
 }
 
 public record struct MutableReading(int Value);
+
+public sealed record ReferencedPrivateSetter(int Value)
+{
+    public int Computed { get => Value; private set { } }
+}
