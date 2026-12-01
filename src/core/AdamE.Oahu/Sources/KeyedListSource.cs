@@ -12,8 +12,9 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// <b>Rows.</b> <see cref="Items"/> is the rows now. <see cref="Apply"/> changes it at once, by its whole batch or not
-/// at all, and observers hear of the operations later, in a delivery turn of the source's loop. A list that
-/// <see cref="Items"/> returned never changes.
+/// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
+/// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way. A
+/// list that <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A new observer receives the rows at once, during <see cref="Subscribe"/>, as one batch: a
@@ -28,8 +29,9 @@ namespace AdamE.Oahu;
 /// <b>The loop and threads.</b> As <see cref="StateSource{T}"/>, with a batch that changes the rows in place of a set
 /// that changes the value: the source binds to a loop at its first subscribe, or its first such batch, on a thread that
 /// has a loop; before that, a batch on a thread with no loop changes the rows and leaves the source unbound, and a
-/// subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Subscribe"/> or disposing a subscription on
-/// another thread is a fault, whatever the batch holds; and once its loop has stopped, faulted or been disposed, a
+/// subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
+/// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
+/// loop has stopped, faulted or been disposed, a
 /// batch still changes the rows, and nothing more is delivered. Reading <see cref="Items"/> or calling
 /// <see cref="IndexOf"/> is not checked; off the loop's thread the answer can be stale.
 /// </para>
@@ -82,6 +84,13 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private bool _queued;
     private bool _delivering;
     private bool _disposedWhileDelivering;
+
+    // The thread that is working out or checking a batch, or 0. That work runs the rows' own code, their Key and their
+    // Equals, and while it does, this source refuses to be changed or subscribed to on that thread: a change then would
+    // be lost when the batch is applied, while observers still received it. A thread only ever compares it with its own
+    // id, and only that thread writes its id here: under the binding lock while the source is unbound, and on the
+    // loop's thread once it is bound.
+    private int _busyThread;
 
     /// <summary>Creates a keyed list with no rows.</summary>
     /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
@@ -145,6 +154,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// has already, a replace that changes the row's key, a null row, or an inserted row whose key is null or holds
     /// U+0000 or a lone surrogate.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
+    /// Nothing changes.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the batch holds. The fault is reported
     /// too, and nothing changes.
@@ -152,24 +165,79 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     public void Apply(IReadOnlyList<ListOp<T>> batch)
     {
         ArgumentNullException.ThrowIfNull(batch);
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        ThrowIfBusy();
 
+        // Copied first: reading the batch runs the caller's code, and the source may be bound by the time it returns.
+        Change(ImmutableArray.CreateRange(batch), rows: null);
+    }
+
+    /// <summary>
+    /// Changes the rows to <paramref name="rows"/>, in that order, by one batch that it works out and applies as
+    /// <see cref="Apply"/> does.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A row whose key the list has already is never removed and inserted again: the batch may move it to give the
+    /// rows their order, and replaces it if its value differs from the row it had, as
+    /// <see cref="EqualityComparer{T}.Default"/> compares them. So a native list keeps that row's identity. The other
+    /// rows of the list are removed, and the new ones inserted. With no key in common, the batch clears the list, if
+    /// it has rows, and inserts the new ones. Rows that are the list's rows already change nothing. How many
+    /// operations the batch has is not promised.
+    /// </para>
+    /// <para>
+    /// If a row is not valid, it throws an <see cref="ArgumentException"/> and nothing changes, is queued or is bound.
+    /// </para>
+    /// </remarks>
+    /// <param name="rows">The rows the list should have.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="rows"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// A row is null, a row's key is null or holds U+0000 or a lone surrogate, or two rows have one key.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
+    /// Nothing changes.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// The source is bound and the caller is not on its loop's thread, whatever the rows are. The fault is reported
+    /// too, and nothing changes.
+    /// </exception>
+    public void Reconcile(IEnumerable<T> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        ThrowIfBusy();
+
+        // Read first: reading the rows runs the caller's code, and the source may be bound by the time it returns.
+        Change(default, [.. rows]);
+    }
+
+    // Changes the rows by the operations, or, when rows is given, by the batch that leads to those rows. The path is
+    // chosen once. While the source is unbound, the batch is worked out, checked and applied under the binding lock,
+    // which a bind and every change to an unbound source take, so the source stays unbound, and its rows as they are,
+    // until the batch is applied. Once it is bound, all of that happens on the loop's thread.
+    private void Change(ImmutableArray<ListOp<T>> operations, List<T>? rows)
+    {
         var loop = Volatile.Read(ref _loop);
-        loop?.CheckThread(AppliedOffThreadMessage);
-
-        var operations = ImmutableArray.CreateRange(batch);
         if (loop is null)
         {
-            loop = ApplyUnbound(operations);
-            if (loop is null)
-                return;
-
-            loop.CheckThread(AppliedOffThreadMessage);
+            lock (_subscriptions)
+            {
+                loop = _loop;
+                if (loop is null)
+                {
+                    // No one has subscribed to an unbound source, so there is nothing to queue. A batch that changes
+                    // the rows on a thread that has a loop binds the source to it.
+                    if (Commit(ref operations, rows) && OahuLoop.ForCurrentThread is { } here)
+                        Volatile.Write(ref _loop, here);
+                    return;
+                }
+            }
         }
 
-        if (operations.IsEmpty)
+        loop.CheckThread(AppliedOffThreadMessage);
+        if (!Commit(ref operations, rows))
             return;
-
-        (_items, _keys) = Check(operations, _items, _keys);
 
         // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
         // further delivery, so what was added for it would only pile up.
@@ -183,6 +251,61 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         _queued = true;
         loop.Enqueue(this);
+    }
+
+    // Works out the batch, if rows is given, checks it against the rows, and changes them by it: says whether they
+    // changed. Until the rows change, this thread is busy with the batch, and the rows' own code cannot change or
+    // subscribe to this source; no other thread can either, as Change says. So the rows the batch is checked against
+    // are the rows it is applied to. If anything throws, nothing has changed.
+    private bool Commit(ref ImmutableArray<ListOp<T>> operations, List<T>? rows)
+    {
+        ImmutableList<T> items;
+        ImmutableHashSet<string> keys;
+        _busyThread = Environment.CurrentManagedThreadId;
+        try
+        {
+            if (rows is not null)
+                operations = [.. KeyedListDiff.Between(_items, rows, KeysOf(rows))];
+            if (operations.IsEmpty)
+                return false;
+
+            (items, keys) = Check(operations, _items, _keys);
+        }
+        finally
+        {
+            _busyThread = 0;
+        }
+
+        (_items, _keys) = (items, keys);
+        return true;
+    }
+
+    // The keys of the rows Reconcile was given; throws if a row is not valid.
+    private static HashSet<string> KeysOf(List<T> rows)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (var position = 0; position < rows.Count; position++)
+        {
+            var row = rows[position];
+            if (row is null)
+                throw RowNotValid(position, "it is null");
+            if (KeyFault(row.Key) is { } why)
+                throw RowNotValid(position, why);
+            if (!keys.Add(row.Key))
+                throw RowNotValid(position, "a row before it has the same key");
+        }
+
+        return keys;
+    }
+
+    private void ThrowIfBusy()
+    {
+        if (_busyThread == Environment.CurrentManagedThreadId)
+        {
+            throw new InvalidOperationException(
+                "A keyed-list source was changed or subscribed to by a row's own code, its Key or Equals, while the " +
+                "source was working out or checking a batch. A row's own code must not use the source.");
+        }
     }
 
     /// <summary>
@@ -200,7 +323,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="observer"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The source is not bound and the calling thread has no loop. Nothing is subscribed.
+    /// The source is not bound and the calling thread has no loop; or it was called by a row's own code, its Key or
+    /// Equals, while this source was working out or checking a batch. Nothing is subscribed.
     /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread; or the observer ran the loop's end of the app
@@ -209,6 +333,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
     {
         ArgumentNullException.ThrowIfNull(observer);
+        ThrowIfBusy();
 
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_subscriptions, ref _loop)
@@ -311,27 +436,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         _pendingStart = seen;
     }
 
-    // A batch that found the source unbound. Under the binding lock: returns the loop the source turns out to be bound
-    // to, for the caller to go on with, or null when the batch is done. No one has subscribed to an unbound source, so
-    // there is nothing to queue; the batch is applied here so that it either completes before a subscribe binds the
-    // source, and that observer receives its rows, or finds the source bound.
-    private OahuLoop? ApplyUnbound(ImmutableArray<ListOp<T>> operations)
-    {
-        lock (_subscriptions)
-        {
-            var loop = _loop;
-            if (loop is not null)
-                return loop;
-            if (operations.IsEmpty)
-                return null;
-
-            (_items, _keys) = Check(operations, _items, _keys);
-            if (OahuLoop.ForCurrentThread is { } here)
-                Volatile.Write(ref _loop, here);
-            return null;
-        }
-    }
-
     // Applies the operations to the rows and their keys, and returns the result; throws, and changes nothing, when one
     // is not valid where it applies.
     private static (ImmutableList<T> Items, ImmutableHashSet<string> Keys) Check(
@@ -407,20 +511,27 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private static T CheckRow(T row, int position) =>
         row is null ? throw NotValid(position, "its row is null") : row;
 
-    // The rule the writer keeps for a row key, checked here so that the mistake is reported where it is made.
     private static void CheckKey(string? key, int position)
     {
+        if (KeyFault(key) is { } why)
+            throw NotValid(position, why);
+    }
+
+    // The rule the writer keeps for a row key, checked here so that the mistake is reported where it is made: what is
+    // wrong with the key, or null.
+    private static string? KeyFault(string? key)
+    {
         if (key is null)
-            throw NotValid(position, "its row has a null key");
+            return "the row's key is null";
 
         var index = OahuWriter.FindForbiddenKeyChar(key);
-        if (index >= 0)
-        {
-            throw NotValid(
-                position,
-                $"its row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}");
-        }
+        return index < 0
+            ? null
+            : $"the row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}";
     }
+
+    private static ArgumentException RowNotValid(int position, string why) =>
+        new($"The row at position {position} is not valid: {why}. Nothing was changed.", "rows");
 
     private static ArgumentException NotValid(int position, string why) =>
         new($"The operation at position {position} of the batch is not valid: {why}. Nothing was changed.", "batch");
