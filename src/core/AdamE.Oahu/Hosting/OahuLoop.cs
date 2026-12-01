@@ -41,7 +41,7 @@ namespace AdamE.Oahu.Hosting;
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
-/// the work does not run.
+/// the work does not run. A turn that finishes 100 delivery rounds with work still pending also raises a fault.
 /// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
 /// posts the end of the app to its thread: an action that throws an <see cref="OahuFaultException"/> whose
 /// <see cref="Exception.InnerException"/> is the fault, with that exception's stack trace untouched. If the sink
@@ -61,9 +61,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
 /// </para>
 /// <para>
-/// Once a fault has been raised on a loop, the loop is faulted: the turn running then finishes the entries already
-/// queued, and afterwards the loop takes no more work and runs no more turns, as if it were stopped. So an app whose
-/// platform marks the end of the app as handled does not go on delivering through a loop that broke a rule.
+/// A turn that faults at the round limit drops its remaining entries. For other faults, the running turn finishes
+/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns. Even if the
+/// platform marks the end of the app as handled, the app receives no further deliveries through that loop.
 /// </para>
 /// <para>
 /// <b>Threads.</b> The constructor is called on the loop's thread, and <see cref="Dispose"/> on any thread. Everything
@@ -469,7 +469,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The loop's thread only, on a loop that takes no more work: drops the waiting work, and the queue too, unless a
-    // run is in progress on a loop that is only faulted, which finishes the queue first.
+    // run is in progress on a loop that is only faulted. In that case RunTurn owns the remaining entries.
     private void DropQueueUnlessFinishing()
     {
         _waiting.Clear();
@@ -648,9 +648,9 @@ public sealed class OahuLoop : IDisposable
         RaiseFault(fault);
     }
 
-    // One run: the posted work that started it, if any, then the entries queued, until none is left. A fault lets the
-    // run finish the entries queued; disposal, or a stop because the dispatcher refused work, stops the run after the
-    // entry that is running.
+    // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
+    // run. The round-limit fault drops the remaining entries. Disposal or dispatcher refusal stops the turn after
+    // the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
