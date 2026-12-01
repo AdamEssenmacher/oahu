@@ -19,7 +19,7 @@ dotnet pack Oahu.slnx -c Release -o artifacts/packages
 
 Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tests`, and run on Microsoft.Testing.Platform through xUnit v3, so VSTest options such as `--logger` and `--collect` do not apply. To fix formatting rather than check it, run `dotnet format Oahu.slnx`. Packages are written to `artifacts/packages`, which git ignores. Each package comes with a `.snupkg` symbol package.
 
-CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` verifies formatting, packs, and fails if a package has no symbol package. All four must pass.
+CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four must pass.
 
 ## Pull requests
 
