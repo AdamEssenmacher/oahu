@@ -38,13 +38,16 @@ namespace AdamE.Oahu;
 /// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>
 /// <para>
-/// Then, in later delivery turns, it receives every operation applied since its last delivery, or since its replay,
+/// In later delivery turns, the observer normally receives every operation applied since its last delivery or replay,
 /// in order, as one batch. No operation is dropped, merged with another or reordered, and none is delivered to it
 /// twice: an operation applied before it subscribed is part of its replay, not of a later batch. Several batches
 /// applied before a turn reach an observer as one batch, the operations of the first followed by those of the next.
 /// A delivered batch is never empty: an observer that has nothing new receives nothing. An observer can receive more
 /// than one batch in one delivery turn: a turn runs until its queue is empty, so when the list changes during the turn,
 /// after an observer's batch, the observer receives those operations as another batch later in the same turn.
+/// If a valid batch would exceed the loop's limit of 1,000,000 new keyed-list operations queued during a turn,
+/// the whole batch still takes effect in <see cref="Items"/>. The loop reports a fault before queuing that batch
+/// for observers and drops the remaining deliveries.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list
