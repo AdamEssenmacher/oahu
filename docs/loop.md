@@ -138,7 +138,7 @@ When the loop checks a rule, such as the thread, it reports one `OahuFaultExcept
 
 ### After a fault
 
-Once a fault has been raised, the loop is **faulted**. A turn that exceeded either delivery limit drops its remaining entries. A turn running when another fault was raised finishes the entries already queued, and after it the loop takes no more work and runs no more turns, as if it were stopped. Some platforms let an app mark an unhandled exception as handled and go on running, so an app may go on running after the end of the app is thrown; a faulted loop delivers nothing more to it.
+Once a fault has been raised, the loop is **faulted**. A turn that exceeded either delivery limit drops its remaining entries. A turn running when another fault is raised continues with the entries already queued. If it then exceeds the observer delivery limit, the loop reports that fault too and keeps the original first fault. After the turn, the loop takes no more work and runs no more turns, as if it were stopped. Some platforms let an app mark an unhandled exception as handled and go on running, so an app may go on running after the end of the app is thrown; a faulted loop delivers nothing more to it.
 
 ### When the end of the app cannot be posted
 

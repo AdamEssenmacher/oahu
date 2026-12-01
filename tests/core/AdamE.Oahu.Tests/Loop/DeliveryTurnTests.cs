@@ -150,17 +150,13 @@ public sealed class DeliveryTurnTests
     public void A_burst_can_deliver_up_to_one_million_values_across_sources_in_one_turn(int stateObservers)
     {
         using var host = new LoopHarness();
-        var events = new EventSource<int>();
         var eventObserver = new CountingObserver<int>();
-        for (var i = 0; i < 999; i++)
-            events.Subscribe(eventObserver);
+        var events = QueueEventBurst(eventObserver);
         var state = new StateSource<int>(0);
         var stateObserver = new CountingObserver<int>();
         for (var i = 0; i < stateObservers; i++)
             state.Subscribe(stateObserver);
 
-        for (var i = 0; i < 1_001; i++)
-            events.Publish(i);
         state.Set(1);
         host.Dispatcher.RunNext();
 
@@ -181,6 +177,67 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunPosted();
         Assert.Equal(999_999 + 999, eventObserver.Count);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_turn_reports_the_delivery_limit_even_if_an_earlier_observer_threw()
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var source = new EventSource<int>();
+        var first = new FormatException("Observer failed.");
+        source.Subscribe(new RecordingObserver<int>(then: _ => throw first));
+        var skipped = new CountingObserver<int>();
+        source.Subscribe(skipped);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(0, skipped.Count);
+        Assert.Collection(host.Sink.Faults,
+            fault => Assert.Same(first, fault),
+            fault => Assert.Contains("1,000,000 observer deliveries", fault.Message));
+        Assert.Same(first, host.Loop.GetFirstFault()!.InnerException);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_turn_that_reaches_the_delivery_limit_during_shutdown_stops_without_a_fault(bool dispose)
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var source = new EventSource<int>();
+        source.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            if (dispose)
+                host.Loop.Dispose();
+            else
+            {
+                host.Dispatcher.Mode = PostMode.Refuses;
+                host.Loop.Post(() => { });
+            }
+        }));
+        var skipped = new CountingObserver<int>();
+        source.Subscribe(skipped);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(0, skipped.Count);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.LastResorts);
+    }
+
+    // Queue 999,999 deliveries with room for one more observer callback in this turn.
+    private static EventSource<int> QueueEventBurst(CountingObserver<int> observer)
+    {
+        var events = new EventSource<int>();
+        for (var i = 0; i < 999; i++)
+            events.Subscribe(observer);
+        for (var i = 0; i < 1_001; i++)
+            events.Publish(i);
+        return events;
     }
 
     [Fact]

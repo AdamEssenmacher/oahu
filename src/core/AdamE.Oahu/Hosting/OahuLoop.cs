@@ -276,7 +276,7 @@ public sealed class OahuLoop : IDisposable
         {
             // Mark the limit before reporting: the host can reenter a source while it handles the fault.
             _observerDeliveries++;
-            if (TakesWork)
+            if (!Is(Disposed | Stopped))
             {
                 RaiseTraced(FormattableString.Invariant(
                     $"The delivery turn exceeded the limit of {MaxObserverDeliveries:N0} observer deliveries."));
