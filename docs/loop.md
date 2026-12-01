@@ -81,7 +81,7 @@ An observer can use the source during its callback:
 
 - **A set** changes the value at once. The observers after it in the delivery running still receive the value that delivery started with. Every observer receives the new value later in the same turn, after the entries already queued, if it differs from the last one that observer received. So each observer sees the values in the same order. A set and its reversal during the callback deliver nothing more.
 - **A subscribe** gives the new observer the current value at once, during the subscribe, and nothing from the delivery running.
-- **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. Disposing it again does nothing.
+- **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. If disposal occurs while the state compares the value for that observer, the callback is skipped. Disposing it again does nothing.
 
 A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the value, and the others still do.
 
