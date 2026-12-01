@@ -800,7 +800,7 @@ public sealed class OahuWriter
     // shown, so that a long key does not make a long message; where the key is cut, an unescaped ellipsis stands for the
     // rest. Since an ellipsis in the key is escaped, an unescaped one always means a cut. A cut never splits a surrogate
     // pair: the window then shrinks by one char at that edge.
-    private static string PrintableKey(string key, int index)
+    internal static string PrintableKey(string key, int index)
     {
         var start = Math.Max(0, index - KeyContextChars);
         if (start > 0 && char.IsLowSurrogate(key[start]) && char.IsHighSurrogate(key[start - 1]))

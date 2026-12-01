@@ -1,0 +1,475 @@
+using AdamE.Oahu.Tests.Loop;
+using Xunit;
+using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>>;
+using Op = AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>;
+
+namespace AdamE.Oahu.Tests.Sources;
+
+public sealed class KeyedListSourceTests
+{
+    private static readonly Row A = new("a", "A");
+    private static readonly Row B = new("b", "B");
+    private static readonly Row C = new("c", "C");
+    private static readonly Row D = new("d", "D");
+
+    [Fact]
+    public void A_new_observer_of_an_empty_list_receives_one_clear()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+
+        using var subscription = source.Subscribe(observer);
+
+        Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_new_observer_receives_the_rows_as_a_clear_and_an_insert_of_each()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A, B, C);
+        var observer = new RecordingObserver<Batch>();
+
+        using var subscription = source.Subscribe(observer);
+
+        Assert.Equal(
+            [new Op.Clear(), new Op.Insert(0, A), new Op.Insert(1, B), new Op.Insert(2, C)],
+            Assert.Single(observer.Values));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_batch_changes_Items_at_once_and_reaches_observers_in_a_later_turn()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Apply([new Op.Insert(0, A), new Op.Insert(1, B)]);
+
+        Assert.Equal([A, B], source.Items);
+        Assert.Single(observer.Values);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, observer.Values.Count);
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], observer.Values[1]);
+        Assert.Equal(0, observer.Completions);
+        Assert.Equal(0, observer.Errors);
+    }
+
+    [Fact]
+    public void Several_batches_before_a_turn_arrive_as_one_batch_in_order()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A, B, C);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var done = A with { Text = "Done" };
+
+        source.Apply([new Op.Replace(0, done)]);
+        source.Apply([new Op.Move(2, 0)]);
+        source.Apply([new Op.Insert(3, D)]);
+
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Replace(0, done), new Op.Move(2, 0), new Op.Insert(3, D)], observer.Values[1]);
+        Assert.Equal([C, done, B, D], source.Items);
+        Assert.Equal(source.Items, Held(observer));
+    }
+
+    [Fact]
+    public void A_move_removes_the_row_then_inserts_it_at_its_new_index()
+    {
+        var later = Filled(A, B, C, D);
+        var earlier = Filled(A, B, C, D);
+
+        later.Apply([new Op.Move(0, 2)]);
+        earlier.Apply([new Op.Move(2, 0)]);
+
+        Assert.Equal([B, C, A, D], later.Items);
+        Assert.Equal([C, A, B, D], earlier.Items);
+    }
+
+    [Fact]
+    public void A_list_that_Items_returned_never_changes()
+    {
+        var source = Filled(A, B);
+        var before = source.Items;
+
+        source.Apply([new Op.Remove(0), new Op.Insert(1, C)]);
+
+        Assert.Equal([A, B], before);
+        Assert.Equal([B, C], source.Items);
+    }
+
+    [Fact]
+    public void Changing_the_batch_after_it_was_applied_changes_nothing_delivered()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var batch = new List<Op> { new Op.Insert(0, A) };
+
+        source.Apply(batch);
+        batch[0] = new Op.Insert(0, B);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Insert(0, A)], observer.Values[1]);
+    }
+
+    [Fact]
+    public void A_batch_with_no_operations_changes_and_queues_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var before = source.Items;
+
+        source.Apply([]);
+
+        Assert.Same(before, source.Items);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_move_to_its_own_index_and_a_replace_with_an_equal_row_are_still_delivered()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A, B);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+
+        source.Apply([new Op.Move(1, 1), new Op.Replace(0, new Row("a", "A"))]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Move(1, 1), new Op.Replace(0, A)], observer.Values[1]);
+    }
+
+    [Fact]
+    public void A_key_can_be_used_again_once_its_row_is_removed_also_in_the_same_batch()
+    {
+        var source = Filled(A, B);
+        var again = new Row("a", "Again");
+
+        source.Apply([new Op.Remove(0), new Op.Insert(1, again)]);
+        source.Apply([new Op.Clear(), new Op.Insert(0, B), new Op.Insert(0, A)]);
+
+        Assert.Equal([A, B], source.Items);
+    }
+
+    public static TheoryData<string, Op?[]> InvalidBatches() => new()
+    {
+        { "insert before the start", [new Op.Insert(-1, C)] },
+        { "insert past the end", [new Op.Insert(3, C)] },
+        { "insert of a key the list has", [new Op.Insert(0, new Row("b", "Other"))] },
+        { "insert of a key an earlier operation inserted", [new Op.Insert(0, C), new Op.Insert(0, C)] },
+        { "insert of a null row", [new Op.Insert(0, null!)] },
+        { "insert of a row with a null key", [new Op.Insert(0, new Row(null!, "No key"))] },
+        { "insert of a key with U+0000", [new Op.Insert(0, new Row("k\0", "Nul"))] },
+        { "insert of a key with a lone surrogate", [new Op.Insert(0, new Row("k\uD800", "Lone"))] },
+        { "remove at the count", [new Op.Remove(2)] },
+        { "remove before the start", [new Op.Remove(-1)] },
+        { "move from the count", [new Op.Move(2, 0)] },
+        { "move to the count", [new Op.Move(0, 2)] },
+        { "replace at the count", [new Op.Replace(2, A)] },
+        { "replace that changes the key", [new Op.Replace(0, B)] },
+        { "replace with a null row", [new Op.Replace(0, null!)] },
+        { "a null operation", [null] },
+        { "a valid operation before one that is not", [new Op.Insert(2, C), new Op.Remove(3)] },
+        { "an index valid only before an earlier operation", [new Op.Clear(), new Op.Remove(0)] },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidBatches))]
+    public void A_batch_that_is_not_valid_throws_to_the_caller_and_changes_and_queues_nothing(string what, Op?[] batch)
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A, B);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var before = source.Items;
+
+        var thrown = Assert.Throws<ArgumentException>(() => source.Apply(batch!));
+
+        Assert.True(thrown.ParamName == "batch", what);
+        Assert.Same(before, source.Items);
+        Assert.Equal(0, source.IndexOf("a"));
+        Assert.Equal(-1, source.IndexOf("c"));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_null_batch_throws()
+    {
+        var source = new KeyedListSource<Row>();
+
+        Assert.Throws<ArgumentNullException>(() => source.Apply(null!));
+    }
+
+    [Fact]
+    public void IndexOf_gives_the_index_of_the_row_with_the_key_or_minus_one()
+    {
+        var source = Filled(A, B, C);
+
+        source.Apply([new Op.Move(0, 2)]);
+
+        Assert.Equal(2, source.IndexOf("a"));
+        Assert.Equal(0, source.IndexOf("b"));
+        Assert.Equal(-1, source.IndexOf("A"));
+        Assert.Throws<ArgumentNullException>(() => source.IndexOf(null!));
+    }
+
+    [Fact]
+    public void An_observer_that_subscribes_before_the_turn_receives_pending_operations_only_in_its_rows()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var early = new RecordingObserver<Batch>();
+        using var earlySubscription = source.Subscribe(early);
+        source.Apply([new Op.Insert(0, A)]);
+        var late = new RecordingObserver<Batch>();
+
+        using var lateSubscription = source.Subscribe(late);
+        source.Apply([new Op.Insert(1, B)]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], early.Values[1]);
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], late.Values[0]);
+        Assert.Equal([new Op.Insert(1, B)], late.Values[1]);
+        Assert.Equal([A, B], Held(early));
+        Assert.Equal([A, B], Held(late));
+    }
+
+    [Fact]
+    public void A_batch_applied_by_an_observer_during_a_delivery_arrives_later_in_the_same_turn()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var first = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert { Item.Key: "a" }])
+                source.Apply([new Op.Insert(1, B)]);
+        });
+        var second = new RecordingObserver<Batch>();
+        using var firstSubscription = source.Subscribe(first);
+        using var secondSubscription = source.Subscribe(second);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(3, second.Values.Count);
+        Assert.Equal([new Op.Insert(0, A)], second.Values[1]);
+        Assert.Equal([new Op.Insert(1, B)], second.Values[2]);
+        Assert.Equal([A, B], Held(first));
+        Assert.Equal([A, B], Held(second));
+    }
+
+    [Fact]
+    public void A_batch_applied_by_an_observer_during_its_replay_reaches_it_in_the_next_turn()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Clear])
+                source.Apply([new Op.Insert(0, A)]);
+        });
+
+        using var subscription = source.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([A], Held(observer));
+    }
+
+    [Fact]
+    public void Disposing_a_subscription_stops_delivery_to_it()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        var other = new RecordingObserver<Batch>();
+        var subscription = source.Subscribe(observer);
+        using var otherSubscription = source.Subscribe(other);
+
+        source.Apply([new Op.Insert(0, A)]);
+        subscription.Dispose();
+        subscription.Dispose();
+        host.Dispatcher.RunPosted();
+
+        Assert.Single(observer.Values);
+        Assert.Equal(2, other.Values.Count);
+    }
+
+    [Fact]
+    public void A_source_with_no_observers_queues_nothing_and_a_later_observer_receives_the_rows()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+
+        source.Apply([new Op.Insert(0, A)]);
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        host.Loop.Drain();
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, A)], Assert.Single(observer.Values));
+    }
+
+    [Fact]
+    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_batch()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var fault = new InvalidOperationException("No.");
+        using var first = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert])
+                throw fault;
+        }));
+        var second = new RecordingObserver<Batch>();
+        using var secondSubscription = source.Subscribe(second);
+
+        source.Apply([new Op.Insert(0, A)]);
+        var escaped = Record.Exception(host.Dispatcher.RunNext);
+
+        Assert.Null(escaped);
+        Assert.Equal([fault], host.Sink.Faults);
+        Assert.Equal([A], Held(second));
+    }
+
+    [Fact]
+    public void A_batch_off_the_loops_thread_is_a_fault_whatever_it_holds_and_changes_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        using var subscription = source.Subscribe(new RecordingObserver<Batch>());
+
+        var change = OtherThread.Catch(() => source.Apply([new Op.Insert(1, B)]));
+        var empty = OtherThread.Catch(() => source.Apply([]));
+        var invalid = OtherThread.Catch(() => source.Apply([new Op.Remove(7)]));
+
+        Assert.IsType<OahuFaultException>(change);
+        Assert.IsType<OahuFaultException>(empty);
+        Assert.IsType<OahuFaultException>(invalid);
+        Assert.Equal(3, host.Sink.Faults.Count);
+        Assert.Equal([A], source.Items);
+    }
+
+    [Fact]
+    public void The_first_batch_that_changes_the_rows_on_a_thread_with_a_loop_binds_the_source()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+
+        source.Apply([]);
+        Assert.Null(OtherThread.Catch(() => source.Apply([new Op.Insert(0, A)])));
+        source.Apply([new Op.Insert(1, B)]);
+        var thrown = OtherThread.Catch(() => source.Apply([new Op.Insert(2, C)]));
+
+        // The empty batch bound nothing, so the batch on the thread with no loop was applied; the next one bound.
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Equal([A, B], source.Items);
+    }
+
+    [Fact]
+    public void A_subscribe_on_a_thread_with_no_loop_throws_and_subscribes_nothing()
+    {
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+
+        var thrown = OtherThread.Catch(() => source.Subscribe(observer));
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Empty(observer.Values);
+    }
+
+    [Fact]
+    public void A_subscribe_or_a_dispose_off_the_loops_thread_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        var subscription = source.Subscribe(observer);
+
+        var subscribed = OtherThread.Catch(() => source.Subscribe(new RecordingObserver<Batch>()));
+        var disposed = OtherThread.Catch(subscription.Dispose);
+        source.Apply([new Op.Insert(0, A)]);
+        host.Loop.Drain();
+
+        Assert.IsType<OahuFaultException>(subscribed);
+        Assert.IsType<OahuFaultException>(disposed);
+        Assert.Equal(2, host.Sink.Faults.Count);
+    }
+
+    [Fact]
+    public void After_the_loop_stops_a_batch_changes_Items_and_nothing_is_delivered_or_thrown()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        var subscription = source.Subscribe(observer);
+        host.Dispatcher.Mode = PostMode.Refuses;
+
+        source.Apply([new Op.Insert(0, A)]);
+
+        Assert.True(host.Loop.IsStopped);
+        host.Dispatcher.Mode = PostMode.Queues;
+        source.Apply([new Op.Insert(1, B)]);
+        Assert.Equal([A, B], source.Items);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        host.Loop.Drain();
+        Assert.Single(observer.Values);
+
+        var late = new RecordingObserver<Batch>();
+        using var lateSubscription = source.Subscribe(late);
+        Assert.Equal([A, B], Held(late));
+        subscription.Dispose();
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private static KeyedListSource<Row> Filled(params Row[] rows)
+    {
+        var source = new KeyedListSource<Row>();
+        source.Apply([.. rows.Select((row, index) => (Op)new Op.Insert(index, row))]);
+        return source;
+    }
+
+    // What an observer holds: every batch it received, applied in order to an empty list.
+    private static List<Row> Held(RecordingObserver<Batch> observer)
+    {
+        var rows = new List<Row>();
+        foreach (var operation in observer.Values.SelectMany(batch => batch))
+        {
+            switch (operation)
+            {
+                case Op.Insert(var index, var row):
+                    rows.Insert(index, row);
+                    break;
+                case Op.Remove(var index):
+                    rows.RemoveAt(index);
+                    break;
+                case Op.Move(var from, var to):
+                    var moved = rows[from];
+                    rows.RemoveAt(from);
+                    rows.Insert(to, moved);
+                    break;
+                case Op.Replace(var index, var row):
+                    rows[index] = row;
+                    break;
+                case Op.Clear:
+                    rows.Clear();
+                    break;
+            }
+        }
+
+        return rows;
+    }
+
+    public sealed record Row(string Key, string Text) : IOahuKeyed;
+}

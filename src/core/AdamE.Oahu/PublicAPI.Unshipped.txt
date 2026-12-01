@@ -204,3 +204,9 @@ virtual AdamE.Oahu.ListOp<T>.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 virtual AdamE.Oahu.ListOp<T>.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual AdamE.Oahu.Wire.OahuReadFunc<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader) -> T
 ~override AdamE.Oahu.OahuUnit.Equals(object obj) -> bool
+AdamE.Oahu.KeyedListSource<T>
+AdamE.Oahu.KeyedListSource<T>.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
+AdamE.Oahu.KeyedListSource<T>.IndexOf(string! key) -> int
+AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
+AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!

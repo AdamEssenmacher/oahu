@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The keyed-list source, `KeyedListSource<T>`, exists as well; it changes only by batches of operations, and cannot yet work out the batch that leads to a given list of rows. The editable source, `EditableSource<T>`, arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -82,6 +82,16 @@ An observer can use the source during its callback:
 - **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. Disposing it again does nothing.
 
 A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the value, and the others still do.
+
+### The keyed-list source
+
+`KeyedListSource<T>` delivers as [Keyed lists](contracts.md#keyed-lists) says. `Apply` takes a batch and changes `Items` at once, by the whole batch or not at all. It checks each operation against the rows as the operations before it leave them. A batch with an operation that is not valid throws an `ArgumentException` to the code that applied it, and changes, queues and binds nothing. So does a batch with a null operation or a null row. A batch with no operations changes nothing either, and throws nothing.
+
+Its delivery is one entry of the loop's queue, queued at its first batch since its last delivery. It gives each observer the operations applied since that observer's last batch, or since its subscribe, as one batch. While the source has no observers, a batch queues nothing: a later observer receives the rows during its subscribe.
+
+It keeps the rules of [the state source](#the-state-source) for its loop, with a batch that changes the rows in place of a set that changes the value: what binds it, a change before it is bound, the threads it is used on, and how it follows its loop. A batch on another thread is a fault whatever it holds, once the source is bound. A batch an observer applies during its callback is delivered later in the same turn.
+
+`IndexOf` gives the index of the row with a key, for the operations that take an index. The rows are kept in a list that shares what a batch does not change with the list before it, so a list `Items` returned stays as it was.
 
 ### The event source
 
