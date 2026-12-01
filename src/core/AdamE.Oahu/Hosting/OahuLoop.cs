@@ -122,7 +122,7 @@ public sealed class OahuLoop : IDisposable
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
 
-    // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that a
+    // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that
     // reported exceptions other than the first are not kept alive. Safe to use from any thread.
     private readonly ConditionalWeakTable<Exception, object> _reported = new();
 
