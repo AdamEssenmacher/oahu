@@ -397,6 +397,20 @@ public sealed class ListTests
     }
 
     [Fact]
+    public void Reading_a_list_item_through_a_copy_of_the_reader_is_refused_at_the_item()
+    {
+        static int ReadCopy(OahuReader copy) => copy.ReadInt();
+
+        var failure = Assert.Throws<InvalidOperationException>(() =>
+        {
+            var reader = new OahuReader(Hex.Bytes("01" + "0e" + "01"));
+            reader.ReadList(static (ref OahuReader r) => ReadCopy(r));
+        });
+
+        Assert.Contains("byte offset 1", failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_exception_from_the_item_reader_propagates()
     {
         var exception = Assert.Throws<InvalidOperationException>(() =>
