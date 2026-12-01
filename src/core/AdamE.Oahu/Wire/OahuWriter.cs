@@ -45,14 +45,14 @@ public sealed class OahuWriter
     private byte[] _buffer;
     private int _count;
 
-    // Counts calls to Reset, so that WriteList and WriteBatch can tell that an item or row writer reset the writer.
+    // Counts calls to Reset so a message, list or batch can detect a reset by caller-supplied code.
     private int _resets;
 
     // The number of record and union values entered and not yet exited.
     private int _depth;
 
-    // The number of WriteList and WriteBatch calls in progress. Each call lowers it again when it returns or throws, so
-    // it is above zero only inside an item or row writer, and Reset leaves it as it is.
+    // The number of WriteList and WriteBatch calls in progress, including while reading the caller's batch count.
+    // Each call lowers it on exit. Reset preserves it.
     private int _sequences;
 
     // True while WriteMessage runs its codec, so that GetCompletedSpan and a nested WriteMessage refuse.
@@ -93,8 +93,8 @@ public sealed class OahuWriter
     /// list or batch is still running.
     /// </summary>
     /// <remarks>
-    /// Do not call it from an item writer of <see cref="WriteList{T}"/> or a row writer of <see cref="WriteBatch{T}"/>:
-    /// the message is not finished there, so it throws. It also throws after any write method, list, batch or message
+    /// Calling it from a list item writer, a batch row writer or a batch's count getter throws because the message
+    /// is still being written. It also throws after any write method, list, batch or message
     /// threw, until <see cref="Reset"/>, even when the caller caught the exception and the nesting is balanced.
     /// </remarks>
     /// <returns>The span of written bytes, valid until the next write or <see cref="Reset"/>.</returns>
@@ -174,14 +174,13 @@ public sealed class OahuWriter
     /// <summary>Empties the writer so that it can write another message.</summary>
     /// <remarks>
     /// The nesting depth returns to zero. The buffer is kept and never shrinks, so it keeps the size that the largest
-    /// message written so far needed. Calling it from a message codec, list item writer or batch row writer
-    /// invalidates the encode. <see cref="GetCompletedSpan"/> then throws until the writer is reset outside the codec,
-    /// list or batch.
+    /// message written so far needed. Calling it during a message codec, list or batch invalidates the encode.
+    /// <see cref="GetCompletedSpan"/> then throws until the writer is reset outside the codec, list or batch.
     /// </remarks>
     public void Reset()
     {
-        // A reset from an item or row writer is a fault in that writer. The list or batch then throws, and the fault
-        // must outlive this reset even if the item or row writer throws first, or calls GetCompletedSpan itself.
+        // A reset during a list or batch faults the encode, even if caller-supplied code then throws or tries to
+        // obtain the completed span before returning.
         _faulted = _sequences != 0;
         _count = 0;
         _depth = 0;
@@ -564,7 +563,9 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// <see cref="IReadOnlyCollection{T}.Count"/> is read once, before the count is written, and the batch must not
-    /// change while it is written. The method reads each operation once, just before it writes it, and checks it then:
+    /// change while it is written. The batch is already active while the count is read. Its getter cannot obtain a
+    /// completed span, and resetting the writer there makes the batch fail. The method reads each operation once,
+    /// just before it writes it, and checks it then:
     /// that it is not <see langword="null"/>, that its indexes are not negative, and that the row of an insert or a
     /// replace is not <see langword="null"/> and has a valid key. So a batch that fails this check at an operation after
     /// the first has already written the operations before it, and none of the failing operation's bytes. The method
@@ -616,7 +617,7 @@ public sealed class OahuWriter
     /// <see langword="null"/> or has a key that is <see langword="null"/>, holds a lone surrogate or holds U+0000.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The message would be longer than <see cref="Array.MaxLength"/> bytes, <paramref name="writeRow"/> reset the
+    /// The message would exceed <see cref="Array.MaxLength"/>, the count getter or <paramref name="writeRow"/> reset the
     /// writer, or a row left the nesting depth different from what it was before it.
     /// A row writer that writes no bytes also throws this exception.
     /// </exception>
@@ -630,31 +631,21 @@ public sealed class OahuWriter
             ArgumentNullException.ThrowIfNull(writeRow);
         }
 
-        // The caller's list can throw from Count, before the sequence below starts and faults on its own.
-        int count;
-        try
-        {
-            count = batch.Count;
-        }
-        catch
-        {
-            _faulted = true;
-            throw;
-        }
-
-        if (count == 0)
-        {
-            _faulted = true;
-            throw new ArgumentException(
-                "A batch has at least one operation. An empty list is replayed as one Clear.", nameof(batch));
-        }
-
         _sequences++;
         var completed = false;
         try
         {
-            WriteCount(count);
             var resets = _resets;
+            var count = batch.Count;
+            if (_resets != resets)
+                throw new InvalidOperationException("The batch's Count getter reset the writer.");
+            if (count == 0)
+            {
+                throw new ArgumentException(
+                    "A batch has at least one operation. An empty list is replayed as one Clear.", nameof(batch));
+            }
+
+            WriteCount(count);
             var depth = _depth;
             for (var i = 0; i < count; i++)
             {

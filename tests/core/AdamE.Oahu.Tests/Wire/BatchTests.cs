@@ -433,6 +433,36 @@ public sealed class BatchTests
     }
 
     [Fact]
+    public void The_batch_count_cannot_expose_a_partial_manual_encode()
+    {
+        var writer = new OahuWriter();
+        writer.WriteBool(true);
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], () =>
+        {
+            Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        });
+
+        writer.WriteBatch(batch, TaskRow.Write);
+
+        Assert.Equal("010104", Hex.Of(writer.GetCompletedSpan()));
+    }
+
+    [Fact]
+    public void Reset_from_the_batch_count_refuses_the_batch_and_allows_reuse_after_reset()
+    {
+        var writer = new OahuWriter();
+        writer.WriteBool(true);
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], writer.Reset);
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteBatch(batch, TaskRow.Write));
+
+        Assert.Contains("reset", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(batch.Reads);
+        Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Fact]
     public void Each_operation_is_read_once_and_checked_just_before_it_is_written()
     {
         // The insert is read and written before the remove is read and refused.
@@ -797,11 +827,18 @@ public sealed class BatchTests
     }
 
     // A batch that records which positions are read, to show that each operation is read once.
-    private sealed class RecordingBatch(ListOp<TaskRow>[] operations) : IReadOnlyList<ListOp<TaskRow>>
+    private sealed class RecordingBatch(ListOp<TaskRow>[] operations, Action? onCount = null) : IReadOnlyList<ListOp<TaskRow>>
     {
         public List<int> Reads { get; } = [];
 
-        public int Count => operations.Length;
+        public int Count
+        {
+            get
+            {
+                onCount?.Invoke();
+                return operations.Length;
+            }
+        }
 
         public ListOp<TaskRow> this[int index]
         {
