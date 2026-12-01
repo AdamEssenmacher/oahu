@@ -25,14 +25,7 @@ internal sealed class PendingListOperations<T>
         if (operations.Length > int.MaxValue - Count)
             throw new OverflowException("The pending keyed-list operations exceed the maximum batch length.");
 
-        // A small first batch already owns a correctly sized array. Any append to it must grow into a new array.
-        if (_pages.Count == 0 && operations.Length <= PageSize)
-        {
-            _pages.Add(ImmutableCollectionsMarshal.AsArray(operations)!);
-            _lastEnd = operations.Length;
-            return;
-        }
-
+        // The incoming ImmutableArray can wrap caller-owned storage. Each pending page owns its array.
         var remaining = operations.AsSpan();
         while (!remaining.IsEmpty)
         {
@@ -98,6 +91,15 @@ internal sealed class PendingListOperations<T>
         {
             _pages.RemoveRange(0, pages);
             _middlePages = [];
+        }
+
+        if (_firstOffset > 0)
+        {
+            // A delivered batch may still share this page. Keep the live slots at their offsets in a fresh array.
+            var page = _pages[0];
+            var retained = new T[page.Length];
+            page.AsSpan(_firstOffset).CopyTo(retained.AsSpan(_firstOffset));
+            _pages[0] = retained;
         }
     }
 

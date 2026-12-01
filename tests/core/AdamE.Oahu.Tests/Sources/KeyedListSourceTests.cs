@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
 using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>>;
@@ -119,6 +120,26 @@ public sealed class KeyedListSourceTests
         host.Dispatcher.RunPosted();
 
         Assert.Equal([new Op.Insert(0, A)], observer.Values[1]);
+    }
+
+    [Fact]
+    public void Apply_copies_an_immutable_array_backed_by_caller_owned_storage()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        Op[] operations = [new Op.Insert(0, A)];
+
+        source.Apply(ImmutableCollectionsMarshal.AsImmutableArray(operations));
+        operations[0] = new Op.Insert(0, B);
+        host.Dispatcher.RunPosted();
+
+        var delivered = observer.Values[1];
+        Assert.Equal([new Op.Insert(0, A)], delivered);
+        Assert.Equal(source.Items, Held(observer));
+        operations[0] = new Op.Clear();
+        Assert.Equal([new Op.Insert(0, A)], delivered);
     }
 
     [Fact]
@@ -673,14 +694,50 @@ public sealed class KeyedListSourceTests
         Assert.Equal(0, source.PendingCount);
     }
 
+    [Theory]
+    [InlineData(200)]
+    [InlineData(456)]
+    public void Trimming_a_partial_page_releases_its_discarded_rows_before_delivery(int rowCount)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var early = source.Subscribe(new CountingObserver<Batch>());
+        var rows = InsertRows(source, rowCount);
+        var late = new CountingObserver<Batch>();
+        using var subscription = source.Subscribe(late);
+        source.Apply([new Op.Clear()]);
+        early.Dispose();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.DoesNotContain(rows, row => row.IsAlive);
+        Assert.Equal(1, source.PendingCount);
+        Assert.Equal(1, late.Count);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, late.Count);
+    }
+
     [Fact]
-    public void Trimming_the_queue_and_appending_operations_preserve_a_later_observers_batch()
+    public void Trimming_the_queue_and_appending_operations_preserve_both_observers_batches()
     {
         using var host = new LoopHarness();
         var source = Filled(A);
-        var early = source.Subscribe(new RecordingObserver<Batch>());
+        var remaining = -1;
+        IDisposable? earlySubscription = null;
+        var early = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[0] is Op.Move)
+            {
+                earlySubscription!.Dispose();
+                remaining = source.PendingCount;
+            }
+        });
+        earlySubscription = source.Subscribe(early);
         // The discarded prefix ends partway through a page. The remaining batch spans several more pages.
-        source.Apply(Enumerable.Repeat<Op>(new Op.Move(0, 0), 301).ToArray());
+        var prefix = Enumerable.Repeat<Op>(new Op.Move(0, 0), 301).ToArray();
+        source.Apply(prefix);
         var expected = Enumerable.Range(0, 613)
             .Select(i => (Op)new Op.Replace(0, A with { Text = $"Row {i}" })).ToArray();
         var appended = Enumerable.Repeat<Op>(new Op.Move(0, 0), 400).ToArray();
@@ -692,10 +749,10 @@ public sealed class KeyedListSourceTests
         using var lateSubscription = source.Subscribe(late);
         source.Apply(expected);
 
-        early.Dispose();
-        Assert.Equal(expected.Length, source.PendingCount);
         host.Dispatcher.RunPosted();
 
+        Assert.Equal(expected.Length, remaining);
+        Assert.Equal(prefix.Concat(expected), early.Values[1]);
         Assert.Equal(3, late.Values.Count);
         Assert.Equal(appended, late.Values[2]);
         var retained = late.Values[1];
@@ -902,6 +959,14 @@ public sealed class KeyedListSourceTests
         Assert.Equal([A, B], Held(late));
         subscription.Dispose();
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference[] InsertRows(KeyedListSource<Row> source, int count)
+    {
+        var inserts = Enumerable.Range(0, count).Select(i => new Op.Insert(i, new Row($"row {i}", "Value"))).ToArray();
+        source.Apply(inserts);
+        return inserts.Select(insert => new WeakReference(insert.Item)).ToArray();
     }
 
     // Only the delivered batch may keep any of these rows alive after this method returns.
