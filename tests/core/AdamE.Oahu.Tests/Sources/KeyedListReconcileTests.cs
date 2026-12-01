@@ -1,0 +1,266 @@
+using AdamE.Oahu.Tests.Loop;
+using Xunit;
+using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>>;
+using Op = AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>;
+using Row = AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row;
+
+namespace AdamE.Oahu.Tests.Sources;
+
+public sealed class KeyedListReconcileTests
+{
+    private static readonly Row A = new("a", "A");
+    private static readonly Row B = new("b", "B");
+    private static readonly Row C = new("c", "C");
+    private static readonly Row D = new("d", "D");
+    private static readonly Row E = new("e", "E");
+
+    [Fact]
+    public void An_empty_list_is_filled_by_inserts()
+    {
+        using var list = new Observed();
+        var source = list.Source;
+
+        source.Reconcile([A, B]);
+
+        Assert.Equal([A, B], source.Items);
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], Assert.Single(list.Batches()));
+    }
+
+    [Fact]
+    public void Rows_that_are_the_lists_rows_already_change_and_deliver_nothing()
+    {
+        using var list = new Observed(A, B, C);
+        var source = list.Source;
+        var before = source.Items;
+
+        source.Reconcile([new Row("a", "A"), B, C]);
+
+        Assert.Same(before, source.Items);
+        Assert.Empty(list.Batches());
+    }
+
+    [Fact]
+    public void A_row_whose_key_is_gone_is_removed_and_a_new_one_inserted()
+    {
+        using var list = new Observed(A, B, C);
+        var source = list.Source;
+
+        source.Reconcile([A, D, C]);
+
+        Assert.Equal([A, D, C], source.Items);
+        Assert.Equal([new Op.Remove(1), new Op.Insert(1, D)], Assert.Single(list.Batches()));
+    }
+
+    [Fact]
+    public void A_kept_row_whose_value_differs_is_replaced_and_an_equal_one_is_not()
+    {
+        using var list = new Observed(A, B);
+        var source = list.Source;
+        var changed = B with { Text = "Changed" };
+
+        source.Reconcile([new Row("a", "A"), changed]);
+
+        Assert.Equal([new Op.Replace(1, changed)], Assert.Single(list.Batches()));
+    }
+
+    [Fact]
+    public void With_no_key_in_common_the_batch_is_a_clear_and_the_inserts()
+    {
+        using var list = new Observed(A, B);
+        var source = list.Source;
+
+        source.Reconcile([C, D]);
+
+        Assert.Equal([new Op.Clear(), new Op.Insert(0, C), new Op.Insert(1, D)], Assert.Single(list.Batches()));
+    }
+
+    [Fact]
+    public void No_rows_clear_the_list()
+    {
+        using var list = new Observed(A, B);
+        var source = list.Source;
+
+        source.Reconcile([]);
+
+        Assert.Empty(source.Items);
+        Assert.Equal([new Op.Clear()], Assert.Single(list.Batches()));
+    }
+
+    [Fact]
+    public void A_row_moved_from_one_end_to_the_other_is_one_move()
+    {
+        using (var toEnd = new Observed(A, B, C, D, E))
+        {
+            toEnd.Source.Reconcile([B, C, D, E, A]);
+            Assert.Equal([new Op.Move(0, 4)], Assert.Single(toEnd.Batches()));
+        }
+
+        using (var toStart = new Observed(A, B, C, D, E))
+        {
+            toStart.Source.Reconcile([E, A, B, C, D]);
+            Assert.Equal([new Op.Move(4, 0)], Assert.Single(toStart.Batches()));
+        }
+    }
+
+    [Fact]
+    public void A_kept_row_is_moved_and_replaced_and_never_removed_and_inserted()
+    {
+        using var list = new Observed(A, B, C, D);
+        var source = list.Source;
+        var changed = A with { Text = "Changed" };
+
+        source.Reconcile([E, D, changed, B]);
+
+        Assert.Equal([E, D, changed, B], source.Items);
+        var batch = Assert.Single(list.Batches());
+        Assert.Equal([E], batch.OfType<Op.Insert>().Select(insert => insert.Item));
+        Assert.Single(batch.OfType<Op.Remove>());
+        Assert.Equal([new Op.Replace(2, changed)], batch.OfType<Op.Replace>());
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Random_lists_end_as_given_with_kept_rows_only_moved_or_replaced(int seed)
+    {
+        var random = new Random(seed);
+        for (var round = 0; round < 200; round++)
+        {
+            var old = RandomRows(random, random.Next(0, 12));
+            var next = RandomRows(random, random.Next(0, 12));
+            using var list = new Observed([.. old]);
+            var source = list.Source;
+            var held = new List<Row>(old);
+
+            source.Reconcile(next);
+
+            Assert.Equal(next, source.Items);
+            var delivered = list.Batches();
+            var batch = delivered.Count == 0 ? [] : Assert.Single(delivered);
+            Apply(held, batch);
+            Assert.Equal(next, held);
+
+            // A kept row keeps its identity: only the new rows are inserted, and only the rows that are gone removed.
+            var oldKeys = old.Select(row => row.Key).ToHashSet();
+            var nextKeys = next.Select(row => row.Key).ToHashSet();
+            var inserted = batch.OfType<Op.Insert>().Select(insert => insert.Item.Key).ToList();
+            Assert.Equal(nextKeys.Except(oldKeys).Order(), inserted.Order());
+            if (!batch.OfType<Op.Clear>().Any())
+                Assert.Equal(oldKeys.Except(nextKeys).Count(), batch.OfType<Op.Remove>().Count());
+        }
+    }
+
+    [Fact]
+    public void Rows_that_are_not_valid_throw_and_change_nothing()
+    {
+        using var list = new Observed(A);
+        var source = list.Source;
+        var before = source.Items;
+
+        Assert.Throws<ArgumentNullException>(() => source.Reconcile(null!));
+        var nullRow = Assert.Throws<ArgumentException>(() => source.Reconcile([B, null!]));
+        var nullKey = Assert.Throws<ArgumentException>(() => source.Reconcile([new Row(null!, "No key")]));
+        var nul = Assert.Throws<ArgumentException>(() => source.Reconcile([new Row("k\0", "Nul")]));
+        var lone = Assert.Throws<ArgumentException>(() => source.Reconcile([new Row("k\uD800", "Lone")]));
+        var twice = Assert.Throws<ArgumentException>(() => source.Reconcile([B, C, new Row("b", "Again")]));
+
+        Assert.All([nullRow, nullKey, nul, lone, twice], thrown => Assert.Equal("rows", thrown.ParamName));
+        Assert.Contains("position 2", twice.Message);
+        Assert.Same(before, source.Items);
+        Assert.Empty(list.Batches());
+    }
+
+    [Fact]
+    public void Off_the_loops_thread_it_is_a_fault_whatever_the_rows_are_and_changes_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        source.Apply([new Op.Insert(0, A)]);
+        var enumerated = false;
+
+        var change = OtherThread.Catch(() => source.Reconcile([B]));
+        var same = OtherThread.Catch(() => source.Reconcile(Rows()));
+
+        Assert.IsType<OahuFaultException>(change);
+        Assert.IsType<OahuFaultException>(same);
+        Assert.False(enumerated);
+        Assert.Equal([A], source.Items);
+
+        IEnumerable<Row> Rows()
+        {
+            enumerated = true;
+            yield return A;
+        }
+    }
+
+    [Fact]
+    public void On_a_thread_with_no_loop_before_binding_it_changes_the_rows()
+    {
+        var source = new KeyedListSource<Row>();
+
+        OtherThread.Run(() => source.Reconcile([A, B]));
+
+        Assert.Equal([A, B], source.Items);
+    }
+
+    // A source with the rows, on a loop, and the batches its observer is delivered after that.
+    private sealed class Observed : IDisposable
+    {
+        private readonly LoopHarness _host = new();
+        private readonly RecordingObserver<Batch> _observer = new();
+
+        public Observed(params Row[] rows)
+        {
+            Source.Apply([.. rows.Select((row, index) => (Op)new Op.Insert(index, row))]);
+            Source.Subscribe(_observer);
+            _observer.Values.Clear();
+        }
+
+        public KeyedListSource<Row> Source { get; } = new();
+
+        public List<Batch> Batches()
+        {
+            _host.Dispatcher.RunPosted();
+            return _observer.Values;
+        }
+
+        public void Dispose() => _host.Dispose();
+    }
+
+    private static List<Row> RandomRows(Random random, int count)
+    {
+        var keys = Enumerable.Range(0, 14).Select(number => "k" + number).ToArray();
+        random.Shuffle(keys);
+        return [.. keys.Take(count).Select(key => new Row(key, random.Next(0, 2) == 0 ? "One" : "Two"))];
+    }
+
+    private static void Apply(List<Row> rows, Batch batch)
+    {
+        foreach (var operation in batch)
+        {
+            switch (operation)
+            {
+                case Op.Insert(var index, var row):
+                    rows.Insert(index, row);
+                    break;
+                case Op.Remove(var index):
+                    rows.RemoveAt(index);
+                    break;
+                case Op.Move(var from, var to):
+                    var moved = rows[from];
+                    rows.RemoveAt(from);
+                    rows.Insert(to, moved);
+                    break;
+                case Op.Replace(var index, var row):
+                    rows[index] = row;
+                    break;
+                case Op.Clear:
+                    rows.Clear();
+                    break;
+            }
+        }
+    }
+}

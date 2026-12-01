@@ -186,6 +186,52 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     }
 
     /// <summary>
+    /// Changes the rows to <paramref name="rows"/>, in that order, by one batch that it works out and applies as
+    /// <see cref="Apply"/> does.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A row whose key the list has already is never removed and inserted again: it is moved if its place changed, and
+    /// replaced if its value differs from the row it had, as <see cref="EqualityComparer{T}.Default"/> compares them.
+    /// So a native list keeps that row's identity. The other rows of the list are removed, and the new ones inserted.
+    /// With no key in common, the batch is a clear and the inserts. Rows that are the list's rows already change
+    /// nothing. How many operations the batch has is not promised.
+    /// </para>
+    /// <para>
+    /// If a row is not valid, it throws an <see cref="ArgumentException"/> and nothing changes, is queued or is bound.
+    /// </para>
+    /// </remarks>
+    /// <param name="rows">The rows the list should have.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="rows"/> is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// A row is null, a row's key is null or holds U+0000 or a lone surrogate, or two rows have one key.
+    /// </exception>
+    /// <exception cref="OahuFaultException">
+    /// The source is bound and the caller is not on its loop's thread, whatever the rows are. The fault is reported
+    /// too, and nothing changes.
+    /// </exception>
+    public void Reconcile(IEnumerable<T> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+
+        var next = new List<T>();
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (row is null)
+                throw RowNotValid(next.Count, "it is null");
+            if (KeyFault(row.Key) is { } why)
+                throw RowNotValid(next.Count, why);
+            if (!keys.Add(row.Key))
+                throw RowNotValid(next.Count, "a row before it has the same key");
+            next.Add(row);
+        }
+
+        Apply(KeyedListDiff.Between(_items, next, keys));
+    }
+
+    /// <summary>
     /// Subscribes <paramref name="observer"/>, which receives the rows at once, before this call returns, as a clear
     /// and an insert of each row, and later operations in delivery turns.
     /// </summary>
@@ -407,20 +453,27 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private static T CheckRow(T row, int position) =>
         row is null ? throw NotValid(position, "its row is null") : row;
 
-    // The rule the writer keeps for a row key, checked here so that the mistake is reported where it is made.
     private static void CheckKey(string? key, int position)
     {
+        if (KeyFault(key) is { } why)
+            throw NotValid(position, why);
+    }
+
+    // The rule the writer keeps for a row key, checked here so that the mistake is reported where it is made: what is
+    // wrong with the key, or null.
+    private static string? KeyFault(string? key)
+    {
         if (key is null)
-            throw NotValid(position, "its row has a null key");
+            return "the row's key is null";
 
         var index = OahuWriter.FindForbiddenKeyChar(key);
-        if (index >= 0)
-        {
-            throw NotValid(
-                position,
-                $"its row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}");
-        }
+        return index < 0
+            ? null
+            : $"the row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}";
     }
+
+    private static ArgumentException RowNotValid(int position, string why) =>
+        new($"The row at position {position} is not valid: {why}. Nothing was changed.", "rows");
 
     private static ArgumentException NotValid(int position, string why) =>
         new($"The operation at position {position} of the batch is not valid: {why}. Nothing was changed.", "batch");

@@ -215,4 +215,5 @@ AdamE.Oahu.KeyedListSource<T>.Apply(System.Collections.Generic.IReadOnlyList<Ada
 AdamE.Oahu.KeyedListSource<T>.IndexOf(string! key) -> int
 AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
 AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
+AdamE.Oahu.KeyedListSource<T>.Reconcile(System.Collections.Generic.IEnumerable<T>! rows) -> void
 AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!
