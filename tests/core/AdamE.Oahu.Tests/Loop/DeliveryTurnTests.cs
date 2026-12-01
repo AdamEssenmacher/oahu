@@ -164,7 +164,7 @@ public sealed class DeliveryTurnTests
             }
 
             host.Dispatcher.Mode = PostMode.Refuses;
-            host.Loop.Post(() => { });
+            OtherThread.Run(() => host.Loop.Post(() => { }));
         }
 
         host.Loop.Enqueue(new LoggingEntry("first", _log, Deliver));
