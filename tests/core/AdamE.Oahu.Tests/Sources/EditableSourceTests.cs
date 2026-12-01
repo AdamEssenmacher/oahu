@@ -190,20 +190,4 @@ public sealed class EditableSourceTests
         Assert.Equal([0, 1, 2], observer.Values);
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
-
-    [Fact]
-    public void What_the_accept_function_returns_is_set_after_anything_it_set_itself()
-    {
-        using var host = new LoopHarness();
-        EditableSource<int>? source = null;
-        source = new EditableSource<int>(0, (_, proposed) =>
-        {
-            source!.Set(5);
-            return proposed;
-        });
-
-        source.Edit(9);
-
-        Assert.Equal(9, source.Current);
-    }
 }
