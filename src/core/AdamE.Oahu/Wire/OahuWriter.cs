@@ -45,14 +45,14 @@ public sealed class OahuWriter
     private byte[] _buffer;
     private int _count;
 
-    // Counts calls to Reset, so that WriteList and WriteBatch can tell that an item or row writer reset the writer.
+    // Counts calls to Reset so a message, list or batch can detect a reset by caller-supplied code.
     private int _resets;
 
     // The number of record and union values entered and not yet exited.
     private int _depth;
 
-    // The number of WriteList and WriteBatch calls in progress. Each call lowers it again when it returns or throws, so
-    // it is above zero only inside an item or row writer, and Reset leaves it as it is.
+    // The number of WriteList and WriteBatch calls in progress, including while reading the caller's batch count.
+    // Each call lowers it on exit. Reset preserves it.
     private int _sequences;
 
     // True while WriteMessage runs its codec, so that GetCompletedSpan and a nested WriteMessage refuse.
@@ -93,8 +93,8 @@ public sealed class OahuWriter
     /// list or batch is still running.
     /// </summary>
     /// <remarks>
-    /// Do not call it from an item writer of <see cref="WriteList{T}"/> or a row writer of <see cref="WriteBatch{T}"/>:
-    /// the message is not finished there, so it throws. It also throws after any write method, list, batch or message
+    /// Calling it from a list item writer, a batch row writer or a batch's count getter throws because the message
+    /// is still being written. It also throws after any write method, list, batch or message
     /// threw, until <see cref="Reset"/>, even when the caller caught the exception and the nesting is balanced.
     /// </remarks>
     /// <returns>The span of written bytes, valid until the next write or <see cref="Reset"/>.</returns>
@@ -179,8 +179,8 @@ public sealed class OahuWriter
     /// </remarks>
     public void Reset()
     {
-        // A reset from an item or row writer is a fault in that writer. The list or batch then throws, and the fault
-        // must outlive this reset even if the item or row writer throws first, or calls GetCompletedSpan itself.
+        // A reset during a list or batch faults the encode, even if caller-supplied code then throws or tries to
+        // obtain the completed span before returning.
         _faulted = _sequences != 0;
         _count = 0;
         _depth = 0;
