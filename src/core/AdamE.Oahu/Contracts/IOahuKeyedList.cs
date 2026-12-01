@@ -33,7 +33,9 @@ namespace AdamE.Oahu;
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
 /// returns, as one batch: a <see cref="ListOp{T}.Clear"/>, then an <see cref="ListOp{T}.Insert"/> of each row of
 /// <see cref="Items"/>, in order, at indexes 0, 1, 2 and on. The batch for an empty list is one
-/// <see cref="ListOp{T}.Clear"/>.
+/// <see cref="ListOp{T}.Clear"/>. If an Oahu source's loop has used all 1,000,000 observer deliveries in its
+/// running turn, the call returns a subscription and skips that replay permanently. A new subscription after the
+/// turn replays the current rows normally.
 /// </para>
 /// <para>
 /// Then, in later delivery turns, it receives every operation applied since its last delivery, or since its replay,

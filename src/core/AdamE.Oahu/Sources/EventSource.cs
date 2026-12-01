@@ -199,7 +199,11 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
                 {
                     var subscription = _subscriptions[i];
                     if (subscription.Since < number && subscription.Observer is { } observer)
+                    {
                         SourceLoop.Deliver(loop, observer, occurrence);
+                        if (loop.DeliveryLimitExceeded)
+                            return;
+                    }
                 }
             }
         }

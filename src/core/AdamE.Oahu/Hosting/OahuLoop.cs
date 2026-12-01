@@ -25,8 +25,11 @@ namespace AdamE.Oahu.Hosting;
 /// loop's thread inside Oahu can also run a turn at once, without waiting for the posted one, which then finds the
 /// queue empty and does nothing. Only one turn runs at a time: asking for a turn while one is running only lets the
 /// running one finish the queue. Posted work runs the same way, as a run of its own, so asking for a turn while it runs
-/// does the same. The entries queued at the start of a round run in that round. A turn that still has deliveries
-/// queued after 100 rounds faults the loop and drops the remaining entries.
+/// does the same. The entries queued at the start of a round run in that round. A loop still taking work after 100
+/// rounds faults if another entry is pending. A turn can deliver at most 1,000,000 values to observers across all
+/// sources and rounds. On the next attempted delivery, the loop skips that observer and drops the remaining work.
+/// It reports a delivery-limit fault unless it has already been disposed or stopped because the dispatcher refused
+/// work. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -41,7 +44,7 @@ namespace AdamE.Oahu.Hosting;
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
-/// the work does not run. A turn that finishes 100 delivery rounds with work still pending also raises a fault.
+/// the work does not run. The limits on delivery turns can also raise faults as described above.
 /// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
 /// posts the end of the app to its thread: an action that throws an <see cref="OahuFaultException"/> whose
 /// <see cref="Exception.InnerException"/> is the fault, with that exception's stack trace untouched. If the sink
@@ -61,9 +64,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
 /// </para>
 /// <para>
-/// A turn that faults at the round limit drops its remaining entries. For other faults, the running turn finishes
-/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns. Even if the
-/// platform marks the end of the app as handled, the app receives no further deliveries through that loop.
+/// A turn that faults at either delivery limit drops its remaining entries. For other faults, the running turn
+/// continues with the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
+/// Even if the platform marks the end of the app as handled, the app receives no further deliveries through that loop.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
@@ -111,6 +114,7 @@ public sealed class OahuLoop : IDisposable
     private const int Disposed = 4;
 
     private const int MaxDeliveryRounds = 100;
+    private const int MaxObserverDeliveries = 1_000_000;
 
     // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
     // too. Static objects, so that a reported exception does not keep a loop alive.
@@ -154,6 +158,7 @@ public sealed class OahuLoop : IDisposable
     // progress.
     private bool _turnPosted;
     private bool _turnRunning;
+    private int _observerDeliveries;
     private bool _posting;
 
     /// <summary>Creates the loop of the calling thread.</summary>
@@ -254,6 +259,32 @@ public sealed class OahuLoop : IDisposable
     /// loop's thread only.
     /// </summary>
     internal bool IsTurnRunning => _turnRunning;
+
+    // On the loop's thread only. Sources stop their current entry when an observer delivery exceeds the limit.
+    internal bool DeliveryLimitExceeded => _observerDeliveries > MaxObserverDeliveries;
+
+    internal bool TryBeginObserverDelivery()
+    {
+        // An immediate replay during Subscribe counts only if it happens inside a turn.
+        if (!_turnRunning)
+            return true;
+        if (_observerDeliveries < MaxObserverDeliveries)
+        {
+            _observerDeliveries++;
+            return true;
+        }
+        if (!DeliveryLimitExceeded)
+        {
+            // Mark the limit before reporting: the host can reenter a source while it handles the fault.
+            _observerDeliveries++;
+            if (!Is(Disposed | Stopped))
+            {
+                RaiseTraced(FormattableString.Invariant(
+                    $"The delivery turn exceeded the limit of {MaxObserverDeliveries:N0} observer deliveries."));
+            }
+        }
+        return false;
+    }
 
     /// <summary>
     /// How many entries are queued for a delivery turn. The loop's thread only; only the core's tests use it.
@@ -712,11 +743,12 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
-    // run. The round-limit fault drops the remaining entries. Disposal or dispatcher refusal stops the turn after
+    // run. Either delivery limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
     // the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
+        _observerDeliveries = 0;
         try
         {
             if (work is not null)
@@ -738,7 +770,7 @@ public sealed class OahuLoop : IDisposable
                 IOahuLoopEntry? lastToQueue = null;
                 while (remaining-- > 0)
                 {
-                    if (Is(Disposed | Stopped))
+                    if (Is(Disposed | Stopped) || DeliveryLimitExceeded)
                         return;
 
                     var entry = _queue.Dequeue();

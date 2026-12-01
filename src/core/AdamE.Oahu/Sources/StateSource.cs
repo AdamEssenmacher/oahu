@@ -14,23 +14,22 @@ namespace AdamE.Oahu;
 /// <see cref="Current"/> keeps the value it had.
 /// </para>
 /// <para>
-/// <b>Delivery.</b> A new observer receives the current value at once, during <see cref="Subscribe"/>. After that it
-/// receives a value only in a delivery turn, and only when that value differs from the last one it received. In a turn
-/// the source delivers the value current when its delivery starts. So several sets between turns reach an observer as
-/// one value, and a change and its reversal as none. Sources deliver in the order they first changed since the last
-/// turn. While the source has no observers, a change queues nothing and does not count towards that order: there is no
-/// one to deliver to, and a later observer receives the current value during <see cref="Subscribe"/>. A state never
-/// completes and never fails.
+/// <b>Delivery.</b> <see cref="Subscribe"/> replays the current value immediately unless the running turn has
+/// used all its observer deliveries. After that an observer receives a value only in a delivery turn, and only when
+/// it differs from the last value it received. The source delivers the value current when its delivery starts.
+/// Several sets between turns therefore reach an observer as one value, and a change and its reversal as none.
+/// Sources deliver in the order they first changed since the last turn. While the source has no observers, a change
+/// queues nothing and does not count towards that order. A state never completes and never fails.
 /// </para>
 /// <para>
 /// <b>Changes during a delivery.</b> An observer that sets the source during its callback changes
 /// <see cref="Current"/> at once. The observers after it in this delivery still receive the value the delivery started
 /// with, and every observer receives the new value later in the same turn, if it differs from the last one that
 /// observer received. So each observer sees the values in the same order. An observer that subscribes during a
-/// delivery receives the current value at once, during <see cref="Subscribe"/>, and nothing more from the delivery
-/// running. Disposing a subscription stops delivery to it at once, also later in a delivery that is running, and also
-/// when the observer disposes its own or another observer's subscription during its callback. Disposing it again on
-/// the loop's thread does nothing; disposing it on another thread, the first time or again, is a fault, as below.
+/// delivery is excluded from that delivery's remaining callbacks. Disposing a subscription stops delivery to it at
+/// once, including when an observer disposes its own or another observer's subscription during a callback.
+/// Disposing it again on the loop's thread does nothing; disposing it on another thread, the first time or again,
+/// is a fault, as below.
 /// </para>
 /// <para>
 /// <b>The loop.</b> A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop,
@@ -38,8 +37,8 @@ namespace AdamE.Oahu;
 /// <see cref="InvalidOperationException"/> and subscribes nothing. <see cref="Set"/> on a thread with no loop, before
 /// the source is bound, changes <see cref="Current"/> and leaves the source unbound: no one can have subscribed yet, so
 /// there is no one to deliver to. Such a set and the binding never overlap: a set that races the first subscribe
-/// either completes before the source binds, and the new observer receives its value, or finds the source bound, and is
-/// a fault that changes nothing.
+/// either completes before the source binds, making its value current for the new subscription, or finds the source
+/// bound and is a fault that changes nothing.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Once the source is bound, it is used only on its loop's thread. <see cref="Set"/>,
@@ -51,8 +50,8 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
-/// changes <see cref="Current"/>, and <see cref="Subscribe"/> still delivers the current value at once, but the loop
-/// runs no further delivery turn, and nothing is thrown. A delivery already running goes on to its remaining observers.
+/// changes <see cref="Current"/>, and the loop runs no further delivery turn. A new subscription outside a turn still
+/// replays the current value. A delivery already running can continue up to the turn's observer delivery limit.
 /// On another thread, a set, a subscribe or disposing a subscription is still a fault. A source bound to a disposed
 /// loop stays bound to it, even when its thread has a new loop.
 /// </para>
@@ -139,10 +138,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// A value equal to <see cref="Current"/>, as <see cref="EqualityComparer{T}.Default"/> compares them, changes
     /// nothing, queues nothing and binds nothing. Otherwise <see cref="Current"/> changes at once, and, if the source
     /// has observers, its delivery is queued on its loop at the first change since its last delivery. While it has
-    /// none, nothing is queued: a later observer receives the current value during <see cref="Subscribe"/>. A set
-    /// during an observer's callback is delivered later in the same turn. If the value's own Equals throws as it is
-    /// compared with <see cref="Current"/>, the exception goes to the caller, and nothing changes, is queued or is
-    /// bound.
+    /// none, nothing is queued. A set during an observer's callback is delivered later in the same turn. If the value's
+    /// own Equals throws as it is compared with <see cref="Current"/>, the exception goes to the caller, and nothing
+    /// changes, is queued or is bound.
     /// </para>
     /// <para>
     /// The first change on a thread that has a loop binds the source to that loop. On a thread with no loop, before
@@ -197,21 +195,22 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/>, which receives the current value at once, before this call returns,
-    /// and later values in delivery turns.
+    /// Subscribes <paramref name="observer"/> to the current value and later changes.
     /// </summary>
     /// <remarks>
     /// <para>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change has bound it
     /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
-    /// <see cref="IObserver{T}.OnError"/>. An observer subscribed during a delivery receives only the current value,
-    /// during this call, and nothing from the delivery running.
+    /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has
+    /// already used all 1,000,000 observer deliveries in its running turn, the call returns the subscription without
+    /// invoking the observer or scheduling a later replay. If this source is already delivering, the new observer is
+    /// excluded from that delivery's remaining callbacks.
     /// </para>
     /// <para>
     /// An exception the observer throws as it receives the current value is a fault of the loop and is not thrown
     /// here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and then
-    /// nothing is subscribed. Once the loop has stopped, faulted or been disposed, the observer still receives the
-    /// current value here, and nothing after that.
+    /// nothing is subscribed. A new subscription after the turn replays the current value even if the loop has
+    /// stopped, faulted or been disposed.
     /// </para>
     /// </remarks>
     /// <param name="observer">The observer.</param>
@@ -280,7 +279,11 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             {
                 var subscription = _subscriptions[i];
                 if (subscription.Observer is not null)
+                {
                     DeliverIfDifferent(loop, subscription, value);
+                    if (loop.DeliveryLimitExceeded)
+                        return;
+                }
             }
         }
         finally
@@ -303,17 +306,18 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         {
             if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
                 return;
-
-            // Equals runs user code and may have disposed this subscription.
-            if (subscription.Observer is { } observer)
-            {
-                subscription.Last = value;
-                observer.OnNext(value);
-            }
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
             loop.RaiseFault(fault);
+            return;
+        }
+
+        // Equals runs user code and may have disposed this subscription.
+        if (subscription.Observer is { } observer)
+        {
+            subscription.Last = value;
+            SourceLoop.Deliver(loop, observer, value);
         }
     }
 

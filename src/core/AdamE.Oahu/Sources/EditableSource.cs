@@ -82,8 +82,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>
     }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/>, which receives the current value at once, before this call returns,
-    /// and later values in delivery turns. As <see cref="StateSource{T}.Subscribe"/>.
+    /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous
+    /// replay and delivery-limit rules as <see cref="StateSource{T}.Subscribe"/>.
     /// </summary>
     /// <param name="observer">The observer.</param>
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>

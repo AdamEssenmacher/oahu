@@ -30,6 +30,9 @@ internal static class SourceLoop
     // turn: it is there to end the app.
     internal static void Deliver<T>(OahuLoop loop, IObserver<T> observer, T value)
     {
+        if (!loop.TryBeginObserverDelivery())
+            return;
+
         try
         {
             observer.OnNext(value);
