@@ -315,7 +315,7 @@ A reader rejects an index that is not below the number of the enum's declared va
 
 ## Unions
 
-A union is a value of one of a fixed set of records, its cases. This page writes `union Screen = Loading() | Failed(string Message) | Ready(Point Origin, OahuList<int> Values)` for this C# shape, an abstract record with its cases nested in it:
+A union is a value of one of a fixed set of records, its cases. This page writes `union Screen = Loading() | Failed(string Message) | Ready(Point Origin, OahuList<int> Values)` for this C# shape, an abstract record with its cases nested directly in it:
 
 ```csharp
 public abstract record Screen
@@ -326,7 +326,7 @@ public abstract record Screen
 }
 ```
 
-A union's cases are the records nested in its abstract record that derive from it, in the order they are declared there. A union has at least one case. A case's fields are the parameters of its own primary constructor, as for any record.
+A union's cases are the records declared directly inside its abstract record that derive from it, in the order of those declarations. A record nested more deeply cannot derive from the union and has no case index. A union has at least one case. A case's fields are the parameters of its own primary constructor, as for any record.
 
 A union is the index of its case, written as a variable-length integer, then that case's fields. The index is the case's position among the union's cases, counting from 0. The case's fields are written as a record's are: in order, with nothing before, between or after them. A case with no fields is its index alone. A union with one case still writes the index, which is always 0. Case names are never written.
 
