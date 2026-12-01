@@ -23,7 +23,7 @@ namespace AdamE.Oahu;
 /// of them up to its own callback. Operations applied after that, as when an observer applies a batch during its
 /// callback, arrive as another batch later in the same turn. While the source has no
 /// observers, a batch queues nothing: a later observer receives the rows during <see cref="Subscribe"/>. A keyed list
-/// never completes and never fails.
+/// never completes and never fails. When its loop drops a delivery, the source releases the pending operations.
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> As <see cref="StateSource{T}"/>, with a batch that changes the rows in place of a set
@@ -241,7 +241,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
         // further delivery, so what was added for it would only pile up.
-        if (_live == 0 || !loop.TakesWork)
+        if (loop.DropWorkIfEnded() || _live == 0)
             return;
 
         _pending.AddRange(operations);
@@ -365,6 +365,20 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         return subscription;
     }
 
+    void IOahuLoopEntry.Drop()
+    {
+        _queued = false;
+        // A later entry can be dropped from inside the current callback. Its remaining observers still get their batch.
+        if (!_delivering)
+            ClearPending();
+    }
+
+    private void ClearPending()
+    {
+        _pending.Clear();
+        _pendingStart = _pendingEnd;
+    }
+
     /// <summary>Delivers to each observer the operations applied since it last received a batch.</summary>
     void IOahuLoopEntry.Run()
     {
@@ -414,7 +428,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
             }
 
-            ForgetSeen();
+            if (_queued)
+                ForgetSeen();
+            else
+                ClearPending();
         }
     }
 
