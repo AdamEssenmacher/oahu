@@ -416,6 +416,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
                 subscription.Seen = to;
                 SourceLoop.Deliver(loop, observer, batch);
+                if (loop.DeliveryLimitExceeded)
+                    return;
             }
         }
         finally

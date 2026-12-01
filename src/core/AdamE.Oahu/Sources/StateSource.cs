@@ -280,7 +280,11 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             {
                 var subscription = _subscriptions[i];
                 if (subscription.Observer is not null)
+                {
                     DeliverIfDifferent(loop, subscription, value);
+                    if (loop.DeliveryLimitExceeded)
+                        return;
+                }
             }
         }
         finally
@@ -303,17 +307,18 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         {
             if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
                 return;
-
-            // Equals runs user code and may have disposed this subscription.
-            if (subscription.Observer is { } observer)
-            {
-                subscription.Last = value;
-                observer.OnNext(value);
-            }
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
             loop.RaiseFault(fault);
+            return;
+        }
+
+        // Equals runs user code and may have disposed this subscription.
+        if (subscription.Observer is { } observer)
+        {
+            subscription.Last = value;
+            SourceLoop.Deliver(loop, observer, value);
         }
     }
 

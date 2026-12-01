@@ -8,9 +8,9 @@ namespace AdamE.Oahu.Hosting;
 /// right after the sink returns.
 /// </para>
 /// <para>
-/// From the moment a fault is raised the loop takes no more work. A turn that faults because it reached the delivery
-/// round limit drops its pending entries. For other faults, the running turn finishes the entries already queued.
-/// The loop runs no further turns, even if the platform lets the app carry on after the end of the app.
+/// From the moment a fault is raised the loop takes no more work. A turn that reaches either delivery limit drops
+/// its remaining entries. For other faults, the running turn finishes the entries already queued. The loop runs no
+/// further turns, even if the platform lets the app carry on after the end of the app.
 /// </para>
 /// <para>
 /// <see cref="ReportFault"/> may be called on any thread, and on several at the same time, so an implementation must

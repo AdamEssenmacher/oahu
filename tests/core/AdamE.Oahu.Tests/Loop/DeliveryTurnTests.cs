@@ -1,3 +1,4 @@
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
 
@@ -110,6 +111,76 @@ public sealed class DeliveryTurnTests
             Assert.Contains(nameof(LoggingEntry), fault.Message);
             Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
         }
+    }
+
+    [Fact]
+    public void Two_observers_that_each_republish_fault_mid_delivery_and_drop_the_remaining_entries()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var pending = new CountingEntry();
+        var deliveries = 0;
+        var observer = new RecordingObserver<int>(then: generation =>
+        {
+            deliveries++;
+            // Bound the feedback even if the limit regresses. Eighteen doublings give 1,048,574 deliveries.
+            if (generation < 18)
+                source.Publish(generation + 1);
+            if (deliveries == 1_000_000)
+                host.Loop.Enqueue(pending);
+        });
+        source.Subscribe(observer);
+        source.Subscribe(observer);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, deliveries);
+        Assert.Equal(0, pending.Runs);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 observer deliveries", fault.Message);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void A_burst_can_deliver_up_to_one_million_values_across_sources_in_one_turn(int stateObservers)
+    {
+        using var host = new LoopHarness();
+        var events = new EventSource<int>();
+        var eventObserver = new CountingObserver<int>();
+        for (var i = 0; i < 999; i++)
+            events.Subscribe(eventObserver);
+        var state = new StateSource<int>(0);
+        var stateObserver = new CountingObserver<int>();
+        for (var i = 0; i < stateObservers; i++)
+            state.Subscribe(stateObserver);
+
+        for (var i = 0; i < 1_001; i++)
+            events.Publish(i);
+        state.Set(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(999_999, eventObserver.Count);
+        // Each state subscriber also received one immediate replay before the turn.
+        Assert.Equal(stateObservers + Math.Min(stateObservers, 1), stateObserver.Count);
+        if (stateObservers == 2)
+        {
+            Assert.Single(host.Sink.Faults);
+            Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+            return;
+        }
+
+        // An immediate replay outside a turn costs nothing, and the next turn has a fresh allowance.
+        state.Subscribe(stateObserver);
+        Assert.Equal(2 * stateObservers + 1, stateObserver.Count);
+        events.Publish(0);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(999_999 + 999, eventObserver.Count);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
