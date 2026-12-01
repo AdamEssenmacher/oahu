@@ -91,7 +91,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <remarks>
     /// Async code that returns a <see cref="ValueTask"/> is given as an async lambda that awaits it, such as
     /// <c>async () => await model.SaveAsync()</c>. A lambda that only calls it is taken by <see cref="Run(Action)"/>, which
-    /// does not wait for it and does not see it fail.
+    /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
+    /// the task itself running.
     /// </remarks>
     /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
@@ -107,14 +108,24 @@ public sealed class OahuTestLoop : IDisposable
 
             // When the task ends, a marker is queued behind the work already queued; the run ends once it has run and
             // the queue is empty.
+            using var stopWaiting = new CancellationTokenSource();
             var markerRan = false;
             task.ContinueWith(
                 _ => Enqueue(() => markerRan = true),
-                CancellationToken.None,
+                stopWaiting.Token,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            RunQueued(clock, until: () => markerRan);
+            try
+            {
+                RunQueued(clock, until: () => markerRan);
+            }
+            finally
+            {
+                // Detach the marker from a task that may never complete after a timeout, disposal or a fault.
+                stopWaiting.Cancel();
+            }
+
             task.GetAwaiter().GetResult();
         });
     }
