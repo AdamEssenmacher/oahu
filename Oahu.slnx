@@ -1,9 +1,15 @@
 <Solution>
+  <Folder Name="/src/analyzers/">
+    <Project Path="src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj" />
+  </Folder>
   <Folder Name="/src/core/">
     <Project Path="src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
   </Folder>
   <Folder Name="/src/testing/">
     <Project Path="src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+  </Folder>
+  <Folder Name="/tests/analyzers/">
+    <Project Path="tests/analyzers/AdamE.Oahu.Analyzers.Tests/AdamE.Oahu.Analyzers.Tests.csproj" />
   </Folder>
   <Folder Name="/tests/core/">
     <Project Path="tests/core/AdamE.Oahu.Tests/AdamE.Oahu.Tests.csproj" />

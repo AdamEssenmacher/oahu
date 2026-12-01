@@ -89,6 +89,8 @@ jobs:
                   (manifest,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
                   package_id = ElementTree.fromstring(archive.read(manifest)).findtext("{*}metadata/{*}id")
                   missing_ids.discard(package_id)
+                  if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
+                      errors.append(f"No contract analyzer in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 

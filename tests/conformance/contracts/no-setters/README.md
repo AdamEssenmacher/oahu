@@ -27,4 +27,4 @@ dotnet build tests/conformance/contracts/no-setters/NoSetters.csproj -c Release 
 dotnet build tests/conformance/contracts/no-setters/NoSetters.csproj -c Release -p:ReferenceValues=true --artifacts-path artifacts/no-setters/metadata
 ```
 
-Both builds should compile as C#. The second supplies [Values.cs](Values.cs) through a project reference so the contract compilation reads its symbols from assembly metadata. When the [milestone 6 analyzer](../../../../docs/roadmap.md#the-core) consumes the contract model, run it on both compilations and assert the per-root results above. A successful C# build by itself establishes only that the fixtures are valid inputs.
+Both builds should compile as C#. The second supplies [Values.cs](Values.cs) through a project reference so the contract compilation reads its symbols from assembly metadata. The [analyzer tests](../../../analyzers/AdamE.Oahu.Analyzers.Tests) run the analyzer for each root in both modes and assert the results above. Run them with `dotnet test tests/analyzers/AdamE.Oahu.Analyzers.Tests -c Release`.
