@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Wire;
 
@@ -66,7 +65,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private readonly List<Subscription> _subscriptions = [];
 
     // The operations some observer has yet to receive, applied while the source had observers. The loop's thread only.
-    private readonly List<ListOp<T>> _pending = [];
+    private readonly PendingListOperations<ListOp<T>> _pending = new();
 
     // Written once, under the binding lock; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
@@ -411,8 +410,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
                 if (batch is null || from != batchFrom || to != batchTo)
                 {
-                    var pending = CollectionsMarshal.AsSpan(_pending);
-                    batch = ImmutableArray.Create(pending[(int)(from - _pendingStart)..(int)(to - _pendingStart)]);
+                    batch = _pending.GetBatch((int)(from - _pendingStart), (int)(to - from));
                     batchFrom = from;
                     batchTo = to;
                 }
@@ -453,7 +451,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         if (seen <= _pendingStart)
             return;
 
-        _pending.RemoveRange(0, (int)(seen - _pendingStart));
+        _pending.RemoveFirst((int)(seen - _pendingStart));
         _pendingStart = seen;
     }
 

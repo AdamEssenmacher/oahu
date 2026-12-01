@@ -303,6 +303,57 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void Overlapping_batches_keep_their_operations_without_copying_a_long_prefix_for_each_observer()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var prefix = Enumerable.Repeat<Op>(new Op.Move(0, 0), 8_192).ToArray();
+        var edits = Enumerable.Range(0, 32).Select(i => (Op)new Op.Replace(0, A with { Text = $"Edit {i}" })).ToArray();
+        var observers = new List<RecordingObserver<Batch>>();
+        foreach (var edit in edits)
+        {
+            var observer = new RecordingObserver<Batch>(then: batch =>
+            {
+                if (batch[0] is Op.Move)
+                    source.Apply([edit]);
+            });
+            source.Subscribe(observer);
+            observers.Add(observer);
+        }
+
+        source.Apply(prefix);
+        var late = new RecordingObserver<Batch>();
+        using var lateSubscription = source.Subscribe(late);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        host.Dispatcher.RunPosted();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Allow room for queue growth, the callback edits and runtime bookkeeping. Copying the prefix for every
+        // editing observer alone would cost 32 times its size.
+        Assert.True(allocated < 8L * prefix.Length * IntPtr.Size, $"The delivery turn allocated {allocated} bytes.");
+        Assert.Equal(0, source.PendingCount);
+
+        // Check the retained batches only after a later turn has reused the source's queue.
+        source.Apply([new Op.Clear()]);
+        host.Dispatcher.RunPosted();
+        for (var i = 0; i < observers.Count; i++)
+        {
+            var batches = observers[i].Values;
+            Assert.Equal(4, batches.Count);
+            Assert.Equal(prefix.Concat(edits.Take(i)), batches[1]);
+            Assert.Equal(edits.Skip(i), batches[2]);
+            Assert.Equal(i == 0 ? prefix[^1] : edits[i - 1], batches[1][^1]);
+            Assert.Equal(edits[i], batches[2][0]);
+            Assert.Equal(edits[^1], batches[2][^1]);
+            Assert.Equal([new Op.Clear()], batches[3]);
+        }
+
+        Assert.Equal(3, late.Values.Count);
+        Assert.Equal(edits, late.Values[1]);
+        Assert.Equal([new Op.Clear()], late.Values[2]);
+    }
+
+    [Fact]
     public void When_the_last_observer_leaves_what_was_pending_is_not_delivered_to_a_later_one()
     {
         using var host = new LoopHarness();
@@ -602,6 +653,40 @@ public sealed class KeyedListSourceTests
         first.Dispose();
 
         Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void Trimming_the_queue_and_appending_operations_preserve_a_later_observers_batch()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var early = source.Subscribe(new RecordingObserver<Batch>());
+        // The discarded prefix ends partway through a page. The remaining batch spans several more pages.
+        source.Apply(Enumerable.Repeat<Op>(new Op.Move(0, 0), 301).ToArray());
+        var expected = Enumerable.Range(0, 613)
+            .Select(i => (Op)new Op.Replace(0, A with { Text = $"Row {i}" })).ToArray();
+        var appended = Enumerable.Repeat<Op>(new Op.Move(0, 0), 400).ToArray();
+        var late = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[0] is Op.Replace)
+                source.Apply(appended);
+        });
+        using var lateSubscription = source.Subscribe(late);
+        source.Apply(expected);
+
+        early.Dispose();
+        Assert.Equal(expected.Length, source.PendingCount);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(3, late.Values.Count);
+        Assert.Equal(appended, late.Values[2]);
+        var retained = late.Values[1];
+        Assert.Equal(expected.Length, retained.Count);
+        Assert.Equal(expected, retained);
+        for (var i = 0; i < expected.Length; i++)
+            Assert.Equal(expected[i], retained[i]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => retained[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => retained[retained.Count]);
     }
 
     [Fact]
