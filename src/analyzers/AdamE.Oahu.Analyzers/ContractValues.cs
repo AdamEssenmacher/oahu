@@ -132,23 +132,49 @@ internal sealed class ContractValues
             // Older compilers leave both the record equality operator and Deconstruct unmarked.
             // Match the constructor even for marked methods: a source generator can add
             // another marked Deconstruct overload with unrelated outputs.
+            bool acceptsUnmarked = EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality);
             var methods = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
                 method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
+                (acceptsUnmarked || IsCompilerGenerated(method)) &&
                 method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
-                record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)));
-            if (methods.FirstOrDefault(IsCompilerGenerated) is { } generated)
-                return generated.Parameters;
+                record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method))).ToArray();
 
-            if (EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality))
+            // A convenience constructor can have its own matching Deconstruct. Prefer the
+            // signature backed by positional auto-properties, including inherited ones.
+            if (methods.Length > 1)
             {
-                var matches = methods.Take(2).ToArray();
-                if (matches.Length == 1)
-                    return matches[0].Parameters;
+                methods = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
+                    .Take(2).ToArray();
             }
+            if (methods.Length == 1)
+                return methods[0].Parameters;
         }
 
         return ImmutableArray<IParameterSymbol>.Empty;
     }
+
+    private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
+    {
+        for (INamedTypeSymbol? type = record; type is not null; type = type.BaseType)
+        {
+            if (type.GetMembers(parameter.Name).OfType<IPropertySymbol>().Any(property =>
+                HasPositionalPropertyShape(property) &&
+                SymbolEqualityComparer.IncludeNullability.Equals(property.Type, parameter.Type)))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool HasPositionalPropertyShape(IPropertySymbol property) =>
+        !property.IsStatic && !property.IsIndexer && !property.IsVirtual && !property.IsRequired &&
+        property.SetMethod?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
+        IsPublicGeneratedAccessor(property.GetMethod) && IsPublicGeneratedAccessor(property.SetMethod);
+
+    private static bool IsPublicGeneratedAccessor(IMethodSymbol? accessor) =>
+        // A positional parameter can mark its property obsolete. Marking an individual
+        // accessor obsolete requires an accessor declaration, even on an auto-property.
+        accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
+        !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
 
     private static bool MatchesConstructor(IMethodSymbol constructor, IMethodSymbol deconstruct)
     {
@@ -191,7 +217,7 @@ internal sealed class ContractValues
             !PositionalParameters(type, cancellationToken).IsEmpty;
     }
 
-    internal static bool IsCompilerGenerated(ISymbol symbol) =>
+    private static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 }

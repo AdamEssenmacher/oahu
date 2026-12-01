@@ -76,6 +76,13 @@ public sealed record RequiredLabel(string Text)
     public required string Text { get; init; } = Text;
 }
 
+public sealed record ObsoleteInitLabel(string Text)
+{
+    public string Text { get; [System.Obsolete("Use the constructor", true)] init; } = Text.Trim();
+}
+
+public sealed record ObsoletePropertyLabel([property: System.Obsolete("Use the constructor", true)] string Text);
+
 public record struct MutableReading(int Value);
 
 public sealed record ReferencedPrivateSetter(int Value)

@@ -102,10 +102,7 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
         if (!property.DeclaringSyntaxReferences.IsEmpty)
             return property.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken) is ParameterSyntax;
 
-        // A synthesized positional property never introduces a virtual member or requires
-        // an object initializer. Both modifiers survive on a redeclared auto-property.
-        if (property.IsIndexer || property.IsVirtual || property.IsRequired || !IsPublicGeneratedAccessor(property.GetMethod) ||
-            !IsPublicGeneratedAccessor(property.SetMethod))
+        if (!ContractValues.HasPositionalPropertyShape(property))
             return false;
 
         // A derived record reuses an inherited concrete positional property. A separate
@@ -127,9 +124,6 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
         return metadataParameters.Any(parameter => parameter.Name == property.Name &&
             SymbolEqualityComparer.IncludeNullability.Equals(parameter.Type, property.Type));
     }
-
-    private static bool IsPublicGeneratedAccessor(IMethodSymbol? accessor) =>
-        accessor is { DeclaredAccessibility: Accessibility.Public } && ContractValues.IsCompilerGenerated(accessor);
 
     private static void Report(DiagnosticDescriptor rule, ISymbol member, Location? externalLocation, CompilationAnalysisContext context)
     {

@@ -4,7 +4,7 @@ These compilable C# inputs specify the expected analyzer results for **No setter
 
 | Contract root | Value or member to check | Expected in source | Expected with referenced values |
 | --- | --- | --- | --- |
-| `IValid` | `Snapshot`, `Reading`, `KeyedRow`, `Stroke.Line` | Accept | Accept |
+| `IValid` | `Snapshot`, `Reading`, `KeyedRow`, `ObsoletePropertyLabel`, `Stroke.Line` | Accept | Accept |
 | `IPositionalSetter` | `History` → list item `Envelope` → `Knob.Name` | Refuse the positional property's `set` | Refuse |
 | `IBaseSetter` | `Signal.Level`, inherited by `Signal.Pulse` | Refuse the union base's `set` | Refuse |
 | `ICaseIndexer` | `Command.Set` indexer | Refuse the case indexer's `set` | Refuse |
@@ -12,6 +12,7 @@ These compilable C# inputs specify the expected analyzer results for **No setter
 | `IExplicitPositionalInit` | `Label.Text` | Refuse the explicit redeclaration under **Records** | Accept the indistinguishable positional shape |
 | `IVirtualPositionalInit` | `Section.Key` | Refuse the declared `init` | Refuse the virtual property |
 | `IRequiredPositionalInit` | `RequiredLabel.Text` | Refuse the declared `init` | Refuse the required property |
+| `IObsoletePositionalInit` | `ObsoleteInitLabel.Text` | Refuse the declared `init` | Refuse the individually obsolete accessor |
 | `IHiddenPositionalInit` | `Row.Card.Key`, hiding `Row.Key` | Refuse the declared `init` | Refuse the extra property on the case |
 | `IReferencedInternalSetter` | `InternalSetter.Name`, writable through `Rename` | Refuse the internal `set` | Accept the get-only property visible to a consumer without friend access |
 | `IMutableStruct` | `MutableReading` | Refuse the mutable record struct | Refuse |

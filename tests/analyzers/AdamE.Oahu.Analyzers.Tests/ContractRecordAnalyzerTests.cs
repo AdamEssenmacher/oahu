@@ -41,6 +41,7 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("IExplicitPositionalInit", "OAHU002", null, "Text")]
     [InlineData("IVirtualPositionalInit", "OAHU002", "OAHU002", "Key")]
     [InlineData("IRequiredPositionalInit", "OAHU002", "OAHU002", "Text")]
+    [InlineData("IObsoletePositionalInit", "OAHU002", "OAHU002", "Text")]
     [InlineData("IHiddenPositionalInit", "OAHU002", "OAHU002", "Key")]
     [InlineData("IReferencedInternalSetter", "OAHU001", null, "Name")]
     [InlineData("IMutableStruct", "OAHU003", "OAHU003", "MutableReading")]
@@ -66,6 +67,8 @@ public sealed class ContractRecordAnalyzerTests
 
     [Theory]
     [InlineData("CSharp9", "LegacyItem", null)]
+    [InlineData("CSharp9", "LegacyUnion", null)]
+    [InlineData("CSharp9", "LegacyMarkedUnion", null)]
     [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
     [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
     [InlineData("CSharp10", "LegacyReading", null)]
@@ -115,6 +118,34 @@ public sealed class ContractRecordAnalyzerTests
             {
                 [System.Runtime.CompilerServices.CompilerGenerated]
                 public void Deconstruct(out int Length) => Length = Name.Length;
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+
+        await AssertDiagnostic(Compile("Source", contract, values), null);
+        var library = Compile("Library", values);
+        var consumer = Compile("Consumer", contract);
+        foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
+            await AssertDiagnostic(consumer.AddReferences(assembly), null);
+    }
+
+    [Fact]
+    public async Task Prefers_positional_properties_when_a_marked_deconstruct_matches_a_protected_constructor()
+    {
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IView { IOahuState<Row> Current { get; } }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var values = CSharpSyntaxTree.ParseText("""
+            public abstract record Row(string Key)
+            {
+                public record Item(string Key, string Name) : Row(Key)
+                {
+                    protected Item(int Count) : this("", Count.ToString()) { }
+                    public int Count => Name.Length;
+                    [System.Runtime.CompilerServices.CompilerGenerated]
+                    public void Deconstruct(out int Count) => Count = this.Count;
+                }
             }
             """, cancellationToken: TestContext.Current.CancellationToken);
 
