@@ -191,9 +191,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </summary>
     /// <remarks>
     /// <para>
-    /// A row whose key the list has already is never removed and inserted again: it is moved if its place changed, and
-    /// replaced if its value differs from the row it had, as <see cref="EqualityComparer{T}.Default"/> compares them.
-    /// So a native list keeps that row's identity. The other rows of the list are removed, and the new ones inserted.
+    /// A row whose key the list has already is never removed and inserted again: the batch may move it to give the
+    /// rows their order, and replaces it if its value differs from the row it had, as
+    /// <see cref="EqualityComparer{T}.Default"/> compares them. So a native list keeps that row's identity. The other rows of the list are removed, and the new ones inserted.
     /// With no key in common, the batch is a clear and the inserts. Rows that are the list's rows already change
     /// nothing. How many operations the batch has is not promised.
     /// </para>
@@ -226,6 +226,20 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             if (!keys.Add(row.Key))
                 throw RowNotValid(next.Count, "a row before it has the same key");
             next.Add(row);
+        }
+
+        // While the source is unbound, another thread with no loop may change the rows too, so the batch is worked out
+        // and applied under the binding lock, which every such change takes.
+        if (Volatile.Read(ref _loop) is null)
+        {
+            lock (_subscriptions)
+            {
+                if (_loop is null)
+                {
+                    Apply(KeyedListDiff.Between(_items, next, keys));
+                    return;
+                }
+            }
         }
 
         Apply(KeyedListDiff.Between(_items, next, keys));

@@ -206,6 +206,55 @@ public sealed class KeyedListReconcileTests
         Assert.Equal([A, B], source.Items);
     }
 
+    [Fact]
+    public void Before_binding_no_other_thread_changes_the_rows_between_working_out_the_batch_and_applying_it()
+    {
+        var source = new KeyedListSource<PausingRow>();
+        using var comparing = new ManualResetEventSlim();
+        using var moved = new ManualResetEventSlim();
+        var first = new PausingRow("a", null);
+        var second = new PausingRow("b", null);
+        source.Apply([new ListOp<PausingRow>.Insert(0, first), new ListOp<PausingRow>.Insert(1, second)]);
+
+        // The reconcile compares the kept row, and waits there for the other thread's move to get through. It must
+        // not: the batch worked out for [a, b], a remove at 0, would then remove the wrong row.
+        var movedDuringReconcile = false;
+        var pausing = new PausingRow("b", () =>
+        {
+            comparing.Set();
+            movedDuringReconcile = moved.Wait(TimeSpan.FromMilliseconds(250));
+        });
+        Exception? moveThrew = null;
+        var mover = new Thread(() =>
+        {
+            comparing.Wait();
+            moveThrew = Record.Exception(() => source.Apply([new ListOp<PausingRow>.Move(0, 1)]));
+            moved.Set();
+        });
+        mover.Start();
+
+        OtherThread.Run(() => source.Reconcile([pausing]));
+        mover.Join();
+
+        // The move waited for the reconcile, and then was not valid for the one row left.
+        Assert.False(movedDuringReconcile);
+        Assert.IsType<ArgumentException>(moveThrew);
+        Assert.Equal("b", Assert.Single(source.Items).Key);
+    }
+
+    // A row that runs an action when it is compared with another, as the diff does for a kept row.
+    private sealed record PausingRow(string Key, Action? WhenCompared) : IOahuKeyed
+    {
+        public bool Equals(PausingRow? other)
+        {
+            WhenCompared?.Invoke();
+            other?.WhenCompared?.Invoke();
+            return other is not null && Key == other.Key;
+        }
+
+        public override int GetHashCode() => Key.GetHashCode(StringComparison.Ordinal);
+    }
+
     // A source with the rows, on a loop, and the batches its observer is delivered after that.
     private sealed class Observed : IDisposable
     {
