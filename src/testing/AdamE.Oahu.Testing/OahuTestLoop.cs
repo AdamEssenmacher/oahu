@@ -18,7 +18,6 @@ namespace AdamE.Oahu.Testing;
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
-    private readonly Thread _thread = Thread.CurrentThread;
     private readonly Host _host;
 
     // Guards _queue, _over, _unthrownFault and _faulted, and is pulsed when work is queued. No user code runs, and nothing is
@@ -184,7 +183,7 @@ public sealed class OahuTestLoop : IDisposable
         End();
     }
 
-    private bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+    private bool IsOnThread => _host.IsOnThread;
 
     private void CheckRun()
     {
@@ -314,13 +313,20 @@ public sealed class OahuTestLoop : IDisposable
     {
         _ended = true;
         Drop();
+        _host.Detach();
         Loop.Dispose();
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
     private sealed class Host(OahuTestLoop owner) : SynchronizationContext, IOahuDispatcher, IOahuFaultSink
     {
-        public bool IsOnThread => owner.IsOnThread;
+        private readonly Thread _thread = Thread.CurrentThread;
+        private volatile OahuTestLoop? _owner = owner;
+
+        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+
+        // An incomplete await can retain this context after Finish or Dispose.
+        public void Detach() => _owner = null;
 
         // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
         // thread, right after the sink returns.
@@ -332,17 +338,17 @@ public sealed class OahuTestLoop : IDisposable
         {
             var endOfApp = t_endOfAppIsNext;
             t_endOfAppIsNext = false;
-            owner.Enqueue(action, endOfApp);
+            _owner?.Enqueue(action, endOfApp);
             return true;
         }
 
         public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
 
-        public override void Post(SendOrPostCallback d, object? state) => owner.Enqueue(() => d(state));
+        public override void Post(SendOrPostCallback d, object? state) => _owner?.Enqueue(() => d(state));
 
         public override void Send(SendOrPostCallback d, object? state)
         {
-            if (!owner.IsOnThread)
+            if (!IsOnThread)
                 throw new NotSupportedException("The test loop's context cannot send from another thread.");
             d(state);
         }

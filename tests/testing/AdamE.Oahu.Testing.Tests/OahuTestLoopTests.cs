@@ -298,11 +298,13 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
-    [Fact]
-    public void A_task_that_is_still_incomplete_does_not_keep_a_timed_out_loop_alive()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_is_still_incomplete_does_not_keep_a_timed_out_loop_alive(bool awaitTask)
     {
         var unfinished = new TaskCompletionSource();
-        var loop = TimeOutAndDispose(unfinished.Task);
+        var loop = TimeOutAndDispose(awaitTask ? async () => await unfinished.Task : () => unfinished.Task);
 
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -314,10 +316,10 @@ public sealed class OahuTestLoopTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference TimeOutAndDispose(Task unfinished)
+    private static WeakReference TimeOutAndDispose(Func<Task> asyncCode)
     {
         using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
-        Assert.Throws<TimeoutException>(() => test.Run(() => unfinished));
+        Assert.Throws<TimeoutException>(() => test.Run(asyncCode));
         return new WeakReference(test);
     }
 
