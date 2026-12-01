@@ -2,7 +2,7 @@
 
 `Generate.cs` passes a minimal declaration for each [reserved device name](../../../docs/contracts.md#names) to the production source writer. It checks for each expected filename, such as `Aux_.swift` or `Aux_.kt`, and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 22 device names` on success.
 
-Run the commands from the repository root with the .NET SDK specified in `global.json`.
+Run the commands from the repository root with the .NET SDK specified in `global.json`. The generator creates the output directory if needed and requires it to be empty before writing any files.
 
 ## Swift on macOS
 

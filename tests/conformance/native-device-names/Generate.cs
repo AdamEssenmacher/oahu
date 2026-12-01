@@ -11,6 +11,12 @@ if (args.Length != 2 || args[0] is not ("swift" or "kotlin"))
 bool swift = args[0] == "swift";
 string outputDirectory = args[1];
 Directory.CreateDirectory(outputDirectory);
+if (Directory.EnumerateFileSystemEntries(outputDirectory).Any())
+{
+    Console.Error.WriteLine($"Output directory must be empty: {outputDirectory}");
+    return 1;
+}
+
 var writer = new NativeSourceWriter(outputDirectory);
 
 string[] typeNames =
@@ -58,5 +64,8 @@ else
     consumer.Add("}");
 }
 
-File.WriteAllLines(Path.Combine(outputDirectory, swift ? "main.swift" : "Probe.kt"), consumer);
+string consumerPath = Path.Combine(outputDirectory, swift ? "main.swift" : "Probe.kt");
+using var output = new StreamWriter(File.Open(consumerPath, FileMode.CreateNew, FileAccess.Write, FileShare.None));
+foreach (string line in consumer)
+    output.WriteLine(line);
 return 0;

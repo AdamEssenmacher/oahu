@@ -35,6 +35,22 @@ jobs:
           dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$RUNNER_TEMP/sources"
           swiftc "$RUNNER_TEMP"/sources/*.swift -o "$RUNNER_TEMP/probe"
           "$RUNNER_TEMP/probe"
+      - name: Preserve existing fixture consumers
+        run: |
+          check_existing_consumer() {
+            local original="$RUNNER_TEMP/original-$1" output="$RUNNER_TEMP/existing-$1"
+            mkdir "$original"
+            echo "Keep this consumer" > "$original/$2"
+            cp -R "$original" "$output"
+            if dotnet run --file tests/conformance/native-device-names/Generate.cs -- "$1" "$output" 2>"$output.log"; then
+              echo "Generation unexpectedly succeeded with an existing $2" >&2
+              exit 1
+            fi
+            grep -Fx "Output directory must be empty: $output" "$output.log"
+            diff -r "$original" "$output"
+          }
+          check_existing_consumer swift main.swift
+          check_existing_consumer kotlin Probe.kt
 
   kotlin:
     name: Load Kotlin device names (${{ matrix.os }})
