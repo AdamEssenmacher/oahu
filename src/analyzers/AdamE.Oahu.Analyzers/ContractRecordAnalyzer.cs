@@ -75,12 +75,9 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
 
     private static void CheckRecord(INamedTypeSymbol record, Location? externalLocation, CompilationAnalysisContext context)
     {
-        if (record.TypeKind == TypeKind.Struct && !record.IsReadOnly)
-        {
-            // Making the struct readonly also removes its synthesized positional setters.
+        bool positionalAccessorsAreInitOnly = record.TypeKind != TypeKind.Struct || record.IsReadOnly;
+        if (!positionalAccessorsAreInitOnly)
             Report(ReadonlyRecordStruct, record, externalLocation, context);
-            return;
-        }
 
         ImmutableArray<IParameterSymbol> metadataParameters = default;
         foreach (var member in record.GetMembers())
@@ -89,10 +86,13 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
             if (member is not IPropertySymbol { IsStatic: false, SetMethod: { } setter } property)
                 continue;
 
-            if (!setter.IsInitOnly)
-                Report(NoSetter, property, externalLocation, context);
-            else if (!IsPositionalProperty(property, ref metadataParameters, context.CancellationToken))
-                Report(NoDeclaredInit, property, externalLocation, context);
+            // The compiler generates set on a mutable record struct and init on other records.
+            // OAHU003 already covers a mutable struct's synthesized setters.
+            if (setter.IsInitOnly == positionalAccessorsAreInitOnly &&
+                IsPositionalProperty(property, ref metadataParameters, context.CancellationToken))
+                continue;
+
+            Report(setter.IsInitOnly ? NoDeclaredInit : NoSetter, property, externalLocation, context);
         }
     }
 
@@ -102,9 +102,9 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
         if (!property.DeclaringSyntaxReferences.IsEmpty)
             return property.DeclaringSyntaxReferences[0].GetSyntax(cancellationToken) is ParameterSyntax;
 
-        // A positional auto-property explicitly redeclared with public get/init and its
-        // parameter's type is indistinguishable from the generated property in metadata.
-        if (property.IsIndexer || !IsPublicGeneratedAccessor(property.GetMethod) ||
+        // A synthesized positional property never introduces a virtual member or requires
+        // an object initializer. Both modifiers survive on a redeclared auto-property.
+        if (property.IsIndexer || property.IsVirtual || property.IsRequired || !IsPublicGeneratedAccessor(property.GetMethod) ||
             !IsPublicGeneratedAccessor(property.SetMethod))
             return false;
 

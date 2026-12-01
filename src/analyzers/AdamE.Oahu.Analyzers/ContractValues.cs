@@ -130,18 +130,18 @@ internal sealed class ContractValues
         else
         {
             // Older compilers leave both the record equality operator and Deconstruct unmarked.
-            // Prefer a marked method when available. Otherwise match the primary constructor
-            // by signature so a user-written Deconstruct overload cannot supply unrelated fields.
+            // Match the constructor even for marked methods: a source generator can add
+            // another marked Deconstruct overload with unrelated outputs.
             var methods = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
                 method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
-                method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out));
+                method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
+                record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)));
             if (methods.FirstOrDefault(IsCompilerGenerated) is { } generated)
                 return generated.Parameters;
 
             if (EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality))
             {
-                var matches = methods.Where(method => record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)))
-                    .Take(2).ToArray();
+                var matches = methods.Take(2).ToArray();
                 if (matches.Length == 1)
                     return matches[0].Parameters;
             }
@@ -159,7 +159,7 @@ internal sealed class ContractValues
         {
             var input = constructor.Parameters[i];
             var output = deconstruct.Parameters[i];
-            if (input.RefKind != RefKind.None || input.Name != output.Name ||
+            if (input.RefKind is not (RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter) || input.Name != output.Name ||
                 !SymbolEqualityComparer.IncludeNullability.Equals(input.Type, output.Type))
                 return false;
         }

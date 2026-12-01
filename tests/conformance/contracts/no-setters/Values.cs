@@ -9,6 +9,13 @@ public sealed record Snapshot(string Name)
 
 public readonly record struct Reading(int Value);
 
+public interface IHasKey
+{
+    string Key { get; }
+}
+
+public sealed record KeyedRow(string Key) : IHasKey;
+
 public abstract record Stroke(string Color)
 {
     public abstract int Width { get; }
@@ -55,6 +62,18 @@ public sealed record Caption(string Text)
 public sealed record Label(string Text)
 {
     public string Text { get; init; } = Text;
+}
+
+public abstract record Section(string Key)
+{
+    public virtual string Key { get; init; } = Key.Trim();
+
+    public sealed record Heading(string Key) : Section(Key);
+}
+
+public sealed record RequiredLabel(string Text)
+{
+    public required string Text { get; init; } = Text;
 }
 
 public record struct MutableReading(int Value);

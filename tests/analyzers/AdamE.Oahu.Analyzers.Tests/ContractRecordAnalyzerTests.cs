@@ -39,6 +39,8 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("ICaseIndexer", "OAHU001", "OAHU001", "this")]
     [InlineData("IComputedInit", "OAHU002", "OAHU002", "Upper")]
     [InlineData("IExplicitPositionalInit", "OAHU002", null, "Text")]
+    [InlineData("IVirtualPositionalInit", "OAHU002", "OAHU002", "Key")]
+    [InlineData("IRequiredPositionalInit", "OAHU002", "OAHU002", "Text")]
     [InlineData("IHiddenPositionalInit", "OAHU002", "OAHU002", "Key")]
     [InlineData("IReferencedInternalSetter", "OAHU001", null, "Name")]
     [InlineData("IMutableStruct", "OAHU003", "OAHU003", "MutableReading")]
@@ -97,6 +99,32 @@ public sealed class ContractRecordAnalyzerTests
         await AssertDiagnostic(Compile("RecursiveRow", tree), "OAHU001", "Count");
     }
 
+    [Theory]
+    [InlineData("string Name")]
+    [InlineData("in string Name")]
+    [InlineData("ref readonly string Name")]
+    public async Task Ignores_a_marked_deconstruct_overload_that_does_not_match_a_constructor(string positionalParameter)
+    {
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IView { IOahuState<Item> Current { get; } }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var values = CSharpSyntaxTree.ParseText($$"""
+            public sealed record Item({{positionalParameter}})
+            {
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int Length) => Length = Name.Length;
+            }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+
+        await AssertDiagnostic(Compile("Source", contract, values), null);
+        var library = Compile("Library", values);
+        var consumer = Compile("Consumer", contract);
+        foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
+            await AssertDiagnostic(consumer.AddReferences(assembly), null);
+    }
+
     [Fact]
     public async Task Ignores_unrelated_values_returned_by_computed_getters()
     {
@@ -132,6 +160,49 @@ public sealed class ContractRecordAnalyzerTests
             }
             """, path: "Value.g.cs", cancellationToken: TestContext.Current.CancellationToken);
         await AssertDiagnostic(Compile("GeneratedValue", contract, value), "OAHU001");
+    }
+
+    [Fact]
+    public async Task Suppressing_the_readonly_rule_preserves_explicit_accessor_errors()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IMeter { IOahuState<Reading> Current { get; } }
+            """, cancellationToken: token);
+        var value = CSharpSyntaxTree.ParseText("""
+            public record struct Reading(int X, int Y)
+            {
+                public int Y { get; init; } = Y;
+                public int Value { get => X; set { } }
+            }
+            """, cancellationToken: token);
+        var values = Compile("MeterValues", value);
+        var consumer = Compile("Consumer", contract);
+        var options = consumer.Options.WithSpecificDiagnosticOptions(
+            consumer.Options.SpecificDiagnosticOptions.Add("OAHU003", ReportDiagnostic.Suppress));
+
+        foreach (var compilation in new[]
+        {
+            consumer.AddSyntaxTrees(value),
+            consumer.AddReferences(EmitAssembly(values)),
+            consumer.AddReferences(EmitAssembly(values, referenceOnly: false)),
+        })
+        {
+            var diagnostics = await GetDiagnostics(compilation.WithOptions(options));
+            Assert.Collection(diagnostics.OrderBy(diagnostic => diagnostic.Id, StringComparer.Ordinal),
+                setter =>
+                {
+                    Assert.Equal("OAHU001", setter.Id);
+                    Assert.Contains("Reading.Value", setter.GetMessage(), StringComparison.Ordinal);
+                },
+                init =>
+                {
+                    Assert.Equal("OAHU002", init.Id);
+                    Assert.Contains("Reading.Y", init.GetMessage(), StringComparison.Ordinal);
+                });
+        }
     }
 
     [Fact]
