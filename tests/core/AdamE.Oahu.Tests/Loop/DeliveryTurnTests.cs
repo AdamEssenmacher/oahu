@@ -77,6 +77,107 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
+    [Theory]
+    [InlineData(100)]
+    [InlineData(101)]
+    public void A_turn_can_settle_in_100_rounds_and_faults_if_another_is_needed(int target)
+    {
+        using var host = new LoopHarness();
+        var rounds = 0;
+        void Next()
+        {
+            if (++rounds < target)
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Next));
+        }
+
+        // A wide first round must count only once.
+        for (var i = 0; i < 150; i++)
+            host.Loop.Enqueue(new LoggingEntry("initial", _log));
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Next));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, rounds);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        if (target == 100)
+        {
+            Assert.Empty(host.Sink.Faults);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+        }
+        else
+        {
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.Contains("100 rounds", fault.Message);
+            Assert.Contains(nameof(LoggingEntry), fault.Message);
+            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        }
+    }
+
+    [Fact]
+    public void An_entry_that_throws_in_round_100_leaves_its_queued_work_to_run()
+    {
+        using var host = new LoopHarness();
+        var failure = new FormatException("Delivery failed.");
+        var pending = new CountingEntry();
+        var round = 0;
+        void Deliver()
+        {
+            if (++round < 100)
+            {
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Deliver));
+                return;
+            }
+
+            host.Loop.Enqueue(pending);
+            throw failure;
+        }
+
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Deliver));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, round);
+        Assert.Equal(1, pending.Runs);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_loop_that_ends_in_round_100_drops_its_queued_work_without_a_fault(bool dispose)
+    {
+        using var host = new LoopHarness();
+        var pending = new CountingEntry();
+        var round = 0;
+        void Deliver()
+        {
+            if (++round < 100)
+            {
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Deliver));
+                return;
+            }
+
+            host.Loop.Enqueue(pending);
+            if (dispose)
+            {
+                OtherThread.Run(host.Loop.Dispose);
+                return;
+            }
+
+            host.Dispatcher.Mode = PostMode.Refuses;
+            OtherThread.Run(() => host.Loop.Post(() => { }));
+        }
+
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Deliver));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, round);
+        Assert.Equal(!dispose, host.Loop.IsStopped);
+        Assert.Equal(0, pending.Runs);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.LastResorts);
+    }
+
     [Fact]
     public void A_turn_reports_that_it_is_running_only_while_it_runs()
     {

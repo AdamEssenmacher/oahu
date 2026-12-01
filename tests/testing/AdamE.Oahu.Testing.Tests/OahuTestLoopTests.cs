@@ -225,6 +225,25 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    [Fact]
+    public void An_observer_feedback_cycle_raises_a_loop_fault_during_the_run()
+    {
+        using var test = new OahuTestLoop();
+        var events = new EventSource<int>();
+        var delivered = 0;
+        using var subscription = events.Subscribe(new Observer<int>(value =>
+        {
+            if (++delivered <= 110)
+                events.Publish(value);
+        }));
+
+        var end = Assert.Throws<OahuFaultException>(() => test.Run(() => events.Publish(1)));
+        Assert.Contains("100 rounds", end.Message);
+        Assert.Contains(nameof(EventSource<int>), end.Message);
+        Assert.Equal(100, delivered);
+        test.Finish();
+    }
+
     // Time limit.
 
     [Fact]

@@ -25,7 +25,8 @@ namespace AdamE.Oahu.Hosting;
 /// loop's thread inside Oahu can also run a turn at once, without waiting for the posted one, which then finds the
 /// queue empty and does nothing. Only one turn runs at a time: asking for a turn while one is running only lets the
 /// running one finish the queue. Posted work runs the same way, as a run of its own, so asking for a turn while it runs
-/// does the same.
+/// does the same. The entries queued at the start of a round run in that round. A turn that still has deliveries
+/// queued after 100 rounds faults the loop and drops the remaining entries.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -40,7 +41,7 @@ namespace AdamE.Oahu.Hosting;
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
-/// the work does not run.
+/// the work does not run. A turn that finishes 100 delivery rounds with work still pending also raises a fault.
 /// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
 /// posts the end of the app to its thread: an action that throws an <see cref="OahuFaultException"/> whose
 /// <see cref="Exception.InnerException"/> is the fault, with that exception's stack trace untouched. If the sink
@@ -60,9 +61,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
 /// </para>
 /// <para>
-/// Once a fault has been raised on a loop, the loop is faulted: the turn running then finishes the entries already
-/// queued, and afterwards the loop takes no more work and runs no more turns, as if it were stopped. So an app whose
-/// platform marks the end of the app as handled does not go on delivering through a loop that broke a rule.
+/// A turn that faults at the round limit drops its remaining entries. For other faults, the running turn finishes
+/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns. Even if the
+/// platform marks the end of the app as handled, the app receives no further deliveries through that loop.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
@@ -108,6 +109,8 @@ public sealed class OahuLoop : IDisposable
     private const int Stopped = 1;
     private const int Faulted = 2;
     private const int Disposed = 4;
+
+    private const int MaxDeliveryRounds = 100;
 
     // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
     // too. Static objects, so that a reported exception does not keep a loop alive.
@@ -524,7 +527,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The loop's thread only, on a loop that takes no more work: drops the waiting work, and the queue too, unless a
-    // run is in progress on a loop that is only faulted, which finishes the queue first.
+    // run is in progress on a loop that is only faulted. In that case RunTurn owns the remaining entries.
     private void DropQueueUnlessFinishing()
     {
         _waiting.Clear();
@@ -708,9 +711,9 @@ public sealed class OahuLoop : IDisposable
         RaiseFault(fault);
     }
 
-    // One run: the posted work that started it, if any, then the entries queued, until none is left. A fault lets the
-    // run finish the entries queued; disposal, or a stop because the dispatcher refused work, stops the run after the
-    // entry that is running.
+    // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
+    // run. The round-limit fault drops the remaining entries. Disposal or dispatcher refusal stops the turn after
+    // the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
@@ -728,15 +731,36 @@ public sealed class OahuLoop : IDisposable
                 }
             }
 
-            while (!Is(Disposed | Stopped) && _queue.TryDequeue(out var entry))
+            for (var round = 1; _queue.Count > 0; round++)
             {
-                try
+                // FIFO keeps entries added during these deliveries behind everything in this round.
+                var remaining = _queue.Count;
+                IOahuLoopEntry? lastToQueue = null;
+                while (remaining-- > 0)
                 {
-                    entry.Run();
+                    if (Is(Disposed | Stopped))
+                        return;
+
+                    var entry = _queue.Dequeue();
+                    var pending = _queue.Count;
+                    try
+                    {
+                        entry.Run();
+                    }
+                    catch (Exception fault) when (!IsEndOfApp(fault))
+                    {
+                        RaiseFault(fault);
+                    }
+
+                    if (round == MaxDeliveryRounds && _queue.Count > pending)
+                        lastToQueue = entry;
                 }
-                catch (Exception fault) when (!IsEndOfApp(fault))
+
+                if (lastToQueue is not null && TakesWork && _queue.TryPeek(out var next))
                 {
-                    RaiseFault(fault);
+                    RaiseTraced($"The delivery turn did not settle after {MaxDeliveryRounds} rounds. " +
+                        $"{lastToQueue.GetType()} queued more work. The next pending entry is {next.GetType()}.");
+                    return;
                 }
             }
         }

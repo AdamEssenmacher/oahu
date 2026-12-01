@@ -15,7 +15,7 @@ The [architecture](architecture.md#the-path-of-one-change) shows where the loop 
 A delivery turn is one drain of the loop's queue. It runs the entries in the queue until the queue is empty:
 
 - **First in, first out.** Entries run in the order they were queued.
-- **Until empty.** An entry queued during a turn, such as one queued by an observer that changes something, runs in that same turn, after the entries already queued. When a turn ends, every change it caused has been delivered, except what an event source keeps back until its release, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. So an entry that always queues another makes a turn that never ends, and keeps the thread busy forever: the run loop never gets another pass. An observer that changes what it observes on every delivery does this.
+- **Until empty.** An entry queued during a turn, such as one queued by an observer that changes something, runs in that same turn, after the entries already queued. When the queue empties, every change the turn caused has been delivered, except what an event source keeps back until its release, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. The entries queued when a round starts make up that round. Work they queue runs in the next round of the same turn. A turn still taking work after 100 rounds faults if another entry is pending. Its diagnostic names an entry that queued more work and the next pending entry. For example, an observer that republishes one event for each event it receives keeps one delivery pending into round 101. A round can contain any number of deliveries. If observers multiply the work each round, a turn can occupy the thread for a long time or exhaust memory before it reaches the round limit.
 - **One at a time.** Only one turn runs on a thread. Asking for a turn while one is running does nothing more than let the running one finish the queue. This holds when an observer pumps a nested run loop, such as a modal dialog: a turn that run loop would start finds a turn already running, and does nothing.
 
 What each entry delivers is the business of the source that queued it: a state delivers its current value, a keyed list its operations, events each occurrence. The loop runs the entries in order.
@@ -124,6 +124,7 @@ While it works out or checks a batch, a keyed-list source runs the rows' own `Ke
 A **fault** is a broken rule of the seam, as the [architecture](architecture.md#other-operations) says. A fault is never swallowed: it ends the app. The loop raises these faults:
 
 - **An entry that throws.** The turn goes on with the next entry, so one broken entry does not stop the others. An exception thrown by an observer is a fault too: the source catches it, raises it, and goes on with its next observer, as [Sources and their loop](#sources-and-their-loop) says, so one broken observer does not stop the others from hearing about their changes. The only exception is the end of the app, below.
+- **A turn that still has work after 100 delivery rounds.** The loop drops the remaining deliveries and posts the end of the app.
 - **[Posted work](#posting-work) that throws.**
 - **Running a turn off the loop's thread.** Running a delivery turn on another thread is a fault, and the code that tried receives an `OahuFaultException` as well. A source applies the same rule to changing it, subscribing to it and disposing a subscription, as [Sources and their loop](#sources-and-their-loop) says.
 - **A dispatcher that breaks its rules.** A dispatcher that runs a delivery turn or posted work off its thread, or before `TryPost` returns on the loop's thread, raises a fault, as [For hosts](#for-hosts) describes. The turn or the work does not run.
@@ -136,7 +137,7 @@ When the loop checks a rule, such as the thread, it reports one `OahuFaultExcept
 
 ### After a fault
 
-Once a fault has been raised, the loop is **faulted**. The turn running then finishes the entries already queued, and after it the loop takes no more work and runs no more turns, as if it were stopped. Some platforms let an app mark an unhandled exception as handled and go on running, so an app may go on running after the end of the app is thrown; a faulted loop delivers nothing more to it.
+Once a fault has been raised, the loop is **faulted**. A turn that exceeded its round limit drops its remaining entries. A turn running when another fault was raised finishes the entries already queued, and after it the loop takes no more work and runs no more turns, as if it were stopped. Some platforms let an app mark an unhandled exception as handled and go on running, so an app may go on running after the end of the app is thrown; a faulted loop delivers nothing more to it.
 
 ### When the end of the app cannot be posted
 
@@ -164,6 +165,9 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 
    Other exceptions from the test's own action, or from its async code before it returns a task, leave the queue in place. If the returned task fails with one of those exceptions, the run throws it after the queue has drained. In these cases the test loop can run again.
 4. **Time limit.** A run that lasts longer than `RunTimeout`, ten seconds unless set, throws a `TimeoutException`. The time starts with the test's own call, and is checked after it, between pieces of work and while the run waits. After it, the test loop is over, as after an exception from queued work.
+
+   A delivery turn counts as one piece of work. If that turn finishes 100 rounds with work still pending, the loop reports a fault.
+
 5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run.
 6. **`Dispose()` ends without checking.** It drops what is queued and disposes the loop, on any thread, so a test that fails after it left the test's thread keeps its own exception. A run that is under way on the test's thread then throws an `ObjectDisposedException`. After `Finish()`, or a second time, it does nothing.
 7. **After the end, posts are dropped.** The test loop accepts them and never runs them. After `Finish()` or `Dispose()`, a run or another `Finish()` throws an `ObjectDisposedException`. If a run ends before its task completes, the test loop detaches its completion callback. At `Finish()` or `Dispose()`, the synchronization context also releases its reference to the test loop. An incomplete await that captured that context can then outlive the test loop, and its continuation is dropped if it posts later.

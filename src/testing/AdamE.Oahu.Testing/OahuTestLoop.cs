@@ -46,6 +46,7 @@ public sealed class OahuTestLoop : IDisposable
     public OahuLoop Loop { get; }
 
     /// <summary>How long a run may last. Ten seconds unless set.</summary>
+    /// <remarks>The deadline is checked between pieces of work and while waiting. One delivery turn is one piece.</remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public TimeSpan RunTimeout
     {
