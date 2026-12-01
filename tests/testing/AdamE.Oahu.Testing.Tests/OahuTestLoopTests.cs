@@ -716,6 +716,29 @@ public sealed class OahuTestLoopTests
         Assert.False(ran);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_run_disposed_on_another_thread_throws_ObjectDisposedException_even_past_its_deadline(bool faulted)
+    {
+        using var test = new OahuTestLoop();
+        if (faulted)
+        {
+            var broken = new FormatException("The observer failed.");
+            new StateSource<int>(0).Subscribe(new Observer<int>(_ => throw broken));
+            Assert.Same(broken, test.Loop.GetFirstFault()!.InnerException);
+        }
+
+        void DisposeDuringRun()
+        {
+            // The deadline has passed by the time the disposing thread returns.
+            test.RunTimeout = TimeSpan.FromTicks(1);
+            Assert.Null(OnOtherThread(test.Dispose));
+        }
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(DisposeDuringRun));
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
