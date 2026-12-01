@@ -42,7 +42,9 @@ public sealed class EditableSource<T> : IOahuEditable<T>
     /// <param name="initial">The value <see cref="Current"/> starts with.</param>
     /// <param name="accept">
     /// Given the current value and the proposed one, returns the value an edit sets. It runs inside
-    /// <see cref="Edit"/>. When it is null, an edit sets the proposed value.
+    /// <see cref="Edit"/>, so it decides and returns: it must not run a nested run loop, as a modal dialog does, which
+    /// could run a delivery turn, and with it observers, before the edit has settled. When it is null, an edit sets the
+    /// proposed value.
     /// </param>
     public EditableSource(T initial, Func<T, T, T>? accept = null)
     {

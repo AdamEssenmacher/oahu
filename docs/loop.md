@@ -87,7 +87,7 @@ A value whose own `Equals` throws is handled by where it throws. As a set compar
 
 `EditableSource<T>` is a state source with one more way in, for an [editable value](contracts.md#editable-values). Its value, its `Set` and its subscriptions follow every rule of [the state source](#the-state-source).
 
-An edit is a set of what the source's **accept function** returns. The view model gives the function when it creates the source. `Edit` calls it with the current value and the proposed one, and sets the value it returns: the proposal, another value, such as trimmed text, or the current value to refuse the edit. Without an accept function, every edit is accepted as proposed. `Set` is the view model's own way in and does not call it.
+An edit is a set of what the source's **accept function** returns. The view model gives the function when it creates the source. `Edit` calls it with the current value and the proposed one, and sets the value it returns: the proposal, another value, such as trimmed text, or the current value to refuse the edit. Without an accept function, every edit is accepted as proposed. `Set` is the view model's own way in and does not call it. The accept function decides and returns. It must not run a nested run loop, as a modal dialog does: that could run a delivery turn, and with it observers, before the edit has settled.
 
 ```csharp
 public EditableSource<string> Title { get; } = new("", (current, proposed) => proposed.TrimEnd());
