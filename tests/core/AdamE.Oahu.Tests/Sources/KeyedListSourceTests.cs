@@ -542,6 +542,28 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void Operations_an_observer_keeps_applying_in_one_turn_do_not_pile_up()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var most = 0;
+        var passes = 0;
+        using var subscription = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            most = Math.Max(most, source.PendingCount);
+            if (batch is [Op.Replace] && ++passes < 20)
+                source.Apply([new Op.Replace(0, A with { Text = "Pass " + passes })]);
+        }));
+
+        source.Apply([new Op.Replace(0, A with { Text = "First" })]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(20, passes);
+        Assert.Equal(1, most);
+        Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
     public void After_the_loop_stops_operations_are_not_kept()
     {
         using var host = new LoopHarness();

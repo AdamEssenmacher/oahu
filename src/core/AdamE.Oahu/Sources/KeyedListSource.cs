@@ -286,10 +286,26 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
             }
 
-            // Not queued again: nothing was applied during the delivery, so every observer has received everything.
-            if (!_queued)
-                ForgetPending();
+            ForgetSeen();
         }
+    }
+
+    // Forgets the operations every observer has received. An observer that applied a batch during the delivery is
+    // behind, and the operations it is owed stay for the delivery that batch queued.
+    private void ForgetSeen()
+    {
+        var seen = _pendingEnd;
+        foreach (var subscription in _subscriptions)
+        {
+            if (subscription.Observer is not null)
+                seen = Math.Min(seen, subscription.Seen);
+        }
+
+        if (seen <= _pendingStart)
+            return;
+
+        _pending.RemoveRange(0, (int)(seen - _pendingStart));
+        _pendingStart = seen;
     }
 
     private void ForgetPending()
@@ -336,8 +352,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                     CheckKey(key, position);
                     if (!rowKeys.Add(key))
                     {
-                        var same = rows.FindIndex(other => string.Equals(other.Key, key, StringComparison.Ordinal));
-                        throw NotValid(position, $"the row at index {same} already has the key of the row it inserts");
+                        throw NotValid(
+                            position, $"the row at index {IndexOfKey(rows, key)} already has the key of the row it inserts");
                     }
 
                     rows.Insert(index, row);
@@ -376,6 +392,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         return (rows.ToImmutable(), rowKeys.ToImmutable());
     }
+
+    // A method of its own, so that the search's closure is made only for a batch that is not valid.
+    private static int IndexOfKey(ImmutableList<T>.Builder rows, string key) =>
+        rows.FindIndex(row => string.Equals(row.Key, key, StringComparison.Ordinal));
 
     private static void CheckIndex(int index, int count, int position)
     {
