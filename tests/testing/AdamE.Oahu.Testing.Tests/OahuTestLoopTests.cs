@@ -483,7 +483,8 @@ public sealed class OahuTestLoopTests
             queued ? test.RunPosted : () => test.Run(ThrowDiagnostic));
 
         Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
-        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        var ended = Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        Assert.Contains("this loop's first-fault diagnostic", ended.Message);
         test.Finish();
     }
 

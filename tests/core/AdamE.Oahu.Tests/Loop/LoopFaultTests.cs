@@ -160,6 +160,7 @@ public sealed class LoopFaultTests
         Assert.Equal(2, host.Dispatcher.PostedCount);
         Assert.Same(shared, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
         Assert.Same(host.Sink.Faults[1], Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(shared, host.Loop.GetFirstFault()!.InnerException);
     }
 
     [Fact]
@@ -312,6 +313,25 @@ public sealed class LoopFaultTests
             Assert.Same(fault, both.InnerExceptions[0]);
             Assert.Equal("The run loop has stopped.", both.InnerExceptions[1].Message);
         }
+    }
+
+    [Fact]
+    public void A_refused_post_for_a_later_fault_preserves_the_first_fault_diagnostic()
+    {
+        using var host = new LoopHarness();
+        var first = new InvalidOperationException("First.");
+        var second = new InvalidOperationException("Second.");
+        host.Loop.RaiseFault(first);
+
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Loop.RaiseFault(second);
+
+        Assert.Same(second, Assert.Single(host.LastResorts).InnerException);
+        var posted = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        Assert.Same(first, posted.InnerException);
+        var diagnostic = host.Loop.GetFirstFault()!;
+        Assert.Same(first, diagnostic.InnerException);
+        Assert.Equal(posted.Message, diagnostic.Message);
     }
 
     [Fact]

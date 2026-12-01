@@ -12,9 +12,10 @@ namespace AdamE.Oahu.Testing;
 /// the loop's dispatcher and fault sink. Work posted from any thread waits for a run, which runs it on this thread in
 /// the order posted. During a run the thread's <see cref="SynchronizationContext"/> is one that posts to the test loop,
 /// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
-/// context. A run throws what the work throws; after an exception from queued work, or a run that timed out, the rest
-/// of the queue and later posts are dropped. Posting may happen on any thread; everything else happens on this thread,
-/// and not inside a run; <see cref="Dispose"/> alone also ends the test loop from another thread.
+/// context. A run throws what the work throws. The test loop ends if a run times out, queued work throws, or this
+/// loop's first-fault diagnostic escapes a run, including from the test's own call. It drops the rest of the queue
+/// and all later posts. Posting may happen on any thread. Call the other operations on this thread outside a run.
+/// <see cref="Dispose"/> can also end the test loop from another thread.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
@@ -269,7 +270,8 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     private static ObjectDisposedException Over() =>
-        new(nameof(OahuTestLoop), "The test loop is over: posted work threw, a run timed out, or it was finished or disposed.");
+        new(nameof(OahuTestLoop), "The test loop is over. Posted work threw, a run timed out, a run threw this loop's " +
+            "first-fault diagnostic, or the loop was finished or disposed.");
 
     // A run that timed out leaves the test loop over, as queued work that threw does: what the run was waiting for may
     // still post.
