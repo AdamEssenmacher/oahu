@@ -589,11 +589,9 @@ public ref struct OahuReader
     /// calls them: lists, nullable values, enums and other values do not add depth.
     /// </para>
     /// <para>
-    /// Every record value counts, including a value of a record type that never contains itself. A union value and the
-    /// case it holds are one level: a union's codec calls this method once, reads the case index and that case's
-    /// fields, then calls <see cref="ExitNested"/>, and does not call them again for the case. A record type that is
-    /// also a union case calls them as a record when it is a field's value, and not when it is the case of a union
-    /// value.
+    /// Every record value counts, including a value of a record type that never contains itself. A union value and its
+    /// selected case count as one level. A union's codec calls this method once, reads the case index and the case's
+    /// fields, then calls <see cref="ExitNested"/> once. The same rule applies to a union in a record field.
     /// </para>
     /// <para>
     /// When the value is rejected, the reader stays where it was, at the start of the value, with its depth unchanged.
