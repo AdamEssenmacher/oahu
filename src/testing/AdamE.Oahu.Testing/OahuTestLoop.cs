@@ -18,7 +18,6 @@ namespace AdamE.Oahu.Testing;
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
-    private readonly Thread _thread = Thread.CurrentThread;
     private readonly Host _host;
 
     // Guards _queue, _over, _unthrownFault and _faulted, and is pulsed when work is queued. No user code runs, and nothing is
@@ -91,7 +90,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <remarks>
     /// Async code that returns a <see cref="ValueTask"/> is given as an async lambda that awaits it, such as
     /// <c>async () => await model.SaveAsync()</c>. A lambda that only calls it is taken by <see cref="Run(Action)"/>, which
-    /// does not wait for it and does not see it fail.
+    /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
+    /// the task itself running.
     /// </remarks>
     /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
@@ -107,14 +107,24 @@ public sealed class OahuTestLoop : IDisposable
 
             // When the task ends, a marker is queued behind the work already queued; the run ends once it has run and
             // the queue is empty.
+            using var stopWaiting = new CancellationTokenSource();
             var markerRan = false;
             task.ContinueWith(
                 _ => Enqueue(() => markerRan = true),
-                CancellationToken.None,
+                stopWaiting.Token,
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            RunQueued(clock, until: () => markerRan);
+            try
+            {
+                RunQueued(clock, until: () => markerRan);
+            }
+            finally
+            {
+                // Detach the marker from a task that may never complete after a timeout, disposal or a fault.
+                stopWaiting.Cancel();
+            }
+
             task.GetAwaiter().GetResult();
         });
     }
@@ -173,7 +183,7 @@ public sealed class OahuTestLoop : IDisposable
         End();
     }
 
-    private bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+    private bool IsOnThread => _host.IsOnThread;
 
     private void CheckRun()
     {
@@ -303,13 +313,20 @@ public sealed class OahuTestLoop : IDisposable
     {
         _ended = true;
         Drop();
+        _host.Detach();
         Loop.Dispose();
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
     private sealed class Host(OahuTestLoop owner) : SynchronizationContext, IOahuDispatcher, IOahuFaultSink
     {
-        public bool IsOnThread => owner.IsOnThread;
+        private readonly Thread _thread = Thread.CurrentThread;
+        private volatile OahuTestLoop? _owner = owner;
+
+        public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
+
+        // An incomplete await can retain this context after Finish or Dispose.
+        public void Detach() => _owner = null;
 
         // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
         // thread, right after the sink returns.
@@ -321,17 +338,17 @@ public sealed class OahuTestLoop : IDisposable
         {
             var endOfApp = t_endOfAppIsNext;
             t_endOfAppIsNext = false;
-            owner.Enqueue(action, endOfApp);
+            _owner?.Enqueue(action, endOfApp);
             return true;
         }
 
         public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
 
-        public override void Post(SendOrPostCallback d, object? state) => owner.Enqueue(() => d(state));
+        public override void Post(SendOrPostCallback d, object? state) => _owner?.Enqueue(() => d(state));
 
         public override void Send(SendOrPostCallback d, object? state)
         {
-            if (!owner.IsOnThread)
+            if (!IsOnThread)
                 throw new NotSupportedException("The test loop's context cannot send from another thread.");
             d(state);
         }
