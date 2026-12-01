@@ -115,6 +115,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private T _current;
 
     // The loop's thread only.
+    private int _live;
     private bool _queued;
     private bool _delivering;
     private bool _disposedWhileDelivering;
@@ -186,7 +187,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private void Change(OahuLoop loop, T value)
     {
         _current = value;
-        if (_queued || _subscriptions.Count == 0)
+        if (_queued || _live == 0)
             return;
 
         // Once per change since the last delivery, so that sources deliver in the order they first changed. A loop that
@@ -237,6 +238,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         var value = _current;
         var subscription = new Subscription(this, observer, value);
         _subscriptions.Add(subscription);
+        _live++;
         try
         {
             SourceLoop.Deliver(loop, observer, value);
@@ -340,6 +342,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 
     private void Remove(Subscription subscription)
     {
+        _live--;
         if (_delivering)
             _disposedWhileDelivering = true;
         else
