@@ -26,10 +26,9 @@ namespace AdamE.Oahu;
 /// never completes and never fails. When its loop drops a delivery, the source releases the pending operations.
 /// </para>
 /// <para>
-/// <b>The loop and threads.</b> As <see cref="StateSource{T}"/>, with a batch that changes the rows in place of a set
-/// that changes the value: the source binds to a loop at its first subscribe, or its first such batch, on a thread that
-/// has a loop; before that, a batch on a thread with no loop changes the rows and leaves the source unbound, and a
-/// subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
+/// <b>The loop and threads.</b> On a thread with a loop, the first subscription or the first valid batch
+/// containing an operation binds the source. Clearing an empty list is such an operation. Before binding, a batch on a thread
+/// with no loop leaves the source unbound, and a subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
 /// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
 /// loop has stopped, faulted or been disposed, a
 /// batch still changes the rows, and nothing more is delivered. Reading <see cref="Items"/> or calling
@@ -45,8 +44,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     where T : IOahuKeyed
 {
     private const string NoLoopMessage =
-        "A keyed-list source was subscribed to on a thread that has no Oahu loop. A source binds to the loop of the " +
-        "thread it is first subscribed to or changed on: subscribe on the UI thread.";
+        "A keyed-list source was subscribed to on a thread that has no Oahu loop. Subscribe on the UI " +
+        "thread, where the first subscription or valid nonempty batch binds the source to its loop.";
 
     private const string AppliedOffThreadMessage =
         "A batch was applied to a keyed-list source off its loop's thread. A source is changed only on the thread of " +
@@ -93,7 +92,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private int _busyThread;
 
     /// <summary>Creates a keyed list with no rows.</summary>
-    /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
+    /// <remarks>On a thread with a loop, the first subscription or valid nonempty batch binds the source.</remarks>
     public KeyedListSource()
     {
     }
@@ -226,8 +225,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 loop = _loop;
                 if (loop is null)
                 {
-                    // No one has subscribed to an unbound source, so there is nothing to queue. A batch that changes
-                    // the rows on a thread that has a loop binds the source to it.
+                    // No one has subscribed to an unbound source, so there is nothing to queue. A valid nonempty
+                    // batch on a thread that has a loop binds the source to it.
                     if (Commit(ref operations, rows) && OahuLoop.ForCurrentThread is { } here)
                         Volatile.Write(ref _loop, here);
                     return;
