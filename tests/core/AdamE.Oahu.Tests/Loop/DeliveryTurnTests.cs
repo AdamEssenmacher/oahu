@@ -113,6 +113,34 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
+    public void An_entry_that_throws_in_round_100_leaves_its_queued_work_to_run()
+    {
+        using var host = new LoopHarness();
+        var failure = new FormatException("Delivery failed.");
+        var pending = new CountingEntry();
+        var round = 0;
+        void Deliver()
+        {
+            if (++round < 100)
+            {
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Deliver));
+                return;
+            }
+
+            host.Loop.Enqueue(pending);
+            throw failure;
+        }
+
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Deliver));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, round);
+        Assert.Equal(1, pending.Runs);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Fact]
     public void A_turn_reports_that_it_is_running_only_while_it_runs()
     {
         using var host = new LoopHarness();
