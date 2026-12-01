@@ -6,9 +6,8 @@ namespace AdamE.Oahu;
 /// </summary>
 /// <remarks>
 /// <para>
-/// These rules are requirements on every implementation, except where they say what the exporter or the native model
-/// does. Oahu's own sources keep them, and an implementation of your own, such as an adapter, must keep them too,
-/// because the exporter and other observers rely on them.
+/// These rules apply to every implementation, including custom adapters, except where they describe behavior
+/// specific to <see cref="KeyedListSource{T}"/>, the exporter or the native model.
 /// </para>
 /// <para>
 /// <see cref="Items"/> is the rows now, in order. Each row is an <see cref="IOahuKeyed"/>, and no two rows have the same
@@ -33,8 +32,8 @@ namespace AdamE.Oahu;
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
 /// returns, as one batch: a <see cref="ListOp{T}.Clear"/>, then an <see cref="ListOp{T}.Insert"/> of each row of
 /// <see cref="Items"/>, in order, at indexes 0, 1, 2 and on. The batch for an empty list is one
-/// <see cref="ListOp{T}.Clear"/>. If the running turn on the source's Oahu loop has used all 1,000,000 observer
-/// deliveries or exceeded its keyed-list operation limit, the call returns a subscription and skips that replay
+/// <see cref="ListOp{T}.Clear"/>. If the running turn has used all 1,000,000 observer deliveries or exceeded its
+/// keyed-list operation limit, <see cref="KeyedListSource{T}"/> returns a subscription and skips that replay
 /// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>
 /// <para>
@@ -45,8 +44,12 @@ namespace AdamE.Oahu;
 /// A delivered batch is never empty: an observer that has nothing new receives nothing. An observer can receive more
 /// than one batch in one delivery turn: a turn runs until its queue is empty, so when the list changes during the turn,
 /// after an observer's batch, the observer receives those operations as another batch later in the same turn.
-/// If a valid batch would exceed the loop's limit of 1,000,000 new keyed-list operations queued during a turn,
-/// the whole batch still takes effect in <see cref="Items"/>. The loop reports a fault before queuing that batch
+/// </para>
+/// <para>
+/// Only operations that <see cref="KeyedListSource{T}"/> instances queue for observers count toward the shared
+/// limit of 1,000,000 new operations per loop turn. An adapter can share this allowance by delegating its changes
+/// and subscriptions to a <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, the whole
+/// batch still takes effect in <see cref="Items"/>. The loop reports a fault before the source queues that batch
 /// for observers and drops the remaining deliveries.
 /// </para>
 /// <para>

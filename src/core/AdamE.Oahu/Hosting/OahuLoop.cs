@@ -32,8 +32,9 @@ namespace AdamE.Oahu.Hosting;
 /// work. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
-/// During a turn, keyed-list sources on this loop may queue up to 1,000,000 new operations for observers in total,
-/// including operations queued by posted work at the start of its turn. Each operation counts once when queued.
+/// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop may queue up to 1,000,000 new operations
+/// for observers in total, including those queued by posted work at the start of its turn.
+/// Each operation counts once when queued.
 /// Operations queued before the turn and subscription replays use none of this allowance. A valid batch that
 /// would exceed the limit still changes the rows. The loop reports a fault, skips the remaining observers and
 /// drops its queued entries.
