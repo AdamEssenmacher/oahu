@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
 using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>>;
@@ -300,6 +301,23 @@ public sealed class KeyedListSourceTests
         host.Dispatcher.RunPosted();
 
         Assert.Same(first.Values[1], second.Values[1]);
+    }
+
+    [Theory]
+    [InlineData(255, 1)]   // The final slot in a full page.
+    [InlineData(3, 1)]     // One slot with earlier and later rows in the same page.
+    [InlineData(0, 260)]   // A full first page and a partial last page with a later row.
+    [InlineData(255, 261)] // Two partial boundary pages with a full page between them.
+    public void A_retained_batch_releases_rows_from_operations_outside_its_range(int replacedRows, int clears)
+    {
+        var (batch, rows) = RetainClearBatch(replacedRows, clears);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.DoesNotContain(rows, row => row.IsAlive);
+        Assert.Equal(Enumerable.Repeat<Op>(new Op.Clear(), clears), batch);
     }
 
     [Fact]
@@ -884,6 +902,33 @@ public sealed class KeyedListSourceTests
         Assert.Equal([A, B], Held(late));
         subscription.Dispose();
         Assert.Empty(host.Sink.Faults);
+    }
+
+    // Only the delivered batch may keep any of these rows alive after this method returns.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (Batch Batch, WeakReference[] Rows) RetainClearBatch(int replacedRows, int clears)
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var early = source.Subscribe(new RecordingObserver<Batch>());
+        var replacements = Enumerable.Range(0, replacedRows).Select(i => A with { Text = $"Replacement {i}" }).ToArray();
+        source.Apply([.. replacements.Select(row => new Op.Replace(0, row))]);
+
+        var inserted = new Row("next", "After the clear batch");
+        var late = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[^1] is Op.Clear)
+                source.Apply([new Op.Insert(0, inserted)]);
+        });
+        using var subscription = source.Subscribe(late);
+        // Apply the last clear separately so growing the last page can leave capacity for the later insert.
+        source.Apply(Enumerable.Repeat<Op>(new Op.Clear(), clears - 1).ToArray());
+        source.Apply([new Op.Clear()]);
+        early.Dispose();
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Insert(0, inserted)], late.Values[2]);
+        return (late.Values[1], replacements.Append(inserted).Select(row => new WeakReference(row)).ToArray());
     }
 
     private static KeyedListSource<Row> Filled(params Row[] rows)
