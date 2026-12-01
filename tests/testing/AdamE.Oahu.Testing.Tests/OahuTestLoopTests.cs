@@ -5,7 +5,14 @@ namespace AdamE.Oahu.Testing.Tests;
 /// <summary>The rules of the test loop: work waits, the three runs, exceptions, the time limit, the end and threads.</summary>
 public sealed class OahuTestLoopTests
 {
-    private static SynchronizationContext Context => SynchronizationContext.Current!;
+    /// <summary>The context a run of <paramref name="test"/> installs, which posts to the test loop.</summary>
+    private static SynchronizationContext ContextOf(OahuTestLoop test)
+    {
+        SynchronizationContext? context = null;
+        Action capture = () => context = SynchronizationContext.Current;
+        test.Run(capture);
+        return context!;
+    }
 
     // Work waits.
 
@@ -18,7 +25,7 @@ public sealed class OahuTestLoopTests
         source.Subscribe(observer);
         var ran = false;
 
-        Context.Post(_ => ran = true, null);
+        ContextOf(test).Post(_ => ran = true, null);
         source.Set(1);
 
         Assert.Equal([0], observer.Values);
@@ -33,7 +40,7 @@ public sealed class OahuTestLoopTests
     public void Work_posted_on_any_thread_runs_on_the_test_thread_in_the_order_posted()
     {
         using var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
         var log = new List<(string Name, int Thread)>();
         void Log(string name) => log.Add((name, Environment.CurrentManagedThreadId));
 
@@ -53,7 +60,7 @@ public sealed class OahuTestLoopTests
     public void RunPosted_runs_until_the_queue_is_empty_including_work_that_queues_work()
     {
         using var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
         var total = new StateSource<int>(0);
         var shown = new StateSource<string>("0");
         var shownObserver = new Observer<string>();
@@ -184,7 +191,7 @@ public sealed class OahuTestLoopTests
     public void When_queued_work_throws_the_rest_of_the_queue_and_later_posts_are_dropped()
     {
         using var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
         var ran = new List<string>();
 
         context.Post(_ => throw new InvalidOperationException("Posted work broke."), null);
@@ -203,7 +210,7 @@ public sealed class OahuTestLoopTests
     {
         using var test = new OahuTestLoop();
         var ran = 0;
-        Context.Post(_ => ran++, null);
+        ContextOf(test).Post(_ => ran++, null);
         Func<Task> throwsAtOnce = () => throw new ArgumentException("Bad input.");
 
         Action throwsToo = () => throw new InvalidOperationException("Own.");
@@ -286,7 +293,7 @@ public sealed class OahuTestLoopTests
     public void A_run_whose_queue_never_empties_throws_TimeoutException()
     {
         using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
-        var context = Context;
+        var context = ContextOf(test);
         void Again(object? state) => context.Post(Again, null);
 
         context.Post(Again, null);
@@ -299,13 +306,10 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Finish_with_nothing_queued_ends_the_test_loop()
     {
-        var before = SynchronizationContext.Current;
         var test = new OahuTestLoop();
-        Assert.NotSame(before, SynchronizationContext.Current);
 
         test.Finish();
 
-        Assert.Same(before, SynchronizationContext.Current);
         using var next = new OahuTestLoop();
         next.Finish();
     }
@@ -313,14 +317,12 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Finish_throws_for_work_queued_and_never_run_and_still_ends_the_test_loop()
     {
-        var before = SynchronizationContext.Current;
         var test = new OahuTestLoop();
-        Context.Post(_ => { }, null);
+        ContextOf(test).Post(_ => { }, null);
 
         var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
 
         Assert.Contains("never run", thrown.Message);
-        Assert.Same(before, SynchronizationContext.Current);
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
@@ -348,7 +350,7 @@ public sealed class OahuTestLoopTests
         source.Subscribe(new Observer<int>());
         test.RunPosted();
         var ran = false;
-        Context.Post(
+        ContextOf(test).Post(
             _ =>
             {
                 ran = true;
@@ -367,38 +369,81 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Dispose_after_a_failing_body_does_not_throw_and_frees_the_thread()
     {
-        var before = SynchronizationContext.Current;
-
         static void FailingBody()
         {
             using var test = new OahuTestLoop();
-            Context.Post(_ => { }, null);
+            ContextOf(test).Post(_ => { }, null);
             throw new InvalidOperationException("The body failed.");
         }
 
         var thrown = Record.Exception(FailingBody);
 
         Assert.Equal("The body failed.", thrown!.Message);
-        Assert.Same(before, SynchronizationContext.Current);
         using var next = new OahuTestLoop();
         next.Finish();
     }
 
     [Fact]
-    public void Dispose_restores_the_previous_context_and_does_nothing_a_second_time()
+    public void Dispose_does_nothing_a_second_time()
+    {
+        var test = new OahuTestLoop();
+        test.Dispose();
+
+        test.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(test.Finish);
+    }
+
+    // The context.
+
+    [Fact]
+    public void A_run_installs_the_test_loop_s_context_and_puts_the_caller_s_back()
     {
         var previous = SynchronizationContext.Current;
         var mine = new SynchronizationContext();
         SynchronizationContext.SetSynchronizationContext(mine);
         try
         {
-            var test = new OahuTestLoop();
-            test.Dispose();
+            using var test = new OahuTestLoop();
             Assert.Same(mine, SynchronizationContext.Current);
 
-            test.Dispose();
+            var first = ContextOf(test);
             Assert.Same(mine, SynchronizationContext.Current);
-            Assert.Throws<ObjectDisposedException>(test.Finish);
+            Action fails = () => throw new ArgumentException("Own.");
+            Assert.Throws<ArgumentException>(() => test.Run(fails));
+            Assert.Same(mine, SynchronizationContext.Current);
+
+            Assert.NotSame(mine, first);
+            Assert.Same(first, ContextOf(test));
+            test.Finish();
+            Assert.Same(mine, SynchronizationContext.Current);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    [Fact]
+    public void Async_code_in_a_run_resumes_on_the_test_thread_when_the_thread_s_context_changed_after_creation()
+    {
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            using var test = new OahuTestLoop();
+            SynchronizationContext.SetSynchronizationContext(null);
+            var source = new StateSource<int>(0);
+            var observer = new Observer<int>();
+            source.Subscribe(observer);
+
+            test.Run(async () =>
+            {
+                await Task.Yield();
+                source.Set(1);
+            });
+
+            Assert.Equal([0, 1], observer.Values);
+            test.Finish();
         }
         finally
         {
@@ -412,7 +457,7 @@ public sealed class OahuTestLoopTests
     public void A_post_after_the_end_is_dropped_and_a_fault_after_the_end_does_not_end_the_process()
     {
         var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
         test.Dispose();
@@ -464,7 +509,7 @@ public sealed class OahuTestLoopTests
 
         Assert.Throws<InvalidOperationException>(() => test.Run(test.Finish));
         Assert.Throws<InvalidOperationException>(() => test.Run(test.Dispose));
-        Context.Post(_ => test.Dispose(), null);
+        ContextOf(test).Post(_ => test.Dispose(), null);
         Assert.Throws<InvalidOperationException>(test.RunPosted);
 
         test.Finish();
@@ -474,7 +519,7 @@ public sealed class OahuTestLoopTests
     public void Send_runs_at_once_on_the_test_thread_and_is_not_supported_from_another()
     {
         using var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
         var ran = false;
 
         context.Send(_ => ran = true, null);
@@ -488,11 +533,14 @@ public sealed class OahuTestLoopTests
     public void A_second_test_loop_on_a_thread_throws_and_leaves_the_first_in_place()
     {
         using var test = new OahuTestLoop();
-        var context = Context;
+        var context = ContextOf(test);
 
         Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
 
-        Assert.Same(context, SynchronizationContext.Current);
+        var ran = false;
+        context.Post(_ => ran = true, null);
+        test.RunPosted();
+        Assert.True(ran);
         test.Finish();
     }
 

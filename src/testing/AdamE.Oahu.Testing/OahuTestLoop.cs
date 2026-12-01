@@ -9,16 +9,17 @@ namespace AdamE.Oahu.Testing;
 /// </summary>
 /// <remarks>
 /// Creating one makes the calling thread the UI thread: it creates that thread's <see cref="OahuLoop"/>, with itself as
-/// the loop's dispatcher and fault sink, and installs a <see cref="SynchronizationContext"/> that posts to it. Work
-/// posted from any thread waits for a run, which runs it on this thread in the order posted. A run throws what the work
-/// throws; after an exception from queued work, or a run that timed out, the rest of the queue and later posts are
-/// dropped. Posting may happen
-/// on any thread; everything else happens on this thread, and not inside a run.
+/// the loop's dispatcher and fault sink. Work posted from any thread waits for a run, which runs it on this thread in
+/// the order posted. During a run the thread's <see cref="SynchronizationContext"/> is one that posts to the test loop,
+/// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
+/// context. A run throws what the work throws; after an exception from queued work, or a run that timed out, the rest
+/// of the queue and later posts are dropped. Posting may happen on any thread; everything else happens on this thread,
+/// and not inside a run.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
     private readonly Thread _thread = Thread.CurrentThread;
-    private readonly SynchronizationContext? _previousContext;
+    private readonly Host _host;
 
     // Guards _queue, _over and _unthrownFault, and is pulsed when work is queued. No user code runs, and nothing is
     // thrown, under it.
@@ -36,14 +37,12 @@ public sealed class OahuTestLoop : IDisposable
 
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>Makes the calling thread the UI thread of a test: creates its loop and installs the context.</summary>
+    /// <summary>Makes the calling thread the UI thread of a test: creates its loop.</summary>
     /// <exception cref="InvalidOperationException">The calling thread already has a loop that is not disposed.</exception>
     public OahuTestLoop()
     {
-        var host = new Host(this);
-        Loop = new OahuLoop(host, host);
-        _previousContext = SynchronizationContext.Current;
-        SynchronizationContext.SetSynchronizationContext(host);
+        _host = new Host(this);
+        Loop = new OahuLoop(_host, _host);
     }
 
     /// <summary>The loop of the test loop's thread, which sources on that thread bind to.</summary>
@@ -150,8 +149,8 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>
-    /// Ends the test loop without checking: drops what is queued, disposes the loop and puts back the thread's previous
-    /// context. After <see cref="Finish"/>, or a second time, it does nothing.
+    /// Ends the test loop without checking: drops what is queued and disposes the loop. After <see cref="Finish"/>, or a
+    /// second time, it does nothing.
     /// </summary>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     public void Dispose()
@@ -174,8 +173,11 @@ public sealed class OahuTestLoop : IDisposable
             throw Over();
     }
 
+    // The context is the test loop's for the length of the run, and the caller's again afterwards.
     private void InRun(Action body)
     {
+        var callers = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(_host);
         _running = true;
         try
         {
@@ -184,6 +186,7 @@ public sealed class OahuTestLoop : IDisposable
         finally
         {
             _running = false;
+            SynchronizationContext.SetSynchronizationContext(callers);
         }
     }
 
@@ -277,10 +280,9 @@ public sealed class OahuTestLoop : IDisposable
         _ended = true;
         Drop();
         Loop.Dispose();
-        SynchronizationContext.SetSynchronizationContext(_previousContext);
     }
 
-    // The loop's dispatcher and fault sink, and the thread's context: kept out of the public surface.
+    // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
     private sealed class Host(OahuTestLoop owner) : SynchronizationContext, IOahuDispatcher, IOahuFaultSink
     {
         public bool IsOnThread => owner.IsOnThread;
