@@ -416,6 +416,39 @@ public sealed class StateSourceTests
     }
 
     [Fact]
+    public void A_subscription_disposed_during_the_delivery_comparison_receives_no_callback()
+    {
+        using var host = new LoopHarness();
+        Action? comparing = null;
+        var first = new Compared(0, () => comparing?.Invoke());
+        var next = new Compared(1, () => { });
+        var source = new StateSource<Compared>(first);
+        var observer = new RecordingObserver<Compared>();
+        using var subscription = source.Subscribe(observer);
+        var other = new RecordingObserver<Compared>();
+        using var otherSubscription = source.Subscribe(other);
+
+        source.Set(next);
+        comparing = subscription.Dispose;
+        host.Dispatcher.RunPosted();
+
+        Assert.Single(observer.Values);
+        Assert.Same(next, other.Values[1]);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private sealed record Compared(int Value, Action Comparing)
+    {
+        public bool Equals(Compared? other)
+        {
+            Comparing();
+            return other is not null && Value == other.Value;
+        }
+
+        public override int GetHashCode() => Value;
+    }
+
+    [Fact]
     public void A_values_Equals_that_throws_in_a_delivery_is_a_fault_for_that_observer_and_the_others_still_receive_the_value()
     {
         using var host = new LoopHarness();

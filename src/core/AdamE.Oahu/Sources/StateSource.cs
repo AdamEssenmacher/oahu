@@ -277,8 +277,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
             for (var i = 0; i < count; i++)
             {
                 var subscription = _subscriptions[i];
-                if (subscription.Observer is { } observer)
-                    DeliverIfDifferent(loop, subscription, observer, value);
+                if (subscription.Observer is not null)
+                    DeliverIfDifferent(loop, subscription, value);
             }
         }
         finally
@@ -295,15 +295,19 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
     // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
     // one.
-    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, IObserver<T> observer, T value)
+    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, T value)
     {
         try
         {
             if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
                 return;
 
-            subscription.Last = value;
-            observer.OnNext(value);
+            // Equals runs user code and may have disposed this subscription.
+            if (subscription.Observer is { } observer)
+            {
+                subscription.Last = value;
+                observer.OnNext(value);
+            }
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
