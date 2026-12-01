@@ -47,8 +47,9 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>How long a run may last. Ten seconds unless set.</summary>
     /// <remarks>
-    /// The deadline is checked between pieces of work and while waiting. One delivery turn is one piece. At the
-    /// deadline, a run throws the loop's first fault if one was recorded, or a <see cref="TimeoutException"/> otherwise.
+    /// The deadline is checked between pieces of work and while waiting. One delivery turn is one piece. If another
+    /// thread has disposed the test loop by the time of the check, the run throws an <see cref="ObjectDisposedException"/>.
+    /// Otherwise, at the deadline it throws the loop's first fault if one was recorded, or a <see cref="TimeoutException"/>.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public TimeSpan RunTimeout
@@ -235,20 +236,19 @@ public sealed class OahuTestLoop : IDisposable
         while (true)
         {
             Action? next = null;
-            var over = false;
+            bool over;
             lock (_gate)
             {
                 while (true)
                 {
+                    // Disposal ends the run even if its deadline passed while work was running.
+                    over = _over;
+                    if (over)
+                        break;
+
                     // The time is checked before each piece of work is taken, also after a wait.
                     var left = RunTimeout - clock.Elapsed;
                     if (left <= TimeSpan.Zero || _queue.TryDequeue(out next))
-                        break;
-
-                    // Disposed from another thread during the run: what was queued is dropped, and nothing more will
-                    // arrive.
-                    over = _over;
-                    if (over)
                         break;
                     if (until is null || until())
                         return;
