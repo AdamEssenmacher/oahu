@@ -302,6 +302,55 @@ public sealed class KeyedListReconcileTests
         Assert.False(compared);
     }
 
+    [Fact]
+    public void Before_binding_the_source_is_not_bound_while_the_rows_are_checked()
+    {
+        var source = new KeyedListSource<SlowKeyRow>();
+        using var host = new LoopHarness();
+        using var checking = new ManualResetEventSlim();
+        using var subscribed = new ManualResetEventSlim();
+        var subscribedDuringCheck = false;
+        var once = 0;
+        var row = new SlowKeyRow("a", () =>
+        {
+            if (Interlocked.Exchange(ref once, 1) == 1)
+                return;
+            checking.Set();
+            subscribedDuringCheck = subscribed.Wait(TimeSpan.FromMilliseconds(250));
+        });
+        Exception? thrown = null;
+        var worker = new Thread(() => thrown = Record.Exception(() => source.Reconcile([row])))
+        {
+            IsBackground = true,
+        };
+        worker.Start();
+        Assert.True(checking.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+
+        // The subscribe binds the source, so it waits for the reconcile, and its observer receives the row.
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
+        using var subscription = source.Subscribe(observer);
+        subscribed.Set();
+        Assert.True(worker.Join(TimeSpan.FromSeconds(30)));
+
+        Assert.False(subscribedDuringCheck);
+        Assert.Null(thrown);
+        Assert.Equal(2, Assert.Single(observer.Values).Count);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A row that runs an action when its key is read.
+    private sealed record SlowKeyRow(string Name, Action? WhenKeyRead) : IOahuKeyed
+    {
+        public string Key
+        {
+            get
+            {
+                WhenKeyRead?.Invoke();
+                return Name;
+            }
+        }
+    }
+
     // A row that runs an action when it is compared with another, as the diff does for a kept row.
     private sealed record PausingRow(string Key, Action? WhenCompared) : IOahuKeyed
     {

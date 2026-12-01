@@ -226,11 +226,32 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         ArgumentNullException.ThrowIfNull(rows);
         Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
 
-        // The rows are read first, and the thread checked again after that: reading them runs the caller's code, and
-        // the source may be bound by the time it returns. Nothing is checked or compared before that.
+        // The rows are read first: reading them runs the caller's code, and the source may be bound by the time it
+        // returns. Then the path is chosen once. While the source is unbound, the rows are checked and compared and the
+        // batch applied under the binding lock, which a bind and every change to an unbound source take, so the source
+        // stays unbound, and its rows as they are, until the batch is applied. Once it is bound, all of that happens
+        // on the loop's thread.
         List<T> next = [.. rows];
-        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        if (Volatile.Read(ref _loop) is null)
+        {
+            lock (_subscriptions)
+            {
+                if (_loop is null)
+                {
+                    CheckDiffAndApply(next);
+                    return;
+                }
+            }
+        }
 
+        Volatile.Read(ref _loop)!.CheckThread(AppliedOffThreadMessage);
+        CheckDiffAndApply(next);
+    }
+
+    // The batch is applied only to the rows it was worked out for: comparing rows runs their own Equals, which could
+    // change this source.
+    private void CheckDiffAndApply(List<T> next)
+    {
         var keys = new HashSet<string>(StringComparer.Ordinal);
         for (var position = 0; position < next.Count; position++)
         {
@@ -243,27 +264,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 throw RowNotValid(position, "a row before it has the same key");
         }
 
-        // While the source is unbound, another thread with no loop may change the rows too, so the batch is worked out
-        // and applied under the binding lock, which every such change takes.
-        if (Volatile.Read(ref _loop) is null)
-        {
-            lock (_subscriptions)
-            {
-                if (_loop is null)
-                {
-                    DiffAndApply(next, keys);
-                    return;
-                }
-            }
-        }
-
-        DiffAndApply(next, keys);
-    }
-
-    // The batch is applied only to the rows it was worked out for: comparing rows runs their own Equals, which could
-    // change this source.
-    private void DiffAndApply(List<T> next, HashSet<string> keys)
-    {
         var items = _items;
         ApplyTo(items, KeyedListDiff.Between(items, next, keys));
     }
