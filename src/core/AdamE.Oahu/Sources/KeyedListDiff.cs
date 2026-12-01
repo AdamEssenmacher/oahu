@@ -5,8 +5,8 @@ internal static class KeyedListDiff
 {
     // The operations from old to next, in the order they apply: a remove of each row whose key is not in next, then a
     // move of each kept row that changed places, then an insert of each new row, then a replace of each kept row whose
-    // value differs. A row whose key stays is never removed and inserted again. With no key in common it is a clear and
-    // the inserts. Both lists have unique keys, and nextKeys holds those of next.
+    // value differs. A row whose key stays is never removed and inserted again. With no key in common it is a clear, if
+    // old has rows, and the inserts. Both lists have unique keys, and nextKeys holds those of next.
     internal static List<ListOp<T>> Between<T>(IReadOnlyCollection<T> old, List<T> next, HashSet<string> nextKeys)
         where T : IOahuKeyed
     {

@@ -12,8 +12,9 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// <b>Rows.</b> <see cref="Items"/> is the rows now. <see cref="Apply"/> changes it at once, by its whole batch or not
-/// at all, and observers hear of the operations later, in a delivery turn of the source's loop. A list that
-/// <see cref="Items"/> returned never changes.
+/// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
+/// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way. A
+/// list that <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A new observer receives the rows at once, during <see cref="Subscribe"/>, as one batch: a
@@ -28,8 +29,9 @@ namespace AdamE.Oahu;
 /// <b>The loop and threads.</b> As <see cref="StateSource{T}"/>, with a batch that changes the rows in place of a set
 /// that changes the value: the source binds to a loop at its first subscribe, or its first such batch, on a thread that
 /// has a loop; before that, a batch on a thread with no loop changes the rows and leaves the source unbound, and a
-/// subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Subscribe"/> or disposing a subscription on
-/// another thread is a fault, whatever the batch holds; and once its loop has stopped, faulted or been disposed, a
+/// subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
+/// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
+/// loop has stopped, faulted or been disposed, a
 /// batch still changes the rows, and nothing more is delivered. Reading <see cref="Items"/> or calling
 /// <see cref="IndexOf"/> is not checked; off the loop's thread the answer can be stale.
 /// </para>
@@ -179,9 +181,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// A row whose key the list has already is never removed and inserted again: the batch may move it to give the
     /// rows their order, and replaces it if its value differs from the row it had, as
     /// <see cref="EqualityComparer{T}.Default"/> compares them. So a native list keeps that row's identity. The other
-    /// rows of the list are removed, and the new ones inserted. With no key in common, the batch is a clear and the
-    /// inserts. Rows that are the list's rows already change nothing. How many operations the batch has is not
-    /// promised.
+    /// rows of the list are removed, and the new ones inserted. With no key in common, the batch clears the list, if
+    /// it has rows, and inserts the new ones. Rows that are the list's rows already change nothing. How many
+    /// operations the batch has is not promised.
     /// </para>
     /// <para>
     /// If a row is not valid, it throws an <see cref="ArgumentException"/> and nothing changes, is queued or is bound.
