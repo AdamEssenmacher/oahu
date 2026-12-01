@@ -114,16 +114,7 @@ public sealed class OahuTestLoop : IDisposable
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            try
-            {
-                RunQueued(clock, until: () => markerRan);
-            }
-            catch (TimeoutException timedOut) when (task.IsFaulted)
-            {
-                // The task failed and the queue never emptied: what the task threw is not lost.
-                throw new TimeoutException(timedOut.Message, task.Exception.InnerException);
-            }
-
+            RunQueued(clock, until: () => markerRan);
             task.GetAwaiter().GetResult();
         });
     }
@@ -230,13 +221,13 @@ public sealed class OahuTestLoop : IDisposable
             {
                 while (!_queue.TryDequeue(out next))
                 {
-                    if (until is null || until())
-                        return;
-
-                    // Disposed from another thread while the run waited: nothing more will arrive.
+                    // Disposed from another thread during the run: what was queued is dropped, and nothing more will
+                    // arrive.
                     over = _over;
                     if (over)
                         break;
+                    if (until is null || until())
+                        return;
                     var left = RunTimeout - clock.Elapsed;
                     if (left <= TimeSpan.Zero)
                         break;

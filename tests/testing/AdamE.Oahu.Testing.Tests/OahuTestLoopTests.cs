@@ -267,27 +267,6 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void A_timeout_after_the_task_failed_carries_what_the_task_threw()
-    {
-        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
-
-        static async Task Forever()
-        {
-            while (true)
-                await Task.Yield();
-        }
-
-        var timedOut = Assert.Throws<TimeoutException>(() => test.Run(async () =>
-        {
-            _ = Forever();
-            await Task.Yield();
-            throw new ArgumentException("The task failed.");
-        }));
-
-        Assert.IsType<ArgumentException>(timedOut.InnerException);
-    }
-
-    [Fact]
     public void What_a_task_throws_is_thrown_after_the_queue_has_emptied()
     {
         using var test = new OahuTestLoop();
@@ -565,6 +544,22 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
         using var next = new OahuTestLoop();
         next.Finish();
+    }
+
+    [Fact]
+    public void A_run_under_way_when_another_thread_disposes_the_test_loop_throws()
+    {
+        var test = new OahuTestLoop();
+        var ran = false;
+        Action postsThenIsDisposed = () =>
+        {
+            SynchronizationContext.Current!.Post(_ => ran = true, null);
+            Assert.Null(OnOtherThread(test.Dispose));
+        };
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(postsThenIsDisposed));
+
+        Assert.False(ran);
     }
 
     [Fact]
