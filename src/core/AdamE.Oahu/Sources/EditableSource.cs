@@ -16,12 +16,21 @@ namespace AdamE.Oahu;
 /// to refuse the edit. Without an accept function, every edit is accepted as proposed. <see cref="Set"/> is the view
 /// model's own way in and does not call it.
 /// </para>
+/// <para>
+/// An edit binds the source to the calling thread's loop first, as a subscribe does, so the accept function always
+/// runs on the loop's thread. That is where <see cref="Edit"/> differs from <see cref="Set"/>: an edit that is refused
+/// still binds, and an edit on a thread with no loop, before the source is bound, throws.
+/// </para>
 /// </remarks>
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
 public sealed class EditableSource<T> : IOahuEditable<T>
 {
+    private const string NoLoopMessage =
+        "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
+        "thread it is made on: edit on the UI thread.";
+
     private const string EditedOffThreadMessage =
         "An editable source was edited off its loop's thread. A source is changed only on the thread of the loop it " +
         "is bound to: the UI thread.";
@@ -54,17 +63,20 @@ public sealed class EditableSource<T> : IOahuEditable<T>
 
     /// <summary>Proposes a value: sets what the accept function returns for it, as <see cref="Set"/> would.</summary>
     /// <remarks>
-    /// Once the source is bound, the thread is checked before the accept function runs. An exception the accept
-    /// function throws goes to the caller, and nothing changes.
+    /// The source is bound, and the thread checked, before the accept function runs. An exception the accept function
+    /// throws goes to the caller, and its result is not set.
     /// </remarks>
     /// <param name="value">The proposed value.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The source is not bound and the calling thread has no loop. The accept function is not called.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, even when the edit would be refused. The fault
-    /// is reported too, and the value does not change.
+    /// is reported too, and the accept function is not called.
     /// </exception>
     public void Edit(T value)
     {
-        _state.CheckThreadIfBound(EditedOffThreadMessage);
+        _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }
 

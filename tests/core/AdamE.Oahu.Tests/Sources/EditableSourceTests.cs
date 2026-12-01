@@ -103,7 +103,7 @@ public sealed class EditableSourceTests
     }
 
     [Fact]
-    public void An_exception_from_the_accept_function_goes_to_the_caller_and_changes_and_queues_nothing()
+    public void An_exception_from_the_accept_function_goes_to_the_caller_and_its_result_is_not_set()
     {
         using var host = new LoopHarness();
         var source = new EditableSource<int>(0, (_, _) => throw new ArgumentException("No."));
@@ -140,18 +140,35 @@ public sealed class EditableSourceTests
     }
 
     [Fact]
-    public void An_edit_on_a_thread_with_no_loop_before_binding_changes_the_value_as_a_set_does()
+    public void An_edit_on_a_thread_with_no_loop_before_binding_throws_before_the_accept_function_runs()
     {
-        var source = new EditableSource<int>(0, (_, proposed) => proposed * 2);
+        var accepts = 0;
+        var source = new EditableSource<int>(0, (_, proposed) =>
+        {
+            accepts++;
+            return proposed;
+        });
 
-        OtherThread.Run(() => source.Edit(2));
+        var thrown = OtherThread.Catch(() => source.Edit(2));
 
-        Assert.Equal(4, source.Current);
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal(0, accepts);
+        Assert.Equal(0, source.Current);
+    }
+
+    [Fact]
+    public void An_edit_binds_the_source_even_when_it_is_refused()
+    {
         using var host = new LoopHarness();
-        var observer = new RecordingObserver<int>();
-        using var subscription = source.Subscribe(observer);
-        Assert.Equal([4], observer.Values);
-        Assert.Empty(host.Sink.Faults);
+        var source = new EditableSource<int>(0, (current, _) => current);
+
+        source.Edit(1);
+        var thrown = OtherThread.Catch(() => source.Set(2));
+
+        // Bound by the edit: a set on another thread is a fault now, and changes nothing.
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Single(host.Sink.Faults);
+        Assert.Equal(0, source.Current);
     }
 
     [Fact]

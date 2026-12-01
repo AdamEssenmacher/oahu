@@ -251,9 +251,15 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         return subscription;
     }
 
-    // For the editable source, which checks the thread before its accept function runs. An unbound source has no
-    // thread to check yet: the set that follows checks, as any set does.
-    internal void CheckThreadIfBound(string message) => Volatile.Read(ref _loop)?.CheckThread(message);
+    // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept
+    // function runs.
+    internal void BindAndCheckThread(string noLoopMessage, string offThreadMessage)
+    {
+        var loop = Volatile.Read(ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? throw new InvalidOperationException(noLoopMessage);
+        loop.CheckThread(offThreadMessage);
+    }
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>
     void IOahuLoopEntry.Run()

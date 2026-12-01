@@ -93,7 +93,7 @@ An edit is a set of what the source's **accept function** returns. The view mode
 public EditableSource<string> Title { get; } = new("", (current, proposed) => proposed.TrimEnd());
 ```
 
-Once the source is bound, an edit on another thread is a fault, checked before the accept function runs. An exception the accept function throws goes to the code that called `Edit`, and nothing changes.
+An edit binds the source to its thread's loop first, as a subscribe does, so the accept function always runs on the loop's thread. An edit on another thread is a fault, and an edit on a thread with no loop, before the source is bound, throws an `InvalidOperationException`; the accept function is not called for either. An edit that is refused still binds the source. An exception the accept function throws goes to the code that called `Edit`, and its result is not set.
 
 ### The event source
 
