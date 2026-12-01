@@ -316,7 +316,8 @@ public sealed class OahuLoop : IDisposable
     /// <remarks>
     /// <para>
     /// It is how work that is not a delivery turn reaches the loop's thread, such as an event source's release. The
-    /// action never runs during this call. On a loop that is disposed, stopped or faulted it is dropped, and it does
+    /// action is queued. On the loop's thread it runs after this call returns. A worker's call can overlap the
+    /// action on the loop's thread. On a loop that is disposed, stopped or faulted it is dropped, and it does
     /// not run if the loop has ended by the time the dispatcher runs it. A dispatcher that refuses it stops the loop.
     /// </para>
     /// <para>

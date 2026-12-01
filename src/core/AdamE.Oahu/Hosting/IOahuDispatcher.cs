@@ -47,8 +47,9 @@ public interface IOahuDispatcher
     /// fault.
     /// </para>
     /// <para>
-    /// It must never run the action before it returns, even when it is called on the dispatcher's thread: it always
-    /// queues. Some platform APIs that post to the UI thread run the action at once when they are called on that
+    /// Always enqueue the action. When called on the dispatcher's thread, return before running it. When called on
+    /// another thread, the dispatcher may dequeue and run the action while the posting thread is still returning.
+    /// Some platform APIs that post to the UI thread run the action at once when they are called on that
     /// thread, such as MAUI's <c>MainThread.BeginInvokeOnMainThread</c> and Android's <c>Activity.RunOnUiThread</c>,
     /// so they cannot be used for it. The loop treats a delivery turn or other work run inside <see cref="TryPost"/> on
     /// the dispatcher's thread as a fault, and when the end of the app runs inside it, the loop ends the process from a
@@ -70,7 +71,7 @@ public interface IOahuDispatcher
     /// </remarks>
     /// <param name="action">The work to run.</param>
     /// <returns>
-    /// <see langword="true"/> when <paramref name="action"/> will run later on the dispatcher's thread, exactly once;
+    /// <see langword="true"/> when the dispatcher accepted <paramref name="action"/> for exactly one execution on its thread;
     /// <see langword="false"/> when the dispatcher has stopped taking work, as a UI thread does while the app shuts
     /// down, and the action will never run. A platform API that reports whether it took the work, such as Android's
     /// <c>Handler.post</c> or WinUI's <c>DispatcherQueue.TryEnqueue</c>, gives the answer to return. A dispatcher that
