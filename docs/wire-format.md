@@ -407,7 +407,7 @@ Both are rows, as [Rows and keys](contracts.md#rows-and-keys) says: `TaskRow` an
 
 An index of 128 or more takes two bytes or more: a batch of `Remove(128)` is `01 01 80 01`.
 
-When an observer subscribes, a keyed list replays its rows as one batch: a `Clear()`, then an `Insert` of each row, in order, at indexes 0, 1, 2 and on. For an empty list, the replay is a `Clear()` alone.
+A keyed-list subscription replay is one batch containing a `Clear()` followed by an `Insert` of each row, in order, at indexes 0, 1, 2 and on. For an empty list, the replay is a `Clear()` alone.
 
 | Value | Bytes |
 | --- | --- |

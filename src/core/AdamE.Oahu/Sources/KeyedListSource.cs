@@ -17,13 +17,14 @@ namespace AdamE.Oahu;
 /// list that <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
-/// <b>Delivery.</b> A new observer receives the rows at once, during <see cref="Subscribe"/>, as one batch: a
-/// <see cref="ListOp{T}.Clear"/>, then a <see cref="ListOp{T}.Insert"/> of each row. After that, in a delivery turn,
-/// it receives every operation applied since its last delivery, or since its subscribe, in order, as one batch: all
-/// of them up to its own callback. Operations applied after that, as when an observer applies a batch during its
-/// callback, arrive as another batch later in the same turn. While the source has no
-/// observers, a batch queues nothing: a later observer receives the rows during <see cref="Subscribe"/>. A keyed list
-/// never completes and never fails. When its loop drops a delivery, the source releases the pending operations.
+/// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the running turn has used all its
+/// observer deliveries. The replay is one batch with a <see cref="ListOp{T}.Clear"/> followed by a
+/// <see cref="ListOp{T}.Insert"/> for each row. After that, an observer receives every operation applied since its
+/// last delivery, or since its subscription, in order, as one batch up to its own callback in the delivery turn.
+/// Operations applied after that, as when an observer applies a batch during its
+/// callback, arrive as another batch later in the same turn. While the source has no observers, a batch queues
+/// nothing. A keyed list never completes and never fails. When its loop drops a delivery, the source releases the
+/// pending operations.
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> On a thread with a loop, the first subscription or the first valid batch
@@ -308,12 +309,14 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/>, which receives the rows at once, before this call returns, as a clear
-    /// and an insert of each row, and later operations in delivery turns.
+    /// Subscribes <paramref name="observer"/> to the current rows and later batches.
     /// </summary>
     /// <remarks>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch has bound it
-    /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
+    /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has
+    /// already used all 1,000,000 observer deliveries in its running turn, the call returns the subscription without
+    /// invoking the observer or scheduling a later replay. A new subscription after the turn replays the current rows.
+    /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
     /// not thrown here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and
     /// then nothing is subscribed.

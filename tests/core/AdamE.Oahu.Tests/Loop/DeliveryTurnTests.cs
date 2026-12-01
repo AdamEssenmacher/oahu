@@ -1,6 +1,7 @@
 using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
+using Row = AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row;
 
 namespace AdamE.Oahu.Tests.Loop;
 
@@ -177,6 +178,42 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunPosted();
         Assert.Equal(999_999 + 999, eventObserver.Count);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void State_and_keyed_list_subscriptions_skip_replay_inside_an_exhausted_turn()
+    {
+        using var host = new LoopHarness();
+        var burstObserver = new CountingObserver<int>();
+        QueueEventBurst(burstObserver);
+        var state = new StateSource<int>(42);
+        var row = new Row("a", "A");
+        var rows = new KeyedListSource<Row>();
+        rows.Apply([new ListOp<Row>.Insert(0, row)]);
+        var stateObserver = new RecordingObserver<int>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var callbackNumber = 0;
+        var boundary = new EventSource<int>();
+        boundary.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            using var stateSubscription = state.Subscribe(stateObserver);
+            using var listSubscription = rows.Subscribe(listObserver);
+            callbackNumber = burstObserver.Count + 1;
+        }));
+        boundary.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, callbackNumber);
+        Assert.Empty(stateObserver.Values);
+        Assert.Empty(listObserver.Values);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 observer deliveries", fault.Message);
+
+        using var nextState = state.Subscribe(stateObserver);
+        using var nextList = rows.Subscribe(listObserver);
+        Assert.Equal([42], stateObserver.Values);
+        Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(listObserver.Values));
     }
 
     [Fact]

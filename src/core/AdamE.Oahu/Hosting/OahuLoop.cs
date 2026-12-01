@@ -25,10 +25,11 @@ namespace AdamE.Oahu.Hosting;
 /// loop's thread inside Oahu can also run a turn at once, without waiting for the posted one, which then finds the
 /// queue empty and does nothing. Only one turn runs at a time: asking for a turn while one is running only lets the
 /// running one finish the queue. Posted work runs the same way, as a run of its own, so asking for a turn while it runs
-/// does the same. The entries queued at the start of a round run in that round. A turn that still has deliveries
-/// queued after 100 rounds faults the loop and drops the remaining entries. A turn can deliver at most 1,000,000
-/// values to observers across all sources and rounds. On the next attempted delivery, it faults the loop and stops
-/// the current entry too. This limit also applies to a burst queued before the turn starts.
+/// does the same. The entries queued at the start of a round run in that round. A loop still taking work after 100
+/// rounds faults if another entry is pending. A turn can deliver at most 1,000,000 values to observers across all
+/// sources and rounds. On the next attempted delivery, the loop skips that observer and drops the remaining work.
+/// It reports a delivery-limit fault unless it has already been disposed or stopped because the dispatcher refused
+/// work. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -43,7 +44,7 @@ namespace AdamE.Oahu.Hosting;
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
-/// the work does not run. A turn that reaches either delivery limit with more work to deliver also raises a fault.
+/// the work does not run. The limits on delivery turns can also raise faults as described above.
 /// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
 /// posts the end of the app to its thread: an action that throws an <see cref="OahuFaultException"/> whose
 /// <see cref="Exception.InnerException"/> is the fault, with that exception's stack trace untouched. If the sink
@@ -63,9 +64,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
 /// </para>
 /// <para>
-/// A turn that faults at either delivery limit drops its remaining entries. For other faults, the running turn finishes
-/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns. Even if the
-/// platform marks the end of the app as handled, the app receives no further deliveries through that loop.
+/// A turn that faults at either delivery limit drops its remaining entries. For other faults, the running turn
+/// continues with the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
+/// Even if the platform marks the end of the app as handled, the app receives no further deliveries through that loop.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
