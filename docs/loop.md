@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Three sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The last source, `KeyedListSource<T>`, arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -82,6 +82,18 @@ An observer can use the source during its callback:
 - **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. Disposing it again does nothing.
 
 A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the value, and the others still do.
+
+### The editable source
+
+`EditableSource<T>` is a state source with one more way in, for an [editable value](contracts.md#editable-values). Its value, its `Set` and its subscriptions follow every rule of [the state source](#the-state-source).
+
+An edit is a set of what the source's **accept function** returns. The view model gives the function when it creates the source. `Edit` calls it with the current value and the proposed one, and sets the value it returns: the proposal, another value, such as trimmed text, or the current value to refuse the edit. Without an accept function, every edit is accepted as proposed. `Set` is the view model's own way in and does not call it.
+
+```csharp
+public EditableSource<string> Title { get; } = new("", (current, proposed) => proposed.TrimEnd());
+```
+
+Once the source is bound, an edit on another thread is a fault, checked before the accept function runs. An exception the accept function throws goes to the code that called `Edit`, and nothing changes.
 
 ### The event source
 

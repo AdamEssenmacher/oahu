@@ -204,3 +204,9 @@ virtual AdamE.Oahu.ListOp<T>.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 virtual AdamE.Oahu.ListOp<T>.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual AdamE.Oahu.Wire.OahuReadFunc<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader) -> T
 ~override AdamE.Oahu.OahuUnit.Equals(object obj) -> bool
+AdamE.Oahu.EditableSource<T>
+AdamE.Oahu.EditableSource<T>.Current.get -> T
+AdamE.Oahu.EditableSource<T>.Edit(T value) -> void
+AdamE.Oahu.EditableSource<T>.EditableSource(T initial, System.Func<T, T, T>? accept = null) -> void
+AdamE.Oahu.EditableSource<T>.Set(T value) -> void
+AdamE.Oahu.EditableSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
