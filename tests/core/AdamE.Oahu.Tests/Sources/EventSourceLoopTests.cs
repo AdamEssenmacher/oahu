@@ -228,6 +228,30 @@ public sealed class EventSourceLoopTests
     }
 
     [Fact]
+    public void A_publish_without_observers_after_off_thread_disposal_releases_the_pending_occurrence()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<object>();
+        var observer = new RecordingObserver<object>();
+        var subscription = source.Subscribe(observer);
+        var occurrence = PublishNew(source);
+        subscription.Dispose();
+
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
+        source.Publish(new object());
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(occurrence.IsAlive);
+        Assert.Empty(observer.Values);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        GC.KeepAlive(source);
+    }
+
+    [Fact]
     public void Disposing_the_loop_inside_a_delivery_drops_only_the_later_occurrences()
     {
         using var host = new LoopHarness();

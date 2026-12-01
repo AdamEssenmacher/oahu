@@ -241,7 +241,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
         // further delivery, so what was added for it would only pile up.
-        if (_live == 0 || !loop.TakesWork)
+        if (loop.DropWorkIfEnded() || _live == 0)
             return;
 
         _pending.AddRange(operations);

@@ -255,9 +255,9 @@ public sealed class OahuLoop : IDisposable
     /// </para>
     /// <para>
     /// Called on another thread, it cannot touch the loop's thread: the queue is dropped when the turn running then
-    /// stops, or else the next time code on the loop's thread queues work on the loop, runs a turn, runs a turn or
-    /// work posted earlier, or looks for its loop; and the thread's registration is cleared the next time code on that
-    /// thread looks for its loop or creates one.
+    /// stops, or else the next time code on the loop's thread uses a bound source in an operation that checks its
+    /// thread, queues work on the loop, runs a turn or work posted earlier, or looks for its loop. The next lookup
+    /// or creation of a loop on that thread also clears the old registration.
     /// </para>
     /// <para>Disposing a loop again does nothing.</para>
     /// </remarks>
@@ -352,11 +352,8 @@ public sealed class OahuLoop : IDisposable
         CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
             return;
-        if (!TakesWork)
-        {
-            DropQueueUnlessFinishing();
+        if (DropWorkIfEnded())
             return;
-        }
 
         RunTurn();
     }
@@ -373,7 +370,11 @@ public sealed class OahuLoop : IDisposable
     internal void CheckThread(string message)
     {
         if (_dispatcher.IsOnThread)
+        {
+            // The owner may be using a bound source after a worker ended the loop, without ever running the posted turn.
+            DropWorkIfEnded();
             return;
+        }
 
         var reported = new OahuFaultException(message);
         ExceptionDispatchInfo.SetCurrentStackTrace(reported);
@@ -472,6 +473,16 @@ public sealed class OahuLoop : IDisposable
         t_current = null;
         DropEntries();
         _waiting.Clear();
+    }
+
+    // The loop's thread only. A worker can end it at any time, including while a source is checking a batch.
+    internal bool DropWorkIfEnded()
+    {
+        if (TakesWork)
+            return false;
+
+        DropQueueUnlessFinishing();
+        return true;
     }
 
     // The loop's thread only, on a loop that takes no more work: drops the waiting work, and the queue too, unless a
@@ -588,11 +599,8 @@ public sealed class OahuLoop : IDisposable
         _turnPosted = false;
         if (_turnRunning)
             return;
-        if (!TakesWork)
-        {
-            DropQueueUnlessFinishing();
+        if (DropWorkIfEnded())
             return;
-        }
 
         RunTurn();
     }
@@ -635,11 +643,8 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (!TakesWork)
-        {
-            DropQueueUnlessFinishing();
+        if (DropWorkIfEnded())
             return;
-        }
 
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
         // waits and is posted again when that run ends. Otherwise it starts a run of its own.

@@ -124,10 +124,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         loop.CheckThread(PublishedOffThreadMessage);
 
-        // A publish on a loop that has stopped, faulted or been disposed is dropped. Without this, occurrences published
-        // to such a loop would pile up without limit, since its entry never runs again. What was pending before is left
-        // alone: a loop that is only faulted still finishes the entries queued in the turn it is running, this one too.
-        if (_live == 0 || !loop.TakesWork)
+        if (loop.DropWorkIfEnded() || _live == 0)
             return;
 
         _pending.Enqueue((++_published, occurrence));

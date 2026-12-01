@@ -651,6 +651,46 @@ public sealed class KeyedListSourceTests
         Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
     }
 
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void A_change_after_the_loop_ends_on_another_thread_releases_the_pending_batch(StateSourceLoopTests.LoopEnd end)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        source.Apply([new Op.Insert(0, A)]);
+
+        OtherThread.Run(() =>
+        {
+            switch (end)
+            {
+                case StateSourceLoopTests.LoopEnd.Stopped:
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(() => Assert.Fail("The dispatcher refused this post."));
+                    break;
+                case StateSourceLoopTests.LoopEnd.Faulted:
+                    Assert.Throws<OahuFaultException>(() => source.Apply([new Op.Clear()]));
+                    break;
+                case StateSourceLoopTests.LoopEnd.Disposed:
+                    host.Dispose();
+                    break;
+            }
+        });
+
+        // The worker cannot touch the queue. The posted turn need never run for the owner to release it.
+        Assert.Equal(1, host.Loop.QueuedCount);
+        Assert.Equal(1, source.PendingCount);
+        source.Apply([new Op.Clear()]);
+
+        Assert.Empty(source.Items);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
+    }
+
     [Fact]
     public void Disposing_the_loop_inside_a_delivery_drops_only_the_later_entry()
     {
