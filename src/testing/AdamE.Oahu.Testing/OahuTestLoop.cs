@@ -46,7 +46,10 @@ public sealed class OahuTestLoop : IDisposable
     public OahuLoop Loop { get; }
 
     /// <summary>How long a run may last. Ten seconds unless set.</summary>
-    /// <remarks>The deadline is checked between pieces of work and while waiting. One delivery turn is one piece.</remarks>
+    /// <remarks>
+    /// The deadline is checked between pieces of work and while waiting. One delivery turn is one piece. At the
+    /// deadline, a run throws the loop's first fault if one was recorded, or a <see cref="TimeoutException"/> otherwise.
+    /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public TimeSpan RunTimeout
     {
@@ -59,13 +62,15 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
-    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void RunPosted() => Run(() => { });
 
     /// <summary>Calls <paramref name="action"/> as the UI thread, then runs queued work until the queue is empty.</summary>
-    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void Run(Action action)
@@ -91,7 +96,8 @@ public sealed class OahuTestLoop : IDisposable
     /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
     /// the task itself running.
     /// </remarks>
-    /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
+    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void Run(Func<Task> asyncCode)
@@ -253,7 +259,11 @@ public sealed class OahuTestLoop : IDisposable
             if (over)
                 throw Over();
             if (next is null)
+            {
+                if (Loop.GetFirstFault() is { } first)
+                    throw first;
                 throw TimedOut();
+            }
 
             var ran = false;
             try

@@ -267,23 +267,27 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void A_fault_reported_in_a_run_that_timed_out_is_thrown_by_Finish()
+    public void An_observer_that_outlasts_the_deadline_and_faults_makes_Run_throw_the_fault_once()
     {
-        // The limit is long enough for the delivery to start on a slow machine, and the observer outlasts it.
-        var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(500) };
-        var source = new StateSource<int>(0);
-        source.Subscribe(new Observer<int>(value =>
+        using var test = new OahuTestLoop();
+        var source = new EventSource<int>();
+        var broken = new FormatException("The observer failed.");
+        var ran = false;
+        using var subscription = source.Subscribe(new Observer<int>(_ =>
         {
-            if (value == 0)
-                return;
-            Thread.Sleep(1500);
-            throw new ArgumentException("The observer failed.");
+            SynchronizationContext.Current!.Post(_ => ran = true, null);
+            // Set the short deadline once delivery starts so a slow machine cannot time out before the observer runs.
+            test.RunTimeout = TimeSpan.FromMilliseconds(20);
+            Thread.Sleep(100);
+            throw broken;
         }));
 
-        Assert.Throws<TimeoutException>(() => test.Run(() => source.Set(1)));
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => source.Publish(1)));
 
-        var fault = Assert.Throws<OahuFaultException>(test.Finish);
-        Assert.IsType<ArgumentException>(fault.InnerException);
+        Assert.Same(broken, fault.InnerException);
+        Assert.False(ran);
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        test.Finish();
     }
 
     [Fact]
@@ -391,13 +395,24 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
-    [Fact]
-    public void A_fault_raised_on_another_thread_after_the_last_run_is_thrown_by_Finish()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_raised_on_another_thread_after_the_last_run_is_thrown_by_Finish(bool runTimesOut)
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
-        test.RunPosted();
+        if (runTimesOut)
+        {
+            test.RunTimeout = TimeSpan.FromMilliseconds(50);
+            var never = new TaskCompletionSource();
+            Assert.Throws<TimeoutException>(() => test.Run(() => never.Task));
+        }
+        else
+        {
+            test.RunPosted();
+        }
 
         var offThread = OnOtherThread(() => source.Set(1));
         var fault = Assert.Throws<OahuFaultException>(test.Finish);
