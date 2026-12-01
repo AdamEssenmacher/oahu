@@ -212,25 +212,23 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Throws an <see cref="OahuFaultException"/> for the first fault raised on this loop, if any. Any thread.
+    /// Returns a diagnostic for the first fault raised on this loop, or <see langword="null"/> while the loop has
+    /// never faulted. Any thread.
     /// </summary>
     /// <remarks>
-    /// A host can check the original cause even when concurrent faults reach its dispatcher out of order.
-    /// While the first report is still in progress the inner exception is the original cause. Once reporting has
-    /// completed, the exception includes the usual end-of-app diagnostic and any failure of the fault sink.
+    /// The inner exception is the original cause while the report is in progress. Once reporting has completed,
+    /// the diagnostic includes the end-of-app message and any failure of the fault sink. Each call returns a fresh
+    /// exception for the caller. Inspecting it leaves the fault and its posted termination action untouched.
     /// </remarks>
-    public void ThrowIfFaulted()
+    public OahuFaultException? GetFirstFault()
     {
-        var cause = Volatile.Read(ref _firstCause);
-        if (cause is null)
-            return;
+        if (!Is(Faulted))
+            return null;
 
         var end = Volatile.Read(ref _firstEnd);
-        var failure = end is null
-            ? new OahuFaultException("An Oahu fault ended the app while its report was in progress.", cause)
+        return end is null
+            ? new OahuFaultException("An Oahu fault ended the app while its report was in progress.", Volatile.Read(ref _firstCause)!)
             : new OahuFaultException(end.Message, end.InnerException!);
-        _reported.TryAdd(failure, s_endOfAppMark);
-        throw failure;
     }
 
     /// <summary>Whether the caller is on the loop's thread. Any thread.</summary>

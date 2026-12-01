@@ -16,19 +16,20 @@ public sealed class LoopFaultTests
     public void A_host_can_observe_the_first_cause_while_its_report_is_in_progress()
     {
         using var host = new LoopHarness();
-        host.Loop.ThrowIfFaulted();
+        Assert.Null(host.Loop.GetFirstFault());
         OahuFaultException? early = null;
-        var first = new ReadingMessageException(() => early = Assert.Throws<OahuFaultException>(host.Loop.ThrowIfFaulted));
+        var first = new ReadingMessageException(() => early = host.Loop.GetFirstFault());
         host.Sink.Throws = true;
         host.Loop.RaiseFault(first);
 
         Assert.Same(first, early!.InnerException);
-        Assert.True(host.Loop.IsEndOfApp(early));
-        var completed = Assert.Throws<OahuFaultException>(host.Loop.ThrowIfFaulted);
+        Assert.False(host.Loop.IsEndOfApp(early));
+        var completed = Assert.IsType<OahuFaultException>(host.Loop.GetFirstFault());
         var failures = Assert.IsType<AggregateException>(completed.InnerException);
         Assert.Same(first, failures.InnerExceptions[0]);
         Assert.Equal(2, failures.InnerExceptions.Count);
-        Assert.True(host.Loop.IsEndOfApp(completed));
+        Assert.False(host.Loop.IsEndOfApp(completed));
+        Assert.NotSame(completed, host.Loop.GetFirstFault());
     }
 
     private sealed class ReadingMessageException(Action reading) : Exception

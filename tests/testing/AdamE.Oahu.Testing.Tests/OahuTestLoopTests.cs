@@ -438,6 +438,28 @@ public sealed class OahuTestLoopTests
             test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_run_that_throws_the_first_diagnostic_before_the_host_does_consumes_the_fault(bool queued)
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        var context = ContextOf(test);
+        void ThrowDiagnostic() => throw test.Loop.GetFirstFault()!;
+        if (queued)
+            context.Post(_ => ThrowDiagnostic(), null);
+
+        var offThread = OnOtherThread(() => source.Set(1));
+        Assert.IsType<OahuFaultException>(offThread);
+        var observed = Assert.Throws<OahuFaultException>(
+            queued ? test.RunPosted : () => test.Run(ThrowDiagnostic));
+
+        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
+        test.Finish();
+    }
+
     private sealed class CallbackMessageException(Action whileReporting) : Exception
     {
         public override string Message

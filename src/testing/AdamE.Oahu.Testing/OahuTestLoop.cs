@@ -142,8 +142,8 @@ public sealed class OahuTestLoop : IDisposable
 
         End();
 
-        if (!_faultThrown)
-            Loop.ThrowIfFaulted();
+        if (!_faultThrown && Loop.GetFirstFault() is { } first)
+            throw first;
         if (left)
         {
             throw new InvalidOperationException(
@@ -187,6 +187,14 @@ public sealed class OahuTestLoop : IDisposable
         try
         {
             body();
+        }
+        catch (OahuFaultException fault) when (
+            fault.InnerException is { } cause && ReferenceEquals(cause, Loop.GetFirstFault()?.InnerException))
+        {
+            // The first fault reached the test, whether the host or the test itself threw the diagnostic.
+            _faultThrown = true;
+            Drop();
+            throw;
         }
         finally
         {
@@ -262,11 +270,7 @@ public sealed class OahuTestLoop : IDisposable
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
-    private void ThrowFirstFault()
-    {
-        _faultThrown = true;
-        Loop.ThrowIfFaulted();
-    }
+    private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
 
     private void Enqueue(Action action)
     {
