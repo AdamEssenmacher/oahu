@@ -395,13 +395,24 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
-    [Fact]
-    public void A_fault_raised_on_another_thread_after_the_last_run_is_thrown_by_Finish()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_raised_on_another_thread_after_the_last_run_is_thrown_by_Finish(bool runTimesOut)
     {
-        var test = new OahuTestLoop();
+        using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
-        test.RunPosted();
+        if (runTimesOut)
+        {
+            test.RunTimeout = TimeSpan.FromMilliseconds(50);
+            var never = new TaskCompletionSource();
+            Assert.Throws<TimeoutException>(() => test.Run(() => never.Task));
+        }
+        else
+        {
+            test.RunPosted();
+        }
 
         var offThread = OnOtherThread(() => source.Set(1));
         var fault = Assert.Throws<OahuFaultException>(test.Finish);
