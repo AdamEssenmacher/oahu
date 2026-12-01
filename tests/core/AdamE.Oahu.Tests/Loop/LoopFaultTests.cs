@@ -13,6 +13,37 @@ public sealed class LoopFaultTests
     private static void ThrowFromAnObserver() => throw new InvalidOperationException("The observer broke.");
 
     [Fact]
+    public void A_host_can_observe_the_first_cause_while_its_report_is_in_progress()
+    {
+        using var host = new LoopHarness();
+        host.Loop.ThrowIfFaulted();
+        OahuFaultException? early = null;
+        var first = new ReadingMessageException(() => early = Assert.Throws<OahuFaultException>(host.Loop.ThrowIfFaulted));
+        host.Sink.Throws = true;
+        host.Loop.RaiseFault(first);
+
+        Assert.Same(first, early!.InnerException);
+        Assert.True(host.Loop.IsEndOfApp(early));
+        var completed = Assert.Throws<OahuFaultException>(host.Loop.ThrowIfFaulted);
+        var failures = Assert.IsType<AggregateException>(completed.InnerException);
+        Assert.Same(first, failures.InnerExceptions[0]);
+        Assert.Equal(2, failures.InnerExceptions.Count);
+        Assert.True(host.Loop.IsEndOfApp(completed));
+    }
+
+    private sealed class ReadingMessageException(Action reading) : Exception
+    {
+        public override string Message
+        {
+            get
+            {
+                reading();
+                return "First.";
+            }
+        }
+    }
+
+    [Fact]
     public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_entry_goes_out_of_the_turn_and_is_not_a_second_fault()
     {
         using var host = new LoopHarness();

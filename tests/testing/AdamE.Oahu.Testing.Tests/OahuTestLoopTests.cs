@@ -407,6 +407,49 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_first_raised_fault_wins_when_a_later_fault_posts_first(bool finish)
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        Exception? workerFault = null;
+        var first = new CallbackMessageException(() => workerFault = OnOtherThread(() => source.Set(2)));
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw first;
+        }));
+        test.RunPosted();
+        var context = ContextOf(test);
+        source.Set(1);
+
+        // When the run should leave the end of the app for Finish, ordinary queued work aborts the run first.
+        if (finish)
+            context.Post(_ => throw new FormatException(), null);
+
+        if (finish)
+            Assert.Throws<FormatException>(test.RunPosted);
+        var fault = Assert.Throws<OahuFaultException>(finish ? test.Finish : test.RunPosted);
+        Assert.IsType<OahuFaultException>(workerFault);
+        Assert.Same(first, fault.InnerException);
+        if (!finish)
+            test.Finish();
+    }
+
+    private sealed class CallbackMessageException(Action whileReporting) : Exception
+    {
+        public override string Message
+        {
+            get
+            {
+                whileReporting();
+                return "An observer failed.";
+            }
+        }
+    }
+
     // Dispose.
 
     [Fact]

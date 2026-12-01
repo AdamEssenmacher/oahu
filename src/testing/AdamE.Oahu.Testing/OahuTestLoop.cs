@@ -21,18 +21,14 @@ public sealed class OahuTestLoop : IDisposable
     private readonly Thread _thread = Thread.CurrentThread;
     private readonly Host _host;
 
-    // Guards _queue, _over, _unthrownFault and _faulted, and is pulsed when work is queued. No user code runs, and nothing is
+    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is
     // thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
 
-    // The end of the app the loop posted for its first fault, until a run takes it from the queue; Finish throws it
-    // otherwise, also when it was dropped from the queue. Only the first fault is kept: it ends the app.
-    private Action? _unthrownFault;
-    private bool _faulted;
-
     // The test loop's thread only, except _ended, which Dispose reads and writes on any thread.
+    private bool _faultThrown;
     private volatile bool _ended;
     private bool _running;
 
@@ -134,12 +130,9 @@ public sealed class OahuTestLoop : IDisposable
         if (_ended)
             throw Over();
 
-        Action? fault;
         bool left;
         lock (_gate)
         {
-            fault = _unthrownFault;
-            _unthrownFault = null;
             left = _queue.Count > 0;
 
             // Under the same lock, so that a post from another thread is either checked here or dropped as one after
@@ -149,8 +142,8 @@ public sealed class OahuTestLoop : IDisposable
 
         End();
 
-        // The end of the app only throws the fault.
-        fault?.Invoke();
+        if (!_faultThrown)
+            Loop.ThrowIfFaulted();
         if (left)
         {
             throw new InvalidOperationException(
@@ -236,9 +229,6 @@ public sealed class OahuTestLoop : IDisposable
                         return;
                     Monitor.Wait(_gate, (int)Math.Ceiling(Math.Min(left.TotalMilliseconds, int.MaxValue)));
                 }
-
-                if (ReferenceEquals(next, _unthrownFault))
-                    _unthrownFault = null;
             }
 
             if (over)
@@ -272,16 +262,16 @@ public sealed class OahuTestLoop : IDisposable
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
-    private void Enqueue(Action action, bool endOfApp = false)
+    private void ThrowFirstFault()
+    {
+        _faultThrown = true;
+        Loop.ThrowIfFaulted();
+    }
+
+    private void Enqueue(Action action)
     {
         lock (_gate)
         {
-            if (endOfApp && !_faulted)
-            {
-                _faulted = true;
-                _unthrownFault = action;
-            }
-
             if (_over)
                 return;
             _queue.Enqueue(action);
@@ -321,7 +311,7 @@ public sealed class OahuTestLoop : IDisposable
         {
             var endOfApp = t_endOfAppIsNext;
             t_endOfAppIsNext = false;
-            owner.Enqueue(action, endOfApp);
+            owner.Enqueue(endOfApp ? owner.ThrowFirstFault : action);
             return true;
         }
 
