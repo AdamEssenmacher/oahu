@@ -364,6 +364,29 @@ public sealed class OahuTestLoopTests
         Assert.False(ran);
     }
 
+    [Fact]
+    public void Only_the_first_fault_reaches_the_test()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value != 0)
+                throw new ArgumentException("First.");
+        }));
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value != 0)
+                throw new FormatException("Second.");
+        }));
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+        OnOtherThread(() => source.Set(2));
+
+        Assert.IsType<ArgumentException>(fault.InnerException);
+        test.Finish();
+    }
+
     // Dispose.
 
     [Fact]

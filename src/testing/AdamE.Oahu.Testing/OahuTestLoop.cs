@@ -21,15 +21,16 @@ public sealed class OahuTestLoop : IDisposable
     private readonly Thread _thread = Thread.CurrentThread;
     private readonly Host _host;
 
-    // Guards _queue, _over and _unthrownFault, and is pulsed when work is queued. No user code runs, and nothing is
+    // Guards _queue, _over, _unthrownFault and _faulted, and is pulsed when work is queued. No user code runs, and nothing is
     // thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
 
-    // The end of the app the loop posted for the first fault that no run has thrown yet. A run clears it when it takes
-    // it from the queue; Finish throws it otherwise, also when it was dropped from the queue.
+    // The end of the app the loop posted for its first fault, until a run takes it from the queue; Finish throws it
+    // otherwise, also when it was dropped from the queue. Only the first fault is kept: it ends the app.
     private Action? _unthrownFault;
+    private bool _faulted;
 
     // The test loop's thread only, except that Dispose reads _ended first on any thread.
     private volatile bool _ended;
@@ -114,10 +115,10 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>
-    /// Ends the test loop, as <see cref="Dispose"/> does, then throws if a fault was reported that no run threw, or if
-    /// work was still queued. It runs no queued work.
+    /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
+    /// throws if work was still queued. It runs no queued work.
     /// </summary>
-    /// <exception cref="OahuFaultException">A fault was reported, and no run threw it.</exception>
+    /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
     /// <exception cref="InvalidOperationException">
     /// Work was queued and never run; or it was called on another thread, or inside a run.
     /// </exception>
@@ -257,8 +258,12 @@ public sealed class OahuTestLoop : IDisposable
     {
         lock (_gate)
         {
-            if (endOfApp)
-                _unthrownFault ??= action;
+            if (endOfApp && !_faulted)
+            {
+                _faulted = true;
+                _unthrownFault = action;
+            }
+
             if (_over)
                 return;
             _queue.Enqueue(action);
