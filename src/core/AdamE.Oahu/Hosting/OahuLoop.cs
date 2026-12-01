@@ -32,6 +32,13 @@ namespace AdamE.Oahu.Hosting;
 /// work. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
+/// During a turn, keyed-list sources on this loop may queue up to 1,000,000 new operations for observers in total,
+/// including operations queued by posted work at the start of its turn. Each operation counts once when queued.
+/// Operations queued before the turn and subscription replays use none of this allowance. A valid batch that
+/// would exceed the limit still changes the rows. The loop reports a fault, skips the remaining observers and
+/// drops its queued entries.
+/// </para>
+/// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
 /// <see langword="false"/> from <see cref="IOahuDispatcher.TryPost"/> or throwing from it, has stopped taking work, as
 /// a UI thread does while an app shuts down. The loop then stops: it drops its queue and takes no more work, as if it
@@ -64,9 +71,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
 /// </para>
 /// <para>
-/// A turn that faults at either delivery limit drops its remaining entries. For other faults, the running turn
+/// A turn that faults at any delivery limit drops its remaining entries. For other faults, the running turn
 /// continues with the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
-/// Even if the platform marks the end of the app as handled, the app receives no further deliveries through that loop.
+/// This holds even if the platform marks the end of the app as handled.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
@@ -115,6 +122,7 @@ public sealed class OahuLoop : IDisposable
 
     private const int MaxDeliveryRounds = 100;
     private const int MaxObserverDeliveries = 1_000_000;
+    private const int MaxQueuedKeyedListOperations = 1_000_000;
 
     // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
     // too. Static objects, so that a reported exception does not keep a loop alive.
@@ -159,6 +167,7 @@ public sealed class OahuLoop : IDisposable
     private bool _turnPosted;
     private bool _turnRunning;
     private int _observerDeliveries;
+    private int _queuedKeyedListOperations;
     private bool _posting;
 
     /// <summary>Creates the loop of the calling thread.</summary>
@@ -260,30 +269,49 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     internal bool IsTurnRunning => _turnRunning;
 
-    // On the loop's thread only. Sources stop their current entry when an observer delivery exceeds the limit.
-    internal bool DeliveryLimitExceeded => _observerDeliveries > MaxObserverDeliveries;
+    // On the loop's thread only. Sources stop their current entry when either count exceeds its allowance.
+    internal bool DeliveryLimitExceeded { get; private set; }
 
     internal bool TryBeginObserverDelivery()
     {
         // An immediate replay during Subscribe counts only if it happens inside a turn.
         if (!_turnRunning)
             return true;
+        if (DeliveryLimitExceeded)
+            return false;
         if (_observerDeliveries < MaxObserverDeliveries)
         {
             _observerDeliveries++;
             return true;
         }
-        if (!DeliveryLimitExceeded)
-        {
-            // Mark the limit before reporting: the host can reenter a source while it handles the fault.
-            _observerDeliveries++;
-            if (!Is(Disposed | Stopped))
-            {
-                RaiseTraced(FormattableString.Invariant(
-                    $"The delivery turn exceeded the limit of {MaxObserverDeliveries:N0} observer deliveries."));
-            }
-        }
+        StopForDeliveryLimit(FormattableString.Invariant(
+            $"The delivery turn exceeded the limit of {MaxObserverDeliveries:N0} observer deliveries."));
         return false;
+    }
+
+    // Called once per committed batch, only when there are observers and the loop still takes work.
+    internal bool TryQueueKeyedListOperations(int count)
+    {
+        if (!_turnRunning)
+            return true;
+
+        if (count <= MaxQueuedKeyedListOperations - _queuedKeyedListOperations)
+        {
+            _queuedKeyedListOperations += count;
+            return true;
+        }
+
+        StopForDeliveryLimit(FormattableString.Invariant(
+            $"The delivery turn tried to queue more than {MaxQueuedKeyedListOperations:N0} keyed-list operations for observers."));
+        return false;
+    }
+
+    private void StopForDeliveryLimit(string message)
+    {
+        // Mark the limit before reporting: the host can reenter a source while it handles the fault.
+        DeliveryLimitExceeded = true;
+        if (!Is(Disposed | Stopped))
+            RaiseTraced(message);
     }
 
     /// <summary>
@@ -743,12 +771,13 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
-    // run. Either delivery limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
+    // run. A turn limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
     // the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
         _observerDeliveries = 0;
+        _queuedKeyedListOperations = 0;
         try
         {
             if (work is not null)
@@ -801,6 +830,7 @@ public sealed class OahuLoop : IDisposable
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
             // faulted, and the queue goes.
             _turnRunning = false;
+            DeliveryLimitExceeded = false;
             if (!TakesWork)
                 DropQueueUnlessFinishing();
 

@@ -12,8 +12,9 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// A new observer receives the current value at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
-/// returns. If an Oahu source's loop has used all 1,000,000 observer deliveries in its running turn, the call
-/// returns a subscription and skips that replay permanently. A new subscription after the turn replays normally.
+/// returns. If the running turn on the source's Oahu loop has used all 1,000,000 observer deliveries or exceeded
+/// its keyed-list operation limit, the call returns a subscription and skips that replay permanently. A new
+/// subscription after the turn replays normally.
 /// Later changes reach an observer in delivery turns when the value differs from the last one it received.
 /// </para>
 /// <para>

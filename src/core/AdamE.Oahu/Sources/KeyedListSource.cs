@@ -13,13 +13,16 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Rows.</b> <see cref="Items"/> is the rows now. <see cref="Apply"/> changes it at once, by its whole batch or not
 /// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
-/// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way. A
-/// list that <see cref="Items"/> returned never changes.
+/// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way.
+/// A valid batch that would exceed the loop's limit of 1,000,000 keyed-list operations queued during a turn still
+/// changes <see cref="Items"/> in full. The loop reports a fault and drops the remaining deliveries. A list that
+/// <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the running turn has used all its
-/// observer deliveries. The replay is one batch with a <see cref="ListOp{T}.Clear"/> followed by a
-/// <see cref="ListOp{T}.Insert"/> for each row. After that, an observer receives every operation applied since its
+/// observer deliveries or exceeded its keyed-list operation limit. The replay is one batch with a
+/// <see cref="ListOp{T}.Clear"/> followed by a <see cref="ListOp{T}.Insert"/> for each row.
+/// After that, an observer receives every operation applied since its
 /// last delivery, or since its subscription, in order, as one batch up to its own callback in the delivery turn.
 /// Operations applied after that, as when an observer applies a batch during its
 /// callback, arrive as another batch later in the same turn. While the source has no observers, a batch queues
@@ -32,7 +35,7 @@ namespace AdamE.Oahu;
 /// with no loop leaves the source unbound, and a subscribe there throws; once bound, <see cref="Apply"/>, <see cref="Reconcile"/>, <see cref="Subscribe"/> or
 /// disposing a subscription on another thread is a fault, whatever the batch holds or the rows are; and once its
 /// loop has stopped, faulted or been disposed, a
-/// batch still changes the rows, and nothing more is delivered. Reading <see cref="Items"/> or calling
+/// batch still changes the rows, and the loop runs no further delivery turn. Reading <see cref="Items"/> or calling
 /// <see cref="IndexOf"/> is not checked; off the loop's thread the answer can be stale.
 /// </para>
 /// <para>
@@ -241,7 +244,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
         // further delivery, so what was added for it would only pile up.
-        if (loop.DropWorkIfEnded() || _live == 0)
+        if (loop.DropWorkIfEnded() || _live == 0 || !loop.TryQueueKeyedListOperations(operations.Length))
             return;
 
         _pending.AddRange(operations);
@@ -314,8 +317,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// <remarks>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch has bound it
     /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has
-    /// already used all 1,000,000 observer deliveries in its running turn, the call returns the subscription without
-    /// invoking the observer or scheduling a later replay. A new subscription after the turn replays the current rows.
+    /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
+    /// returns the subscription without invoking the observer or scheduling a later replay. A new subscription
+    /// after the turn replays the current rows.
     /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
     /// not thrown here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and
