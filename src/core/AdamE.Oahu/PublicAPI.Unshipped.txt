@@ -6,6 +6,8 @@ AdamE.Oahu.Hosting.IOahuFaultSink
 AdamE.Oahu.Hosting.IOahuFaultSink.ReportFault(System.Exception! exception) -> void
 AdamE.Oahu.Hosting.OahuLoop
 AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
+AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
+AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink) -> void
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void

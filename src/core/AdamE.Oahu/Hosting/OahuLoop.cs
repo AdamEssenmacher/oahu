@@ -65,11 +65,12 @@ namespace AdamE.Oahu.Hosting;
 /// platform marks the end of the app as handled does not go on delivering through a loop that broke a rule.
 /// </para>
 /// <para>
-/// <b>Threads.</b> The constructor is called on the loop's thread, and <see cref="Dispose"/> on any thread. Everything
-/// else the loop does runs on its thread too, except checking the thread, posting work and reporting a fault, which
-/// can happen on any thread: there the loop calls only the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and
-/// <see cref="IOahuDispatcher.TryPost"/> and the sink's <see cref="IOahuFaultSink.ReportFault"/>, starts a thread to
-/// end the process if the end of the app cannot be posted, and takes no lock of its own.
+/// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
+/// fault, or inspect a diagnostic with <see cref="GetFirstFault"/> and <see cref="IsFirstFaultDiagnostic"/>. All
+/// other operations run on the loop's thread. When posting work or reporting a fault from another thread, the loop
+/// calls the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and <see cref="IOahuDispatcher.TryPost"/> and the
+/// sink's <see cref="IOahuFaultSink.ReportFault"/> as needed. If it cannot post the end of the app, it starts a
+/// thread to end the process. The loop takes no lock of its own on these paths.
 /// </para>
 /// <para>
 /// The loop installs no <see cref="SynchronizationContext"/>. Where code after an <see langword="await"/> resumes is
@@ -121,8 +122,8 @@ public sealed class OahuLoop : IDisposable
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
 
-    // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that a
-    // reported exception is not kept alive; safe to use from any thread.
+    // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that
+    // reported exceptions other than the first are not kept alive. Safe to use from any thread.
     private readonly ConditionalWeakTable<Exception, object> _reported = new();
 
     // The entries waiting for a turn. Its array is reused, so queuing allocates nothing once it has grown. The loop's
@@ -138,6 +139,13 @@ public sealed class OahuLoop : IDisposable
 
     // Stopped, Faulted and Disposed. Read and written on any thread, with Volatile and Interlocked.
     private int _state;
+
+    // Diagnostics carry this identity so that keeping one does not keep its issuing loop alive.
+    private readonly object _diagnosticOrigin = new();
+
+    // The cause is published before formatting or host callbacks. Its completed report can arrive after another's.
+    private Exception? _firstCause;
+    private OahuFaultException? _firstEnd;
 
     // Read and written on the loop's thread only. _turnRunning is true while a run, of a turn or of posted work, is in
     // progress.
@@ -206,6 +214,34 @@ public sealed class OahuLoop : IDisposable
             return null;
         }
     }
+
+    /// <summary>
+    /// Returns a diagnostic for the first fault raised on this loop, or <see langword="null"/> while the loop has
+    /// never faulted. Any thread.
+    /// </summary>
+    /// <remarks>
+    /// The inner exception is the original cause while the report is in progress. Once reporting has completed,
+    /// the diagnostic includes the end-of-app message, any failure of the fault sink, and any failure to post the
+    /// termination action. Each call returns a fresh exception for the caller. Inspecting it leaves the fault and its
+    /// posted termination action untouched.
+    /// </remarks>
+    public OahuFaultException? GetFirstFault()
+    {
+        if (!Is(Faulted))
+            return null;
+
+        var end = Volatile.Read(ref _firstEnd);
+        return new OahuFaultException(
+            end?.Message ?? "An Oahu fault ended the app while its report was in progress.",
+            end?.InnerException ?? Volatile.Read(ref _firstCause)!)
+        {
+            DiagnosticOrigin = _diagnosticOrigin,
+        };
+    }
+
+    /// <summary>Whether <paramref name="fault"/> was returned by this loop's <see cref="GetFirstFault"/>. Any thread.</summary>
+    public bool IsFirstFaultDiagnostic(OahuFaultException? fault) =>
+        ReferenceEquals(fault?.DiagnosticOrigin, _diagnosticOrigin);
 
     /// <summary>Whether the caller is on the loop's thread. Any thread.</summary>
     internal bool IsOnThread => _dispatcher.IsOnThread;
@@ -397,6 +433,7 @@ public sealed class OahuLoop : IDisposable
         // Faulted first, then the table: a second raise of the same instance, on another thread, returns early from the
         // table, and the loop must already be faulted by then. Every exception in the table is a fault of this loop, so
         // setting the bit for one that turns out to be reported already changes nothing.
+        Interlocked.CompareExchange(ref _firstCause, fault, null);
         Interlocked.Or(ref _state, Faulted);
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
@@ -514,7 +551,7 @@ public sealed class OahuLoop : IDisposable
             inner = new AggregateException(fault, sinkFailure);
         }
 
-        PostEndOfApp(message, inner);
+        PostEndOfApp(message, inner, ReferenceEquals(Volatile.Read(ref _firstCause), fault));
     }
 
     // The fault's type and message. A fault whose Message throws is described by its type alone.
@@ -531,11 +568,13 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    private void PostEndOfApp(string message, Exception inner)
+    private void PostEndOfApp(string message, Exception inner, bool isFirst)
     {
         // Made here and marked, so that a turn it is thrown through lets it go instead of reporting it as a new fault.
         var posting = new OahuFaultException(message, inner);
         _reported.TryAdd(posting, s_endOfAppMark);
+        if (isFirst)
+            Volatile.Write(ref _firstEnd, posting);
 
         Exception? postFailure = null;
         bool posted;
@@ -567,6 +606,9 @@ public sealed class OahuLoop : IDisposable
                 "thread.",
                 postFailure is null ? inner : new AggregateException(inner, postFailure));
         }
+
+        if (isFirst)
+            Volatile.Write(ref _firstEnd, end);
 
         try
         {

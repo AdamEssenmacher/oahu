@@ -433,6 +433,100 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_first_raised_fault_wins_when_a_later_fault_posts_first(bool finish)
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        Exception? workerFault = null;
+        var first = new CallbackMessageException(() => workerFault = OnOtherThread(() => source.Set(2)));
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw first;
+        }));
+        test.RunPosted();
+        var context = ContextOf(test);
+        source.Set(1);
+
+        // When the run should leave the end of the app for Finish, ordinary queued work aborts the run first.
+        if (finish)
+            context.Post(_ => throw new FormatException(), null);
+
+        if (finish)
+            Assert.Throws<FormatException>(test.RunPosted);
+        var fault = Assert.Throws<OahuFaultException>(finish ? test.Finish : test.RunPosted);
+        Assert.IsType<OahuFaultException>(workerFault);
+        Assert.Same(first, fault.InnerException);
+        if (!finish)
+            test.Finish();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_run_that_throws_the_first_diagnostic_before_the_host_does_consumes_the_fault(bool queued)
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        var context = ContextOf(test);
+        void ThrowDiagnostic() => throw test.Loop.GetFirstFault()!;
+        if (queued)
+            context.Post(_ => ThrowDiagnostic(), null);
+
+        var offThread = OnOtherThread(() => source.Set(1));
+        Assert.IsType<OahuFaultException>(offThread);
+        var observed = Assert.Throws<OahuFaultException>(
+            queued ? test.RunPosted : () => test.Run(ThrowDiagnostic));
+
+        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
+        var ended = Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        Assert.Contains("this loop's first-fault diagnostic", ended.Message);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_diagnostic_from_another_loop_does_not_consume_this_loops_fault(bool finish)
+    {
+        var shared = new InvalidOperationException("Shared by both loops.");
+        var observer = new Observer<int>(_ => throw shared);
+        OahuFaultException foreign;
+        using (var first = new OahuTestLoop())
+        {
+            new StateSource<int>(0).Subscribe(observer);
+            foreign = Assert.Throws<OahuFaultException>(first.Finish);
+        }
+
+        using var second = new OahuTestLoop();
+        new StateSource<int>(0).Subscribe(observer);
+        void ThrowForeign() => throw foreign;
+        Assert.Same(foreign, Assert.Throws<OahuFaultException>(() => second.Run(ThrowForeign)));
+
+        var own = Assert.Throws<OahuFaultException>(finish ? second.Finish : second.RunPosted);
+        Assert.NotSame(foreign, own);
+        Assert.Same(shared, own.InnerException);
+        Assert.Same(shared, foreign.InnerException);
+        if (!finish)
+            second.Finish();
+    }
+
+    private sealed class CallbackMessageException(Action whileReporting) : Exception
+    {
+        public override string Message
+        {
+            get
+            {
+                whileReporting();
+                return "An observer failed.";
+            }
+        }
+    }
+
     // Dispose.
 
     [Fact]

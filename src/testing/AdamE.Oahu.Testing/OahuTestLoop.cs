@@ -12,26 +12,23 @@ namespace AdamE.Oahu.Testing;
 /// the loop's dispatcher and fault sink. Work posted from any thread waits for a run, which runs it on this thread in
 /// the order posted. During a run the thread's <see cref="SynchronizationContext"/> is one that posts to the test loop,
 /// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
-/// context. A run throws what the work throws; after an exception from queued work, or a run that timed out, the rest
-/// of the queue and later posts are dropped. Posting may happen on any thread; everything else happens on this thread,
-/// and not inside a run; <see cref="Dispose"/> alone also ends the test loop from another thread.
+/// context. A run throws what the work throws. The test loop ends if a run times out, queued work throws, or this
+/// loop's first-fault diagnostic escapes a run, including from the test's own call. It drops the rest of the queue
+/// and all later posts. Posting may happen on any thread. Call the other operations on this thread outside a run.
+/// <see cref="Dispose"/> can also end the test loop from another thread.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
     private readonly Host _host;
 
-    // Guards _queue, _over, _unthrownFault and _faulted, and is pulsed when work is queued. No user code runs, and nothing is
+    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is
     // thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
 
-    // The end of the app the loop posted for its first fault, until a run takes it from the queue; Finish throws it
-    // otherwise, also when it was dropped from the queue. Only the first fault is kept: it ends the app.
-    private Action? _unthrownFault;
-    private bool _faulted;
-
     // The test loop's thread only, except _ended, which Dispose reads and writes on any thread.
+    private bool _faultThrown;
     private volatile bool _ended;
     private bool _running;
 
@@ -144,12 +141,9 @@ public sealed class OahuTestLoop : IDisposable
         if (_ended)
             throw Over();
 
-        Action? fault;
         bool left;
         lock (_gate)
         {
-            fault = _unthrownFault;
-            _unthrownFault = null;
             left = _queue.Count > 0;
 
             // Under the same lock, so that a post from another thread is either checked here or dropped as one after
@@ -159,8 +153,8 @@ public sealed class OahuTestLoop : IDisposable
 
         End();
 
-        // The end of the app only throws the fault.
-        fault?.Invoke();
+        if (!_faultThrown && Loop.GetFirstFault() is { } first)
+            throw first;
         if (left)
         {
             throw new InvalidOperationException(
@@ -205,6 +199,13 @@ public sealed class OahuTestLoop : IDisposable
         {
             body();
         }
+        catch (OahuFaultException fault) when (Loop.IsFirstFaultDiagnostic(fault))
+        {
+            // The first fault reached the test, whether the host or the test itself threw the diagnostic.
+            _faultThrown = true;
+            Drop();
+            throw;
+        }
         finally
         {
             _running = false;
@@ -246,9 +247,6 @@ public sealed class OahuTestLoop : IDisposable
                         return;
                     Monitor.Wait(_gate, (int)Math.Ceiling(Math.Min(left.TotalMilliseconds, int.MaxValue)));
                 }
-
-                if (ReferenceEquals(next, _unthrownFault))
-                    _unthrownFault = null;
             }
 
             if (over)
@@ -272,7 +270,8 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     private static ObjectDisposedException Over() =>
-        new(nameof(OahuTestLoop), "The test loop is over: posted work threw, a run timed out, or it was finished or disposed.");
+        new(nameof(OahuTestLoop), "The test loop is over. Posted work threw, a run timed out, a run threw this loop's " +
+            "first-fault diagnostic, or the loop was finished or disposed.");
 
     // A run that timed out leaves the test loop over, as queued work that threw does: what the run was waiting for may
     // still post.
@@ -282,16 +281,12 @@ public sealed class OahuTestLoop : IDisposable
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
-    private void Enqueue(Action action, bool endOfApp = false)
+    private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
+
+    private void Enqueue(Action action)
     {
         lock (_gate)
         {
-            if (endOfApp && !_faulted)
-            {
-                _faulted = true;
-                _unthrownFault = action;
-            }
-
             if (_over)
                 return;
             _queue.Enqueue(action);
@@ -338,7 +333,8 @@ public sealed class OahuTestLoop : IDisposable
         {
             var endOfApp = t_endOfAppIsNext;
             t_endOfAppIsNext = false;
-            _owner?.Enqueue(action, endOfApp);
+            var testLoop = _owner;
+            testLoop?.Enqueue(endOfApp ? testLoop.ThrowFirstFault : action);
             return true;
         }
 
