@@ -600,10 +600,11 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// A <see langword="null"/> <paramref name="batch"/> or <paramref name="writeRow"/>, or an empty batch, throws before
-    /// anything is written. If an operation fails its check, its row's key included, <paramref name="writeRow"/>
-    /// throws, the writer was reset, or a row changed the depth, the exception propagates and the writer's contents are
-    /// unspecified: <see cref="GetCompletedSpan"/> refuses them, so call <see cref="Reset"/> before writing another
-    /// message.
+    /// the batch writes any bytes. An exception from the count getter, batch indexer, row's key getter or
+    /// <paramref name="writeRow"/> propagates. After any failure, the writer's contents are unspecified and
+    /// <see cref="GetCompletedSpan"/> refuses them. This includes a getter or indexer that changed the writer, an
+    /// invalid operation or key, and a row writer that reset the writer, changed the nesting depth or wrote no bytes.
+    /// Call <see cref="Reset"/> before writing another message.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of a row.</typeparam>
