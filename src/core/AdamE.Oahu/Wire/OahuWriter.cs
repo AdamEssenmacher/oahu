@@ -593,7 +593,8 @@ public sealed class OahuWriter
     /// <para>
     /// A batch and its operations do not add nesting depth and do not call <see cref="EnterNested"/>: a row is a record
     /// or a union, and its codec does that itself, so a row of a batch is at depth 1. After each row, the method throws
-    /// if <paramref name="writeRow"/> reset the writer, or left the depth different from what it was before that row.
+    /// if <paramref name="writeRow"/> reset the writer, changed the depth, or wrote no bytes. Even an empty key takes
+    /// one byte for its length.
     /// </para>
     /// <para>
     /// A <see langword="null"/> <paramref name="batch"/> or <paramref name="writeRow"/>, or an empty batch, throws before
@@ -617,6 +618,7 @@ public sealed class OahuWriter
     /// <exception cref="InvalidOperationException">
     /// The message would be longer than <see cref="Array.MaxLength"/> bytes, <paramref name="writeRow"/> reset the
     /// writer, or a row left the nesting depth different from what it was before it.
+    /// A row writer that writes no bytes also throws this exception.
     /// </exception>
     public void WriteBatch<T>(IReadOnlyList<ListOp<T>> batch, Action<OahuWriter, T> writeRow)
         where T : IOahuKeyed
@@ -668,6 +670,7 @@ public sealed class OahuWriter
                 if (!operation.HasRow)
                     continue;
 
+                var rowStart = _count;
                 writeRow(this, operation.Row);
 
                 // As in WriteList: a reset also zeroes the depth, so it is checked first.
@@ -682,6 +685,12 @@ public sealed class OahuWriter
                     throw new InvalidOperationException(
                         $"A row of the batch left the nesting depth at {_depth}, not {depth} as before it. Every row " +
                         "must call ExitNested once for each EnterNested.");
+                }
+
+                if (_count == rowStart)
+                {
+                    throw new InvalidOperationException(
+                        $"The row of the batch operation at position {i} wrote no bytes. Every row must write its key.");
                 }
             }
 

@@ -855,6 +855,31 @@ public sealed class BatchTests
         Assert.Equal("A row writer reset the writer while its batch was being written.", exception.Message);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_row_that_writes_no_bytes_is_refused_at_its_operation(bool insert)
+    {
+        var writer = new OahuWriter();
+        ListOp<TaskRow>[] batch =
+        [
+            new ListOp<TaskRow>.Insert(0, Milk),
+            insert ? new ListOp<TaskRow>.Insert(1, Eggs) : new ListOp<TaskRow>.Replace(0, Eggs),
+        ];
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteMessage(batch,
+            static (w, operations) => w.WriteBatch(operations, static (rowWriter, row) =>
+            {
+                if (row == Milk)
+                    TaskRow.Write(rowWriter, row);
+            })));
+
+        Assert.Contains("position 1", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("no bytes", failure.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => { _ = writer.GetCompletedSpan(); });
+        AssertWritesAgainAfterReset(writer);
+    }
+
     [Fact]
     public void A_row_writer_that_enters_without_exiting_is_rejected_after_that_row()
     {
