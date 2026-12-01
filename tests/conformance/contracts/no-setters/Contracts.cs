@@ -41,6 +41,18 @@ public interface IExplicitPositionalInit
 }
 
 [OahuContract]
+public interface IHiddenPositionalInit
+{
+    IOahuState<Row> Current { get; }
+}
+
+[OahuContract]
+public interface IReferencedInternalSetter
+{
+    IOahuState<InternalSetter> Current { get; }
+}
+
+[OahuContract]
 public interface IMutableStruct
 {
     void Adjust(MutableReading reading);

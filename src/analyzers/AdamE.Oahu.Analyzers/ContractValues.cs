@@ -11,12 +11,15 @@ internal sealed class ContractValues
 {
     private readonly INamedTypeSymbol _attribute;
     private readonly INamedTypeSymbol _list;
+    private readonly INamedTypeSymbol? _equatable;
     private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
 
-    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, ImmutableHashSet<INamedTypeSymbol> streams)
+    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, INamedTypeSymbol? equatable,
+        ImmutableHashSet<INamedTypeSymbol> streams)
     {
         _attribute = attribute;
         _list = list;
+        _equatable = equatable;
         _streams = streams;
     }
 
@@ -39,7 +42,7 @@ internal sealed class ContractValues
             }
         }
 
-        return new ContractValues(attribute, list, streams.ToImmutable());
+        return new ContractValues(attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable());
     }
 
     internal bool IsContract(INamedTypeSymbol type) =>
@@ -82,7 +85,7 @@ internal sealed class ContractValues
                 continue;
             }
 
-            if (value.IsGenericType || !IsRecord(value))
+            if (value.IsGenericType || !IsRecord(value, cancellationToken))
             {
                 continue;
             }
@@ -126,27 +129,67 @@ internal sealed class ContractValues
         }
         else
         {
-            // The positional constructor is unmarked in metadata. Its synthesized Deconstruct
-            // exposes precisely the positional parameters, including their original names.
-            foreach (var method in record.GetMembers("Deconstruct").OfType<IMethodSymbol>())
+            // Older compilers leave both the record equality operator and Deconstruct unmarked.
+            // Prefer a marked method when available. Otherwise match the primary constructor
+            // by signature so a user-written Deconstruct overload cannot supply unrelated fields.
+            var methods = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
+                method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
+                method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out));
+            if (methods.FirstOrDefault(IsCompilerGenerated) is { } generated)
+                return generated.Parameters;
+
+            if (EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality))
             {
-                if (!method.IsStatic && method.ReturnsVoid && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out)
-                    && IsCompilerGenerated(method))
-                {
-                    return method.Parameters;
-                }
+                var matches = methods.Where(method => record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)))
+                    .Take(2).ToArray();
+                if (matches.Length == 1)
+                    return matches[0].Parameters;
             }
         }
 
         return ImmutableArray<IParameterSymbol>.Empty;
     }
 
-    private static bool IsRecord(INamedTypeSymbol type) =>
-        type.IsRecord ||
-        // Roslyn cannot mark an imported struct as a record. The C# compiler emits this
-        // equality operator even for an empty record struct with no Deconstruct method.
-        (type.TypeKind == TypeKind.Struct && type.DeclaringSyntaxReferences.IsEmpty &&
-            type.GetMembers("op_Equality").Any(IsCompilerGenerated));
+    private static bool MatchesConstructor(IMethodSymbol constructor, IMethodSymbol deconstruct)
+    {
+        if (constructor.Parameters.Length != deconstruct.Parameters.Length)
+            return false;
+
+        for (int i = 0; i < constructor.Parameters.Length; i++)
+        {
+            var input = constructor.Parameters[i];
+            var output = deconstruct.Parameters[i];
+            if (input.RefKind != RefKind.None || input.Name != output.Name ||
+                !SymbolEqualityComparer.IncludeNullability.Equals(input.Type, output.Type))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static IMethodSymbol? EqualityOperator(INamedTypeSymbol type) =>
+        type.GetMembers("op_Equality").OfType<IMethodSymbol>().FirstOrDefault(method =>
+            method.MethodKind == MethodKind.UserDefinedOperator && method.Parameters.Length == 2 &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.Parameters.All(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, type)));
+
+    private bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken)
+    {
+        if (type.IsRecord)
+            return true;
+        if (type.TypeKind != TypeKind.Struct || !type.DeclaringSyntaxReferences.IsEmpty ||
+            EqualityOperator(type) is not { } equality)
+            return false;
+        if (IsCompilerGenerated(equality))
+            return true;
+
+        // A C# 10 positional record struct also implements IEquatable<Self> and exposes
+        // the same fields through its constructor and Deconstruct. An equality operator
+        // by itself is common on ordinary structs (including built-in contract values).
+        return type.AllInterfaces.Any(iface => SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, _equatable) &&
+                SymbolEqualityComparer.Default.Equals(iface.TypeArguments[0], type)) &&
+            !PositionalParameters(type, cancellationToken).IsEmpty;
+    }
 
     internal static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>

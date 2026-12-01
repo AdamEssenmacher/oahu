@@ -108,6 +108,19 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
             !IsPublicGeneratedAccessor(property.SetMethod))
             return false;
 
+        // A derived record reuses an inherited concrete positional property. A separate
+        // property on the case that hides it must have been declared in the record body.
+        for (var parent = property.ContainingType.BaseType; parent is { IsRecord: true }; parent = parent.BaseType)
+        {
+            if (parent.GetMembers(property.Name).OfType<IPropertySymbol>().FirstOrDefault(inherited =>
+                !inherited.IsStatic && inherited.DeclaredAccessibility == Accessibility.Public) is { } inheritedProperty)
+            {
+                if (!inheritedProperty.IsAbstract || !property.IsOverride)
+                    return false;
+                break;
+            }
+        }
+
         if (metadataParameters.IsDefault)
             metadataParameters = ContractValues.PositionalParameters(property.ContainingType, cancellationToken);
 

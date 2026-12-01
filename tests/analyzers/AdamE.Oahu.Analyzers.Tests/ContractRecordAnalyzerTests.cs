@@ -13,18 +13,21 @@ public sealed class ContractRecordAnalyzerTests
     private static readonly MetadataReference[] References =
     [
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
+        MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
     private static readonly SyntaxTree Values = ReadFixture("Values.cs");
     private static readonly CompilationUnitSyntax Contracts = ReadFixture("Contracts.cs").GetCompilationUnitRoot();
-    private static readonly Lazy<MetadataReference> ReferencedValues = new(() =>
-        ReferenceAssembly(Compile("FixtureValues", Values)));
+    private static readonly Lazy<MetadataReference> ReferenceValues = new(() =>
+        EmitAssembly(Compile("FixtureValues", Values)));
+    private static readonly Lazy<MetadataReference> ImplementationValues = new(() =>
+        EmitAssembly(Compile("FixtureValues", Values), referenceOnly: false));
 
-    private static MetadataReference ReferenceAssembly(CSharpCompilation values)
+    private static MetadataReference EmitAssembly(CSharpCompilation values, bool referenceOnly = true)
     {
         using var stream = new MemoryStream();
-        var result = values.Emit(stream, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false));
+        var result = values.Emit(stream, options: referenceOnly ? new EmitOptions(metadataOnly: true, includePrivateMembers: false) : null);
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
         return MetadataReference.CreateFromImage(stream.ToArray());
     }
@@ -36,6 +39,8 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("ICaseIndexer", "OAHU001", "OAHU001", "this")]
     [InlineData("IComputedInit", "OAHU002", "OAHU002", "Upper")]
     [InlineData("IExplicitPositionalInit", "OAHU002", null, "Text")]
+    [InlineData("IHiddenPositionalInit", "OAHU002", "OAHU002", "Key")]
+    [InlineData("IReferencedInternalSetter", "OAHU001", null, "Name")]
     [InlineData("IMutableStruct", "OAHU003", "OAHU003", "MutableReading")]
     [InlineData("IPrivateSetter", "OAHU001", "OAHU001", "Computed")]
     [InlineData("IReferencedPrivateSetter", "OAHU001", null, "Computed")]
@@ -52,8 +57,26 @@ public sealed class ContractRecordAnalyzerTests
         var source = Compile("ContractWithSourceValues", tree, Values);
         await AssertDiagnostic(source, sourceId, member);
 
-        var metadata = Compile("ContractWithReferencedValues", tree).AddReferences(ReferencedValues.Value);
-        await AssertDiagnostic(metadata, metadataId, contract == "IPrivateSetter" ? member : contract);
+        var consumer = Compile("ContractWithReferencedValues", tree);
+        foreach (var assembly in new[] { ReferenceValues.Value, ImplementationValues.Value })
+            await AssertDiagnostic(consumer.AddReferences(assembly), metadataId, contract == "IPrivateSetter" ? member : contract);
+    }
+
+    [Theory]
+    [InlineData("CSharp9", "LegacyItem", null)]
+    [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
+    [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
+    [InlineData("CSharp10", "LegacyReading", null)]
+    [InlineData("CSharp10", "Ordinary", null)]
+    public async Task Checks_records_imported_from_legacy_compilers(string assembly, string value, string? expectedId)
+    {
+        var contract = CSharpSyntaxTree.ParseText($$"""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IView { IOahuState<{{value}}> Current { get; } }
+            """, cancellationToken: TestContext.Current.CancellationToken);
+        var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", assembly + ".dll"));
+        await AssertDiagnostic(Compile("Consumer", contract).AddReferences(reference), expectedId, "IView");
     }
 
     [Theory]
@@ -130,7 +153,7 @@ public sealed class ContractRecordAnalyzerTests
 
         await AssertDiagnostic(Compile("SharedSource", contracts, value), "OAHU001", "Count");
 
-        var metadata = Compile("SharedMetadata", contracts).AddReferences(ReferenceAssembly(Compile("ItemAssembly", value)));
+        var metadata = Compile("SharedMetadata", contracts).AddReferences(EmitAssembly(Compile("ItemAssembly", value)));
         var diagnostics = await GetDiagnostics(metadata);
         Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU001", diagnostic.Id));
         Assert.Equal(["IFirst", "ISecond"], diagnostics.Select(DiagnosticText).Order(StringComparer.Ordinal));

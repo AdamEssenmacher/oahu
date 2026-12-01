@@ -9,11 +9,11 @@ public sealed record Snapshot(string Name)
 
 public readonly record struct Reading(int Value);
 
-public abstract record Stroke
+public abstract record Stroke(string Color)
 {
     public abstract int Width { get; }
 
-    public sealed record Line(int Pixels) : Stroke
+    public sealed record Line(string Color, int Pixels) : Stroke(Color)
     {
         public override int Width => Pixels;
     }
@@ -62,4 +62,18 @@ public record struct MutableReading(int Value);
 public sealed record ReferencedPrivateSetter(int Value)
 {
     public int Computed { get => Value; private set { } }
+}
+
+public abstract record Row(string Key)
+{
+    public sealed record Card(string Key, string Title) : Row(Key)
+    {
+        public new string Key { get; init; } = Key;
+    }
+}
+
+public sealed record InternalSetter(string Name)
+{
+    public string Name { get; internal set; } = Name;
+    public void Rename(string name) => Name = name;
 }
