@@ -345,28 +345,26 @@ public sealed class KeyedListReconcileTests
         Subscribe,
     }
 
-    // Every way a row's own code can use its source while the source works with that row, at each of the first reads
-    // of the row's key, on a source that is bound and on one that is not. The use is refused, the batch that ran the
-    // row's code is not applied, and the source and its observer hold the same rows afterwards.
+    // Every way a row's own code can use its source while the source works with that row, from Apply and from
+    // Reconcile, on a source that is bound and on one that is not. The row is one the list has already, so its key is
+    // read as the batch is worked out and as it is checked, and it tries at every read. Each try is refused, the batch
+    // that ran the row's code is the only change, and the source and its observer hold the same rows afterwards.
     [Theory]
     [CombinatorialLike]
-    public void A_row_whose_Key_uses_the_source_during_a_batch_is_refused_and_nothing_changes(
-        Use use, bool reconcile, bool bound, int atRead)
+    public void A_row_whose_Key_uses_the_source_during_a_batch_is_refused_and_nothing_else_changes(
+        Use use, bool reconcile, bool bound)
     {
-        using var host = new LoopHarness();
         var source = new KeyedListSource<SlowKeyRow>();
-        var observer = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
-        var subscription = bound ? source.Subscribe(observer) : null;
         var other = new SlowKeyRow("b", null);
         var late = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
-        var reads = 0;
-        Exception? refused = null;
-        var meddling = new SlowKeyRow("a", () =>
+        var armed = false;
+        var refusals = new List<Exception?>();
+        var kept = new SlowKeyRow("a", () =>
         {
-            if (++reads != atRead)
+            if (!armed)
                 return;
 
-            refused = Record.Exception(() =>
+            refusals.Add(Record.Exception(() =>
             {
                 switch (use)
                 {
@@ -384,25 +382,34 @@ public sealed class KeyedListReconcileTests
                         source.Subscribe(late);
                         break;
                 }
-            });
+            }));
         });
 
+        // Filled before this thread has a loop, so the source is unbound unless an observer subscribes.
+        source.Apply([new ListOp<SlowKeyRow>.Insert(0, kept)]);
+        using var host = new LoopHarness();
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
+        var subscription = bound ? source.Subscribe(observer) : null;
+        var replacement = new SlowKeyRow("a", null);
+
+        armed = true;
         if (reconcile)
-            source.Reconcile([meddling]);
+            source.Reconcile([replacement]);
         else
-            source.Apply([new ListOp<SlowKeyRow>.Insert(0, meddling)]);
+            source.Apply([new ListOp<SlowKeyRow>.Replace(0, replacement)]);
+        armed = false;
         host.Dispatcher.RunPosted();
 
-        // The row's code caught the refusal, so the batch that ran it went on, and is the only change.
-        Assert.True(reads >= atRead, "The key was read " + reads + " times.");
-        Assert.IsType<InvalidOperationException>(refused);
-        Assert.Equal([meddling], source.Items);
+        // The row's code caught each refusal, so the batch that ran it went on, and is the only change.
+        Assert.NotEmpty(refusals);
+        Assert.All(refusals, refusal => Assert.IsType<InvalidOperationException>(refusal));
+        Assert.Equal([replacement], source.Items);
         Assert.Empty(late.Values);
         Assert.Equal(bound ? 1 : 0, source.ObserverCount);
         if (bound)
         {
             Assert.Equal(2, observer.Values.Count);
-            Assert.Equal([new ListOp<SlowKeyRow>.Insert(0, meddling)], observer.Values[1]);
+            Assert.Equal([new ListOp<SlowKeyRow>.Replace(0, replacement)], observer.Values[1]);
         }
 
         // The source still works, and a new observer receives the row.
@@ -444,12 +451,7 @@ public sealed class KeyedListReconcileTests
                 foreach (var reconcile in new[] { false, true })
                 {
                     foreach (var bound in new[] { false, true })
-                    {
-                        // An apply reads the key once as it checks its insert, and a reconcile three times: as it
-                        // checks the rows, as it works out the batch and as it checks the batch.
-                        for (var atRead = 1; atRead <= (reconcile ? 3 : 1); atRead++)
-                            rows.Add(new Xunit.TheoryDataRow<Use, bool, bool, int>(use, reconcile, bound, atRead));
-                    }
+                        rows.Add(new Xunit.TheoryDataRow<Use, bool, bool>(use, reconcile, bound));
                 }
             }
 
