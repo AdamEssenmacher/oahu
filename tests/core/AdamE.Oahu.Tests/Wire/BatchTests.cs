@@ -463,6 +463,95 @@ public sealed class BatchTests
     }
 
     [Fact]
+    public void A_write_in_the_count_getter_fails_before_the_batch_header()
+    {
+        var writer = new OahuWriter();
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], () => writer.WriteBool(false));
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteBatch(batch, TaskRow.Write));
+
+        Assert.Contains("Count getter", failure.Message, StringComparison.Ordinal);
+        Assert.Empty(batch.Reads);
+        Assert.Equal("00", Hex.Of(writer.WrittenSpan));
+        Assert.Throws<InvalidOperationException>(() => writer.GetCompletedSpan());
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [InlineData(false, "0100")]
+    [InlineData(true, "")]
+    public void A_mutating_indexer_fails_before_the_final_clear(bool reset, string expectedBytes)
+    {
+        var writer = new OahuWriter();
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], onRead: () =>
+        {
+            if (reset)
+                writer.Reset();
+            else
+                writer.WriteBool(false);
+        });
+
+        var failure = Assert.Throws<InvalidOperationException>(() => writer.WriteBatch(batch, TaskRow.Write));
+
+        Assert.Contains("indexer", failure.Message, StringComparison.Ordinal);
+        Assert.Equal([0], batch.Reads);
+        Assert.Equal(expectedBytes, Hex.Of(writer.WrittenSpan));
+        Assert.Throws<InvalidOperationException>(() => writer.GetCompletedSpan());
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [InlineData(false, "0100")]
+    [InlineData(true, "")]
+    public void A_mutating_key_getter_fails_before_the_operation_and_its_row_writer(bool reset, string expectedBytes)
+    {
+        var writer = new OahuWriter();
+        var row = new RowWithKeyGetter(() =>
+        {
+            if (reset)
+                writer.Reset();
+            else
+                writer.WriteBool(false);
+            return "key";
+        });
+        var rowWrites = 0;
+        var failure = Assert.Throws<InvalidOperationException>(() =>
+            writer.WriteBatch([new ListOp<RowWithKeyGetter>.Insert(0, row)], (w, _) =>
+            {
+                rowWrites++;
+                w.WriteString("key");
+            }));
+
+        Assert.Contains("Key getter", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, rowWrites);
+        Assert.Equal(expectedBytes, Hex.Of(writer.WrittenSpan));
+        Assert.Throws<InvalidOperationException>(() => writer.GetCompletedSpan());
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_count_getter_that_changes_the_nesting_depth_or_faults_the_writer_fails_before_the_header(bool enter)
+    {
+        var writer = new OahuWriter();
+        var batch = new RecordingBatch([new ListOp<TaskRow>.Clear()], () =>
+        {
+            if (enter)
+                writer.EnterNested();
+            else
+                Assert.Throws<InvalidOperationException>(writer.ExitNested);
+        });
+
+        Assert.Throws<InvalidOperationException>(() => writer.WriteBatch(batch, TaskRow.Write));
+
+        Assert.Empty(batch.Reads);
+        Assert.Equal(0, writer.WrittenCount);
+        Assert.Throws<InvalidOperationException>(() => writer.GetCompletedSpan());
+        AssertWritesAgainAfterReset(writer);
+    }
+
+    [Fact]
     public void Each_operation_is_read_once_and_checked_just_before_it_is_written()
     {
         // The insert is read and written before the remove is read and refused.
@@ -823,11 +912,17 @@ public sealed class BatchTests
     {
         writer.Reset();
         writer.WriteBatch([new ListOp<TaskRow>.Insert(0, Milk)], TaskRow.Write);
-        Assert.Equal("01" + "00" + "00" + MilkHex, Hex.Of(writer.WrittenSpan));
+        Assert.Equal("01" + "00" + "00" + MilkHex, Hex.Of(writer.GetCompletedSpan()));
+    }
+
+    private sealed class RowWithKeyGetter(Func<string> getKey) : IOahuKeyed
+    {
+        public string Key => getKey();
     }
 
     // A batch that records which positions are read, to show that each operation is read once.
-    private sealed class RecordingBatch(ListOp<TaskRow>[] operations, Action? onCount = null) : IReadOnlyList<ListOp<TaskRow>>
+    private sealed class RecordingBatch(ListOp<TaskRow>[] operations, Action? onCount = null, Action? onRead = null)
+        : IReadOnlyList<ListOp<TaskRow>>
     {
         public List<int> Reads { get; } = [];
 
@@ -845,6 +940,7 @@ public sealed class BatchTests
             get
             {
                 Reads.Add(index);
+                onRead?.Invoke();
                 return operations[index];
             }
         }
