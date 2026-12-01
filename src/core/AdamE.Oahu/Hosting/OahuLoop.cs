@@ -65,11 +65,12 @@ namespace AdamE.Oahu.Hosting;
 /// platform marks the end of the app as handled does not go on delivering through a loop that broke a rule.
 /// </para>
 /// <para>
-/// <b>Threads.</b> The constructor is called on the loop's thread, and <see cref="Dispose"/> on any thread. Everything
-/// else the loop does runs on its thread too, except checking the thread, posting work and reporting a fault, which
-/// can happen on any thread: there the loop calls only the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and
-/// <see cref="IOahuDispatcher.TryPost"/> and the sink's <see cref="IOahuFaultSink.ReportFault"/>, starts a thread to
-/// end the process if the end of the app cannot be posted, and takes no lock of its own.
+/// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
+/// fault, or inspect a diagnostic with <see cref="GetFirstFault"/> and <see cref="IsFirstFaultDiagnostic"/>. All
+/// other operations run on the loop's thread. When posting work or reporting a fault from another thread, the loop
+/// calls the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and <see cref="IOahuDispatcher.TryPost"/> and the
+/// sink's <see cref="IOahuFaultSink.ReportFault"/> as needed. If it cannot post the end of the app, it starts a
+/// thread to end the process. The loop takes no lock of its own on these paths.
 /// </para>
 /// <para>
 /// The loop installs no <see cref="SynchronizationContext"/>. Where code after an <see langword="await"/> resumes is
