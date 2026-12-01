@@ -204,6 +204,18 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void A_refused_key_shows_its_code_units_in_the_source_error()
+    {
+        var source = new KeyedListSource<Row>();
+
+        var error = Assert.Throws<ArgumentException>(() =>
+            source.Apply([new Op.Insert(0, new Row("ab\u3164\uFE0F\0", "Invalid key"))]));
+
+        Assert.Contains("the row's key \"ab\\u3164\\uFE0F\\u0000\" has U+0000 or a lone surrogate at index 4",
+            error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_null_batch_throws()
     {
         var source = new KeyedListSource<Row>();
