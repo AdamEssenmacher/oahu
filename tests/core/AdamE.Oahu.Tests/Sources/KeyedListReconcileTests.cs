@@ -338,6 +338,81 @@ public sealed class KeyedListReconcileTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void A_row_whose_Key_changes_the_source_while_its_batch_is_checked_makes_the_batch_throw()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<SlowKeyRow>();
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
+        using var subscription = source.Subscribe(observer);
+        var other = new SlowKeyRow("b", null);
+        var once = 0;
+        var meddling = new SlowKeyRow("a", () =>
+        {
+            if (Interlocked.Exchange(ref once, 1) == 0)
+                source.Apply([new ListOp<SlowKeyRow>.Insert(0, other)]);
+        });
+
+        Assert.Throws<InvalidOperationException>(() => source.Apply([new ListOp<SlowKeyRow>.Insert(0, meddling)]));
+        host.Dispatcher.RunPosted();
+
+        // The rows are as the key left them, and the observer holds the same.
+        Assert.Equal([other], source.Items);
+        Assert.Equal([new ListOp<SlowKeyRow>.Insert(0, other)], observer.Values[1]);
+        Assert.Equal(2, observer.Values.Count);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(7)]
+    [InlineData(8)]
+    public void Whenever_a_rows_Key_changes_the_source_during_Reconcile_the_observer_holds_the_sources_rows(int atRead)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<SlowKeyRow>();
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<SlowKeyRow>>>();
+        using var subscription = source.Subscribe(observer);
+        var other = new SlowKeyRow("b", null);
+        var reads = 0;
+        var meddling = new SlowKeyRow("a", () =>
+        {
+            if (++reads == atRead)
+                source.Apply([new ListOp<SlowKeyRow>.Insert(source.Items.Count, other)]);
+        });
+
+        // Before its rows are taken, the change is part of what Reconcile starts from; after that, Reconcile throws.
+        var thrown = Record.Exception(() => source.Reconcile([meddling]));
+        host.Dispatcher.RunPosted();
+
+        Assert.True(thrown is null or InvalidOperationException, thrown?.ToString());
+        var held = new List<string>();
+        foreach (var operation in observer.Values.SelectMany(batch => batch))
+        {
+            switch (operation)
+            {
+                case ListOp<SlowKeyRow>.Insert(var index, var row):
+                    held.Insert(index, row.Name);
+                    break;
+                case ListOp<SlowKeyRow>.Remove(var index):
+                    held.RemoveAt(index);
+                    break;
+                case ListOp<SlowKeyRow>.Clear:
+                    held.Clear();
+                    break;
+                default:
+                    Assert.Fail("Unexpected " + operation);
+                    break;
+            }
+        }
+
+        Assert.Equal(source.Items.Select(row => row.Name), held);
+    }
+
     // A row that runs an action when its key is read.
     private sealed record SlowKeyRow(string Name, Action? WhenKeyRead) : IOahuKeyed
     {

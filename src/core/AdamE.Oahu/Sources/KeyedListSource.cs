@@ -145,6 +145,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// has already, a replace that changes the row's key, a null row, or an inserted row whose key is null or holds
     /// U+0000 or a lone surrogate.
     /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The source's rows were changed while the batch was checked, as by a row's own Key. The batch is not applied.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the batch holds. The fault is reported
     /// too, and nothing changes.
@@ -172,11 +175,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             loop.CheckThread(AppliedOffThreadMessage);
         }
 
-        CheckExpected(expected);
-        if (operations.IsEmpty)
+        if (!Commit(operations, expected))
             return;
-
-        (_items, _keys) = Check(operations, _items, _keys);
 
         // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
         // further delivery, so what was added for it would only pile up.
@@ -210,8 +210,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </remarks>
     /// <param name="rows">The rows the list should have.</param>
     /// <exception cref="InvalidOperationException">
-    /// The source's rows were changed while the batch was worked out, as by a row's own Equals. The batch is not
-    /// applied.
+    /// The source's rows were changed while the batch was worked out or checked, as by a row's own Equals or Key. The
+    /// batch is not applied.
     /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="rows"/> is null.</exception>
     /// <exception cref="ArgumentException">
@@ -406,11 +406,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             if (loop is not null)
                 return loop;
 
-            CheckExpected(expected);
-            if (operations.IsEmpty)
+            if (!Commit(operations, expected))
                 return null;
 
-            (_items, _keys) = Check(operations, _items, _keys);
             if (OahuLoop.ForCurrentThread is { } here)
                 Volatile.Write(ref _loop, here);
             return null;
@@ -511,15 +509,29 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             : $"the row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}";
     }
 
-    private void CheckExpected(ImmutableList<T>? expected)
+    // Changes the rows by the operations, and says whether there were any. The rows change only if they are still the
+    // rows the batch is for: those it was worked out for, when expected is given, and those it was checked against.
+    // Working a batch out and checking it run the rows' own code, their Equals and their Key, which could change this
+    // source; applying the batch then would put back the rows from before that change.
+    private bool Commit(ImmutableArray<ListOp<T>> operations, ImmutableList<T>? expected)
     {
-        if (expected is not null && !ReferenceEquals(expected, _items))
-        {
-            throw new InvalidOperationException(
-                "The rows of the keyed-list source were changed while Reconcile worked out its batch, as by a row's " +
-                "own Equals. The batch was not applied.");
-        }
+        var before = _items;
+        if (expected is not null && !ReferenceEquals(expected, before))
+            throw RowsChanged();
+        if (operations.IsEmpty)
+            return false;
+
+        var (items, keys) = Check(operations, before, _keys);
+        if (!ReferenceEquals(_items, before))
+            throw RowsChanged();
+
+        (_items, _keys) = (items, keys);
+        return true;
     }
+
+    private static InvalidOperationException RowsChanged() =>
+        new("The rows of the keyed-list source were changed while a batch for them was worked out or checked, as by a " +
+            "row's own Equals or Key. The batch was not applied.");
 
     private static ArgumentException RowNotValid(int position, string why) =>
         new($"The row at position {position} is not valid: {why}. Nothing was changed.", "rows");
