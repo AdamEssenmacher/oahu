@@ -32,7 +32,7 @@ public sealed class OahuTestLoop : IDisposable
     private Action? _unthrownFault;
     private bool _faulted;
 
-    // The test loop's thread only, except that Dispose reads _ended first on any thread.
+    // The test loop's thread only, except _ended, which Dispose reads and writes on any thread.
     private volatile bool _ended;
     private bool _running;
 
@@ -259,7 +259,7 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     private static ObjectDisposedException Over() =>
-        new(nameof(OahuTestLoop), "The test loop is over: posted work threw, or it was finished or disposed.");
+        new(nameof(OahuTestLoop), "The test loop is over: posted work threw, a run timed out, or it was finished or disposed.");
 
     // A run that timed out leaves the test loop over, as queued work that threw does: what the run was waiting for may
     // still post.

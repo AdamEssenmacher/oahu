@@ -139,7 +139,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 7. **After the end, posts are dropped.** The test loop accepts them and never runs them. A run or `Finish()` after the end throws an `ObjectDisposedException`.
 8. **Threads.** Posting works on any thread. A run or `Finish()` on another thread, a run inside a run, and `Finish()` or `Dispose()` inside running work throw an `InvalidOperationException`.
 
-The test loop differs from a real host in one way: an exception from posted work fails the test instead of ending the process.
+The test loop is not a real host: an exception from posted work fails the test instead of ending the process, and a post after the end is accepted and dropped, where a host refuses work it will not run.
 
 ```csharp
 public sealed class Editor
