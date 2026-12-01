@@ -24,6 +24,8 @@ jobs:
         working-directory: tests/conformance/kotlin/windows-device-name
         shell: pwsh
         run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_17_X64
+          $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
           [Environment]::OSVersion.VersionString
           java -version
           kotlinc -version
