@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Three sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The last source, `KeyedListSource<T>`, arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer, and the keyed-list source changes only by batches of operations: it cannot yet work out the batch that leads to a given list of rows. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -52,7 +52,7 @@ A disposed loop drops any work it is given, without throwing. So a view model th
 
 A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop. It never binds to another loop after that, not even a new loop on the same thread once its own is disposed. For a state, a change is a set that changes the value: setting it to a value equal to its current one changes nothing, and binds nothing. An editable source binds at its first edit too, whether or not the edit changes the value, as [the editable source](#the-editable-source) says.
 
-Before it is bound, a state source does this; the other sources give their own rules when they arrive:
+Before it is bound, a state source does this. An editable source and a keyed-list source do the same, with a batch in place of a set for a keyed list, and with the one difference for an edit given below; [the event source](#the-event-source) gives its own rule:
 
 - **A subscribe on a thread with no loop throws** an `InvalidOperationException`, and subscribes and binds nothing. This is not a fault: no loop is involved, so there is no host to report it to.
 - **A change on a thread with no loop changes the value**, and the source stays unbound. No one can have subscribed yet, so there is no one to deliver to. This lets a view model be set up on a thread with no loop, such as a worker thread, before anything subscribes. An editable source is set up there with `Set`: its `Edit` binds as a subscribe does, so on a thread with no loop it throws an `InvalidOperationException`, and changes and binds nothing. Such a change and the binding never overlap: a change that races the first subscribe on the loop's thread either completes before the source binds, and the new observer receives its value during its subscribe, or finds the source bound, and is a fault that changes nothing.
@@ -94,6 +94,16 @@ public EditableSource<string> Title { get; } = new("", (current, proposed) => pr
 ```
 
 An edit binds the source to its thread's loop first, as a subscribe does, so the accept function always runs on the loop's thread. An edit on another thread is a fault, and an edit on a thread with no loop, before the source is bound, throws an `InvalidOperationException`; the accept function is not called for either. An edit that is refused still binds the source. An exception the accept function throws goes to the code that called `Edit`, and its result is not set.
+
+### The keyed-list source
+
+`KeyedListSource<T>` delivers as [Keyed lists](contracts.md#keyed-lists) says. `Apply` takes a batch and changes `Items` at once, by the whole batch or not at all. It checks each operation against the rows as the operations before it leave them. A batch with an operation that is not valid throws an `ArgumentException` to the code that applied it, and changes, queues and binds nothing. So does a batch with a null operation or a null row, or one that inserts a row whose key is null or holds U+0000 or a lone surrogate, as [Rows and keys](contracts.md#rows-and-keys) forbids. A batch with no operations changes nothing either, and throws nothing.
+
+Its delivery is one entry of the loop's queue, queued at its first batch since its last delivery. It gives each observer the operations applied since that observer's last batch, or since its subscribe, as one batch: all of them up to that observer's own callback. While the source has no observers, a batch queues nothing: a later observer receives the rows during its subscribe.
+
+It keeps the rules of [the state source](#the-state-source) for its loop, with a batch that changes the rows in place of a set that changes the value: what binds it, a change before it is bound, the threads it is used on, and how it follows its loop. A batch on another thread is a fault whatever it holds, once the source is bound. A batch an observer applies during its callback reaches the observers after it in the batch they are about to receive, and reaches that observer, and those before it, as another batch later in the same turn.
+
+`IndexOf` gives the index of the row with a key, for the operations that take an index. The rows are kept in a list that shares what a batch does not change with the list before it, so a list `Items` returned stays as it was.
 
 ### The event source
 

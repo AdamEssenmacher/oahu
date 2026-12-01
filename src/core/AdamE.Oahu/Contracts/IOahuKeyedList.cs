@@ -26,8 +26,8 @@ namespace AdamE.Oahu;
 /// <para>
 /// A batch is applied all together or not at all. When the view model applies a batch, <see cref="Items"/> changes at
 /// once by all of it. A batch with an operation that is not valid changes nothing: <see cref="Items"/> stays as it
-/// was, and nothing is delivered. Whether such a batch is thrown to the caller or reported as a fault is specified
-/// with the sources. A batch with no operations changes nothing and delivers nothing.
+/// was, and nothing is delivered. <see cref="KeyedListSource{T}"/>, Oahu's own source, throws such a batch to the
+/// caller. A batch with no operations changes nothing and delivers nothing.
 /// </para>
 /// <para>
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
@@ -67,11 +67,12 @@ namespace AdamE.Oahu;
 /// A keyed list is used only on the UI thread: <see cref="Items"/> is read there, observers subscribe and dispose
 /// their subscriptions there, and batches are delivered there. Changing a keyed list on another thread is a fault
 /// once its source is bound to a loop. Reading <see cref="Items"/>, subscribing or disposing a subscription on another
-/// thread is a mistake too; whether Oahu reports it as a fault is specified with the sources, so an implementation
-/// must not rely on it being allowed.
+/// thread is a mistake too, so an implementation must not rely on it being allowed.
+/// <see cref="KeyedListSource{T}"/> says what Oahu's own source does.
 /// </para>
 /// <para>
-/// An exception thrown by an observer is a fault. The details arrive with the sources.
+/// An exception thrown by an observer is a fault. <see cref="KeyedListSource{T}"/> gives the details for Oahu's own
+/// source.
 /// </para>
 /// <para>
 /// What the exporter and the native model do, which is not the implementation's work: the exporter writes each batch,

@@ -210,3 +210,9 @@ AdamE.Oahu.EditableSource<T>.Edit(T value) -> void
 AdamE.Oahu.EditableSource<T>.EditableSource(T initial, System.Func<T, T, T>? accept = null) -> void
 AdamE.Oahu.EditableSource<T>.Set(T value) -> void
 AdamE.Oahu.EditableSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
+AdamE.Oahu.KeyedListSource<T>
+AdamE.Oahu.KeyedListSource<T>.Apply(System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>! batch) -> void
+AdamE.Oahu.KeyedListSource<T>.IndexOf(string! key) -> int
+AdamE.Oahu.KeyedListSource<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
+AdamE.Oahu.KeyedListSource<T>.KeyedListSource() -> void
+AdamE.Oahu.KeyedListSource<T>.Subscribe(System.IObserver<System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<T>!>!>! observer) -> System.IDisposable!

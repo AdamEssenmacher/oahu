@@ -31,7 +31,8 @@ namespace AdamE.Oahu;
 /// U+0000: the wire format writes a lone surrogate as U+FFFD, and a runtime whose strings cannot hold U+0000 reads
 /// each U+0000 as U+FFFD, so two different keys could otherwise arrive as one. A surrogate pair, U+FFFD itself and an
 /// empty key are allowed. <see cref="Wire.OahuWriter.WriteBatch{T}"/> refuses a row whose key breaks this rule, with
-/// an <see cref="System.ArgumentException"/>, when it writes the row. Keys are compared ordinally, by their
+/// an <see cref="System.ArgumentException"/>, when it writes the row, and <see cref="KeyedListSource{T}.Apply"/>
+/// refuses it the same way when a batch inserts the row. Keys are compared ordinally, by their
 /// UTF-16 code units, with no culture and no Unicode normalization, so two strings that differ only in normalization
 /// are two keys.
 /// </para>
