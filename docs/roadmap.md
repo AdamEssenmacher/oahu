@@ -52,6 +52,9 @@ Android follows iOS with the same three native layers. These milestones are less
 
 - [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
+
+  On each supported Windows build platform, compile generated types for all 22 [device names](contracts.md#names) through the Android build, including any intermediate class directories. Load and use each expected class from the final output, including `Nul`, so that a missing class fails the check even if compilation succeeds. If a supported build loses a class or cannot write it, decide whether its output path can preserve the declared names or the naming rule must change before claiming support. The [hand-written `Aux` probe](../tests/conformance/kotlin/windows-device-name/README.md) gives the directory and JAR results for that name.
+
 - [ ] **17. Android host.** The binding, the port, screen lookup, and showing a container or a mount in a .NET Android app; the build targets for the app's Gradle module; the `AdamE.Oahu.Android` package.
 - [ ] **18. Android release gate.** The checks of milestone 13 for Android, and the first preview package of `AdamE.Oahu.Android`.
 
