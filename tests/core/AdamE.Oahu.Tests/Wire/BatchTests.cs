@@ -467,8 +467,8 @@ public sealed class BatchTests
         // An ellipsis in the key is escaped, so that it cannot be taken for a cut.
         ("a\u2026b\0", "a\\u2026b\\u0000", "U+0000", 3),
 
-        // Control characters are escaped, and so are a backslash and a double quote; other characters are not.
-        ("q\"\\\t\u0001\u007f\u0085\u00e9\0", "q\\\"\\\\\\u0009\\u0001\\u007F\\u0085\u00e9\\u0000", "U+0000", 8),
+        // The ends of printable ASCII stay visible. Quotes, backslashes and code units outside it are escaped.
+        (" ~\"\\\u001F\u007F\u0085\u00E9\0", " ~\\\"\\\\\\u001F\\u007F\\u0085\\u00E9\\u0000", "U+0000", 8),
 
         // An invisible char before the reported one is escaped, so the reported index can be counted in the printed key.
         ("ab\u200B\0", "ab\\u200B\\u0000", "U+0000", 3),
@@ -476,8 +476,11 @@ public sealed class BatchTests
         // A key mixing format characters, separators, a space, a control character, a backslash and a letter.
         ("\u200D \u00A0\u2028x\u2029\u3000\\\u202E\t\u00AD\0", "\\u200D \\u00A0\\u2028x\\u2029\\u3000\\\\\\u202E\\u0009\\u00AD\\u0000", "U+0000", 11),
 
-        // A space and letters of other scripts print as themselves.
-        (" \u0434\u4E2D\u0639\u05E9 \0", " \u0434\u4E2D\u0639\u05E9 \\u0000", "U+0000", 6),
+        // A space prints as itself. Each letter outside ASCII occupies one escaped code unit here.
+        (" \u0434\u4E2D\u0639\u05E9 \0", " \\u0434\\u4E2D\\u0639\\u05E9 \\u0000", "U+0000", 6),
+
+        // Invisible letters and marks, private-use and unassigned characters follow the same rule.
+        ("\u115F\u1160\u3164\uFFA0\u034F\uFE0F\uE000\u0378\0", "\\u115F\\u1160\\u3164\\uFFA0\\u034F\\uFE0F\\uE000\\u0378\\u0000", "U+0000", 8),
 
         // A format character beyond U+FFFF is escaped as the two halves of its surrogate pair, as any pair is.
         ("\U000E0001\U0001D173\0", "\\uDB40\\uDC01\\uD834\\uDD73\\u0000", "U+0000", 4),
