@@ -141,6 +141,10 @@ public sealed class OahuTestLoop : IDisposable
             fault = _unthrownFault;
             _unthrownFault = null;
             left = _queue.Count > 0;
+
+            // Under the same lock, so that a post from another thread is either checked here or dropped as one after
+            // the end.
+            Drop();
         }
 
         End();
@@ -212,15 +216,17 @@ public sealed class OahuTestLoop : IDisposable
     {
         while (true)
         {
-            if (clock.Elapsed > RunTimeout)
-                throw TimedOut();
-
             Action? next = null;
             var over = false;
             lock (_gate)
             {
-                while (!_queue.TryDequeue(out next))
+                while (true)
                 {
+                    // The time is checked before each piece of work is taken, also after a wait.
+                    var left = RunTimeout - clock.Elapsed;
+                    if (left <= TimeSpan.Zero || _queue.TryDequeue(out next))
+                        break;
+
                     // Disposed from another thread during the run: what was queued is dropped, and nothing more will
                     // arrive.
                     over = _over;
@@ -228,9 +234,6 @@ public sealed class OahuTestLoop : IDisposable
                         break;
                     if (until is null || until())
                         return;
-                    var left = RunTimeout - clock.Elapsed;
-                    if (left <= TimeSpan.Zero)
-                        break;
                     Monitor.Wait(_gate, (int)Math.Ceiling(Math.Min(left.TotalMilliseconds, int.MaxValue)));
                 }
 
