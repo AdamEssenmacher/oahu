@@ -346,12 +346,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
-        var items = _items;
-        var replay = ImmutableArray.CreateBuilder<ListOp<T>>(items.Count + 1);
-        replay.Add(new ListOp<T>.Clear());
-        foreach (var row in items)
-            replay.Add(new ListOp<T>.Insert(replay.Count - 1, row));
-
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The
         // operations pending for the others are in the rows it receives now.
         var subscription = new Subscription(this, observer, _pendingEnd);
@@ -359,11 +353,20 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         _live++;
         try
         {
-            SourceLoop.Deliver<IReadOnlyList<ListOp<T>>>(loop, observer, replay.MoveToImmutable());
+            if (loop.TryBeginObserverDelivery())
+            {
+                var items = _items;
+                var replay = ImmutableArray.CreateBuilder<ListOp<T>>(items.Count + 1);
+                replay.Add(new ListOp<T>.Clear());
+                foreach (var row in items)
+                    replay.Add(new ListOp<T>.Insert(replay.Count - 1, row));
+
+                SourceLoop.NotifyObserver<IReadOnlyList<ListOp<T>>>(loop, observer, replay.MoveToImmutable());
+            }
         }
         catch
         {
-            // Only the end of the app gets here. The caller gets no subscription to dispose, so none may stay.
+            // The caller gets no subscription to dispose if building the replay or reporting a fault throws.
             subscription.Detach();
             throw;
         }

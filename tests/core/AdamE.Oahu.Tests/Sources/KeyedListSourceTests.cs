@@ -386,7 +386,10 @@ public sealed class KeyedListSourceTests
         using var host = new LoopHarness();
         var list = Filled(A);
         using var listSubscription = list.Subscribe(new CountingObserver<Batch>());
+        var replayRows = Filled([.. Enumerable.Range(0, 4096).Select(i => new Row($"row{i}", ""))]);
         var duringTurn = new RecordingObserver<Batch>();
+        IDisposable? duringSubscription = null;
+        long subscribeBytes = -1;
         var pendingAfterOverflow = -1;
         var state = new StateSource<int>(0);
         var events = new EventSource<int>();
@@ -397,7 +400,9 @@ public sealed class KeyedListSourceTests
             {
                 list.Apply(Enumerable.Repeat<Op>(new Op.Clear(), 1_000_001).ToArray());
                 pendingAfterOverflow = list.PendingCount;
-                using var subscription = list.Subscribe(duringTurn);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                duringSubscription = replayRows.Subscribe(duringTurn);
+                subscribeBytes = GC.GetAllocatedBytesForCurrentThread() - before;
             }
         }));
         var last = new RecordingObserver<int>();
@@ -413,6 +418,11 @@ public sealed class KeyedListSourceTests
         Assert.Contains("1,000,000 keyed-list operations", fault.Message);
         Assert.DoesNotContain(1, last.Values);
         Assert.Empty(duringTurn.Values);
+        // The subscription can allocate, but even the replay's array of references alone would exceed this bound.
+        Assert.InRange(subscribeBytes, 0, (replayRows.Items.Count * IntPtr.Size) - 1);
+        Assert.Equal(1, replayRows.ObserverCount);
+        duringSubscription!.Dispose();
+        Assert.Equal(0, replayRows.ObserverCount);
         Assert.Equal(0, pendingAfterOverflow);
         Assert.Empty(list.Items);
         var afterTurn = new RecordingObserver<Batch>();

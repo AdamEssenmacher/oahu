@@ -223,19 +223,20 @@ public sealed class DeliveryTurnTests
         rows.Apply([new ListOp<Row>.Insert(0, row)]);
         var stateObserver = new RecordingObserver<int>();
         var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
-        var callbackNumber = 0;
-        var boundary = new EventSource<int>();
-        boundary.Subscribe(new RecordingObserver<int>(then: _ =>
+        var lastAllowed = new RecordingObserver<IReadOnlyList<ListOp<Row>>>(then: _ =>
         {
-            using var stateSubscription = state.Subscribe(stateObserver);
             using var listSubscription = rows.Subscribe(listObserver);
-            callbackNumber = burstObserver.Count + 1;
+            using var stateSubscription = state.Subscribe(stateObserver);
+        });
+        host.Loop.Enqueue(new LoggingEntry("subscribe", _log, () =>
+        {
+            using var finalDelivery = rows.Subscribe(lastAllowed);
         }));
-        boundary.Publish(0);
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal(1_000_000, callbackNumber);
+        Assert.Equal(999_999, burstObserver.Count);
+        Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(lastAllowed.Values));
         Assert.Empty(stateObserver.Values);
         Assert.Empty(listObserver.Values);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
