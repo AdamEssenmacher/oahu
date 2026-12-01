@@ -152,20 +152,27 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     public void Apply(IReadOnlyList<ListOp<T>> batch)
     {
         ArgumentNullException.ThrowIfNull(batch);
+        ApplyTo(expected: null, batch);
+    }
 
+    // Applies the batch. When expected is given, the batch was worked out for those rows, and is applied only if they
+    // are the rows still.
+    private void ApplyTo(ImmutableList<T>? expected, IReadOnlyList<ListOp<T>> batch)
+    {
         var loop = Volatile.Read(ref _loop);
         loop?.CheckThread(AppliedOffThreadMessage);
 
         var operations = ImmutableArray.CreateRange(batch);
         if (loop is null)
         {
-            loop = ApplyUnbound(operations);
+            loop = ApplyUnbound(operations, expected);
             if (loop is null)
                 return;
 
             loop.CheckThread(AppliedOffThreadMessage);
         }
 
+        CheckExpected(expected);
         if (operations.IsEmpty)
             return;
 
@@ -202,6 +209,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </para>
     /// </remarks>
     /// <param name="rows">The rows the list should have.</param>
+    /// <exception cref="InvalidOperationException">
+    /// The source's rows were changed while the batch was worked out, as by a row's own Equals. The batch is not
+    /// applied.
+    /// </exception>
     /// <exception cref="ArgumentNullException"><paramref name="rows"/> is null.</exception>
     /// <exception cref="ArgumentException">
     /// A row is null, a row's key is null or holds U+0000 or a lone surrogate, or two rows have one key.
@@ -236,13 +247,23 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             {
                 if (_loop is null)
                 {
-                    Apply(KeyedListDiff.Between(_items, next, keys));
+                    DiffAndApply(next, keys);
                     return;
                 }
             }
         }
 
-        Apply(KeyedListDiff.Between(_items, next, keys));
+        // Bound while the rows were read, perhaps: the rows are compared only on the loop's thread.
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+        DiffAndApply(next, keys);
+    }
+
+    // The batch is applied only to the rows it was worked out for: comparing rows runs their own Equals, which could
+    // change this source.
+    private void DiffAndApply(List<T> next, HashSet<string> keys)
+    {
+        var items = _items;
+        ApplyTo(items, KeyedListDiff.Between(items, next, keys));
     }
 
     /// <summary>
@@ -375,13 +396,15 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     // to, for the caller to go on with, or null when the batch is done. No one has subscribed to an unbound source, so
     // there is nothing to queue; the batch is applied here so that it either completes before a subscribe binds the
     // source, and that observer receives its rows, or finds the source bound.
-    private OahuLoop? ApplyUnbound(ImmutableArray<ListOp<T>> operations)
+    private OahuLoop? ApplyUnbound(ImmutableArray<ListOp<T>> operations, ImmutableList<T>? expected)
     {
         lock (_subscriptions)
         {
             var loop = _loop;
             if (loop is not null)
                 return loop;
+
+            CheckExpected(expected);
             if (operations.IsEmpty)
                 return null;
 
@@ -484,6 +507,16 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         return index < 0
             ? null
             : $"the row's key \"{OahuWriter.PrintableKey(key, index)}\" has U+0000 or a lone surrogate at index {index}";
+    }
+
+    private void CheckExpected(ImmutableList<T>? expected)
+    {
+        if (expected is not null && !ReferenceEquals(expected, _items))
+        {
+            throw new InvalidOperationException(
+                "The rows of the keyed-list source were changed while Reconcile worked out its batch, as by a row's " +
+                "own Equals. The batch was not applied.");
+        }
     }
 
     private static ArgumentException RowNotValid(int position, string why) =>

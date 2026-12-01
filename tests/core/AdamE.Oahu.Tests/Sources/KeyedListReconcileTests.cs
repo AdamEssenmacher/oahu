@@ -227,19 +227,74 @@ public sealed class KeyedListReconcileTests
         Exception? moveThrew = null;
         var mover = new Thread(() =>
         {
-            comparing.Wait();
+            if (!comparing.Wait(TimeSpan.FromSeconds(30)))
+                return;
             moveThrew = Record.Exception(() => source.Apply([new ListOp<PausingRow>.Move(0, 1)]));
             moved.Set();
-        });
+        })
+        {
+            IsBackground = true,
+        };
         mover.Start();
 
         OtherThread.Run(() => source.Reconcile([pausing]));
-        mover.Join();
+        Assert.True(mover.Join(TimeSpan.FromSeconds(30)));
 
         // The move waited for the reconcile, and then was not valid for the one row left.
         Assert.False(movedDuringReconcile);
         Assert.IsType<ArgumentException>(moveThrew);
         Assert.Equal("b", Assert.Single(source.Items).Key);
+    }
+
+    [Fact]
+    public void A_row_whose_Equals_changes_the_source_makes_it_throw_and_its_batch_is_not_applied()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<PausingRow>();
+        var first = new PausingRow("a", null);
+        var second = new PausingRow("b", null);
+        source.Apply([new ListOp<PausingRow>.Insert(0, first), new ListOp<PausingRow>.Insert(1, second)]);
+        var meddling = new PausingRow("b", () => source.Apply([new ListOp<PausingRow>.Move(0, 1)]));
+
+        Assert.Throws<InvalidOperationException>(() => source.Reconcile([meddling]));
+
+        // The rows are as the row's Equals left them: the batch worked out for [a, b] was not applied to [b, a].
+        Assert.Equal(["b", "a"], source.Items.Select(row => row.Key));
+    }
+
+    [Fact]
+    public void Rows_are_not_compared_off_the_loops_thread_when_the_source_was_bound_while_they_were_read()
+    {
+        // Filled before this thread has a loop, so the source is unbound when the worker starts.
+        var source = new KeyedListSource<PausingRow>();
+        source.Apply([new ListOp<PausingRow>.Insert(0, new PausingRow("a", null))]);
+        using var host = new LoopHarness();
+        var compared = false;
+        using var reading = new ManualResetEventSlim();
+        using var bound = new ManualResetEventSlim();
+
+        IEnumerable<PausingRow> Rows()
+        {
+            reading.Set();
+            Assert.True(bound.Wait(TimeSpan.FromSeconds(30)));
+            yield return new PausingRow("a", () => compared = true);
+        }
+
+        Exception? thrown = null;
+        var worker = new Thread(() => thrown = Record.Exception(() => source.Reconcile(Rows())))
+        {
+            IsBackground = true,
+        };
+
+        // The worker reads the rows while the source is unbound; this thread binds it before the worker goes on.
+        worker.Start();
+        Assert.True(reading.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        using var subscription = source.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<PausingRow>>>());
+        bound.Set();
+        Assert.True(worker.Join(TimeSpan.FromSeconds(30)));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.False(compared);
     }
 
     // A row that runs an action when it is compared with another, as the diff does for a kept row.
