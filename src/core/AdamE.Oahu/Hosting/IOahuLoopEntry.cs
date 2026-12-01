@@ -9,4 +9,7 @@ internal interface IOahuLoopEntry
 {
     /// <summary>Runs the entry, on the loop's thread, during a delivery turn.</summary>
     void Run();
+
+    /// <summary>Releases work for a discarded entry, on the loop's thread. Must not run user code.</summary>
+    void Drop() { }
 }

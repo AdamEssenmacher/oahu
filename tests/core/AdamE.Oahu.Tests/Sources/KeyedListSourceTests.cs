@@ -626,21 +626,56 @@ public sealed class KeyedListSourceTests
         Assert.Equal(1, source.SubscriptionCount);
     }
 
-    [Fact]
-    public void After_the_loop_stops_operations_are_not_kept()
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void A_dropped_delivery_releases_its_operations_while_the_source_is_still_observed(StateSourceLoopTests.LoopEnd end)
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
-        using var subscription = source.Subscribe(new RecordingObserver<Batch>());
-        host.Dispatcher.Mode = PostMode.Refuses;
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        if (end == StateSourceLoopTests.LoopEnd.Stopped)
+            host.Dispatcher.Mode = PostMode.Refuses;
         source.Apply([new Op.Insert(0, A)]);
-        Assert.True(host.Loop.IsStopped);
-        var kept = source.PendingCount;
+        if (end == StateSourceLoopTests.LoopEnd.Faulted)
+            host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+        if (end == StateSourceLoopTests.LoopEnd.Disposed)
+            host.Dispose();
 
-        source.Apply([new Op.Insert(1, B)]);
-        source.Apply([new Op.Insert(2, C)]);
+        Assert.Equal(0, source.PendingCount);
+        source.Apply([new Op.Remove(0)]);
+        Assert.Empty(source.Items);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
+    }
 
-        Assert.Equal(kept, source.PendingCount);
+    [Fact]
+    public void Disposing_the_loop_inside_a_delivery_drops_only_the_later_entry()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var first = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert])
+            {
+                source.Apply([new Op.Insert(1, B)]);
+                host.Dispose();
+            }
+        });
+        using var firstSubscription = source.Subscribe(first);
+        var second = new RecordingObserver<Batch>();
+        using var secondSubscription = source.Subscribe(second);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(2, first.Values.Count);
+        Assert.Equal([new Op.Insert(0, A)], first.Values[1]);
+        Assert.Equal(2, second.Values.Count);
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], second.Values[1]);
+        Assert.Equal(0, source.PendingCount);
     }
 
     [Fact]

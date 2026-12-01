@@ -200,6 +200,63 @@ public sealed class EventSourceLoopTests
         }
     }
 
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void A_dropped_delivery_releases_its_occurrence_while_the_source_is_still_observed(StateSourceLoopTests.LoopEnd end)
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<object>();
+        var observer = new RecordingObserver<object>();
+        using var subscription = source.Subscribe(observer);
+        if (end == StateSourceLoopTests.LoopEnd.Stopped)
+            host.Dispatcher.Mode = PostMode.Refuses;
+        var occurrence = PublishNew(source);
+        if (end == StateSourceLoopTests.LoopEnd.Faulted)
+            host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+        if (end == StateSourceLoopTests.LoopEnd.Disposed)
+            host.Dispose();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(occurrence.IsAlive);
+        Assert.Empty(observer.Values);
+        GC.KeepAlive(source);
+    }
+
+    [Fact]
+    public void Disposing_the_loop_inside_a_delivery_drops_only_the_later_occurrences()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<object>();
+        var first = new object();
+        var second = new object();
+        WeakReference? later = null;
+        var observer = new RecordingObserver<object>(then: value =>
+        {
+            if (value == first)
+            {
+                later = PublishNew(source);
+                host.Dispose();
+            }
+        });
+        using var subscription = source.Subscribe(observer);
+        source.Publish(first);
+        source.Publish(second);
+        host.Dispatcher.RunNext();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.Equal([first, second], observer.Values);
+        Assert.False(later!.IsAlive);
+        GC.KeepAlive(source);
+    }
+
     [Fact]
     public void An_occurrence_queued_before_a_fault_in_the_same_turn_is_still_delivered()
     {

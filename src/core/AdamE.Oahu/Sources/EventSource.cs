@@ -38,7 +38,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Publish"/> does
 /// nothing and <see cref="Subscribe"/> succeeds, but the observer receives nothing, and nothing is thrown. On another
-/// thread they are still faults.
+/// thread they are still faults. When the loop drops a delivery, the source releases its pending occurrences.
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, and the other observers still
@@ -173,6 +173,14 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         return subscription;
     }
 
+    void IOahuLoopEntry.Drop()
+    {
+        _queued = false;
+        // If a later entry is dropped during this delivery, finish this delivery's original occurrences first.
+        if (!_delivering)
+            _pending.Clear();
+    }
+
     /// <summary>Delivers the occurrences pending now, in the order published.</summary>
     void IOahuLoopEntry.Run()
     {
@@ -201,6 +209,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         finally
         {
             _delivering = false;
+            // A nested end of the app may have interrupted this entry. A later entry, if queued, owns what remains.
+            if (!_queued)
+                _pending.Clear();
             if (_disposedWhileDelivering)
             {
                 _disposedWhileDelivering = false;
