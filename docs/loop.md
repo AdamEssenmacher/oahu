@@ -164,7 +164,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 3. **Exceptions during a run.** When a run reaches a posted termination action, the test host throws a fresh `OahuFaultException` for the loop's first fault. If that loop's diagnostic escapes the run, even from the test's own call, the test loop ends and `Finish()` counts the fault as observed. Any exception escaping queued work also ends the test loop. In both cases the remaining queue and later posts are dropped, and subsequent runs throw `ObjectDisposedException`.
 
    Other exceptions from the test's own action, or from its async code before it returns a task, leave the queue in place. If the returned task fails with one of those exceptions, the run throws it after the queue has drained. In these cases the test loop can run again.
-4. **Time limit.** A run that lasts longer than `RunTimeout`, ten seconds unless set, throws a `TimeoutException`. The time starts with the test's own call, and is checked after it, between pieces of work and while the run waits. After it, the test loop is over, as after an exception from queued work.
+4. **Time limit.** The deadline is `RunTimeout`, ten seconds unless set. The time starts with the test's own call and is checked after it, between pieces of work and while the run waits. At the deadline, the run throws an `OahuFaultException` for the loop's first fault if one was recorded. Otherwise it throws a `TimeoutException`. Either exception ends the test loop and drops the remaining queue. A later `Finish()` does not repeat a fault the run threw.
 
    A delivery turn counts as one piece of work. If that turn finishes 100 rounds with work still pending, the loop reports a fault.
 
