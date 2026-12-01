@@ -434,12 +434,8 @@ public sealed class KeyedListSourceTests
         var end = Assert.Throws<OahuFaultException>(() => source.Subscribe(modal));
 
         Assert.Same(fault, end.InnerException);
-
-        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
-        // would, shows that the observer is not subscribed: with no observer, the batch queues nothing for it.
-        source.Apply([new Op.Insert(0, A)]);
-        ((AdamE.Oahu.Hosting.IOahuLoopEntry)source).Run();
         Assert.Single(modal.Values);
+        Assert.Equal(0, source.ObserverCount);
     }
 
     [Fact]
@@ -514,6 +510,55 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void A_batch_that_is_not_valid_binds_nothing()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+
+        Assert.Throws<ArgumentException>(() => source.Apply([new Op.Remove(0)]));
+        var thrown = OtherThread.Catch(() => source.Apply([new Op.Insert(0, A)]));
+
+        // Still unbound, so the batch on the thread with no loop was applied.
+        Assert.Null(thrown);
+        Assert.Equal([A], source.Items);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Operations_are_kept_only_until_every_observer_has_received_them()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var subscription = source.Subscribe(new RecordingObserver<Batch>());
+
+        source.Apply([new Op.Insert(0, A), new Op.Insert(1, B)]);
+        Assert.Equal(2, source.PendingCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, source.PendingCount);
+
+        source.Apply([new Op.Insert(2, C)]);
+        subscription.Dispose();
+        Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void After_the_loop_stops_operations_are_not_kept()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        using var subscription = source.Subscribe(new RecordingObserver<Batch>());
+        host.Dispatcher.Mode = PostMode.Refuses;
+        source.Apply([new Op.Insert(0, A)]);
+        Assert.True(host.Loop.IsStopped);
+        var kept = source.PendingCount;
+
+        source.Apply([new Op.Insert(1, B)]);
+        source.Apply([new Op.Insert(2, C)]);
+
+        Assert.Equal(kept, source.PendingCount);
+    }
+
+    [Fact]
     public void A_subscribe_on_a_thread_with_no_loop_throws_and_subscribes_nothing()
     {
         var source = new KeyedListSource<Row>();
@@ -535,12 +580,13 @@ public sealed class KeyedListSourceTests
 
         var subscribed = OtherThread.Catch(() => source.Subscribe(new RecordingObserver<Batch>()));
         var disposed = OtherThread.Catch(subscription.Dispose);
-        source.Apply([new Op.Insert(0, A)]);
-        host.Loop.Drain();
 
         Assert.IsType<OahuFaultException>(subscribed);
         Assert.IsType<OahuFaultException>(disposed);
         Assert.Equal(2, host.Sink.Faults.Count);
+
+        // Nothing was subscribed, and nothing disposed.
+        Assert.Equal(1, source.ObserverCount);
     }
 
     [Fact]

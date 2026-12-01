@@ -89,6 +89,11 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     {
     }
 
+    // For tests: how many subscriptions are not disposed, and how many operations are kept for observers.
+    internal int ObserverCount => _live;
+
+    internal int PendingCount => _pending.Count;
+
     /// <summary>The rows now. A list it returned never changes: a batch gives a new list.</summary>
     public IReadOnlyList<T> Items => _items;
 

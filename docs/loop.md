@@ -85,7 +85,7 @@ A value whose own `Equals` throws is handled by where it throws. As a set compar
 
 ### The keyed-list source
 
-`KeyedListSource<T>` delivers as [Keyed lists](contracts.md#keyed-lists) says. `Apply` takes a batch and changes `Items` at once, by the whole batch or not at all. It checks each operation against the rows as the operations before it leave them. A batch with an operation that is not valid throws an `ArgumentException` to the code that applied it, and changes, queues and binds nothing. So does a batch with a null operation or a null row. A batch with no operations changes nothing either, and throws nothing.
+`KeyedListSource<T>` delivers as [Keyed lists](contracts.md#keyed-lists) says. `Apply` takes a batch and changes `Items` at once, by the whole batch or not at all. It checks each operation against the rows as the operations before it leave them. A batch with an operation that is not valid throws an `ArgumentException` to the code that applied it, and changes, queues and binds nothing. So does a batch with a null operation or a null row, or one that inserts a row whose key is null or holds U+0000 or a lone surrogate, as [Rows and keys](contracts.md#rows-and-keys) forbids. A batch with no operations changes nothing either, and throws nothing.
 
 Its delivery is one entry of the loop's queue, queued at its first batch since its last delivery. It gives each observer the operations applied since that observer's last batch, or since its subscribe, as one batch: all of them up to that observer's own callback. While the source has no observers, a batch queues nothing: a later observer receives the rows during its subscribe.
 
