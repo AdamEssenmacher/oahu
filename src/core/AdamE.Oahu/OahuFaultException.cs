@@ -20,6 +20,8 @@ namespace AdamE.Oahu;
 /// </remarks>
 public sealed class OahuFaultException : InvalidOperationException
 {
+    internal object? DiagnosticOrigin { get; init; }
+
     internal OahuFaultException(string message)
         : base(message)
     {

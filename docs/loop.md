@@ -194,7 +194,7 @@ public void Saving_sets_the_title()
 }
 ```
 
-When faults overlap, the test observes the first cause raised, even if a later report reaches the dispatcher first. The loop captures that cause before reading the exception's message or calling the host's fault sink. A host can inspect it with `OahuLoop.GetFirstFault()`. If test code throws that diagnostic out of a run, the run ends and `Finish()` counts the fault as observed.
+When faults overlap, the test observes the first cause raised, even if a later report reaches the dispatcher first. The loop captures that cause before reading the exception's message or calling the host's fault sink. A host can inspect it with `OahuLoop.GetFirstFault()`. If the dispatcher fails to post the termination action, subsequent diagnostics include the fallback termination message and any exception the dispatcher threw. A test run that throws a diagnostic from its own loop ends, and `Finish()` counts that fault as observed. The host checks the issuing loop with `OahuLoop.IsFirstFaultDiagnostic`, so two loops can report the same exception instance and still observe their faults independently.
 
 ## For hosts
 

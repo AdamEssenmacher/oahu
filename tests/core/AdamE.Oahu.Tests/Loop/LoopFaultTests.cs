@@ -23,13 +23,18 @@ public sealed class LoopFaultTests
         host.Loop.RaiseFault(first);
 
         Assert.Same(first, early!.InnerException);
+        Assert.True(host.Loop.IsFirstFaultDiagnostic(early));
         Assert.False(host.Loop.IsEndOfApp(early));
         var completed = Assert.IsType<OahuFaultException>(host.Loop.GetFirstFault());
         var failures = Assert.IsType<AggregateException>(completed.InnerException);
         Assert.Same(first, failures.InnerExceptions[0]);
         Assert.Equal(2, failures.InnerExceptions.Count);
+        Assert.True(host.Loop.IsFirstFaultDiagnostic(completed));
         Assert.False(host.Loop.IsEndOfApp(completed));
         Assert.NotSame(completed, host.Loop.GetFirstFault());
+
+        var posted = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        Assert.False(host.Loop.IsFirstFaultDiagnostic(posted));
     }
 
     private sealed class ReadingMessageException(Action reading) : Exception
@@ -279,6 +284,13 @@ public sealed class LoopFaultTests
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
         host.Dispatcher.Mode = dispatcherThrows ? PostMode.Throws : PostMode.Refuses;
+        OahuFaultException? diagnostic = null;
+        var endOnNewThread = host.Loop.EndOnNewThread;
+        host.Loop.EndOnNewThread = end =>
+        {
+            diagnostic = host.Loop.GetFirstFault();
+            endOnNewThread(end);
+        };
 
         host.Loop.RaiseFault(fault);
 
@@ -287,6 +299,9 @@ public sealed class LoopFaultTests
         var end = Assert.Single(host.LastResorts);
         Assert.StartsWith("An Oahu fault ended the app: System.InvalidOperationException: Broken.", end.Message);
         Assert.Contains("did not take the end of the app, so the loop ended the process from a new thread", end.Message);
+        Assert.Equal(end.Message, diagnostic!.Message);
+        Assert.Same(end.InnerException, diagnostic.InnerException);
+        Assert.NotSame(end, diagnostic);
         if (!dispatcherThrows)
         {
             Assert.Same(fault, end.InnerException);

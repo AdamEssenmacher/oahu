@@ -139,6 +139,9 @@ public sealed class OahuLoop : IDisposable
     // Stopped, Faulted and Disposed. Read and written on any thread, with Volatile and Interlocked.
     private int _state;
 
+    // Diagnostics carry this identity so that keeping one does not keep its issuing loop alive.
+    private readonly object _diagnosticOrigin = new();
+
     // The cause is published before formatting or host callbacks. Its completed report can arrive after another's.
     private Exception? _firstCause;
     private OahuFaultException? _firstEnd;
@@ -217,8 +220,9 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     /// <remarks>
     /// The inner exception is the original cause while the report is in progress. Once reporting has completed,
-    /// the diagnostic includes the end-of-app message and any failure of the fault sink. Each call returns a fresh
-    /// exception for the caller. Inspecting it leaves the fault and its posted termination action untouched.
+    /// the diagnostic includes the end-of-app message, any failure of the fault sink, and any failure to post the
+    /// termination action. Each call returns a fresh exception for the caller. Inspecting it leaves the fault and its
+    /// posted termination action untouched.
     /// </remarks>
     public OahuFaultException? GetFirstFault()
     {
@@ -226,10 +230,17 @@ public sealed class OahuLoop : IDisposable
             return null;
 
         var end = Volatile.Read(ref _firstEnd);
-        return end is null
-            ? new OahuFaultException("An Oahu fault ended the app while its report was in progress.", Volatile.Read(ref _firstCause)!)
-            : new OahuFaultException(end.Message, end.InnerException!);
+        return new OahuFaultException(
+            end?.Message ?? "An Oahu fault ended the app while its report was in progress.",
+            end?.InnerException ?? Volatile.Read(ref _firstCause)!)
+        {
+            DiagnosticOrigin = _diagnosticOrigin,
+        };
     }
+
+    /// <summary>Whether <paramref name="fault"/> was returned by this loop's <see cref="GetFirstFault"/>. Any thread.</summary>
+    public bool IsFirstFaultDiagnostic(OahuFaultException? fault) =>
+        ReferenceEquals(fault?.DiagnosticOrigin, _diagnosticOrigin);
 
     /// <summary>Whether the caller is on the loop's thread. Any thread.</summary>
     internal bool IsOnThread => _dispatcher.IsOnThread;
@@ -571,6 +582,9 @@ public sealed class OahuLoop : IDisposable
                 "thread.",
                 postFailure is null ? inner : new AggregateException(inner, postFailure));
         }
+
+        if (isFirst)
+            Volatile.Write(ref _firstEnd, end);
 
         try
         {

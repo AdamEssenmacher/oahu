@@ -460,6 +460,33 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_diagnostic_from_another_loop_does_not_consume_this_loops_fault(bool finish)
+    {
+        var shared = new InvalidOperationException("Shared by both loops.");
+        var observer = new Observer<int>(_ => throw shared);
+        OahuFaultException foreign;
+        using (var first = new OahuTestLoop())
+        {
+            new StateSource<int>(0).Subscribe(observer);
+            foreign = Assert.Throws<OahuFaultException>(first.Finish);
+        }
+
+        using var second = new OahuTestLoop();
+        new StateSource<int>(0).Subscribe(observer);
+        void ThrowForeign() => throw foreign;
+        Assert.Same(foreign, Assert.Throws<OahuFaultException>(() => second.Run(ThrowForeign)));
+
+        var own = Assert.Throws<OahuFaultException>(finish ? second.Finish : second.RunPosted);
+        Assert.NotSame(foreign, own);
+        Assert.Same(shared, own.InnerException);
+        Assert.Same(shared, foreign.InnerException);
+        if (!finish)
+            second.Finish();
+    }
+
     private sealed class CallbackMessageException(Action whileReporting) : Exception
     {
         public override string Message

@@ -188,8 +188,7 @@ public sealed class OahuTestLoop : IDisposable
         {
             body();
         }
-        catch (OahuFaultException fault) when (
-            fault.InnerException is { } cause && ReferenceEquals(cause, Loop.GetFirstFault()?.InnerException))
+        catch (OahuFaultException fault) when (Loop.IsFirstFaultDiagnostic(fault))
         {
             // The first fault reached the test, whether the host or the test itself threw the diagnostic.
             _faultThrown = true;
