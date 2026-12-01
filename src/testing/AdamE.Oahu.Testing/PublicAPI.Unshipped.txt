@@ -1,0 +1,11 @@
+#nullable enable
+AdamE.Oahu.Testing.OahuTestLoop
+AdamE.Oahu.Testing.OahuTestLoop.Dispose() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Finish() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Loop.get -> AdamE.Oahu.Hosting.OahuLoop!
+AdamE.Oahu.Testing.OahuTestLoop.OahuTestLoop() -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Action! action) -> void
+AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! asyncCode) -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunPosted() -> void
+AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.get -> System.TimeSpan
+AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.set -> void

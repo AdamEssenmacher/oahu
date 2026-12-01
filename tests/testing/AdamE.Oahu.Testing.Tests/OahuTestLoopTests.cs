@@ -1,0 +1,669 @@
+using Xunit;
+
+namespace AdamE.Oahu.Testing.Tests;
+
+/// <summary>The rules of the test loop: work waits, the three runs, exceptions, the time limit, the end and threads.</summary>
+public sealed class OahuTestLoopTests
+{
+    /// <summary>The context a run of <paramref name="test"/> installs, which posts to the test loop.</summary>
+    private static SynchronizationContext ContextOf(OahuTestLoop test)
+    {
+        SynchronizationContext? context = null;
+        Action capture = () => context = SynchronizationContext.Current;
+        test.Run(capture);
+        return context!;
+    }
+
+    // Work waits.
+
+    [Fact]
+    public void Nothing_is_delivered_or_run_before_a_run()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        source.Subscribe(observer);
+        var ran = false;
+
+        ContextOf(test).Post(_ => ran = true, null);
+        source.Set(1);
+
+        Assert.Equal([0], observer.Values);
+        Assert.False(ran);
+        test.RunPosted();
+        Assert.Equal([0, 1], observer.Values);
+        Assert.True(ran);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Work_posted_on_any_thread_runs_on_the_test_thread_in_the_order_posted()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        var log = new List<(string Name, int Thread)>();
+        void Log(string name) => log.Add((name, Environment.CurrentManagedThreadId));
+
+        context.Post(_ => Log("first"), null);
+        Assert.Null(OnOtherThread(() => context.Post(_ => Log("second"), null)));
+        context.Post(_ => Log("third"), null);
+        test.RunPosted();
+
+        Assert.Equal(["first", "second", "third"], log.Select(entry => entry.Name));
+        Assert.All(log, entry => Assert.Equal(Environment.CurrentManagedThreadId, entry.Thread));
+        test.Finish();
+    }
+
+    // Three runs.
+
+    [Fact]
+    public void RunPosted_runs_until_the_queue_is_empty_including_work_that_queues_work()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        var total = new StateSource<int>(0);
+        var shown = new StateSource<string>("0");
+        var shownObserver = new Observer<string>();
+        shown.Subscribe(shownObserver);
+        total.Subscribe(new Observer<int>(value => shown.Set(value.ToString())));
+        var posts = 0;
+
+        context.Post(_ => { posts++; context.Post(_ => posts++, null); }, null);
+        total.Set(5);
+        test.RunPosted();
+
+        Assert.Equal(["0", "5"], shownObserver.Values);
+        Assert.Equal(2, posts);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Run_calls_the_action_as_the_UI_thread_then_runs_what_it_queued()
+    {
+        using var test = new OahuTestLoop();
+        var title = new StateSource<string>("");
+        var observer = new Observer<string>();
+        title.Subscribe(observer);
+
+        test.Run(() => title.Set("Saved"));
+
+        Assert.Equal(["", "Saved"], observer.Values);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Run_runs_async_code_that_awaits_Task_Yield_on_the_test_thread()
+    {
+        using var test = new OahuTestLoop();
+        var count = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        count.Subscribe(observer);
+        var threads = new List<int>();
+
+        test.Run(async () =>
+        {
+            count.Set(1);
+            await Task.Yield();
+            threads.Add(Environment.CurrentManagedThreadId);
+            count.Set(2);
+        });
+
+        Assert.Equal([0, 1, 2], observer.Values);
+        Assert.Equal([Environment.CurrentManagedThreadId], threads);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Run_waits_for_async_code_that_awaits_a_task_completed_on_another_thread()
+    {
+        using var test = new OahuTestLoop();
+        var count = new StateSource<int>(0);
+        var observer = new Observer<int>();
+        count.Subscribe(observer);
+        Thread? completer = null;
+
+        test.Run(async () =>
+        {
+            var loaded = new TaskCompletionSource<int>();
+            completer = new Thread(() => loaded.SetResult(42));
+            completer.Start();
+            count.Set(await loaded.Task);
+        });
+
+        completer!.Join();
+        Assert.Equal([0, 42], observer.Values);
+        test.Finish();
+    }
+
+    [Fact]
+    public void Run_throws_what_the_async_code_threw_as_itself()
+    {
+        using var test = new OahuTestLoop();
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => test.Run(async () =>
+        {
+            await Task.Yield();
+            throw new InvalidOperationException("Load failed.");
+        }));
+        Assert.Equal("Load failed.", thrown.Message);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => test.Run(async () =>
+        {
+            await Task.Yield();
+            throw new OperationCanceledException();
+        }));
+        test.Finish();
+    }
+
+    [Fact]
+    public void Saving_sets_the_title()
+    {
+        using var test = new OahuTestLoop();
+        var editor = new Editor();
+
+        test.Run(editor.SaveAsync);
+
+        Assert.Equal("Saved", editor.Title.Current);
+        test.Finish();
+    }
+
+    // A run throws what work throws.
+
+    [Fact]
+    public void An_observer_that_throws_makes_the_run_throw_the_fault_and_Finish_then_passes()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var broken = new InvalidOperationException("The observer broke.");
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                throw broken;
+        }));
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+
+        Assert.Same(broken, fault.InnerException);
+        test.Finish();
+    }
+
+    [Fact]
+    public void When_queued_work_throws_the_rest_of_the_queue_and_later_posts_are_dropped()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        var ran = new List<string>();
+
+        context.Post(_ => throw new InvalidOperationException("Posted work broke."), null);
+        context.Post(_ => ran.Add("queued behind it"), null);
+        var thrown = Assert.Throws<InvalidOperationException>(test.RunPosted);
+        context.Post(_ => ran.Add("posted later"), null);
+
+        Assert.Equal("Posted work broke.", thrown.Message);
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        test.Finish();
+        Assert.Empty(ran);
+    }
+
+    [Fact]
+    public void An_exception_from_the_test_s_own_call_leaves_the_queue_and_the_test_loop_usable()
+    {
+        using var test = new OahuTestLoop();
+        var ran = 0;
+        ContextOf(test).Post(_ => ran++, null);
+        Func<Task> throwsAtOnce = () => throw new ArgumentException("Bad input.");
+
+        Action throwsToo = () => throw new InvalidOperationException("Own.");
+
+        Assert.Throws<InvalidOperationException>(() => test.Run(throwsToo));
+        Assert.Throws<ArgumentException>(() => test.Run(throwsAtOnce));
+
+        Assert.Equal(0, ran);
+        test.RunPosted();
+        Assert.Equal(1, ran);
+        test.Finish();
+    }
+
+    // Time limit.
+
+    [Fact]
+    public void A_run_that_waits_longer_than_RunTimeout_throws_TimeoutException()
+    {
+        using var test = new OahuTestLoop();
+        Assert.Equal(TimeSpan.FromSeconds(10), test.RunTimeout);
+        test.RunTimeout = TimeSpan.FromMilliseconds(50);
+        var never = new TaskCompletionSource();
+
+        Assert.Throws<TimeoutException>(() => test.Run(() => never.Task));
+    }
+
+    [Fact]
+    public void The_time_of_the_test_s_own_call_counts()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        Action slow = () => Thread.Sleep(200);
+
+        Assert.Throws<TimeoutException>(() => test.Run(slow));
+    }
+
+    [Fact]
+    public void A_fault_reported_in_a_run_that_timed_out_is_thrown_by_Finish()
+    {
+        // The limit is long enough for the delivery to start on a slow machine, and the observer outlasts it.
+        var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(500) };
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 0)
+                return;
+            Thread.Sleep(1500);
+            throw new ArgumentException("The observer failed.");
+        }));
+
+        Assert.Throws<TimeoutException>(() => test.Run(() => source.Set(1)));
+
+        var fault = Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.IsType<ArgumentException>(fault.InnerException);
+    }
+
+    [Fact]
+    public void What_a_task_throws_is_thrown_after_the_queue_has_emptied()
+    {
+        using var test = new OahuTestLoop();
+        var ran = false;
+
+        Assert.Throws<ArgumentException>(() => test.Run(async () =>
+        {
+            SynchronizationContext.Current!.Post(_ => ran = true, null);
+            await Task.Yield();
+            throw new ArgumentException("The task failed.");
+        }));
+
+        Assert.True(ran);
+        test.RunPosted();
+        test.Finish();
+    }
+
+    [Fact]
+    public void After_a_run_timed_out_the_test_loop_is_over()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var late = new TaskCompletionSource();
+        Assert.Throws<TimeoutException>(() => test.Run(() => late.Task));
+
+        late.SetResult();
+
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        test.Finish();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void RunTimeout_must_be_positive(int milliseconds)
+    {
+        using var test = new OahuTestLoop();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => test.RunTimeout = TimeSpan.FromMilliseconds(milliseconds));
+        Assert.Equal(TimeSpan.FromSeconds(10), test.RunTimeout);
+    }
+
+    [Fact]
+    public void A_run_whose_queue_never_empties_throws_TimeoutException()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        test.RunTimeout = TimeSpan.FromMilliseconds(50);
+        void Again(object? state) => context.Post(Again, null);
+
+        context.Post(Again, null);
+
+        Assert.Throws<TimeoutException>(test.RunPosted);
+    }
+
+    // Finish checks.
+
+    [Fact]
+    public void Finish_with_nothing_queued_ends_the_test_loop()
+    {
+        var test = new OahuTestLoop();
+
+        test.Finish();
+
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    [Fact]
+    public void Finish_throws_for_work_queued_and_never_run_and_still_ends_the_test_loop()
+    {
+        var test = new OahuTestLoop();
+        ContextOf(test).Post(_ => { }, null);
+
+        var thrown = Assert.Throws<InvalidOperationException>(test.Finish);
+
+        Assert.Contains("never run", thrown.Message);
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+    }
+
+    [Fact]
+    public void A_fault_raised_on_another_thread_after_the_last_run_is_thrown_by_Finish()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        test.RunPosted();
+
+        var offThread = OnOtherThread(() => source.Set(1));
+        var fault = Assert.Throws<OahuFaultException>(test.Finish);
+
+        Assert.IsType<OahuFaultException>(offThread);
+        Assert.Equal(offThread.Message, fault.InnerException!.Message);
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+    }
+
+    [Fact]
+    public void Finish_throws_a_fault_no_run_threw_without_running_the_work_queued_before_it()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        test.RunPosted();
+        var ran = false;
+        ContextOf(test).Post(
+            _ =>
+            {
+                ran = true;
+                throw new ArgumentException("Left over.");
+            },
+            null);
+
+        OnOtherThread(() => source.Set(1));
+
+        Assert.Throws<OahuFaultException>(test.Finish);
+        Assert.False(ran);
+    }
+
+    [Fact]
+    public void Only_the_first_fault_reaches_the_test()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value != 0)
+                throw new ArgumentException("First.");
+        }));
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value != 0)
+                throw new FormatException("Second.");
+        }));
+
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+        OnOtherThread(() => source.Set(2));
+
+        Assert.IsType<ArgumentException>(fault.InnerException);
+        test.Finish();
+    }
+
+    // Dispose.
+
+    [Fact]
+    public void Dispose_after_a_failing_body_does_not_throw_and_frees_the_thread()
+    {
+        static void FailingBody()
+        {
+            using var test = new OahuTestLoop();
+            ContextOf(test).Post(_ => { }, null);
+            throw new InvalidOperationException("The body failed.");
+        }
+
+        var thrown = Record.Exception(FailingBody);
+
+        Assert.Equal("The body failed.", thrown!.Message);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    [Fact]
+    public void Dispose_does_nothing_a_second_time()
+    {
+        var test = new OahuTestLoop();
+        test.Dispose();
+
+        test.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(test.Finish);
+    }
+
+    // The context.
+
+    [Fact]
+    public void A_run_installs_the_test_loop_s_context_and_puts_the_caller_s_back()
+    {
+        var previous = SynchronizationContext.Current;
+        var mine = new SynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(mine);
+        try
+        {
+            using var test = new OahuTestLoop();
+            Assert.Same(mine, SynchronizationContext.Current);
+
+            var first = ContextOf(test);
+            Assert.Same(mine, SynchronizationContext.Current);
+            Action fails = () => throw new ArgumentException("Own.");
+            Assert.Throws<ArgumentException>(() => test.Run(fails));
+            Assert.Same(mine, SynchronizationContext.Current);
+
+            Assert.NotSame(mine, first);
+            Assert.Same(first, ContextOf(test));
+            test.Finish();
+            Assert.Same(mine, SynchronizationContext.Current);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    [Fact]
+    public void Async_code_in_a_run_resumes_on_the_test_thread_when_the_thread_s_context_changed_after_creation()
+    {
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            using var test = new OahuTestLoop();
+            SynchronizationContext.SetSynchronizationContext(null);
+            var source = new StateSource<int>(0);
+            var observer = new Observer<int>();
+            source.Subscribe(observer);
+
+            test.Run(async () =>
+            {
+                await Task.Yield();
+                source.Set(1);
+            });
+
+            Assert.Equal([0, 1], observer.Values);
+            test.Finish();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    // After the end.
+
+    [Fact]
+    public void A_post_after_the_end_is_dropped_and_a_fault_after_the_end_does_not_end_the_process()
+    {
+        var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        test.Dispose();
+        var ran = false;
+
+        context.Post(_ => ran = true, null);
+        var offThread = OnOtherThread(() => source.Set(1));
+
+        Assert.IsType<OahuFaultException>(offThread);
+        using var next = new OahuTestLoop();
+        next.RunPosted();
+        next.Finish();
+        Assert.False(ran);
+    }
+
+    // Threads.
+
+    [Fact]
+    public void Runs_and_Finish_on_another_thread_throw()
+    {
+        using var test = new OahuTestLoop();
+        Action[] calls =
+        [
+            test.RunPosted, () => test.Run(() => { }), () => test.Run(() => Task.CompletedTask), test.Finish,
+        ];
+
+        foreach (var call in calls)
+            Assert.IsType<InvalidOperationException>(OnOtherThread(call));
+
+        test.Finish();
+    }
+
+    [Fact]
+    public void Dispose_on_another_thread_ends_the_test_loop_and_frees_its_thread()
+    {
+        var test = new OahuTestLoop();
+        ContextOf(test).Post(_ => { }, null);
+
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    [Fact]
+    public void A_run_under_way_when_another_thread_disposes_the_test_loop_throws()
+    {
+        var test = new OahuTestLoop();
+        var ran = false;
+        Action postsThenIsDisposed = () =>
+        {
+            SynchronizationContext.Current!.Post(_ => ran = true, null);
+            Assert.Null(OnOtherThread(test.Dispose));
+        };
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(postsThenIsDisposed));
+
+        Assert.False(ran);
+    }
+
+    [Fact]
+    public void A_run_inside_a_run_throws()
+    {
+        using var test = new OahuTestLoop();
+
+        Assert.Throws<InvalidOperationException>(() => test.Run(test.RunPosted));
+        Assert.Throws<InvalidOperationException>(() => test.Run(() => test.Run(() => Task.CompletedTask)));
+
+        test.Finish();
+    }
+
+    [Fact]
+    public void Finish_and_Dispose_inside_running_work_throw()
+    {
+        using var test = new OahuTestLoop();
+
+        Assert.Throws<InvalidOperationException>(() => test.Run(test.Finish));
+        Assert.Throws<InvalidOperationException>(() => test.Run(test.Dispose));
+        ContextOf(test).Post(_ => test.Dispose(), null);
+        Assert.Throws<InvalidOperationException>(test.RunPosted);
+
+        test.Finish();
+    }
+
+    [Fact]
+    public void Send_runs_at_once_on_the_test_thread_and_is_not_supported_from_another()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        var ran = false;
+
+        context.Send(_ => ran = true, null);
+
+        Assert.True(ran);
+        Assert.IsType<NotSupportedException>(OnOtherThread(() => context.Send(_ => { }, null)));
+        test.Finish();
+    }
+
+    [Fact]
+    public void A_second_test_loop_on_a_thread_throws_and_leaves_the_first_in_place()
+    {
+        using var test = new OahuTestLoop();
+        var context = ContextOf(test);
+
+        Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
+
+        var ran = false;
+        context.Post(_ => ran = true, null);
+        test.RunPosted();
+        Assert.True(ran);
+        test.Finish();
+    }
+
+    /// <summary>Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.</summary>
+    private static Exception? OnOtherThread(Action action)
+    {
+        Exception? thrown = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                thrown = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return thrown;
+    }
+
+    /// <summary>The view model of the example in docs/loop.md.</summary>
+    private sealed class Editor
+    {
+        public StateSource<string> Title { get; } = new("");
+
+        public async Task SaveAsync()
+        {
+            await Task.Yield();
+            Title.Set("Saved");
+        }
+    }
+
+    /// <summary>An observer that records each value, then does what the test gives it.</summary>
+    private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
+    {
+        public List<T> Values { get; } = [];
+
+        public void OnNext(T value)
+        {
+            Values.Add(value);
+            then?.Invoke(value);
+        }
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
+}

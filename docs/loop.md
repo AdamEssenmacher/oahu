@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md), with the test loop, which runs a loop in a plain unit test. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -124,7 +124,47 @@ On CoreCLR on .NET 11, the new thread was checked in a console app whose `Main` 
 
 The loop installs no `SynchronizationContext`. Where the code after an `await` in a view model resumes is decided by the context the UI thread has, which the host must make sure of, as [For hosts](#for-hosts) says. On .NET for iOS and Android, the platform's context resumes it on the UI thread. Code that leaves the UI thread, such as code after `ConfigureAwait(false)`, must return to it before it changes a source.
 
-The test loop, which arrives next, installs a context of its own while it runs work, so that a view model's `await` resumes on the test loop's thread.
+The test loop installs a context of its own while it runs work, so that a view model's `await` resumes on the test's thread, as [Testing a view model](#testing-a-view-model) says.
+
+## Testing a view model
+
+The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for the UI thread in a unit test. Creating one makes the test's thread the UI thread: it creates that thread's loop, which sources on the thread bind to. A thread that already has a loop cannot have a test loop. During a run, the thread's `SynchronizationContext` is one that posts to the test loop, so the code after an `await` inside a run resumes on the test's thread. Outside a run the thread keeps its own context, so a test calls its view model's async code inside `Run(Func<Task>)`, and the test method itself is not `async`. `Finish()` and `Dispose()` end the test loop. It keeps these rules:
+
+1. **Work waits.** Work posted to the thread, by the loop or through the context of a run, from any thread, is queued. It runs only inside a run, on the test's thread, in the order it was posted.
+2. **Three runs.** `RunPosted()` runs queued work, including the work it queues, until the queue is empty. `Run(Action)` calls the action as the UI thread, then does the same. `Run(Func<Task>)` starts the async code as the UI thread, then runs queued work, waiting for more to arrive, until the task has ended and the queue is empty. Then it throws what the task threw, as itself, or an `OperationCanceledException` if the task was canceled. Async code that returns a `ValueTask` is given as an async lambda that awaits it; a lambda that only calls it is taken by `Run(Action)`, which does not wait for it.
+3. **A run throws what work throws.** A fault reaches the test this way: the loop posts the end of the app, and the run throws that `OahuFaultException`. After an exception from queued work, the rest of the queue and later posts are dropped, a later run throws an `ObjectDisposedException`, and `Finish()` finds nothing queued. An exception thrown by the test's own call, the action or the async code before it returns its task, leaves the queue as it was. What a task throws later is thrown when the run ends, after the queue has emptied. Either way the test loop can still run.
+4. **Time limit.** A run that lasts longer than `RunTimeout`, ten seconds unless set, throws a `TimeoutException`. The time starts with the test's own call, and is checked after it, between pieces of work and while the run waits. After it, the test loop is over, as after an exception from queued work.
+5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run.
+6. **`Dispose()` ends without checking.** It drops what is queued and disposes the loop, on any thread, so a test that fails after it left the test's thread keeps its own exception. A run that is under way on the test's thread then throws an `ObjectDisposedException`. After `Finish()`, or a second time, it does nothing.
+7. **After the end, posts are dropped.** The test loop accepts them and never runs them. A run or `Finish()` after the end throws an `ObjectDisposedException`.
+8. **Threads.** Posting works on any thread. A run or `Finish()` on another thread, a run inside a run, and `Finish()` or `Dispose()` inside running work throw an `InvalidOperationException`.
+
+The test loop is not a real host: an exception from posted work fails the test instead of ending the process, and a post after the end is accepted and dropped, where a host refuses work it will not run.
+
+```csharp
+public sealed class Editor
+{
+    public StateSource<string> Title { get; } = new("");
+
+    public async Task SaveAsync()
+    {
+        await Task.Yield();
+        Title.Set("Saved");
+    }
+}
+
+[Fact]
+public void Saving_sets_the_title()
+{
+    using var test = new OahuTestLoop();
+    var editor = new Editor();
+
+    test.Run(editor.SaveAsync);
+
+    Assert.Equal("Saved", editor.Title.Current);
+    test.Finish();
+}
+```
 
 ## For hosts
 
