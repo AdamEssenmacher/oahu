@@ -103,6 +103,24 @@ public sealed class KeyedListReconcileTests
     }
 
     [Fact]
+    public void A_large_reversal_applies_one_move_for_each_row_but_one()
+    {
+        var rows = Enumerable.Range(0, 1025).Select(i => new Row($"k{i}", "")).ToArray();
+        var reversed = rows.Reverse().ToArray();
+        using var list = new Observed(rows);
+
+        list.Source.Reconcile(reversed);
+
+        var batch = Assert.Single(list.Batches());
+        Assert.Equal(rows.Length - 1, batch.Count);
+        Assert.All(batch, operation => Assert.IsType<Op.Move>(operation));
+        var held = rows.ToList();
+        Apply(held, batch);
+        Assert.Equal(reversed, held);
+        Assert.Equal(reversed, list.Source.Items);
+    }
+
+    [Fact]
     public void A_kept_row_is_moved_and_replaced_and_never_removed_and_inserted()
     {
         using var list = new Observed(A, B, C, D);

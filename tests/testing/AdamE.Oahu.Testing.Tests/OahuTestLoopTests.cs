@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace AdamE.Oahu.Testing.Tests;
@@ -295,6 +296,31 @@ public sealed class OahuTestLoopTests
 
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
         test.Finish();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_task_that_is_still_incomplete_does_not_keep_a_timed_out_loop_alive(bool awaitTask)
+    {
+        var unfinished = new TaskCompletionSource();
+        var loop = TimeOutAndDispose(awaitTask ? async () => await unfinished.Task : () => unfinished.Task);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(loop.IsAlive);
+        Assert.False(unfinished.Task.IsCompleted);
+        unfinished.SetResult();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference TimeOutAndDispose(Func<Task> asyncCode)
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        Assert.Throws<TimeoutException>(() => test.Run(asyncCode));
+        return new WeakReference(test);
     }
 
     [Theory]

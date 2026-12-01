@@ -72,46 +72,74 @@ internal static class KeyedListDiff
         List<string> kept, List<T> next, Dictionary<string, T> keptRows, List<ListOp<T>> operations)
         where T : IOahuKeyed
     {
-        var target = new List<string>(kept.Count);
         var place = new Dictionary<string, int>(kept.Count, StringComparer.Ordinal);
         foreach (var row in next)
         {
             if (keptRows.ContainsKey(row.Key))
-            {
-                place.Add(row.Key, target.Count);
-                target.Add(row.Key);
-            }
+                place.Add(row.Key, place.Count);
         }
 
         var places = new int[kept.Count];
-        for (var i = 0; i < kept.Count; i++)
-            places[i] = place[kept[i]];
-
-        var stays = LongestIncreasing(places);
-        var staying = new HashSet<string>(StringComparer.Ordinal);
-        for (var i = 0; i < kept.Count; i++)
+        var originals = new int[kept.Count];
+        var inOrder = true;
+        for (var old = 0; old < kept.Count; old++)
         {
-            if (stays[i])
-                staying.Add(kept[i]);
+            var target = place[kept[old]];
+            places[old] = target;
+            originals[target] = old;
+            inOrder &= target == old;
         }
 
-        if (staying.Count == kept.Count)
+        if (inOrder)
             return;
 
-        // The search for each index reads the working list, which is simple and slow for a long list with many moves.
-        var working = new List<string>(kept);
-        for (var i = 0; i < target.Count; i++)
+        var stays = LongestIncreasing(places);
+        var positions = new MovePositions(kept.Count);
+        var anchor = -1;
+        foreach (var old in originals)
         {
-            var key = target[i];
-            if (staying.Contains(key))
+            if (stays[old])
+            {
+                anchor = old;
                 continue;
+            }
 
-            var from = working.IndexOf(key);
-            working.RemoveAt(from);
-            var to = i == 0 ? 0 : working.IndexOf(target[i - 1]) + 1;
-            working.Insert(to, key);
+            var (from, to) = positions.MoveAfter(old, anchor);
             if (from != to)
                 operations.Add(new ListOp<T>.Move(from, to));
+        }
+    }
+
+    // Bucket zero holds moves to the front. Each original row has one more bucket, initially holding just that row.
+    // Moving a row takes it from its original bucket and appends it to the last staying row's bucket. As we visit
+    // rows in target order, all earlier moves after that anchor are already there, in their final relative order.
+    private sealed class MovePositions(int count)
+    {
+        // A Fenwick tree of changes to bucket sizes. Prefix sums give current indexes in logarithmic time.
+        private readonly int[] _changes = new int[count + 1];
+
+        public (int From, int To) MoveAfter(int original, int anchor)
+        {
+            var from = Before(original);
+            Adjust(original + 1, -1);
+            var to = Before(anchor + 1);
+            Adjust(anchor + 1, 1);
+            return (from, to);
+        }
+
+        // Initially there are 'original' rows before this row. Include changes up to and including bucket 'original'.
+        private int Before(int original)
+        {
+            var position = original;
+            for (var bucket = original; bucket >= 0; bucket = (bucket & (bucket + 1)) - 1)
+                position += _changes[bucket];
+            return position;
+        }
+
+        private void Adjust(int bucket, int delta)
+        {
+            for (; bucket < _changes.Length; bucket |= bucket + 1)
+                _changes[bucket] += delta;
         }
     }
 

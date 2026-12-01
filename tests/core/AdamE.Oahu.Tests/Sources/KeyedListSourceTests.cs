@@ -204,6 +204,18 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void A_refused_key_shows_its_code_units_in_the_source_error()
+    {
+        var source = new KeyedListSource<Row>();
+
+        var error = Assert.Throws<ArgumentException>(() =>
+            source.Apply([new Op.Insert(0, new Row("ab\u3164\uFE0F\0", "Invalid key"))]));
+
+        Assert.Contains("the row's key \"ab\\u3164\\uFE0F\\u0000\" has U+0000 or a lone surrogate at index 4",
+            error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_null_batch_throws()
     {
         var source = new KeyedListSource<Row>();
@@ -494,7 +506,7 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void The_first_batch_that_changes_the_rows_on_a_thread_with_a_loop_binds_the_source()
+    public void The_first_nonempty_valid_batch_on_a_thread_with_a_loop_binds_the_source()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
@@ -507,6 +519,20 @@ public sealed class KeyedListSourceTests
         // The empty batch bound nothing, so the batch on the thread with no loop was applied; the next one bound.
         Assert.IsType<OahuFaultException>(thrown);
         Assert.Equal([A, B], source.Items);
+    }
+
+    [Fact]
+    public void Clearing_an_empty_list_binds_it_to_the_current_loop()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+
+        source.Apply([new Op.Clear()]);
+        var thrown = OtherThread.Catch(() => source.Apply([new Op.Insert(0, A)]));
+
+        Assert.IsType<OahuFaultException>(thrown);
+        Assert.Single(host.Sink.Faults);
+        Assert.Empty(source.Items);
     }
 
     [Fact]
@@ -626,21 +652,96 @@ public sealed class KeyedListSourceTests
         Assert.Equal(1, source.SubscriptionCount);
     }
 
-    [Fact]
-    public void After_the_loop_stops_operations_are_not_kept()
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void A_dropped_delivery_releases_its_operations_while_the_source_is_still_observed(StateSourceLoopTests.LoopEnd end)
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
-        using var subscription = source.Subscribe(new RecordingObserver<Batch>());
-        host.Dispatcher.Mode = PostMode.Refuses;
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        if (end == StateSourceLoopTests.LoopEnd.Stopped)
+            host.Dispatcher.Mode = PostMode.Refuses;
         source.Apply([new Op.Insert(0, A)]);
-        Assert.True(host.Loop.IsStopped);
-        var kept = source.PendingCount;
+        if (end == StateSourceLoopTests.LoopEnd.Faulted)
+            host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+        if (end == StateSourceLoopTests.LoopEnd.Disposed)
+            host.Dispose();
 
-        source.Apply([new Op.Insert(1, B)]);
-        source.Apply([new Op.Insert(2, C)]);
+        Assert.Equal(0, source.PendingCount);
+        source.Apply([new Op.Remove(0)]);
+        Assert.Empty(source.Items);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
+    }
 
-        Assert.Equal(kept, source.PendingCount);
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void A_change_after_the_loop_ends_on_another_thread_releases_the_pending_batch(StateSourceLoopTests.LoopEnd end)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        source.Apply([new Op.Insert(0, A)]);
+
+        OtherThread.Run(() =>
+        {
+            switch (end)
+            {
+                case StateSourceLoopTests.LoopEnd.Stopped:
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(() => Assert.Fail("The dispatcher refused this post."));
+                    break;
+                case StateSourceLoopTests.LoopEnd.Faulted:
+                    Assert.Throws<OahuFaultException>(() => source.Apply([new Op.Clear()]));
+                    break;
+                case StateSourceLoopTests.LoopEnd.Disposed:
+                    host.Dispose();
+                    break;
+            }
+        });
+
+        // The worker cannot touch the queue. The posted turn need never run for the owner to release it.
+        Assert.Equal(1, host.Loop.QueuedCount);
+        Assert.Equal(1, source.PendingCount);
+        source.Apply([new Op.Clear()]);
+
+        Assert.Empty(source.Items);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal([new Op.Clear()], Assert.Single(observer.Values));
+    }
+
+    [Fact]
+    public void Disposing_the_loop_inside_a_delivery_drops_only_the_later_entry()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var first = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Insert])
+            {
+                source.Apply([new Op.Insert(1, B)]);
+                host.Dispose();
+            }
+        });
+        using var firstSubscription = source.Subscribe(first);
+        var second = new RecordingObserver<Batch>();
+        using var secondSubscription = source.Subscribe(second);
+
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(2, first.Values.Count);
+        Assert.Equal([new Op.Insert(0, A)], first.Values[1]);
+        Assert.Equal(2, second.Values.Count);
+        Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], second.Values[1]);
+        Assert.Equal(0, source.PendingCount);
     }
 
     [Fact]

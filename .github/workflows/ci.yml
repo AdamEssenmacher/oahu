@@ -76,22 +76,27 @@ jobs:
         run: dotnet pack Oahu.slnx -c Release --no-build -o artifacts/packages
 
       - name: Verify packages
+        shell: python
         run: |
-          shopt -s nullglob
-          found=0
-          missing=0
-          for pkg in artifacts/packages/*.nupkg; do
-            found=1
-            if [ ! -f "${pkg%.nupkg}.snupkg" ]; then
-              echo "::error::No symbol package for ${pkg##*/}"
-              missing=1
-            fi
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "::error::No .nupkg in artifacts/packages"
-            exit 1
-          fi
-          exit "$missing"
+          from pathlib import Path
+          from xml.etree import ElementTree
+          from zipfile import ZipFile
+
+          missing_ids = {"AdamE.Oahu", "AdamE.Oahu.Testing"}
+          errors = []
+          for package in sorted(Path("artifacts/packages").glob("*.nupkg")):
+              with ZipFile(package) as archive:
+                  (manifest,) = [name for name in archive.namelist() if "/" not in name and name.endswith(".nuspec")]
+                  package_id = ElementTree.fromstring(archive.read(manifest)).findtext("{*}metadata/{*}id")
+                  missing_ids.discard(package_id)
+              if not package.with_suffix(".snupkg").is_file():
+                  errors.append(f"No symbol package for {package.name}")
+
+          for package_id in sorted(missing_ids):
+              errors.append(f"No package for {package_id}")
+          for error in errors:
+              print(f"::error::{error}")
+          raise SystemExit(bool(errors))
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

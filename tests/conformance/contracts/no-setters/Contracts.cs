@@ -1,0 +1,65 @@
+using AdamE.Oahu;
+
+namespace NoSetterCases;
+
+[OahuContract]
+public interface IValid
+{
+    IOahuState<Snapshot> Current { get; }
+    void Adjust(Reading reading);
+    IOahuEvents<Stroke> Strokes { get; }
+}
+
+[OahuContract]
+public interface IPositionalSetter
+{
+    IOahuState<OahuList<Envelope>> History { get; }
+}
+
+[OahuContract]
+public interface IBaseSetter
+{
+    IOahuEvents<Signal> Signals { get; }
+}
+
+[OahuContract]
+public interface ICaseIndexer
+{
+    void Apply(Command command);
+}
+
+[OahuContract]
+public interface IComputedInit
+{
+    IOahuState<Caption> Current { get; }
+}
+
+[OahuContract]
+public interface IExplicitPositionalInit
+{
+    IOahuState<Label> Current { get; }
+}
+
+[OahuContract]
+public interface IMutableStruct
+{
+    void Adjust(MutableReading reading);
+}
+
+[OahuContract]
+public interface IPrivateSetter
+{
+    IOahuState<PrivateSetter> Current { get; }
+}
+
+[OahuContract]
+public interface IReferencedPrivateSetter
+{
+    IOahuState<ReferencedPrivateSetter> Current { get; }
+}
+
+// This declaration stays in the contract's compilation in both builds, so its private setter is always visible.
+public sealed record PrivateSetter(int Value)
+{
+    public int Computed { get => Value; private set { } }
+}
