@@ -84,20 +84,20 @@ namespace AdamE.Oahu;
 public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 {
     private const string NoLoopMessage =
-        "A StateSource was subscribed to on a thread that has no Oahu loop. A source binds to the loop of the thread " +
-        "it is first subscribed to or changed on: subscribe on the UI thread.";
+        "A state or editable source was subscribed to on a thread that has no Oahu loop. A source binds to the loop " +
+        "of the thread it is first subscribed to or changed on: subscribe on the UI thread.";
 
     private const string SetOffThreadMessage =
-        "A StateSource was set off its loop's thread. A source is changed only on the thread of the loop it is " +
-        "bound to: the UI thread.";
-
-    private const string SubscribedOffThreadMessage =
-        "A StateSource was subscribed to off its loop's thread. A source is subscribed to only on the thread of the " +
+        "A state or editable source was set off its loop's thread. A source is changed only on the thread of the " +
         "loop it is bound to: the UI thread.";
 
+    private const string SubscribedOffThreadMessage =
+        "A state or editable source was subscribed to off its loop's thread. A source is subscribed to only on the " +
+        "thread of the loop it is bound to: the UI thread.";
+
     private const string DisposedOffThreadMessage =
-        "A subscription to a StateSource was disposed off its loop's thread. A subscription is disposed only on the " +
-        "thread of the loop its source is bound to: the UI thread.";
+        "A subscription to a state or editable source was disposed off its loop's thread. A subscription is " +
+        "disposed only on the thread of the loop its source is bound to: the UI thread.";
 
     // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
     // so that the delivery's indexes hold. The loop's thread only.
@@ -249,6 +249,16 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         }
 
         return subscription;
+    }
+
+    // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept
+    // function runs.
+    internal void BindAndCheckThread(string noLoopMessage, string offThreadMessage)
+    {
+        var loop = Volatile.Read(ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? throw new InvalidOperationException(noLoopMessage);
+        loop.CheckThread(offThreadMessage);
     }
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>

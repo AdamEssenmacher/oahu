@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Two sources exist too, the state source, `StateSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The other sources (`EditableSource<T>` and `KeyedListSource<T>`) arrive next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Three sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, and the event source, `EventSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. The last source, `KeyedListSource<T>`, arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -50,12 +50,12 @@ A disposed loop drops any work it is given, without throwing. So a view model th
 
 ## Sources and their loop
 
-A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop. It never binds to another loop after that, not even a new loop on the same thread once its own is disposed. For a state, a change is a set that changes the value: setting it to a value equal to its current one changes nothing, and binds nothing.
+A source binds to a loop at its first subscribe, or its first change, on a thread that has a loop. It never binds to another loop after that, not even a new loop on the same thread once its own is disposed. For a state, a change is a set that changes the value: setting it to a value equal to its current one changes nothing, and binds nothing. An editable source binds at its first edit too, whether or not the edit changes the value, as [the editable source](#the-editable-source) says.
 
 Before it is bound, a state source does this; the other sources give their own rules when they arrive:
 
 - **A subscribe on a thread with no loop throws** an `InvalidOperationException`, and subscribes and binds nothing. This is not a fault: no loop is involved, so there is no host to report it to.
-- **A change on a thread with no loop changes the value**, and the source stays unbound. No one can have subscribed yet, so there is no one to deliver to. This lets a view model be set up on a thread with no loop, such as a worker thread, before anything subscribes. Such a change and the binding never overlap: a change that races the first subscribe on the loop's thread either completes before the source binds, and the new observer receives its value during its subscribe, or finds the source bound, and is a fault that changes nothing.
+- **A change on a thread with no loop changes the value**, and the source stays unbound. No one can have subscribed yet, so there is no one to deliver to. This lets a view model be set up on a thread with no loop, such as a worker thread, before anything subscribes. An editable source is set up there with `Set`: its `Edit` binds as a subscribe does, so on a thread with no loop it throws an `InvalidOperationException`, and changes and binds nothing. Such a change and the binding never overlap: a change that races the first subscribe on the loop's thread either completes before the source binds, and the new observer receives its value during its subscribe, or finds the source bound, and is a fault that changes nothing.
 
 Once a source is bound, it is used only on its loop's thread:
 
@@ -82,6 +82,18 @@ An observer can use the source during its callback:
 - **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. Disposing it again does nothing.
 
 A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the value, and the others still do.
+
+### The editable source
+
+`EditableSource<T>` is a state source with one more way in, for an [editable value](contracts.md#editable-values). Its value, its `Set` and its subscriptions follow every rule of [the state source](#the-state-source).
+
+An edit is a set of what the source's **accept function** returns. The view model gives the function when it creates the source. `Edit` calls it with the current value and the proposed one, and sets the value it returns: the proposal, another value, such as trimmed text, or the current value to refuse the edit. Without an accept function, every edit is accepted as proposed. `Set` is the view model's own way in and does not call it. The accept function only decides the value. It must not change or subscribe to its source, or run a nested run loop, as a modal dialog does: an edit settles before any observer runs.
+
+```csharp
+public EditableSource<string> Title { get; } = new("", (current, proposed) => proposed.TrimEnd());
+```
+
+An edit binds the source to its thread's loop first, as a subscribe does, so the accept function always runs on the loop's thread. An edit on another thread is a fault, and an edit on a thread with no loop, before the source is bound, throws an `InvalidOperationException`; the accept function is not called for either. An edit that is refused still binds the source. An exception the accept function throws goes to the code that called `Edit`, and its result is not set.
 
 ### The event source
 
