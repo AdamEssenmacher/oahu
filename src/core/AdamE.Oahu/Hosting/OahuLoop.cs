@@ -107,8 +107,9 @@ public sealed class OahuLoop : IDisposable
     // The bits of _state. Any bit set means the loop takes no more work and runs no more turns.
     private const int Stopped = 1;
     private const int Faulted = 2;
-    private const int MaxDeliveryRounds = 100;
     private const int Disposed = 4;
+
+    private const int MaxDeliveryRounds = 100;
 
     // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
     // too. Static objects, so that a reported exception does not keep a loop alive.
