@@ -226,17 +226,21 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         ArgumentNullException.ThrowIfNull(rows);
         Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
 
-        var next = new List<T>();
+        // The rows are read first, and the thread checked again after that: reading them runs the caller's code, and
+        // the source may be bound by the time it returns. Nothing is checked or compared before that.
+        List<T> next = [.. rows];
+        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
+
         var keys = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in rows)
+        for (var position = 0; position < next.Count; position++)
         {
+            var row = next[position];
             if (row is null)
-                throw RowNotValid(next.Count, "it is null");
+                throw RowNotValid(position, "it is null");
             if (KeyFault(row.Key) is { } why)
-                throw RowNotValid(next.Count, why);
+                throw RowNotValid(position, why);
             if (!keys.Add(row.Key))
-                throw RowNotValid(next.Count, "a row before it has the same key");
-            next.Add(row);
+                throw RowNotValid(position, "a row before it has the same key");
         }
 
         // While the source is unbound, another thread with no loop may change the rows too, so the batch is worked out
@@ -253,8 +257,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             }
         }
 
-        // Bound while the rows were read, perhaps: the rows are compared only on the loop's thread.
-        Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
         DiffAndApply(next, keys);
     }
 

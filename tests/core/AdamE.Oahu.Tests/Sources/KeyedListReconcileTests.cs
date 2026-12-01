@@ -262,8 +262,11 @@ public sealed class KeyedListReconcileTests
         Assert.Equal(["b", "a"], source.Items.Select(row => row.Key));
     }
 
-    [Fact]
-    public void Rows_are_not_compared_off_the_loops_thread_when_the_source_was_bound_while_they_were_read()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Rows_are_not_checked_or_compared_off_the_loops_thread_when_the_source_was_bound_while_they_were_read(
+        bool withNullRow)
     {
         // Filled before this thread has a loop, so the source is unbound when the worker starts.
         var source = new KeyedListSource<PausingRow>();
@@ -278,6 +281,8 @@ public sealed class KeyedListReconcileTests
             reading.Set();
             Assert.True(bound.Wait(TimeSpan.FromSeconds(30)));
             yield return new PausingRow("a", () => compared = true);
+            if (withNullRow)
+                yield return null!;
         }
 
         Exception? thrown = null;
