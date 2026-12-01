@@ -14,7 +14,7 @@ namespace AdamE.Oahu.Testing;
 /// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
 /// context. A run throws what the work throws; after an exception from queued work, or a run that timed out, the rest
 /// of the queue and later posts are dropped. Posting may happen on any thread; everything else happens on this thread,
-/// and not inside a run.
+/// and not inside a run; <see cref="Dispose"/> alone also ends the test loop from another thread.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
@@ -88,6 +88,11 @@ public sealed class OahuTestLoop : IDisposable
     /// task has ended and the queue is empty. Then it throws what the task threw, as itself, or an
     /// <see cref="OperationCanceledException"/> if it was canceled.
     /// </summary>
+    /// <remarks>
+    /// Async code that returns a <see cref="ValueTask"/> is given as an async lambda that awaits it, such as
+    /// <c>async () => await model.SaveAsync()</c>. A lambda that only calls it is taken by <see cref="Run(Action)"/>, which
+    /// does not wait for it and does not see it fail.
+    /// </remarks>
     /// <exception cref="TimeoutException">The run lasted longer than <see cref="RunTimeout"/>.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -109,7 +114,16 @@ public sealed class OahuTestLoop : IDisposable
                 TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
-            RunQueued(clock, until: () => markerRan);
+            try
+            {
+                RunQueued(clock, until: () => markerRan);
+            }
+            catch (TimeoutException timedOut) when (task.IsFaulted)
+            {
+                // The task failed and the queue never emptied: what the task threw is not lost.
+                throw new TimeoutException(timedOut.Message, task.Exception.InnerException);
+            }
+
             task.GetAwaiter().GetResult();
         });
     }
@@ -151,14 +165,16 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>
     /// Ends the test loop without checking: drops what is queued and disposes the loop. After <see cref="Finish"/>, or a
-    /// second time, it does nothing.
+    /// second time, it does nothing. It ends the test loop on any thread, so that a test that fails after it left the
+    /// test loop's thread keeps its own exception.
     /// </summary>
-    /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
+    /// <exception cref="InvalidOperationException">Called inside a run.</exception>
     public void Dispose()
     {
         if (_ended)
             return;
-        CheckThreadAndNotRunning(nameof(Dispose));
+        if (IsOnThread && _running)
+            throw new InvalidOperationException("Dispose cannot be called inside a run of the test loop.");
         End();
     }
 
@@ -209,12 +225,18 @@ public sealed class OahuTestLoop : IDisposable
                 throw TimedOut();
 
             Action? next = null;
+            var over = false;
             lock (_gate)
             {
                 while (!_queue.TryDequeue(out next))
                 {
                     if (until is null || until())
                         return;
+
+                    // Disposed from another thread while the run waited: nothing more will arrive.
+                    over = _over;
+                    if (over)
+                        break;
                     var left = RunTimeout - clock.Elapsed;
                     if (left <= TimeSpan.Zero)
                         break;
@@ -225,6 +247,8 @@ public sealed class OahuTestLoop : IDisposable
                     _unthrownFault = null;
             }
 
+            if (over)
+                throw Over();
             if (next is null)
                 throw TimedOut();
 
@@ -277,6 +301,7 @@ public sealed class OahuTestLoop : IDisposable
         {
             _over = true;
             _queue.Clear();
+            Monitor.PulseAll(_gate);
         }
     }
 
