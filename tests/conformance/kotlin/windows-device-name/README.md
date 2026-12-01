@@ -4,7 +4,7 @@
 
 ## Results
 
-The check used `kotlinc-jvm` 2.4.21 and OpenJDK 17.0.21.1 on two GitHub-hosted Windows runners on December 1, 2026. Each output was built and run in its own clean checkout. [Windows run and compiler logs](https://github.com/AdamEssenmacher/oahu/actions/runs/46744807143)
+These results cover only `Aux`. The check used `kotlinc-jvm` 2.4.21 and OpenJDK 17.0.21.1 on two GitHub-hosted Windows runners on December 1, 2026. Each output was built and run in its own clean checkout. [Windows run and compiler logs](https://github.com/AdamEssenmacher/oahu/actions/runs/46744807143)
 
 | Windows Server | Output directory | Direct JAR output |
 | --- | --- | --- |
@@ -13,16 +13,24 @@ The check used `kotlinc-jvm` 2.4.21 and OpenJDK 17.0.21.1 on two GitHub-hosted W
 
 ## Reproduce
 
-Run each pair of commands from this directory in a clean checkout with the Kotlin command-line tools on `PATH`. Run the loader after the compiler succeeds.
+Test each output in a clean checkout with the Kotlin command-line tools on `PATH`. From this fixture directory, create the ignored output directory first.
 
 ```powershell
-kotlinc Aux_.kt Probe.kt -d classes
-kotlin -classpath classes devicecheck.ProbeKt
+New-Item -ItemType Directory -Force artifacts | Out-Null
 ```
+
+For loose class files, run the loader after the compiler succeeds.
 
 ```powershell
-kotlinc Aux_.kt Probe.kt -d probe.jar
-kotlin -classpath probe.jar devicecheck.ProbeKt
+kotlinc Aux_.kt Probe.kt -d artifacts/classes
+kotlin -classpath artifacts/classes devicecheck.ProbeKt
 ```
 
-With direct JAR output, `devicecheck/Aux.class` is an archive entry. A build that writes class files before packaging them still needs its output directory to accept `Aux.class`. The Kotlin emitter’s conformance suite should repeat the check with generated source through the actual Android build when that integration lands.
+For direct JAR output, use the JAR as the classpath.
+
+```powershell
+kotlinc Aux_.kt Probe.kt -d artifacts/probe.jar
+kotlin -classpath artifacts/probe.jar devicecheck.ProbeKt
+```
+
+With direct JAR output, `devicecheck/Aux.class` is an archive entry. A build that writes class files before packaging them still needs its output directory to accept `Aux.class`. [Milestone 16](../../../../docs/roadmap.md#android) extends the check to generated source for all 22 device names, including `Nul`, and verifies that the Android build produces classes a consumer can load.
