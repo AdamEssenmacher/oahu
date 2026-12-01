@@ -140,6 +140,44 @@ public sealed class DeliveryTurnTests
         Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_loop_that_ends_in_round_100_drops_its_queued_work_without_a_fault(bool dispose)
+    {
+        using var host = new LoopHarness();
+        var pending = new CountingEntry();
+        var round = 0;
+        void Deliver()
+        {
+            if (++round < 100)
+            {
+                host.Loop.Enqueue(new LoggingEntry("next", _log, Deliver));
+                return;
+            }
+
+            host.Loop.Enqueue(pending);
+            if (dispose)
+            {
+                OtherThread.Run(host.Loop.Dispose);
+                return;
+            }
+
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Loop.Post(() => { });
+        }
+
+        host.Loop.Enqueue(new LoggingEntry("first", _log, Deliver));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(100, round);
+        Assert.Equal(!dispose, host.Loop.IsStopped);
+        Assert.Equal(0, pending.Runs);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.LastResorts);
+    }
+
     [Fact]
     public void A_turn_reports_that_it_is_running_only_while_it_runs()
     {
