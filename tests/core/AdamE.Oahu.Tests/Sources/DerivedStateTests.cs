@@ -542,8 +542,9 @@ public sealed class DerivedStateTests
     public void A_failed_evaluation_discards_derived_values_computed_before_the_failure()
     {
         var count = new StateSource<int>(0);
-        var doubled = OahuState.Derive(count, value => value * 2);
-        var inverse = OahuState.Derive(count, value => 10 / value);
+        var shared = OahuState.Derive(count, value => value);
+        var doubled = OahuState.Derive(shared, value => value * 2);
+        var inverse = OahuState.Derive(shared, value => 10 / value);
         var result = OahuState.Derive(doubled, inverse, (first, second) => first + second);
 
         Assert.Throws<DivideByZeroException>(() => result.Current);
