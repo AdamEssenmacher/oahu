@@ -1723,6 +1723,32 @@ public sealed class DerivedStateTests
         });
     }
 
+    [Theory]
+    [InlineData(512)]
+    [InlineData(1024)]
+    public void An_input_that_refuses_at_the_bottom_of_a_deep_graph_throws_to_the_subscriber_on_a_small_stack(int stackKb)
+    {
+        // The refusal passes back through every level, each of which releases what it had watched. A stack overflow
+        // here would end the test run.
+        OnThread(stackKb, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            var refusing = new HandWrittenState<int>(1);
+            refusing.Subscribing = () => throw new InvalidOperationException("The input refused.");
+            IOahuState<int> last = OahuState.Derive(source, refusing, static (x, y) => x + y);
+            for (var level = 1; level < StateWatch.MaxDepth; level++)
+                last = OahuState.Derive(source, last, static (x, y) => x + y);
+
+            var thrown = Assert.Throws<InvalidOperationException>(() => last.Subscribe(new RecordingObserver<int>()));
+
+            Assert.Equal("The input refused.", thrown.Message);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Equal(0, refusing.Observers);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
     [Fact]
     public void Watching_a_graph_too_deep_for_the_stack_throws_and_leaves_nothing_watched()
     {
