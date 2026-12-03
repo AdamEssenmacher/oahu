@@ -45,8 +45,9 @@ internal sealed class DerivedState<T>
     private readonly DerivedLeafRange _leafRange;
     private readonly Action? _releaseAtLoopEnd;
 
-    // Registered with the loop while a release of this state's inputs stands interrupted, if _releaseAtLoopEnd is not:
-    // the loop's owner then finishes the release when it tries again. The loop's thread only.
+    // Registered with the loop while a release of this state's inputs stands interrupted, for a state that has no
+    // _releaseAtLoopEnd: the loop's owner then finishes the release when it tries again. A state that has one is
+    // registered through it already, and is never registered twice. The loop's thread only.
     private Action? _finishRelease;
 
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
