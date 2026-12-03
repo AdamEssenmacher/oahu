@@ -14,7 +14,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// An editable is a state, and every rule of <see cref="IOahuState{T}"/> applies to it: <see cref="IOahuState{T}.Current"/>
 /// is the value now. A new observer receives it during <see cref="IObservable{T}.Subscribe"/> under the state's
-/// replay and delivery-limit rules. Later changes reach observers in delivery turns when they differ from the last
+/// replay rule. Later changes reach observers in delivery turns when they differ from the last
 /// value that observer received. Disposing a subscription stops delivery at once. An editable never completes or
 /// fails and is used only on the UI thread.
 /// </para>
