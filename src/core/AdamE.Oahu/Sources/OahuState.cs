@@ -7,7 +7,8 @@ namespace AdamE.Oahu;
 /// does. Each read of <see cref="IOahuState{T}.Current"/>, subscription replay, and delivery starts a fresh
 /// evaluation. Within that evaluation, each shared derived input is computed once.
 /// The function must be pure: it only reads the values it is given, returns equal results for equal values, and
-/// neither changes a source nor subscribes to one. Oahu does not check this.
+/// neither changes a source nor subscribes to one. Oahu does not check this. Keep the function cheap, since its
+/// result is only reused within a single evaluation.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A derived state delivers as <see cref="StateSource{T}"/> does. A new observer receives the
@@ -42,6 +43,15 @@ namespace AdamE.Oahu;
 /// be. Reading <see cref="IOahuState{T}.Current"/> is not checked.
 /// </para>
 /// <para>
+/// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
+/// <see cref="IObservable{T}.Subscribe"/> and disposes the subscription it returned. That code must not use a
+/// derived state computed from the input: a subscribe to the derived state from it throws an
+/// <see cref="InvalidOperationException"/> and subscribes nothing. An input whose
+/// <see cref="IObservable{T}.Subscribe"/> throws is not watched, nor is any other input, and the exception goes to
+/// the code that subscribed to the derived state. An input whose subscription throws when it is disposed is a fault
+/// of the loop: the other inputs are still released, and the exception is not thrown to the caller.
+/// </para>
+/// <para>
 /// <b>A function that throws.</b> On a read of <see cref="IOahuState{T}.Current"/> the exception goes to the reader,
 /// and during a subscribe to the subscriber, and then nothing is subscribed. In a delivery it is a fault of the
 /// loop, and no observer receives a value from that delivery.
@@ -62,7 +72,8 @@ public static class OahuState
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
             [watcher => StateWatch.Attach(input, watcher)],
-            StateWatch.DepthOver(input));
+            StateWatch.DepthOver(input),
+            input as IDerivedStateNode);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of two states.</summary>
@@ -81,7 +92,8 @@ public static class OahuState
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
             [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
-            Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)));
+            Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
+            first as IDerivedStateNode, second as IDerivedStateNode);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of three states.</summary>
@@ -107,7 +119,8 @@ public static class OahuState
                 watcher => StateWatch.Attach(second, watcher),
                 watcher => StateWatch.Attach(third, watcher),
             ],
-            Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))));
+            Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))),
+            first as IDerivedStateNode, second as IDerivedStateNode, third as IDerivedStateNode);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of four states.</summary>
@@ -142,6 +155,10 @@ public static class OahuState
             ],
             Math.Max(
                 Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
-                Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))));
+                Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))),
+            first as IDerivedStateNode,
+            second as IDerivedStateNode,
+            third as IDerivedStateNode,
+            fourth as IDerivedStateNode);
     }
 }
