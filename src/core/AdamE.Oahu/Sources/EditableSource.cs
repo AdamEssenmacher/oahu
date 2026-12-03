@@ -25,7 +25,7 @@ namespace AdamE.Oahu;
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
-public sealed class EditableSource<T> : IOahuEditable<T>
+public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
 {
     private const string NoLoopMessage =
         "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
@@ -96,4 +96,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>
     /// as it received the current value. Nothing is subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
+
+    int IOahuWatchedState.Depth => 0;
+
+    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher) => ((IOahuWatchedState)_state).Watch(watcher);
 }

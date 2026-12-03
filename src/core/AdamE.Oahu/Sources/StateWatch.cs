@@ -1,0 +1,113 @@
+namespace AdamE.Oahu;
+
+/// <summary>
+/// A state of Oahu's own that tells its watchers as it changes, inside the change, so that a derived state takes its
+/// place in the loop's queue then, behind this state's own delivery, and not a round later.
+/// </summary>
+internal interface IOahuWatchedState
+{
+    /// <summary>
+    /// How far the state is from a source: 0 for a source, and for a derived state one more than the greatest of its
+    /// inputs. An input always has a smaller depth than a state computed from it.
+    /// </summary>
+    int Depth { get; }
+
+    /// <summary>
+    /// Starts telling <paramref name="watcher"/> of each change. It binds the state and checks the thread as a
+    /// subscribe does, and replays nothing. Disposing the result stops it, on the loop's thread.
+    /// </summary>
+    IDisposable Watch(IOahuStateWatcher watcher);
+}
+
+/// <summary>What a watched state, or the observer of any other state, tells a derived state.</summary>
+internal interface IOahuStateWatcher
+{
+    /// <summary>As <see cref="IOahuWatchedState.Depth"/>, for the derived state that is watching.</summary>
+    int Depth { get; }
+
+    /// <summary>
+    /// Adds this watcher to <paramref name="changed"/>, and then the watchers of its own state, unless
+    /// <paramref name="change"/> has reached it already by another path. It runs no user code.
+    /// </summary>
+    void Collect(List<IOahuStateWatcher> changed, long change);
+
+    /// <summary>Queues the watcher's delivery, if it has observers and is not queued. It runs no user code.</summary>
+    void QueueDelivery();
+
+    /// <summary>A state that cannot be watched delivered a value to the watcher's observer.</summary>
+    void InputDelivered();
+}
+
+internal static class StateWatch
+{
+    // Every state of a loop changes on that loop's thread, so a number is never reused there, and the list is free
+    // whenever a change starts: telling the watchers runs no user code.
+    [ThreadStatic]
+    private static long t_lastChange;
+
+    [ThreadStatic]
+    private static List<IOahuStateWatcher>? t_changed;
+
+    /// <summary>
+    /// Queues the deliveries of every derived state a change reaches through <paramref name="watchers"/>, each once,
+    /// and each behind the derived states it is computed from: in the order of their depth, and, at one depth, in the
+    /// order the change reached them.
+    /// </summary>
+    internal static void Changed(List<IOahuStateWatcher> watchers)
+    {
+        var change = ++t_lastChange;
+
+        // Taken for the duration, so that a change made from inside a host's dispatcher, as a delivery is queued,
+        // would use a list of its own.
+        var changed = t_changed ?? [];
+        t_changed = null;
+        try
+        {
+            for (var i = 0; i < watchers.Count; i++)
+                watchers[i].Collect(changed, change);
+
+            // An insertion sort: it keeps the order of equal depths, and a chain arrives sorted.
+            for (var i = 1; i < changed.Count; i++)
+            {
+                var moving = changed[i];
+                var to = i;
+                for (; to > 0 && changed[to - 1].Depth > moving.Depth; to--)
+                    changed[to] = changed[to - 1];
+                changed[to] = moving;
+            }
+
+            for (var i = 0; i < changed.Count; i++)
+                changed[i].QueueDelivery();
+        }
+        finally
+        {
+            changed.Clear();
+            t_changed = changed;
+        }
+    }
+
+    /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
+    internal static int DepthOver<T>(IOahuState<T> input) => input is IOahuWatchedState watched ? watched.Depth + 1 : 1;
+
+    /// <summary>
+    /// Has <paramref name="watcher"/> hear of the changes of <paramref name="input"/>: as it changes, if it is a state
+    /// of Oahu's own, and otherwise as it delivers.
+    /// </summary>
+    internal static IDisposable Attach<T>(IOahuState<T> input, IOahuStateWatcher watcher) =>
+        input is IOahuWatchedState watched ? watched.Watch(watcher) : input.Subscribe(new Delivered<T>(watcher));
+
+    // The observer a derived state gives a state that cannot be watched. Such a state never completes or fails; one
+    // that does anyway tells the derived state nothing.
+    private sealed class Delivered<T>(IOahuStateWatcher watcher) : IObserver<T>
+    {
+        public void OnNext(T value) => watcher.InputDelivered();
+
+        public void OnCompleted()
+        {
+        }
+
+        public void OnError(Exception error)
+        {
+        }
+    }
+}

@@ -81,7 +81,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
-public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
+public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState
 {
     private const string NoLoopMessage =
         "A state or editable source was subscribed to on a thread that has no Oahu loop. A source binds to the loop " +
@@ -99,14 +99,13 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         "A subscription to a state or editable source was disposed off its loop's thread. A subscription is " +
         "disposed only on the thread of the loop its source is bound to: the UI thread.";
 
-    // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
-    // so that the delivery's indexes hold. The loop's thread only.
+    // The loop's thread only.
     //
-    // Its monitor is also the binding lock, taken only while the source is unbound: by a set or subscribe that finds
-    // _loop null. Binding happens under it, and so does a set on a thread with no loop, so that such a set either
-    // completes before the bind, and the first subscriber's replay sees its value, or sees the source bound and takes
-    // the off-thread fault. Once bound, nothing takes it, so the bound path takes no lock.
-    private readonly List<Subscription> _subscriptions = [];
+    // Its monitor is also the binding lock, taken only while the source is unbound: by a set, subscribe or watch that
+    // finds _loop null. Binding happens under it, and so does a set on a thread with no loop, so that such a set
+    // either completes before the bind, and the first subscriber's replay sees its value, or sees the source bound and
+    // takes the off-thread fault. Once bound, nothing takes it, so the bound path takes no lock.
+    private readonly StateObservers<T> _observers = new(DisposedOffThreadMessage);
 
     // Written once, under the binding lock, by the first subscribe or change on a thread that has a loop; read on any
     // thread, with Volatile.Read.
@@ -114,11 +113,12 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
 
     private T _current;
 
-    // The loop's thread only.
-    private int _live;
+    // The loop's thread only. The watchers are the derived states over this one that have observers.
+    private List<IOahuStateWatcher>? _watchers;
     private bool _queued;
-    private bool _delivering;
-    private bool _disposedWhileDelivering;
+
+    /// <summary>The number of derived states watching this source. For tests.</summary>
+    internal int WatcherCount => _watchers?.Count ?? 0;
 
     /// <summary>Creates a state whose value is <paramref name="initial"/>.</summary>
     /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
@@ -186,13 +186,22 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private void Change(OahuLoop loop, T value)
     {
         _current = value;
-        if (_queued || _live == 0)
-            return;
 
         // Once per change since the last delivery, so that sources deliver in the order they first changed. A loop that
         // has stopped, faulted or been disposed drops the entry, and stays that way, so the flag staying set is right.
-        _queued = true;
-        loop.Enqueue(this);
+        if (!_queued && _observers.Live > 0)
+        {
+            _queued = true;
+            loop.Enqueue(this);
+        }
+
+        // After this source's own entry, so that a derived state delivers behind the state it is computed from. A
+        // watcher only queues, so no user code runs here and the list cannot change.
+        //
+        // A source follows its loop: once that loop takes no more work, a change queues nothing, for a derived state
+        // either. Without this check a derived state bound to a newer loop on this thread would still deliver it.
+        if (_watchers is { Count: > 0 } watchers && loop.TakesWork)
+            StateWatch.Changed(watchers);
     }
 
     /// <summary>
@@ -230,27 +239,24 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
-        // Added before the replay, so that a set from inside the replay is delivered to this observer later.
-        var value = _current;
-        var subscription = new Subscription(this, observer, value);
-        _subscriptions.Add(subscription);
-        _live++;
-        try
-        {
-            SourceLoop.Deliver(loop, observer, value);
-        }
-        catch
-        {
-            // Only the end of the app gets here. The caller gets no subscription to dispose, so none may stay.
-            subscription.Detach();
-            throw;
-        }
+        return _observers.Add(loop, observer, _current);
+    }
 
-        return subscription;
+    int IOahuWatchedState.Depth => 0;
+
+    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
+    {
+        var loop = Volatile.Read(ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop)
+            ?? throw new InvalidOperationException(NoLoopMessage);
+        loop.CheckThread(SubscribedOffThreadMessage);
+
+        (_watchers ??= []).Add(watcher);
+        return new Watching(this, loop, watcher);
     }
 
     // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept
@@ -258,7 +264,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     internal void BindAndCheckThread(string noLoopMessage, string offThreadMessage)
     {
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop)
             ?? throw new InvalidOperationException(noLoopMessage);
         loop.CheckThread(offThreadMessage);
     }
@@ -267,59 +273,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     void IOahuLoopEntry.Run()
     {
         _queued = false;
-        var loop = _loop!;
-        var value = _current;
-
-        // Only the observers subscribed when the delivery starts: one that subscribes during it received the current
-        // value during its subscribe, and must not receive an older one now.
-        var count = _subscriptions.Count;
-        _delivering = true;
-        try
-        {
-            for (var i = 0; i < count; i++)
-            {
-                var subscription = _subscriptions[i];
-                if (subscription.Observer is not null)
-                {
-                    DeliverIfDifferent(loop, subscription, value);
-                    if (loop.DeliveryLimitExceeded)
-                        return;
-                }
-            }
-        }
-        finally
-        {
-            _delivering = false;
-            if (_disposedWhileDelivering)
-            {
-                _disposedWhileDelivering = false;
-                _subscriptions.RemoveAll(static subscription => subscription.Observer is null);
-            }
-        }
-    }
-
-    // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
-    // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
-    // one.
-    private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, T value)
-    {
-        try
-        {
-            if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
-                return;
-        }
-        catch (Exception fault) when (!loop.IsEndOfApp(fault))
-        {
-            loop.RaiseFault(fault);
-            return;
-        }
-
-        // Equals runs user code and may have disposed this subscription.
-        if (subscription.Observer is { } observer)
-        {
-            subscription.Last = value;
-            SourceLoop.Deliver(loop, observer, value);
-        }
+        _observers.Deliver(_loop!, _current);
     }
 
     // A set that found the source unbound. Under the binding lock: returns the loop to go on with, the one the source
@@ -328,7 +282,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
         boundHere = false;
-        lock (_subscriptions)
+        lock (_observers)
         {
             var loop = _loop;
             if (loop is not null)
@@ -349,38 +303,18 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
         }
     }
 
-    private void Remove(Subscription subscription)
+    private sealed class Watching(StateSource<T> source, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
     {
-        _live--;
-        if (_delivering)
-            _disposedWhileDelivering = true;
-        else
-            _subscriptions.Remove(subscription);
-    }
-
-    private sealed class Subscription(StateSource<T> source, IObserver<T> observer, T last) : IDisposable
-    {
-        // Null once disposed, so that the source holds the observer no longer.
-        public IObserver<T>? Observer { get; private set; } = observer;
-
-        // The last value this observer received.
-        public T Last { get; set; } = last;
+        private bool _disposed;
 
         public void Dispose()
         {
-            Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
-            Detach();
-        }
-
-        // The loop's thread only.
-        public void Detach()
-        {
-            if (Observer is null)
+            loop.CheckThread(DisposedOffThreadMessage);
+            if (_disposed)
                 return;
 
-            Observer = null;
-            Last = default!;
-            source.Remove(this);
+            _disposed = true;
+            source._watchers!.Remove(watcher);
         }
     }
 }

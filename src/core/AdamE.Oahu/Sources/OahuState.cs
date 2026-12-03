@@ -1,0 +1,156 @@
+namespace AdamE.Oahu;
+
+/// <summary>States computed from other states.</summary>
+/// <remarks>
+/// <para>
+/// <b>Values.</b> A derived state keeps no value of its own. Its <see cref="IOahuState{T}.Current"/> calls the
+/// function with its inputs' current values on every read, so it changes as soon as an input does and never lags
+/// one. The function must be pure: it only reads the values it is given, returns equal results for equal values, and
+/// neither changes a source nor subscribes to one. Oahu does not check this. It should be cheap too, since it runs on
+/// every read and once for each delivery.
+/// </para>
+/// <para>
+/// <b>Delivery.</b> A derived state delivers as <see cref="StateSource{T}"/> does. A new observer receives the
+/// computed value during its subscribe, by the same replay rule. After that the state computes its value once in each
+/// of its deliveries and gives it to each observer that last received a different one, so two inputs that changed
+/// before a turn, or two paths from one input, reach an observer as one value, and a change that leaves the result
+/// equal reaches it as none.
+/// </para>
+/// <para>
+/// <b>Order.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and other derived states, a
+/// derived state's delivery is queued when a source it is computed from changes, at the first such change since its
+/// last delivery. So it takes its place in the order the sources changed: a view model that sets a state and then
+/// publishes an event delivers the derived value before the event. One change queues the source's own delivery
+/// first, and then every derived state it reaches, each behind the derived states it is computed from, however long
+/// the chain and whichever paths lead to it. A state that was queued already keeps its place, so a derived state
+/// queued by an earlier change of another source delivers ahead of them, with the value current then. Over any other
+/// implementation of
+/// <see cref="IOahuState{T}"/>, a derived state can only hear the input deliver, and delivers later in that same
+/// turn, after the entries already queued.
+/// </para>
+/// <para>
+/// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does.
+/// It holds nothing otherwise and needs no disposing: once its last observer has disposed its subscription, its
+/// inputs no longer refer to it.
+/// </para>
+/// <para>
+/// <b>The loop and threads.</b> A derived state binds to a loop at its first subscribe, on a thread that has a loop,
+/// and never binds to another. A subscribe on a thread with no loop, before it is bound, throws an
+/// <see cref="InvalidOperationException"/> and subscribes nothing. Once it is bound, subscribing or disposing a
+/// subscription on another thread is a fault, as for <see cref="StateSource{T}"/>. The first subscribe starts
+/// watching the inputs, which binds each of them as a subscribe to it would, and is refused as that subscribe would
+/// be. Reading <see cref="IOahuState{T}.Current"/> is not checked. A source follows its loop, so once a source's
+/// loop has stopped, faulted or been disposed, a change of that source still changes what
+/// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
+/// </para>
+/// <para>
+/// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
+/// <see cref="IObservable{T}.Subscribe"/> and disposes the subscription it returned. That code must not use a
+/// derived state computed from the input: a subscribe to the derived state from it throws an
+/// <see cref="InvalidOperationException"/> and subscribes nothing. An input whose
+/// <see cref="IObservable{T}.Subscribe"/> throws is not watched, nor is any other input, and the exception goes to
+/// the code that subscribed to the derived state. An input whose subscription throws when it is disposed is a fault
+/// of the loop: the other inputs are still released, and the exception is not thrown to the caller.
+/// </para>
+/// <para>
+/// <b>A function that throws.</b> On a read of <see cref="IOahuState{T}.Current"/> the exception goes to the reader,
+/// and during a subscribe to the subscriber, and then nothing is subscribed. In a delivery it is a fault of the
+/// loop, and no observer receives a value from that delivery.
+/// </para>
+/// </remarks>
+public static class OahuState
+{
+    /// <summary>A state whose value is <paramref name="compute"/> of the value of <paramref name="input"/>.</summary>
+    /// <param name="input">The state the value is computed from.</param>
+    /// <param name="compute">A pure function from the input's value to this state's value.</param>
+    /// <returns>The derived state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(compute);
+
+        return new DerivedState<TResult>(
+            () => compute(input.Current),
+            [watcher => StateWatch.Attach(input, watcher)],
+            StateWatch.DepthOver(input));
+    }
+
+    /// <summary>A state whose value is <paramref name="compute"/> of the values of two states.</summary>
+    /// <param name="first">The first state the value is computed from.</param>
+    /// <param name="second">The second.</param>
+    /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
+    /// <returns>The derived state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static IOahuState<TResult> Derive<T1, T2, TResult>(
+        IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(compute);
+
+        return new DerivedState<TResult>(
+            () => compute(first.Current, second.Current),
+            [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
+            Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)));
+    }
+
+    /// <summary>A state whose value is <paramref name="compute"/> of the values of three states.</summary>
+    /// <param name="first">The first state the value is computed from.</param>
+    /// <param name="second">The second.</param>
+    /// <param name="third">The third.</param>
+    /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
+    /// <returns>The derived state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
+        IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(third);
+        ArgumentNullException.ThrowIfNull(compute);
+
+        return new DerivedState<TResult>(
+            () => compute(first.Current, second.Current, third.Current),
+            [
+                watcher => StateWatch.Attach(first, watcher),
+                watcher => StateWatch.Attach(second, watcher),
+                watcher => StateWatch.Attach(third, watcher),
+            ],
+            Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))));
+    }
+
+    /// <summary>A state whose value is <paramref name="compute"/> of the values of four states.</summary>
+    /// <param name="first">The first state the value is computed from.</param>
+    /// <param name="second">The second.</param>
+    /// <param name="third">The third.</param>
+    /// <param name="fourth">The fourth.</param>
+    /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
+    /// <returns>The derived state.</returns>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
+        IOahuState<T1> first,
+        IOahuState<T2> second,
+        IOahuState<T3> third,
+        IOahuState<T4> fourth,
+        Func<T1, T2, T3, T4, TResult> compute)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(third);
+        ArgumentNullException.ThrowIfNull(fourth);
+        ArgumentNullException.ThrowIfNull(compute);
+
+        return new DerivedState<TResult>(
+            () => compute(first.Current, second.Current, third.Current, fourth.Current),
+            [
+                watcher => StateWatch.Attach(first, watcher),
+                watcher => StateWatch.Attach(second, watcher),
+                watcher => StateWatch.Attach(third, watcher),
+                watcher => StateWatch.Attach(fourth, watcher),
+            ],
+            Math.Max(
+                Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
+                Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))));
+    }
+}
