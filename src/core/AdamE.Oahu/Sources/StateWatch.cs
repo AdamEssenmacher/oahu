@@ -41,9 +41,18 @@ internal interface IOahuWatchedState
 /// <summary>A derived state whose inputs <see cref="StateWatch.Release"/> stops watching.</summary>
 internal interface IOahuReleasing
 {
-    /// <summary>Disposes what watching each input returned. Called once for each call of the release.</summary>
-    void ReleaseNow(IDisposable[] inputs);
+    /// <summary>Disposes what watching one input returned. A failure of the input's own code is a fault.</summary>
+    void ReleaseInput(IDisposable input);
+
+    /// <summary>Every input has been released.</summary>
+    void Released();
 }
+
+/// <summary>
+/// What watching a state of Oahu's own returned. Disposing it runs none of the app's code, and the last thing it
+/// does is have its state release its own inputs, if no one uses the state any more.
+/// </summary>
+internal interface IOahuWatching : IDisposable;
 
 /// <summary>Has a watcher hear of one input's changes, as <see cref="StateWatch.Attach"/> does.</summary>
 internal delegate Exception? WatchInput(IOahuStateWatcher watcher, out IDisposable? watch);
@@ -79,6 +88,12 @@ internal static class StateWatch
     /// it changes anything, so that a graph too deep for its thread fails with an exception that can be caught. A
     /// stack overflow ends the process.
     /// </summary>
+    /// <remarks>
+    /// The runtime tells only whether a fixed reserve is left: about 118 KiB as measured on the desktop runtime on
+    /// arm64, and not measured elsewhere. One level of a read takes about five times the size of a struct value,
+    /// measured there in a Release build. So the check covers values of up to a few kilobytes. One level of a
+    /// larger struct can take more than the reserve, and then the stack overflows after the check has passed.
+    /// </remarks>
     /// <exception cref="InsufficientExecutionStackException">The thread is nearly out of stack.</exception>
     internal static void EnsureStack()
     {
@@ -86,43 +101,78 @@ internal static class StateWatch
             throw failure;
     }
 
-    // The releases waiting on this thread, and whether one is being worked through.
+    // The releases in progress on this thread, innermost last, and whether the loop in Release is disposing a watch
+    // of Oahu's own at this moment.
     [ThreadStatic]
-    private static Queue<(IOahuReleasing State, IDisposable[] Inputs)>? t_releases;
+    private static List<Releasing>? t_releasing;
 
     [ThreadStatic]
-    private static bool t_releasing;
+    private static bool t_disposingOwnWatch;
 
     /// <summary>
-    /// Has <paramref name="state"/> stop watching <paramref name="inputs"/>, now or, if a release is running on this
-    /// thread, when that release gets to it, before the outermost call returns.
+    /// Has <paramref name="state"/> stop watching <paramref name="inputs"/>, one after another, each with all that
+    /// its release leads to, before the next.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Releasing an input that is a derived state can leave that state unused, so that it releases its own inputs,
-    /// and so on down a graph. Done by recursion that takes stack for every level, and a release cannot be undone
-    /// halfway if the stack runs out. So the states to release wait in a queue, and a release takes the same stack
-    /// however deep the graph is.
+    /// and so on down a graph. Done by one call inside another, that takes stack for every level, and a release
+    /// cannot be undone halfway if the stack runs out. So the states that are releasing are kept in a list, and one
+    /// loop works through them, innermost first, which is the order the calls would have had.
+    /// </para>
+    /// <para>
+    /// A watch of Oahu's own, as it is disposed, calls this for its state as the last thing it does: then the call
+    /// only adds to the list, and the loop that disposed the watch goes on with it. From anywhere else, such as the
+    /// code of an input that is not Oahu's own, which may go on to use the state, the release is finished before
+    /// this returns. That costs a level of stack for each such input in a row, as its own code does.
+    /// </para>
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable[] inputs)
     {
-        var releases = t_releases ??= new();
-        releases.Enqueue((state, inputs));
-        if (t_releasing)
+        var releasing = t_releasing ??= [];
+        releasing.Add(new Releasing(state, inputs));
+        if (t_disposingOwnWatch)
             return;
 
-        t_releasing = true;
+        var outer = releasing.Count - 1;
         try
         {
-            while (releases.TryDequeue(out var next))
-                next.State.ReleaseNow(next.Inputs);
+            while (releasing.Count > outer)
+            {
+                var innermost = releasing[^1];
+                if (innermost.Next == innermost.Inputs.Length)
+                {
+                    releasing.RemoveAt(releasing.Count - 1);
+                    innermost.State.Released();
+                    continue;
+                }
+
+                var input = innermost.Inputs[innermost.Next];
+                releasing[^1] = innermost with { Next = innermost.Next + 1 };
+                t_disposingOwnWatch = input is IOahuWatching;
+                try
+                {
+                    innermost.State.ReleaseInput(input);
+                }
+                finally
+                {
+                    t_disposingOwnWatch = false;
+                }
+            }
         }
         finally
         {
-            // Only the loop's end of the app leaves by an exception. What is still waiting is released with the next
-            // release on this thread.
-            t_releasing = false;
+            // Only the loop's end of the app leaves by an exception. What it interrupted is given up.
+            while (releasing.Count > outer)
+            {
+                var abandoned = releasing[^1];
+                releasing.RemoveAt(releasing.Count - 1);
+                abandoned.State.Released();
+            }
         }
     }
+
+    private readonly record struct Releasing(IOahuReleasing State, IDisposable[] Inputs, int Next = 0);
 
     /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
     internal static InsufficientExecutionStackException? OutOfStack() =>

@@ -48,7 +48,10 @@ namespace AdamE.Oahu;
 /// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
 /// stack than its thread has inside the limit. Each step that goes a level deeper, in a read or a subscribe, first
 /// asks the runtime whether enough stack is left, and throws an <see cref="InsufficientExecutionStackException"/>
-/// if not; in a delivery that is a fault. Disposing a subscription takes the same stack however deep the graph is.
+/// if not; in a delivery that is a fault. The check tells whether a fixed reserve is left, so it protects values of
+/// up to a few kilobytes: one level takes about five times the size of a struct value, and a struct of tens of
+/// kilobytes can overflow the stack before the check can throw. Disposing a subscription takes the same stack
+/// however deep the graph is.
 /// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
 /// that is not Oahu's own counts as a source, whatever it is computed from.
 /// </para>

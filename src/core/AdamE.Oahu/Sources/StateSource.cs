@@ -330,7 +330,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         }
     }
 
-    private sealed class Watching(StateSource<T> source, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
+    private sealed class Watching(StateSource<T> source, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {
         private bool _disposed;
 

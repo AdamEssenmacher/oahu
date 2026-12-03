@@ -346,7 +346,8 @@ internal sealed class DerivedState<T>
                 if (_attach[attached](this, out var watch) is { } refusal)
                 {
                     // As one bound to another thread's loop does. None may stay watched.
-                    Release(loop, inputs.AsSpan(0, attached));
+                    for (var watched = 0; watched < attached; watched++)
+                        Release(loop, inputs[watched]);
                     return refusal;
                 }
 
@@ -368,43 +369,33 @@ internal sealed class DerivedState<T>
             return;
 
         // Busy from now until the inputs are released, which StateWatch.Release does without going a level deeper for
-        // each derived input: it needs no stack check, and cannot stop halfway for want of stack.
+        // each derived input: it needs no stack check, and cannot stop halfway for want of stack. Each input is
+        // released, with all that leads to, before the next.
         _inputs = null;
         _switching = true;
         StateWatch.Release(this, inputs);
     }
 
-    void IOahuReleasing.ReleaseNow(IDisposable[] inputs)
+    void IOahuReleasing.ReleaseInput(IDisposable input) => Release(_loop!, input);
+
+    void IOahuReleasing.Released() => _switching = false;
+
+    // Disposes what watching an input returned. A state of Oahu's own does not throw here. One that is not, and
+    // throws, has broken the state contract: that is a fault, and never thrown to the caller, so that what the caller
+    // is thrown is always the outcome of its own call. Only the loop's end of the app goes on out.
+    private static void Release(OahuLoop loop, IDisposable input)
     {
         try
         {
-            Release(_loop!, inputs);
+            input.Dispose();
         }
-        finally
+        catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
-            _switching = false;
+            loop.RaiseFault(fault);
         }
     }
 
-    // Disposes every one. A state of Oahu's own does not throw here. One that is not, and throws, has broken the
-    // state contract: that is a fault, and never thrown to the caller, so that what the caller is thrown is always the
-    // outcome of its own call. Only the loop's end of the app goes on out.
-    private static void Release(OahuLoop loop, ReadOnlySpan<IDisposable> inputs)
-    {
-        foreach (var input in inputs)
-        {
-            try
-            {
-                input.Dispose();
-            }
-            catch (Exception fault) when (!loop.IsEndOfApp(fault))
-            {
-                loop.RaiseFault(fault);
-            }
-        }
-    }
-
-    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
+    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {
         private bool _disposed;
 

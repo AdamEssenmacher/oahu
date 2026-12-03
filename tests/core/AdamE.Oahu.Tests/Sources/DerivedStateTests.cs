@@ -1814,6 +1814,63 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void An_inputs_own_dispose_can_subscribe_to_an_input_released_before_it()
+    {
+        // The left input is a derived state, released first. The right one is not Oahu's own, and its dispose
+        // subscribes to the left one, which by then must be released and not still in the middle of it.
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var left = OahuState.Derive(source, static value => value * 2);
+        var right = new HandWrittenState<int>(10);
+        var sum = OahuState.Derive(left, right, static (x, y) => x + y);
+        var subscription = sum.Subscribe(new RecordingObserver<int>());
+
+        var late = new RecordingObserver<int>();
+        IDisposable? lateSubscription = null;
+        right.Disposing = () => lateSubscription = left.Subscribe(late);
+        subscription.Dispose();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([2], late.Values);
+        Assert.Equal(1, source.WatcherCount);
+        Assert.Equal(0, right.Observers);
+
+        lateSubscription!.Dispose();
+        Assert.Equal(0, source.WatcherCount);
+    }
+
+    [Fact]
+    public void An_inputs_own_dispose_finds_a_state_it_released_ready_to_use_again()
+    {
+        // An input that is not Oahu's own holds a subscription to a derived state. Its dispose releases that
+        // subscription and at once subscribes to the same state again.
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var inner = OahuState.Derive(OahuState.Derive(source, static value => value + 1), static value => value * 2);
+        var holder = new HandWrittenState<int>(0);
+        var held = inner.Subscribe(new RecordingObserver<int>());
+        var outer = OahuState.Derive(holder, static value => value);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+
+        var again = new RecordingObserver<int>();
+        IDisposable? againSubscription = null;
+        holder.Disposing = () =>
+        {
+            held.Dispose();
+            Assert.Equal(0, source.WatcherCount);
+            againSubscription = inner.Subscribe(again);
+        };
+        subscription.Dispose();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([4], again.Values);
+        Assert.Equal(1, source.WatcherCount);
+
+        againSubscription!.Dispose();
+        Assert.Equal(0, source.WatcherCount);
+    }
+
+    [Fact]
     public void A_watch_refused_for_want_of_stack_releases_what_was_watched_before_it()
     {
         // The second input is too deep to watch on this stack, after the first one, also deep, was watched.
