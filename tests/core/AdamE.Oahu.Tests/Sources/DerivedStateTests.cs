@@ -668,6 +668,31 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Releasing_a_custom_watch_that_pumps_the_dispatcher_preserves_the_posted_replay_fault()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () =>
+            {
+                if (host.Dispatcher.PostedCount > 0)
+                    host.Dispatcher.RunNext();
+            },
+        };
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("The observer failed during replay.");
+
+        using var subscription = derived.Subscribe(new RecordingObserver<int>(then: _ => throw failure));
+
+        Assert.Empty(host.FailFasts);
+        Assert.Empty(host.LastResorts);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
+    }
+
+    [Fact]
     public void A_custom_watch_that_ends_the_loop_during_attach_is_released()
     {
         using var host = new LoopHarness();

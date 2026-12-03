@@ -130,10 +130,15 @@ public sealed class OahuLoop : IDisposable
     private static readonly object s_reportedMark = new();
     private static readonly object s_endOfAppMark = new();
 
-    // The loop of the calling thread, if it has one: the only state the loop keeps outside its instances. It may be a
-    // loop disposed from another thread, which ForCurrentThread and the constructor treat as none.
+    // The loop of the calling thread, if it has one. It may be a loop disposed from another thread, which
+    // ForCurrentThread and the constructor treat as none.
     [ThreadStatic]
     private static OahuLoop? t_current;
+
+    // Fault sinks and dispatchers can call back into Oahu. Keep input disposal, which can pump a posted end of the
+    // app, outside every fault-reporting frame on this thread.
+    [ThreadStatic]
+    private static int t_reportingFaults;
 
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
@@ -541,6 +546,7 @@ public sealed class OahuLoop : IDisposable
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
 
+        t_reportingFaults++;
         try
         {
             Report(fault);
@@ -552,6 +558,10 @@ public sealed class OahuLoop : IDisposable
             FailFast(
                 "An Oahu fault could not be reported; the inner exceptions are the fault and what went wrong.",
                 new AggregateException(fault, unexpected));
+        }
+        finally
+        {
+            t_reportingFaults--;
         }
     }
 
@@ -654,7 +664,7 @@ public sealed class OahuLoop : IDisposable
 
     private void ReleaseInputsUnlessFinishing()
     {
-        if (_turnRunning || _posting || _releaseOnEnd is not { } releases)
+        if (_turnRunning || _posting || t_reportingFaults != 0 || _releaseOnEnd is not { } releases)
             return;
 
         // Release can run custom code and can remove other watches. Each release is safe to call again.
@@ -683,8 +693,6 @@ public sealed class OahuLoop : IDisposable
         }
 
         PostEndOfApp(message, inner, ReferenceEquals(Volatile.Read(ref _firstCause), fault));
-        if (ReferenceEquals(t_current, this))
-            ReleaseInputsUnlessFinishing();
     }
 
     // The fault's type and message. A fault whose Message throws is described by its type alone.
