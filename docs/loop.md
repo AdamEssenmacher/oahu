@@ -133,7 +133,7 @@ It binds to a loop at its first subscribe, on a thread that has a loop, and neve
 
 Once a derived state's loop stops, faults or is disposed, changes stop propagating through that state, even to a derived state on a replacement loop. The loop releases the state's input subscriptions on its own thread after any running turn finishes. Reads of `Current` still compute from the inputs' current values, and a new subscription follows the [replay rule](#sources-and-their-loop) without subscribing to the inputs again.
 
-When another thread ends the loop, the owner releases these subscriptions when it next observes shutdown, for example when it runs work posted earlier, uses a bound source, or looks up or creates a loop. A host whose owner thread will run no more Oahu code should dispose the loop on that thread before shutting down the dispatcher.
+When another thread ends the loop, the owner releases these subscriptions when it next observes shutdown, for example when it runs work posted earlier, uses a bound source, or looks up or creates a loop. A host whose owner thread will run no more Oahu code should dispose the loop on that thread before shutting down the dispatcher. If a nested end-of-app action interrupts cleanup, a later disposal on the owner thread resumes the remaining releases.
 
 A source follows its loop, and so does what is derived from it. Once a source's loop has stopped, faulted or been disposed, a change of that source still changes what `Current` computes, and delivers nothing to a derived state's observers, also when the derived state is bound to a newer loop on the same thread. A change of another input still delivers, with the value computed from all of them.
 

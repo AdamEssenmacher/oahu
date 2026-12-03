@@ -445,6 +445,26 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void Running_a_worker_fault_releases_idle_input_subscriptions()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var input = new CustomInput(source);
+        var derived = OahuState.Derive(input, x => x + 1);
+        using var subscription = derived.Subscribe(new Observer<int>());
+        Assert.Equal(1, input.Subscriptions);
+
+        Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
+        var first = test.Loop.GetFirstFault();
+
+        var observed = Assert.Throws<OahuFaultException>(test.RunPosted);
+
+        Assert.Same(first!.InnerException, observed.InnerException);
+        Assert.Equal(0, input.Subscriptions);
+        test.Finish();
+    }
+
+    [Fact]
     public void Only_the_first_fault_reaches_the_test()
     {
         var test = new OahuTestLoop();
@@ -821,6 +841,35 @@ public sealed class OahuTestLoopTests
         {
             await Task.Yield();
             Title.Set("Saved");
+        }
+    }
+
+    private sealed class CustomInput(StateSource<int> source) : IOahuState<int>
+    {
+        public int Current => source.Current;
+
+        public int Subscriptions { get; private set; }
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            var subscription = source.Subscribe(observer);
+            Subscriptions++;
+            return new Subscription(this, subscription);
+        }
+
+        private sealed class Subscription(CustomInput input, IDisposable inner) : IDisposable
+        {
+            private bool _disposed;
+
+            public void Dispose()
+            {
+                if (_disposed)
+                    return;
+
+                inner.Dispose();
+                _disposed = true;
+                input.Subscriptions--;
+            }
         }
     }
 

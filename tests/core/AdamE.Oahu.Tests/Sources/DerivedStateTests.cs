@@ -753,6 +753,91 @@ public sealed class DerivedStateTests
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Nested_termination_preserves_the_first_fault_and_pending_input_cleanup(
+        bool sameDerivedState, bool duringTurn)
+    {
+        using var host = new LoopHarness();
+        var firstInput = new HandWrittenState<int>(1);
+        var secondInput = new HandWrittenState<int>(2);
+        var derived = sameDerivedState
+            ? OahuState.Derive(firstInput, secondInput, (x, y) => x + y)
+            : OahuState.Derive(firstInput, x => x);
+        using var firstWatch = derived.Subscribe(new RecordingObserver<int>());
+        using var secondWatch = sameDerivedState
+            ? null
+            : OahuState.Derive(secondInput, x => x).Subscribe(new RecordingObserver<int>());
+        var firstFault = new InvalidOperationException("First.");
+        var secondFault = new InvalidOperationException("Second.");
+        void RaiseFaults()
+        {
+            OtherThread.Run(() => host.Loop.RaiseFault(firstFault));
+            OtherThread.Run(() => host.Loop.RaiseFault(secondFault));
+        }
+
+        if (duringTurn)
+        {
+            host.Loop.Enqueue(new LoggingEntry("nested run loop", [], () =>
+            {
+                RaiseFaults();
+                host.Dispatcher.RunNext();
+            }));
+        }
+        else
+        {
+            RaiseFaults();
+        }
+
+        var pumped = false;
+        void PumpTerminationOnce()
+        {
+            if (pumped)
+                return;
+            pumped = true;
+            host.Dispatcher.RunNext();
+        }
+
+        firstInput.Disposing = PumpTerminationOnce;
+        secondInput.Disposing = PumpTerminationOnce;
+        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+
+        Assert.Same(firstFault, end.InnerException);
+        Assert.Equal(1, firstInput.Observers + secondInput.Observers);
+        host.Dispose();
+        Assert.Equal(0, firstInput.Observers);
+        Assert.Equal(0, secondInput.Observers);
+        Assert.Equal([firstFault, secondFault], host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Another_owner_disposal_resumes_input_cleanup_after_unregistration()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1);
+        var second = new HandWrittenState<int>(2);
+        var derived = OahuState.Derive(first, second, (x, y) => x + y);
+        using var watch = derived.Subscribe(new RecordingObserver<int>());
+        var fault = new InvalidOperationException("Fault.");
+        OtherThread.Run(() => host.Loop.RaiseFault(fault));
+
+        // The interrupted disposer has not returned. Disposing again must reach it and the next input.
+        first.Disposing = () =>
+        {
+            first.Disposing = null;
+            host.Dispatcher.RunNext();
+        };
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispose).InnerException);
+        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.Equal(1, second.Observers);
+
+        host.Dispose();
+        Assert.Equal(0, first.Observers);
+        Assert.Equal(0, second.Observers);
+    }
+
     [Fact]
     public void Input_watches_survive_a_fault_until_the_rest_of_the_turn_has_run()
     {

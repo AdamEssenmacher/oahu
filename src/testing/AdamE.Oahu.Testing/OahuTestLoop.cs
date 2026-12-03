@@ -292,7 +292,18 @@ public sealed class OahuTestLoop : IDisposable
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
-    private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
+    private void ThrowFirstFault(Action endOfApp)
+    {
+        try
+        {
+            // The termination action also releases input watches on the owner thread.
+            endOfApp();
+        }
+        catch (OahuFaultException)
+        {
+            throw Loop.GetFirstFault()!;
+        }
+    }
 
     private void Enqueue(Action action)
     {
@@ -345,7 +356,7 @@ public sealed class OahuTestLoop : IDisposable
             var endOfApp = t_endOfAppIsNext;
             t_endOfAppIsNext = false;
             var testLoop = _owner;
-            testLoop?.Enqueue(endOfApp ? testLoop.ThrowFirstFault : action);
+            testLoop?.Enqueue(endOfApp ? () => testLoop.ThrowFirstFault(action) : action);
             return true;
         }
 

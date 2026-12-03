@@ -155,6 +155,7 @@ public sealed class OahuLoop : IDisposable
     // The loop's thread only. Shutdown needs to find states even when they have no queued delivery. Weak keys
     // let an otherwise unreachable state and its inputs be collected while the loop is still running.
     private ConditionalWeakTable<IOahuInputWatch, object>? _inputWatches;
+    private bool _releasingInputWatches;
 
     // Cached, so that posting a turn allocates no delegate.
     private readonly Action _postedTurn;
@@ -405,6 +406,8 @@ public sealed class OahuLoop : IDisposable
         Interlocked.Or(ref _state, Disposed);
         if (ReferenceEquals(t_current, this))
             Unregister();
+        else if (_dispatcher.IsOnThread)
+            FinishShutdownIfEnded();
     }
 
     /// <summary>
@@ -618,24 +621,28 @@ public sealed class OahuLoop : IDisposable
         ReleaseInputWatchesIfIdle();
     }
 
-    internal void TrackInputWatch(IOahuInputWatch watch)
-    {
+    internal void TrackInputWatch(IOahuInputWatch watch) =>
         (_inputWatches ??= new()).Add(watch, s_watchingInputsMark);
-        // An input's Subscribe, or a worker, can end the loop while the watch is being attached.
-        FinishShutdownIfEnded();
-    }
 
     internal void UntrackInputWatch(IOahuInputWatch watch) => _inputWatches?.Remove(watch);
 
     private void ReleaseInputWatchesIfIdle()
     {
-        if (_turnRunning || _inputWatches is not { } watches)
+        if (_turnRunning || _releasingInputWatches || _inputWatches is not { } watches)
             return;
 
-        // Dispose can run custom code and reenter the loop or release another watch.
-        _inputWatches = null;
-        foreach (var watch in watches)
-            watch.Key.ReleaseInputs();
+        // Each completed release removes its own registration. If a disposer pumps an end-of-app action,
+        // untouched watches and the interrupted watch remain registered for the next owner-thread cleanup.
+        _releasingInputWatches = true;
+        try
+        {
+            foreach (var watch in watches)
+                watch.Key.ReleaseInputs();
+        }
+        finally
+        {
+            _releasingInputWatches = false;
+        }
     }
 
     // The loop's thread only. This drops queued work without running user code, including during a source's commit.
@@ -656,6 +663,18 @@ public sealed class OahuLoop : IDisposable
 
         ReleaseInputWatchesIfIdle();
         return true;
+    }
+
+    private void FinishShutdownDuringTermination()
+    {
+        try
+        {
+            FinishShutdownIfEnded();
+        }
+        catch (Exception end) when (IsEndOfApp(end))
+        {
+            // The nested fault was reported already. Keep the termination the caller was about to throw or rethrow.
+        }
     }
 
     // The loop's thread only, on a loop that takes no more work: drops the waiting work, and the queue too, unless a
@@ -719,7 +738,7 @@ public sealed class OahuLoop : IDisposable
             {
                 // A fault reported by a worker may reach the owner's thread first through this action.
                 if (_dispatcher.IsOnThread && !_posting)
-                    FinishShutdownIfEnded();
+                    FinishShutdownDuringTermination();
                 throw posting;
             });
         }
@@ -852,6 +871,7 @@ public sealed class OahuLoop : IDisposable
         _turnRunning = true;
         _observerDeliveries = 0;
         _queuedKeyedListOperations = 0;
+        var terminating = false;
         try
         {
             if (work is not null)
@@ -900,6 +920,11 @@ public sealed class OahuLoop : IDisposable
                 }
             }
         }
+        catch (Exception end) when (IsEndOfApp(end))
+        {
+            terminating = true;
+            throw;
+        }
         finally
         {
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
@@ -907,7 +932,10 @@ public sealed class OahuLoop : IDisposable
             _turnRunning = false;
             _countKeyedListOperations = false;
             DeliveryLimitExceeded = false;
-            FinishShutdownIfEnded();
+            if (terminating)
+                FinishShutdownDuringTermination();
+            else
+                FinishShutdownIfEnded();
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.
