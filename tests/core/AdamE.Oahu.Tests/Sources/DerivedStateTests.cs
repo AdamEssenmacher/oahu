@@ -769,6 +769,38 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Custom_input_delivers_through_live_paths_only()
+    {
+        var original = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var intermediate = new RecordingObserver<int>();
+        using var first = doubled.Subscribe(intermediate);
+        original.Dispose();
+
+        using var replacement = new LoopHarness();
+        var live = new StateSource<int>(0);
+        var tripled = OahuState.Derive(doubled, live, (value, offset) => value * 3 + offset);
+        var direct = OahuState.Derive(input, value => value * 10);
+        var downstream = new RecordingObserver<int>();
+        var sibling = new RecordingObserver<int>();
+        using var second = tripled.Subscribe(downstream);
+        using var third = direct.Subscribe(sibling);
+
+        replacement.Loop.Enqueue(new LoggingEntry("input", [], () => input.SetAndDeliver(2)));
+        replacement.Dispatcher.RunPosted();
+
+        Assert.Equal(12, tripled.Current);
+        Assert.Equal([2], intermediate.Values);
+        Assert.Equal([10, 20], sibling.Values);
+        Assert.Equal([6], downstream.Values);
+
+        live.Set(1);
+        replacement.Dispatcher.RunPosted();
+        Assert.Equal([6, 13], downstream.Values);
+    }
+
+    [Fact]
     public void Null_arguments_are_refused()
     {
         var state = new StateSource<int>(0);
