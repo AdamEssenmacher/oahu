@@ -1265,6 +1265,53 @@ public sealed class DerivedStateTests
         Assert.Equal(2, result.Current);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void After_a_function_or_an_input_throws_the_next_value_is_not_compared_with_the_one_kept_before(bool inputThrows)
+    {
+        var count = new StateSource<int>(1);
+        Touchy Make(int value) =>
+            value == 2 ? throw new InvalidOperationException("The function threw.") : new Touchy(value, Throws: value == 3);
+
+        // The function that throws is this state's own, or that of the state it is computed from.
+        var touchy = inputThrows
+            ? OahuState.Derive(OahuState.Derive(count, value => value == 2 ? 10 / (value - 2) : value), Make)
+            : OahuState.Derive(count, Make);
+        Assert.Equal(1, touchy.Current.Number);
+
+        count.Set(2);
+        Assert.ThrowsAny<Exception>(() => touchy.Current);
+
+        // The value for 3 cannot be compared with anything. Nothing was kept, so it is not compared, and is given.
+        count.Set(3);
+        Assert.Equal(3, touchy.Current.Number);
+    }
+
+    [Fact]
+    public void A_function_that_throws_at_the_bottom_of_a_deep_graph_throws_to_the_reader_on_a_small_stack()
+    {
+        // The exception passes through every level. A stack overflow here would end the test run.
+        Exception? thrown = null;
+        var thread = new Thread(
+            () =>
+            {
+                var count = new StateSource<int>(1);
+                IOahuState<int> last = OahuState.Derive(count, value => 10 / (value - 2));
+                for (var level = 1; level < StateWatch.MaxDepth; level++)
+                    last = OahuState.Derive(last, static value => value + 1);
+                GC.KeepAlive(last.Current);
+
+                count.Set(2);
+                thrown = Record.Exception(() => last.Current);
+            },
+            512 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsType<DivideByZeroException>(thrown);
+    }
+
     [Fact]
     public void A_value_whose_Equals_throws_on_a_read_throws_to_the_reader_and_keeps_nothing()
     {
@@ -1753,6 +1800,52 @@ public sealed class DerivedStateTests
         // That was a change from 1, though not from the value it was compared with, so the state above computes again.
         Assert.Equal(0, parity.Current);
         Assert.Equal(0, above.Current);
+    }
+
+    [Fact]
+    public void A_read_that_fails_does_not_drop_a_value_another_thread_has_stored_since()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(1);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+        var calls = 0;
+        var doubled = OahuState.Derive(source, value =>
+        {
+            Interlocked.Increment(ref calls);
+            if (ReferenceEquals(Thread.CurrentThread, slow))
+            {
+                paused.Set();
+                resume.Wait(token);
+                throw new InvalidOperationException("The slow read failed.");
+            }
+
+            return value * 2;
+        });
+        Assert.Equal(2, doubled.Current);
+
+        // The slow thread starts to compute for a source of 2, and will fail.
+        source.Set(2);
+        Exception? failure = null;
+        slow = new Thread(() => failure = Record.Exception(() => doubled.Current))
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile this thread computes and stores the value.
+        Assert.Equal(4, doubled.Current);
+        var callsBefore = Volatile.Read(ref calls);
+
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.IsType<InvalidOperationException>(failure);
+
+        // The stored value is still kept: reading it runs nothing.
+        Assert.Equal(4, doubled.Current);
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
     }
 
     /// <summary>A value whose Equals takes a lock, as one that guards what it compares would.</summary>
