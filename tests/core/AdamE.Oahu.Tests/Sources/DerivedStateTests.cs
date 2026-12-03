@@ -1804,14 +1804,18 @@ public sealed class DerivedStateTests
         });
     }
 
-    [Fact]
-    public void Releasing_a_deep_graph_with_little_stack_left_releases_all_of_it()
+    [Theory]
+    [InlineData(2000, 200)]
+    [InlineData(600, 1)]
+    public void Releasing_a_deep_graph_with_little_stack_left_releases_all_of_it(int levels, int otherStateEvery)
     {
-        OnThread(2048, () =>
+        // With a state that is not Oahu's own after every 200 derived states, and after every one: 600 of them in a
+        // row, each handing on the subscription it was given.
+        OnThread(4096, () =>
         {
             using var host = new LoopHarness();
             var source = new StateSource<int>(1);
-            var last = DeepThroughOtherStates(source, levels: 2000);
+            var last = DeepThroughOtherStates(source, levels, otherStateEvery);
             var subscription = last.Subscribe(new RecordingObserver<int>());
             Assert.Equal(1, source.WatcherCount);
 
@@ -1928,15 +1932,15 @@ public sealed class DerivedStateTests
         });
     }
 
-    // A chain of derived states with a state that is not Oahu's own after every 200, which starts the depth count
-    // again, so that the chain can be deeper than the limit.
-    private static IOahuState<int> DeepThroughOtherStates(IOahuState<int> source, int levels)
+    // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
+    // the depth count again, so that the chain can be deeper than the limit.
+    private static IOahuState<int> DeepThroughOtherStates(IOahuState<int> source, int levels, int every = 200)
     {
         var last = source;
         for (var level = 1; level <= levels; level++)
         {
             last = OahuState.Derive(last, static value => value + 1);
-            if (level % 200 == 0)
+            if (level % every == 0)
                 last = new PassThrough<int>(last);
         }
 

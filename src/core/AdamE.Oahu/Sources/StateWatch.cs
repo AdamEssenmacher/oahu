@@ -49,8 +49,8 @@ internal interface IOahuReleasing
 }
 
 /// <summary>
-/// What watching a state of Oahu's own returned. Disposing it runs none of the app's code, and the last thing it
-/// does is have its state release its own inputs, if no one uses the state any more.
+/// What watching a state of Oahu's own, or subscribing to one, returned. Disposing it runs none of the app's code,
+/// and the last thing it does is have its state release its own inputs, if no one uses the state any more.
 /// </summary>
 internal interface IOahuWatching : IDisposable;
 
@@ -122,10 +122,11 @@ internal static class StateWatch
     /// loop works through them, innermost first, which is the order the calls would have had.
     /// </para>
     /// <para>
-    /// A watch of Oahu's own, as it is disposed, calls this for its state as the last thing it does: then the call
-    /// only adds to the list, and the loop that disposed the watch goes on with it. From anywhere else, such as the
-    /// code of an input that is not Oahu's own, which may go on to use the state, the release is finished before
-    /// this returns. That costs a level of stack for each such input in a row, as its own code does.
+    /// A watch or a subscription of Oahu's own, as this loop disposes it, calls this for its state as the last thing
+    /// it does: then the call only adds to the list, and the loop goes on with it. That holds too for a subscription
+    /// of Oahu's own that a state that is not Oahu's own handed on as its own. From anywhere else, such as a
+    /// disposable of the app's that runs its own code and may go on to use the state, the release is finished before
+    /// this returns. That costs a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable[] inputs)

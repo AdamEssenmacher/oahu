@@ -116,8 +116,10 @@ internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action?
         removed?.Invoke();
     }
 
+    // An IOahuWatching, as a watch is: a state that is not Oahu's own may hand this subscription on as its own, and a
+    // derived state over it then releases this, and through it the state it is a subscription to.
     private sealed class Subscription(StateObservers<T> owner, OahuLoop loop, IObserver<T> observer, T last)
-        : IDisposable
+        : IOahuWatching
     {
         // Null once disposed, so that the state holds the observer no longer.
         public IObserver<T>? Observer { get; private set; } = observer;
