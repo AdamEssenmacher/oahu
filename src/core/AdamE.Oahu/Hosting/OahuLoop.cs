@@ -427,11 +427,11 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// Derived states release watches of custom state inputs on the loop's thread. If a turn is running, the
     /// release waits for that turn to exit. After disposal from another thread, owner-thread cleanup can run when
-    /// a posted turn or posted work arrives, an operation on a bound source checks its thread, the owner disposes
-    /// the old loop, or the replacement dispatcher's teardown callback runs. If a nested message pump reaches
-    /// posted cleanup under a source's binding lock, the loop drops its queued work and posts a cleanup retry after
-    /// binding exits. If the dispatcher refuses it, a completed source change can release the inputs on the owner
-    /// thread. If the owner never reaches a cleanup point, the watches can remain attached.
+    /// a posted turn or posted work arrives, the owner disposes the old loop, or the replacement dispatcher's teardown
+    /// callback runs. If a nested message pump reaches posted cleanup under a source's binding lock, the loop drops
+    /// its queued work and posts a cleanup retry after binding exits. If the dispatcher refuses it, a completed
+    /// source change can release the inputs on the owner thread. If the owner never reaches a cleanup point, the
+    /// watches can remain attached.
     /// </para>
     /// <para>Disposing a loop again does nothing once the owner has completed teardown.</para>
     /// </remarks>
@@ -590,9 +590,9 @@ public sealed class OahuLoop : IDisposable
     {
         if (_dispatcher.IsOnThread)
         {
-            // The owner may be using a bound source after a worker ended the loop, without ever running the posted turn.
-            if (!TakesWork)
-                FinishEnding();
+            // A source operation can run inside a custom input's observer callback. Leave watch disposal to
+            // owner-thread shutdown so the input can finish enumerating its observers.
+            DropWorkIfEnded();
             return;
         }
 
