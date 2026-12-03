@@ -202,7 +202,6 @@ public sealed class OahuLoop : IDisposable
     private bool _turnPosted;
     private bool _turnRunning;
     private bool _retryReplacementTeardownAtTurnEnd;
-    private bool _inputReleasePosted;
     private bool _countKeyedListOperations;
     private int _observerDeliveries;
     private int _queuedKeyedListOperations;
@@ -430,9 +429,8 @@ public sealed class OahuLoop : IDisposable
     /// Derived states release watches of custom state inputs on the loop's thread. If a turn is running, the
     /// release waits for that turn to exit. After disposal from another thread, owner-thread cleanup can run when
     /// a posted turn or posted work arrives, the owner drains or disposes the old loop, or the owner creates a
-    /// replacement. A bound-source thread check on an idle disposed loop can post cleanup to the dispatcher.
-    /// Creating a replacement can run custom subscription disposal code from the old loop. If the owner never
-    /// reaches a cleanup point, the watches can remain attached.
+    /// replacement. Creating a replacement can run custom subscription disposal code from the old loop. If the owner
+    /// never reaches a cleanup point, the watches can remain attached.
     /// </para>
     /// <para>Disposing a loop again does nothing once the owner has completed teardown.</para>
     /// </remarks>
@@ -522,16 +520,11 @@ public sealed class OahuLoop : IDisposable
 
     private void PostWork(Action action)
     {
-        if (!TryPostWork(action) && ReferenceEquals(t_current, this))
-            FinishEnding();
-    }
-
-    private bool TryPostWork(Action action)
-    {
         var work = new PostedWork(this, action);
         var accepted = TryPostOrStop(work.Run);
         work.Returned();
-        return accepted;
+        if (!accepted && ReferenceEquals(t_current, this))
+            FinishEnding();
     }
 
     /// <summary>
@@ -545,7 +538,7 @@ public sealed class OahuLoop : IDisposable
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>
     internal void Drain()
     {
-        CheckThread(DrainedOffThreadMessage, postInputRelease: false);
+        CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
             return;
         if (!TakesWork)
@@ -566,12 +559,13 @@ public sealed class OahuLoop : IDisposable
     /// reported, so a caller that lets it go, or raises it again, does not report the fault twice.
     /// </remarks>
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread.</exception>
-    internal void CheckThread(string message, bool postInputRelease = true)
+    internal void CheckThread(string message)
     {
         if (_dispatcher.IsOnThread)
         {
-            if (DropWorkIfEnded() && postInputRelease)
-                PostInputReleaseIfIdle();
+            // A source operation can run inside a custom input's observer callback. Leave watch disposal to
+            // owner-thread shutdown so the input can finish enumerating its observers.
+            DropWorkIfEnded();
             return;
         }
 
@@ -696,21 +690,6 @@ public sealed class OahuLoop : IDisposable
 
         DropQueueUnlessFinishing();
         return true;
-    }
-
-    // A running or posted turn handles its own teardown, and a fault posts termination. A worker can dispose
-    // an idle loop without either. Post once so a source callback never disposes watches inline, even on refusal.
-    private void PostInputReleaseIfIdle()
-    {
-        if (_inputReleasePosted || _turnRunning || _turnPosted || _releasingInputs || Is(Stopped | Faulted) ||
-            _releaseOnEnd is not { } releases || !releases.Any())
-        {
-            return;
-        }
-
-        _inputReleasePosted = true;
-        using var teardown = DeferReplacementTeardown();
-        TryPostWork(s_retryReplacementTeardown);
     }
 
     // The loop's thread only, on a loop that takes no more work: drops the waiting work, and the queue too, unless a
