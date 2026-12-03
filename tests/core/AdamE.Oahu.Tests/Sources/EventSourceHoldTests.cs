@@ -255,8 +255,13 @@ public sealed class EventSourceHoldTests
         Assert.Equal([1], observer.Values);
     }
 
-    [Fact]
-    public void A_publish_that_races_the_first_subscribe_is_held_for_it_or_is_a_fault_and_is_never_lost()
+    // A short burst can finish before the subscribe binds the source: then there is no fault, the loop is live when
+    // the subscribe takes what is held, and every occurrence must be delivered. A long one is still publishing when a
+    // subscribe that gave it no head start binds the source.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(100_000)]
+    public void A_publish_that_races_the_first_subscribe_is_held_for_it_or_is_a_fault_and_is_never_lost(int burst)
     {
         const int Iterations = 2_000;
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
@@ -276,7 +281,7 @@ public sealed class EventSourceHoldTests
                 {
                     start.SignalAndWait(token);
                     var source = shared!;
-                    for (var value = 1; value <= 100_000; value++)
+                    for (var value = 1; value <= burst; value++)
                     {
                         token.ThrowIfCancellationRequested();
                         try
@@ -306,6 +311,7 @@ public sealed class EventSourceHoldTests
         };
         publisher.Start();
 
+        var withoutFault = 0;
         try
         {
             for (var i = 0; i < Iterations; i++)
@@ -315,19 +321,37 @@ public sealed class EventSourceHoldTests
                 var observer = new RecordingObserver<int>();
                 shared = source;
                 start.SignalAndWait(token);
+
+                // Every other time the worker gets a head start, so that a short burst often finishes first.
+                if (i % 2 == 1)
+                    Thread.Sleep(1);
+
                 using var subscription = source.Subscribe(observer);
                 finish.SignalAndWait(token);
 
                 // Every publish that returned without a fault was held before the subscribe took what was held: none
-                // was lost between the two. The fault that ended the worker's publishing ends the loop too, so what
-                // was taken is counted here and not delivered. That fault can also come first: the worker's next
-                // publish finds the source bound before the subscribe has looked at what is held, and the subscribe
-                // then finds its loop ended and drops all of it, as the rule for a loop that has ended says.
+                // was lost between the two.
                 var taken = source.PendingCount;
-                Assert.True(
-                    taken == published[i] || (taken == 0 && host.Sink.Faults.Count > 0),
-                    $"{published[i]} occurrences were held and {taken} were taken.");
                 Assert.Equal(0, source.HeldCount);
+                if (host.Sink.Faults.Count == 0)
+                {
+                    // No publish found the source bound, so the loop was live when the subscribe took what was held.
+                    // All of it must have been taken, and the release delivers it.
+                    withoutFault++;
+                    Assert.Equal(burst, published[i]);
+                    Assert.Equal(burst, taken);
+                    host.Dispatcher.RunPosted();
+                    Assert.Equal(Enumerable.Range(1, burst), observer.Values);
+                    continue;
+                }
+
+                // The fault that ended the worker's publishing ends the loop too, so what was taken is counted here
+                // and not delivered. That fault can also come first: the worker's next publish finds the source bound
+                // before the subscribe has looked at what is held, and the subscribe then finds its loop ended and
+                // drops all of it, as the rule for a loop that has ended says.
+                Assert.True(
+                    taken == published[i] || taken == 0,
+                    $"{published[i]} occurrences were held and {taken} were taken.");
             }
         }
         finally
@@ -335,6 +359,10 @@ public sealed class EventSourceHoldTests
             stop.Cancel();
             publisher.Join();
         }
+
+        // Without this the short burst would prove nothing about a live loop.
+        if (burst == 3)
+            Assert.True(withoutFault > 0, "No short burst finished before its subscribe.");
     }
 
     [Theory]
