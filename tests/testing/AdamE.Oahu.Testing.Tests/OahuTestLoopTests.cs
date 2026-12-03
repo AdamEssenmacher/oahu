@@ -452,7 +452,9 @@ public sealed class OahuTestLoopTests
         var derived = OahuState.Derive(input, value => value * 2);
         var failure = new InvalidOperationException("Replay failed.");
         using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
-        Assert.Equal(1, input.ActiveWatches);
+
+        // The replay faulted the loop, so the loop had ended when the subscribe was over, and released its watch.
+        Assert.Equal(0, input.ActiveWatches);
 
         var fault = Assert.Throws<OahuFaultException>(test.RunPosted);
 
@@ -472,7 +474,9 @@ public sealed class OahuTestLoopTests
         var derived = OahuState.Derive(input, value => value * 2);
         var failure = new InvalidOperationException("Replay failed.");
         using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
-        Assert.Equal(1, input.ActiveWatches);
+
+        // The replay faulted the loop, so the loop had ended when the subscribe was over, and released its watch.
+        Assert.Equal(0, input.ActiveWatches);
 
         OahuFaultException? direct = null;
         if (reachesDeadline)

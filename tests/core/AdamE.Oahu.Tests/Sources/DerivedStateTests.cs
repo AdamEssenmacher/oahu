@@ -845,7 +845,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_loop_whose_creation_releases_an_older_loop_into_its_end_of_the_app_is_not_the_threads_loop()
+    public void Creating_a_loop_is_not_interrupted_by_an_end_of_the_app_that_a_release_pumps()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1)
@@ -863,13 +863,16 @@ public sealed class DerivedStateTests
         OtherThread.Run(host.Dispose);
         host.Dispatcher.Mode = PostMode.Queues;
 
-        // Creating the next loop releases the older one's watch, whose disposer pumps the end of the app.
-        var thrown = Assert.Throws<OahuFaultException>(() => new LoopHarness());
-
-        Assert.Same(failure, thrown.InnerException);
-        Assert.Null(OahuLoop.ForCurrentThread);
+        // Creating the next loop releases the older one's watch, whose disposer pumps the end of the app. That does
+        // not come out of the creation: the older loop posts it again.
         using var next = new LoopHarness();
+        input.Disposing = null;
+
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Empty(next.Sink.Faults);
     }
 
     [Theory]
@@ -877,7 +880,7 @@ public sealed class DerivedStateTests
     [InlineData("events")]
     [InlineData("keyed list")]
     [InlineData("derived")]
-    public void A_subscribe_whose_release_throws_as_it_ends_leaves_nothing_subscribed(string kind)
+    public void A_subscribe_is_not_interrupted_by_an_end_of_the_app_that_a_release_pumps(string kind)
     {
         using var host = new LoopHarness();
         var state = new StateSource<int>(1);
@@ -898,25 +901,29 @@ public sealed class DerivedStateTests
             },
         };
         using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
-        host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
+        var failure = new InvalidOperationException("Something broke.");
+        host.Loop.RaiseFault(failure);
         host.Dispatcher.Mode = PostMode.Refuses;
         OtherThread.Run(host.Dispose);
         host.Dispatcher.Mode = PostMode.Queues;
 
-        // The subscribe is the thread's next use of Oahu. The release that runs as it ends pumps the end of the app.
-        Assert.Throws<OahuFaultException>(() => kind switch
+        // The subscribe is the thread's next use of Oahu. The release that runs as it ends pumps the end of the app,
+        // which does not come out of the subscribe: the loop posts it again.
+        using var made = kind switch
         {
             "state" => state.Subscribe(new RecordingObserver<int>()),
             "events" => events.Subscribe(new RecordingObserver<int>()),
             "keyed list" => list.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<BindingValue>>>()),
             _ => derived.Subscribe(new RecordingObserver<int>()),
-        });
+        };
+        input.Disposing = null;
 
-        // Each has the one observer it had before.
-        Assert.Equal(1, state.ObserverCount);
-        Assert.Equal(1, events.ObserverCount);
-        Assert.Equal(1, list.ObserverCount);
-        Assert.Equal(1, state.WatcherCount);
+        Assert.Equal(kind == "state" ? 2 : 1, state.ObserverCount);
+        Assert.Equal(kind == "events" ? 2 : 1, events.ObserverCount);
+        Assert.Equal(kind == "keyed list" ? 2 : 1, list.ObserverCount);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
     [Fact]
@@ -1017,6 +1024,56 @@ public sealed class DerivedStateTests
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
 
         Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void An_end_of_the_app_on_its_way_out_of_an_operation_is_not_replaced_by_one_that_a_release_pumps()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+
+        // The accept function pumps the run loop, and so does the input's disposer.
+        var editable = new EditableSource<int>(1, (current, proposed) =>
+        {
+            host.Dispatcher.RunNext();
+            return proposed;
+        });
+        using var editableSubscription = editable.Subscribe(new RecordingObserver<int>());
+        input.Disposing = () =>
+        {
+            if (host.Dispatcher.PostedCount > 0)
+                host.Dispatcher.RunNext();
+        };
+        var first = new InvalidOperationException("First.");
+        var second = new InvalidOperationException("Second.");
+        OtherThread.Run(() => host.Loop.RaiseFault(first));
+        OtherThread.Run(() => host.Loop.RaiseFault(second));
+
+        // The first end of the app comes out of the edit. As the edit ends, the release pumps the second, which is
+        // posted again and does not take the first one's place.
+        var thrown = Assert.Throws<OahuFaultException>(() => editable.Edit(2));
+        input.Disposing = null;
+
+        Assert.Same(first, thrown.InnerException);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(second, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Fact]
+    public void A_cleanup_that_the_dispatcher_runs_on_another_thread_is_a_fault_and_releases_nothing()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        OtherThread.Run(host.Dispatcher.RunNext);
+
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(1, input.Observers);
     }
 
     [Fact]
@@ -1248,8 +1305,9 @@ public sealed class DerivedStateTests
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, newWatches);
 
-        // A loop that faulted releases its watches when its end of the app runs, not when the subscribe is over.
-        Assert.Equal(1, input.Observers);
+        // The loop has ended, and the subscribe was the thread's next use of Oahu: its watches were released when
+        // the subscribe was over.
+        Assert.Equal(0, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         // The fault posts termination, and the replay posts no delivery turn.
         Assert.Equal(1, host.Dispatcher.PostedCount);
@@ -1376,8 +1434,11 @@ public sealed class DerivedStateTests
         secondInput.Disposing = PumpTerminationOnce;
         var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
 
+        // The second end of the app came out of the first input's disposer. It did not replace the first, and was
+        // posted again. It interrupted the release of the state it was in, whose remaining input waits for the
+        // owner's next operation. The other state's release went ahead.
         Assert.Same(firstFault, end.InnerException);
-        Assert.Equal(1, firstInput.Observers + secondInput.Observers);
+        Assert.Equal(sameDerivedState ? 1 : 0, firstInput.Observers + secondInput.Observers);
         host.Dispose();
         Assert.Equal(0, firstInput.Observers);
         Assert.Equal(0, secondInput.Observers);
@@ -1385,7 +1446,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void Another_owner_disposal_resumes_input_cleanup_after_unregistration()
+    public void A_release_that_an_end_of_the_app_interrupts_is_finished_by_the_owners_next_operation()
     {
         using var host = new LoopHarness();
         var first = new HandWrittenState<int>(1);
@@ -1395,19 +1456,23 @@ public sealed class DerivedStateTests
         var fault = new InvalidOperationException("Fault.");
         OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
-        // The interrupted disposer has not returned. Disposing again must reach it and the next input.
+        // The first input's disposer pumps the end of the app, which interrupts the release of the state. It does
+        // not come out of the dispose: the loop posts it again. The state's next input waits.
         first.Disposing = () =>
         {
             first.Disposing = null;
             host.Dispatcher.RunNext();
         };
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispose).InnerException);
+        host.Dispose();
         Assert.Null(OahuLoop.ForCurrentThread);
         Assert.Equal(1, second.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
 
+        // The owner's next operation, here another dispose, finishes the release.
         host.Dispose();
         Assert.Equal(0, first.Observers);
         Assert.Equal(0, second.Observers);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
     [Fact]
@@ -1431,12 +1496,8 @@ public sealed class DerivedStateTests
 
         Assert.Equal([2, 4], observer.Values);
         Assert.Equal(1, observersDuringDelivery);
-        Assert.Same(failure, Assert.Single(host.Sink.Faults));
-
-        // The loop faulted, so it releases when its end of the app runs.
-        Assert.Equal(1, input.Observers);
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
         Assert.Equal(0, input.Observers);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
 
     [Fact]

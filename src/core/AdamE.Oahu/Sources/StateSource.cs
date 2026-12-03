@@ -245,25 +245,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
-        // No release of an ended loop runs inside the operation. Those that waited run when it ends. If one of them
-        // throws then, the caller gets no subscription, so the one just made is undone.
-        var region = OahuLoop.EnterRegion();
-        IDisposable subscription;
-        try
-        {
-            subscription = SubscribeInRegion(observer);
-        }
-        catch
-        {
-            region.Dispose();
-            throw;
-        }
-
-        return OahuLoop.LeaveWith(region, subscription);
-    }
-
-    private IDisposable SubscribeInRegion(IObserver<T> observer)
-    {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
