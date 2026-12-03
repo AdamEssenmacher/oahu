@@ -1553,6 +1553,41 @@ public sealed class DerivedStateTests
         Assert.Equal(0, input.Observers);
     }
 
+    [Fact]
+    public void The_drain_of_a_native_call_waits_for_source_binding_if_a_worker_disposed_the_loop()
+    {
+        using var host = new LoopHarness();
+        var releases = 0;
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => releases++,
+        };
+        using var subscription = OahuState.Derive(input, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        using var exporter = new ExporterWithNoStreams();
+
+        // With the source binding lock held, a worker disposes the loop, and then the native side makes a call, as
+        // it can from a run loop pumped there. The drain at the end of that call finds the loop ended.
+        var called = false;
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            OtherThread.Run(host.Dispose);
+            exporter.Unsubscribe(0);
+
+            called = true;
+            Assert.Equal(0, releases);
+            Assert.Equal(1, input.Observers);
+        }));
+
+        source.Set(new Paused(1, () => { }));
+        Assert.True(called);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, releases);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -3959,6 +3994,11 @@ public sealed class DerivedStateTests
         public override bool Equals(object? obj) => obj is BindingValue value && Equals(value);
 
         public override int GetHashCode() => 0;
+    }
+
+    private sealed class ExporterWithNoStreams : OahuExporter
+    {
+        protected override IDisposable OpenStream(int stream) => throw UnknownStream(stream);
     }
 
     /// <summary>
