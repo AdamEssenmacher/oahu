@@ -157,6 +157,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
     /// Nothing changes.
     /// </exception>
+    /// <exception cref="OverflowException">
+    /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the batch holds. The fault is reported
     /// too, and nothing changes.
@@ -197,6 +200,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
     /// Nothing changes.
     /// </exception>
+    /// <exception cref="OverflowException">
+    /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the rows are. The fault is reported
     /// too, and nothing changes.
@@ -227,7 +233,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 {
                     // No one has subscribed to an unbound source, so there is nothing to queue. A valid nonempty
                     // batch on a thread that has a loop binds the source to it.
-                    if (Commit(ref operations, rows) && OahuLoop.ForCurrentThread is { } here)
+                    if (Commit(operations, rows, loop: null) && OahuLoop.ForCurrentThread is { } here)
                         Volatile.Write(ref _loop, here);
                     return;
                 }
@@ -235,28 +241,12 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         }
 
         loop.CheckThread(AppliedOffThreadMessage);
-        if (!Commit(ref operations, rows))
-            return;
-
-        // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
-        // further delivery, so what was added for it would only pile up.
-        if (loop.DropWorkIfEnded() || _live == 0)
-            return;
-
-        _pending.AddRange(operations);
-        _pendingEnd += operations.Length;
-        if (_queued)
-            return;
-
-        _queued = true;
-        loop.Enqueue(this);
+        Commit(operations, rows, loop);
     }
 
-    // Works out the batch, if rows is given, checks it against the rows, and changes them by it: says whether they
-    // changed. Until the rows change, this thread is busy with the batch, and the rows' own code cannot change or
-    // subscribe to this source; no other thread can either, as Change says. So the rows the batch is checked against
-    // are the rows it is applied to. If anything throws, nothing has changed.
-    private bool Commit(ref ImmutableArray<ListOp<T>> operations, List<T>? rows)
+    // Works out the batch if rows is given, validates it, and commits a nonempty batch. While validating, the rows'
+    // own code cannot change or subscribe to this source. Change excludes changes from other threads.
+    private bool Commit(ImmutableArray<ListOp<T>> operations, List<T>? rows, OahuLoop? loop)
     {
         ImmutableList<T> items;
         ImmutableHashSet<string> keys;
@@ -275,7 +265,22 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             _busyThread = 0;
         }
 
+        // An ended loop drops its pending work, and a source with no observers needs no delivery.
+        var deliveryLoop = loop is not null && !loop.DropWorkIfEnded() && _live > 0 ? loop : null;
+        if (deliveryLoop is not null)
+        {
+            // AddRange rejects overflow before changing the queue. Publish the rows only after it succeeds.
+            _pending.AddRange(operations);
+            _pendingEnd += operations.Length;
+        }
+
         (_items, _keys) = (items, keys);
+        if (deliveryLoop is not null && !_queued)
+        {
+            _queued = true;
+            deliveryLoop.Enqueue(this);
+        }
+
         return true;
     }
 

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AdamE.Oahu.Tests.Loop;
@@ -223,6 +224,51 @@ public sealed class KeyedListSourceTests
         Assert.Equal(-1, source.IndexOf("c"));
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pending_operation_overflow_preserves_rows_and_previously_queued_operations(bool reconcile)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        source.Apply([new Op.Insert(0, A)]);
+        var before = source.Items;
+
+        // Simulate the full queue for its overflow guard without allocating billions of operations.
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var pending = typeof(KeyedListSource<Row>).GetField("_pending", fields)!.GetValue(source);
+        var lastEnd = typeof(PendingListOperations<Op>).GetField("_lastEnd", fields)!;
+        lastEnd.SetValue(pending, int.MaxValue);
+        try
+        {
+            Assert.Throws<OverflowException>(() =>
+            {
+                if (reconcile)
+                    source.Reconcile([A, B]);
+                else
+                    source.Apply([new Op.Insert(1, B)]);
+            });
+            Assert.Equal(int.MaxValue, source.PendingCount);
+        }
+        finally
+        {
+            lastEnd.SetValue(pending, 1);
+        }
+
+        Assert.Same(before, source.Items);
+        Assert.Equal(-1, source.IndexOf("b"));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Insert(0, A)], observer.Values[1]);
+
+        source.Apply([new Op.Insert(1, B)]);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Insert(1, B)], observer.Values[2]);
+        Assert.Equal([A, B], source.Items);
     }
 
     [Fact]
@@ -719,8 +765,10 @@ public sealed class KeyedListSourceTests
         Assert.Equal(2, late.Count);
     }
 
-    [Fact]
-    public void Trimming_the_queue_and_appending_operations_preserve_both_observers_batches()
+    [Theory]
+    [InlineData(213)] // Two boundary pages with no middle page.
+    [InlineData(613)] // Two boundary pages and one middle page.
+    public void Trimming_the_queue_and_appending_operations_preserve_both_observers_batches(int operationCount)
     {
         using var host = new LoopHarness();
         var source = Filled(A);
@@ -735,10 +783,10 @@ public sealed class KeyedListSourceTests
             }
         });
         earlySubscription = source.Subscribe(early);
-        // The discarded prefix ends partway through a page. The remaining batch spans several more pages.
+        // The discarded prefix ends partway through a page, and the remaining batch spans a page boundary.
         var prefix = Enumerable.Repeat<Op>(new Op.Move(0, 0), 301).ToArray();
         source.Apply(prefix);
-        var expected = Enumerable.Range(0, 613)
+        var expected = Enumerable.Range(0, operationCount)
             .Select(i => (Op)new Op.Replace(0, A with { Text = $"Row {i}" })).ToArray();
         var appended = Enumerable.Repeat<Op>(new Op.Move(0, 0), 400).ToArray();
         var late = new RecordingObserver<Batch>(then: batch =>
@@ -758,10 +806,27 @@ public sealed class KeyedListSourceTests
         var retained = late.Values[1];
         Assert.Equal(expected.Length, retained.Count);
         Assert.Equal(expected, retained);
+        Assert.Equal(expected, retained.ToArray());
+        Assert.Equal(expected, retained.ToList());
         for (var i = 0; i < expected.Length; i++)
             Assert.Equal(expected[i], retained[i]);
         Assert.Throws<ArgumentOutOfRangeException>(() => retained[-1]);
         Assert.Throws<ArgumentOutOfRangeException>(() => retained[retained.Count]);
+
+        var collection = Assert.IsAssignableFrom<ICollection<Op>>(retained);
+        Assert.True(collection.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => collection.Add(new Op.Clear()));
+        Assert.Throws<NotSupportedException>(() => collection.Remove(expected[0]));
+        Assert.Throws<NotSupportedException>(collection.Clear);
+
+        var sentinel = new Op.Clear();
+        var destination = Enumerable.Repeat<Op>(sentinel, expected.Length + 2).ToArray();
+        Assert.Throws<ArgumentNullException>(() => collection.CopyTo(null!, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => collection.CopyTo(destination, -1));
+        Assert.Throws<ArgumentException>(() => collection.CopyTo(destination, 3));
+        Assert.All(destination, item => Assert.Same(sentinel, item));
+        collection.CopyTo(destination, 1);
+        Assert.Equal(expected.Prepend(sentinel).Append(sentinel), destination);
     }
 
     [Fact]

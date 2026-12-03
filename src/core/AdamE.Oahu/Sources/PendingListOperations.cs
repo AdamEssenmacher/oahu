@@ -111,7 +111,7 @@ internal sealed class PendingListOperations<T>
         _lastEnd = 0;
     }
 
-    private sealed class Batch(T[] first, T[][] middle, T[] last, int count) : IReadOnlyList<T>
+    private sealed class Batch(T[] first, T[][] middle, T[] last, int count) : IReadOnlyList<T>, ICollection<T>
     {
         public int Count => count;
 
@@ -144,5 +144,41 @@ internal sealed class PendingListOperations<T>
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        // Let LINQ and List<T> materialize the batch with one allocation for its elements.
+        void ICollection<T>.CopyTo(T[] array, int arrayIndex)
+        {
+            ArgumentNullException.ThrowIfNull(array);
+            ArgumentOutOfRangeException.ThrowIfNegative(arrayIndex);
+            if (Count > array.Length - arrayIndex)
+                throw new ArgumentException("The destination array is too small for the batch.", nameof(array));
+
+            first.CopyTo(array, arrayIndex);
+            arrayIndex += first.Length;
+            foreach (var page in middle)
+            {
+                page.CopyTo(array, arrayIndex);
+                arrayIndex += page.Length;
+            }
+
+            last.CopyTo(array, arrayIndex);
+        }
+
+        bool ICollection<T>.Contains(T item)
+        {
+            if (Array.IndexOf(first, item) >= 0)
+                return true;
+
+            foreach (var page in middle)
+                if (Array.IndexOf(page, item) >= 0)
+                    return true;
+
+            return Array.IndexOf(last, item) >= 0;
+        }
+
+        bool ICollection<T>.IsReadOnly => true;
+        void ICollection<T>.Add(T item) => throw new NotSupportedException();
+        void ICollection<T>.Clear() => throw new NotSupportedException();
+        bool ICollection<T>.Remove(T item) => throw new NotSupportedException();
     }
 }
