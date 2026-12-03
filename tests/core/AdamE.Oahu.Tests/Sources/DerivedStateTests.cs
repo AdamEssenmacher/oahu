@@ -978,6 +978,30 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_first_subscription_after_the_loop_stops_checks_builtin_input_threads(bool nested)
+    {
+        using var foreign = new ForeignLoop();
+        using var host = new LoopHarness();
+        var customSubscriptions = 0;
+        var custom = new HandWrittenState<int>(1) { Subscribing = () => customSubscriptions++ };
+        var builtIn = nested ? OahuState.Derive(foreign.Source, value => value * 2) : foreign.Source;
+        var sum = OahuState.Derive(custom, builtIn, (x, y) => x + y);
+        var observer = new RecordingObserver<int>();
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Loop.Post(static () => { });
+        Assert.True(host.Loop.IsStopped);
+
+        Assert.Throws<OahuFaultException>(() => sum.Subscribe(observer));
+
+        Assert.Equal(0, customSubscriptions);
+        Assert.Empty(observer.Values);
+        Assert.Single(foreign.Harness.Sink.Faults);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_value()
     {

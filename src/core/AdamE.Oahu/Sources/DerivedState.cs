@@ -39,8 +39,8 @@ internal sealed class DerivedState<T>
     private readonly DerivedLeafRange _leafRange;
     private readonly Action? _releaseAtLoopEnd;
 
-    // The inputs, when every one of them says when its value changes; null otherwise, and then nothing is kept.
-    private readonly IOahuWatchedState[]? _versioned;
+    // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
+    private readonly IOahuWatchedState[] _builtInInputs;
 
     // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
     // when the inputs were last found unchanged, and _version moves when a computed value differs from the one
@@ -90,13 +90,14 @@ internal sealed class DerivedState<T>
         {
             // It keeps its value, so a read of it never evaluates its inputs twice: an evaluation need not look
             // below it for shared inputs, and it has none to share itself.
-            _versioned = Array.ConvertAll(inputs, static input => (IOahuWatchedState)input);
+            _builtInInputs = Array.ConvertAll(inputs, static input => (IOahuWatchedState)input);
             _seen = new long[inputs.Length];
             _derivedInputs = [];
         }
         else
         {
-            if (Array.Exists(inputs, static input => input is not IOahuWatchedState))
+            _builtInInputs = inputs.OfType<IOahuWatchedState>().ToArray();
+            if (_builtInInputs.Length != inputs.Length)
                 _releaseAtLoopEnd = StopWatchingInputs;
 
             _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
@@ -111,7 +112,7 @@ internal sealed class DerivedState<T>
     {
         get
         {
-            if (_versioned is not null)
+            if (_seen is not null)
                 return UpToDate();
 
             var evaluation = new DerivedEvaluation(_hasSharedInputs);
@@ -126,9 +127,9 @@ internal sealed class DerivedState<T>
     DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
-        _versioned is not null ? UpToDate() : _compute(ref evaluation);
+        _seen is not null ? UpToDate() : _compute(ref evaluation);
 
-    bool IOahuWatchedState.IsVersioned => _versioned is not null;
+    bool IOahuWatchedState.IsVersioned => _seen is not null;
 
     long IOahuWatchedState.CurrentVersion()
     {
@@ -152,7 +153,7 @@ internal sealed class DerivedState<T>
         // The kept value is dropped the moment one version is found moved, before that version is recorded. From
         // then on the recorded versions are those of new values, so the old value must never be given again: not if
         // a later input throws as it is brought up to date, nor if the function or the comparison throws.
-        var inputs = _versioned!;
+        var inputs = _builtInInputs;
         var seen = _seen!;
         var had = _kept;
         var previous = _value;
@@ -209,6 +210,22 @@ internal sealed class DerivedState<T>
         WatchInputs(loop);
         (_watchers ??= []).Add(watcher);
         return new Watching(this, loop, watcher);
+    }
+
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs)
+    {
+        BindAndCheckThread();
+        if (_inputs is null)
+            CheckInputWatchThreads(checkedInputs);
+    }
+
+    private void CheckInputWatchThreads(HashSet<IOahuWatchedState> checkedInputs)
+    {
+        foreach (var input in _builtInInputs)
+        {
+            if (checkedInputs.Add(input))
+                input.CheckWatchThread(checkedInputs);
+        }
     }
 
     int IOahuWatchedState.Depth => _depth;
@@ -285,8 +302,16 @@ internal sealed class DerivedState<T>
 
     private void WatchInputs(OahuLoop loop)
     {
-        if (_inputs is not null || (_releaseAtLoopEnd is not null && !loop.TakesWork))
+        if (_inputs is not null)
             return;
+
+        if (_releaseAtLoopEnd is not null && !loop.TakesWork)
+        {
+            // Replay still observes the built-in inputs' affinity, even though it does not keep them watched.
+            if (_builtInInputs.Length > 0)
+                CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance));
+            return;
+        }
 
         var inputs = new IDisposable[_attach.Length];
         var attached = 0;

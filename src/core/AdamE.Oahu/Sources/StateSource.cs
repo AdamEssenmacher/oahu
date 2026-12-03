@@ -241,10 +241,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
-            ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
 
         return _observers.Add(loop, observer, _current);
     }
@@ -266,23 +263,23 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
     {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
-            ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
 
         (_watchers ??= []).Add(watcher);
         return new Watching(this, loop, watcher);
     }
 
-    // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept
-    // function runs.
-    internal void BindAndCheckThread(string noLoopMessage, string offThreadMessage)
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
+        BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+
+    // An editable source's edit also binds as a subscribe does, before its accept function runs.
+    internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
     {
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_observers, ref _loop)
             ?? throw new InvalidOperationException(noLoopMessage);
         loop.CheckThread(offThreadMessage);
+        return loop;
     }
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>
