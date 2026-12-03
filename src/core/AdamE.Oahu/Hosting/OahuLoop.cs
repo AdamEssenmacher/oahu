@@ -912,11 +912,26 @@ public sealed class OahuLoop : IDisposable
             return;
         if (!TakesWork)
         {
-            FinishEnding();
+            FinishEndingFromAbandonedPost();
             return;
         }
 
         RunTurn();
+    }
+
+    // The dispatcher can reach an old callback in a protected operation on the replacement loop.
+    // Drop abandoned work now and release its input watches on a later pass.
+    private void FinishEndingFromAbandonedPost()
+    {
+        if (t_replacementTeardownDeferrals != 0 && !ReferenceEquals(t_current, this))
+        {
+            DropQueueUnlessFinishing();
+            if (_releaseOnEnd is { } releases && releases.Any())
+                ScheduleReplacementTeardown();
+            return;
+        }
+
+        FinishEnding();
     }
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
@@ -962,7 +977,7 @@ public sealed class OahuLoop : IDisposable
 
         if (!TakesWork)
         {
-            FinishEnding();
+            FinishEndingFromAbandonedPost();
             return;
         }
 
