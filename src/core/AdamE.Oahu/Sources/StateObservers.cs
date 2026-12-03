@@ -11,7 +11,9 @@ namespace AdamE.Oahu;
 /// <param name="removed">
 /// If given, called synchronously on the loop's thread after the observer is detached and <see cref="Live"/> is
 /// updated. It may call user code, including during <see cref="Deliver"/>, when the detached subscription stays in
-/// the list until delivery ends.
+/// the list until delivery ends. The callback must guard its subscription changes against reentrancy and let the
+/// loop schedule any resulting delivery on this instance. It must handle ordinary exceptions from user code and may
+/// let the loop's end-of-app exception propagate.
 /// </param>
 internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action? removed = null)
 {
