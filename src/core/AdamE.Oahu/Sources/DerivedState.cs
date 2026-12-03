@@ -35,6 +35,7 @@ internal sealed class DerivedState<T>
     private readonly int _depth;
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
+    private readonly DerivedLeafRange _leafRange;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -71,6 +72,7 @@ internal sealed class DerivedState<T>
         _depth = depth;
         _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
         _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
+        _leafRange = DerivedLeafRange.ForInputs(_derivedInputs);
         _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
     }
 
@@ -86,6 +88,8 @@ internal sealed class DerivedState<T>
     ReadOnlySpan<IDerivedStateNode> IDerivedStateNode.Inputs => _derivedInputs;
 
     bool IDerivedStateNode.HasSharedInputs => _hasSharedInputs;
+
+    DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) => _compute(ref evaluation);
 

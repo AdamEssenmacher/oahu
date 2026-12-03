@@ -174,6 +174,44 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Folding_derived_leaves_in_creation_order_avoids_allocating_a_walk_at_each_merge()
+    {
+        const int leafCount = 512;
+        var source = new StateSource<int>(1);
+        var leaves = new IOahuState<int>[leafCount];
+        for (var i = 0; i < leaves.Length; i++)
+            leaves[i] = OahuState.Derive(source, static value => value);
+
+        var result = OahuState.Derive(leaves[0], leaves[1], static (left, right) => left + right);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 2; i < leaves.Length; i++)
+            result = OahuState.Derive(result, leaves[i], static (left, right) => left + right);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.True(allocated < 1024 * 1024, $"Allocated {allocated:N0} bytes while folding {leafCount} leaves.");
+        Assert.Equal(leafCount, result.Current);
+    }
+
+    [Fact]
+    public void Reading_disjoint_branches_with_interleaved_leaves_does_not_allocate()
+    {
+        var source = new StateSource<int>(1);
+        var first = OahuState.Derive(source, static value => value);
+        var second = OahuState.Derive(source, static value => value * 2);
+        var third = OahuState.Derive(source, static value => value * 3);
+        var outer = OahuState.Derive(first, third, static (left, right) => left + right);
+        var result = OahuState.Derive(outer, second, static (left, right) => left + right);
+
+        Assert.Equal(6, result.Current);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var value = result.Current;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(6, value);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
     public void Shared_derived_inputs_are_computed_once_per_read_replay_and_delivery()
     {
         using var host = new LoopHarness();
