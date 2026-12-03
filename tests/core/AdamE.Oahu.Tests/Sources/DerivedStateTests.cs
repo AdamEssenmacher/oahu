@@ -184,7 +184,8 @@ public sealed class DerivedStateTests
     [InlineData(true)]
     public void Folding_derived_leaves_in_creation_order_avoids_allocating_a_walk_at_each_merge(bool handWritten)
     {
-        const int leafCount = 512;
+        // As many leaves as the depth limit allows a left-deep fold: each merge is one level deeper.
+        const int leafCount = StateWatch.MaxDepth;
         IOahuState<int> source = handWritten ? new HandWrittenState<int>(1) : new StateSource<int>(1);
         var leaves = new IOahuState<int>[leafCount];
         for (var i = 0; i < leaves.Length; i++)
@@ -1275,6 +1276,103 @@ public sealed class DerivedStateTests
         public void InputDelivered()
         {
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_graph_at_the_depth_limit_works_on_a_small_stack(bool fold)
+    {
+        // 512 KB, the smallest stack a platform gives a thread by default. A stack overflow here ends the test run.
+        OnSmallStack(() =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            var last = Deep(source, StateWatch.MaxDepth, fold);
+            var expected = fold ? StateWatch.MaxDepth : StateWatch.MaxDepth + 1;
+            Assert.Equal(expected, last.Current);
+
+            var observer = new RecordingObserver<int>();
+            var subscription = last.Subscribe(observer);
+            source.Set(2);
+            host.Dispatcher.RunPosted();
+            subscription.Dispose();
+
+            Assert.Equal([expected, fold ? expected * 2 : expected + 1], observer.Values);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_derived_state_deeper_than_the_limit_is_refused_where_it_is_made(bool fold)
+    {
+        var source = new StateSource<int>(1);
+        var deepest = Deep(source, StateWatch.MaxDepth, fold);
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => OahuState.Derive(deepest, value => value));
+        Assert.Contains("at most 256 derived states deep", thrown.Message, StringComparison.Ordinal);
+
+        // Any input at the limit is enough, wherever it stands among the inputs.
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, deepest, (x, y) => x + y));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, source, deepest, (x, y, z) => x));
+        Assert.Throws<InvalidOperationException>(
+            () => OahuState.Derive(source, source, source, deepest, (x, y, z, w) => x));
+
+        // A refusal changes nothing: the states made before still work, and one more at the limit can be made.
+        var below = Deep(source, StateWatch.MaxDepth - 1, fold);
+        var beside = OahuState.Derive(below, source, (x, y) => x);
+        Assert.Equal(below.Current, beside.Current);
+        Assert.Equal(fold ? StateWatch.MaxDepth : StateWatch.MaxDepth + 1, deepest.Current);
+    }
+
+    [Fact]
+    public void An_input_that_is_not_Oahus_own_counts_as_a_source_for_the_depth()
+    {
+        var input = new HandWrittenState<int>(1);
+        var last = Deep(input, StateWatch.MaxDepth, fold: false);
+
+        Assert.Equal(StateWatch.MaxDepth + 1, last.Current);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(last, value => value));
+    }
+
+    // A chain, or a left-deep fold that adds one leaf at each level, with the last state at the given depth.
+    private static IOahuState<int> Deep(IOahuState<int> source, int depth, bool fold)
+    {
+        var last = fold
+            ? OahuState.Derive(source, static value => value)
+            : OahuState.Derive(source, static value => value + 1);
+        for (var level = 1; level < depth; level++)
+        {
+            last = fold
+                ? OahuState.Derive(last, source, static (sum, value) => sum + value)
+                : OahuState.Derive(last, static value => value + 1);
+        }
+
+        return last;
+    }
+
+    private static void OnSmallStack(Action action)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    action();
+                }
+                catch (Exception exception)
+                {
+                    thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                }
+            },
+            512 * 1024);
+        thread.Start();
+        thread.Join();
+        thrown?.Throw();
     }
 
     [Fact]

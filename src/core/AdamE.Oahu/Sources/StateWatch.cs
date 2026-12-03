@@ -110,6 +110,14 @@ internal static class StateWatch
         }
     }
 
+    /// <summary>
+    /// The greatest depth a derived state may have. Watching, collecting a change, releasing a watch and computing a
+    /// value each take stack for every level, and a stack overflow ends the process and cannot be caught. A graph
+    /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
+    /// frames: a Debug build, another processor, the functions' own locals.
+    /// </summary>
+    internal const int MaxDepth = 256;
+
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
     internal static int DepthOver<T>(IOahuState<T> input) => input is IOahuWatchedState watched ? watched.Depth + 1 : 1;
 
