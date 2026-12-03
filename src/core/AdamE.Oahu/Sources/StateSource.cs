@@ -15,8 +15,9 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>Delivery.</b> <see cref="Subscribe"/> replays the current value immediately unless the running turn has
-/// used all its observer deliveries. After that an observer receives a value only in a delivery turn, and only when
-/// it differs from the last value it received. The source delivers the value current when its delivery starts.
+/// used all its observer deliveries or exceeded its keyed-list operation limit. After that an observer receives a
+/// value only in a delivery turn, and only when it differs from the last value it received. The source delivers
+/// the value current when its delivery starts.
 /// Several sets between turns therefore reach an observer as one value, and a change and its reversal as none.
 /// Sources deliver in the order they first changed since the last turn. While the source has no observers, a change
 /// queues nothing and does not count towards that order. A state never completes and never fails.
@@ -51,7 +52,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
 /// changes <see cref="Current"/>, and the loop runs no further delivery turn. A new subscription outside a turn still
-/// replays the current value. A delivery already running can continue up to the turn's observer delivery limit.
+/// replays the current value. A delivery already running can continue until the turn exceeds a delivery limit.
 /// On another thread, a set, a subscribe or disposing a subscription is still a fault. A source bound to a disposed
 /// loop stays bound to it, even when its thread has a new loop.
 /// </para>
@@ -202,9 +203,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change has bound it
     /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has
-    /// already used all 1,000,000 observer deliveries in its running turn, the call returns the subscription without
-    /// invoking the observer or scheduling a later replay. If this source is already delivering, the new observer is
-    /// excluded from that delivery's remaining callbacks.
+    /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
+    /// returns the subscription without invoking the observer or scheduling a later replay. If this source is
+    /// already delivering, the new observer is excluded from that delivery's remaining callbacks.
     /// </para>
     /// <para>
     /// An exception the observer throws as it receives the current value is a fault of the loop and is not thrown

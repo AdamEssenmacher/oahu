@@ -3,17 +3,17 @@ namespace AdamE.Oahu;
 /// <summary>A stream of a contract that always has a current value, such as a title or the status of a download.</summary>
 /// <remarks>
 /// <para>
-/// These rules are requirements on every implementation. Oahu's own sources keep them, and an implementation of your
-/// own, such as an adapter or a hand-written state, must keep them too, because the exporter and other observers rely
-/// on them.
+/// The exporter and other observers rely on every implementation, including custom adapters and hand-written states,
+/// to follow this state contract. Behavior specific to Oahu's built-in sources is stated where it applies.
 /// </para>
 /// <para>
 /// <see cref="Current"/> is the value now. When the view model changes it, <see cref="Current"/> changes at once.
 /// </para>
 /// <para>
 /// A new observer receives the current value at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
-/// returns. If an Oahu source's loop has used all 1,000,000 observer deliveries in its running turn, the call
-/// returns a subscription and skips that replay permanently. A new subscription after the turn replays normally.
+/// returns. Oahu's <see cref="StateSource{T}"/> and <see cref="EditableSource{T}"/> return a subscription and skip that
+/// replay permanently if the running turn on their loop has used all 1,000,000 observer deliveries or exceeded its
+/// keyed-list operation limit. A new subscription after the turn replays normally.
 /// Later changes reach an observer in delivery turns when the value differs from the last one it received.
 /// </para>
 /// <para>

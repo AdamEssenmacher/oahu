@@ -8,7 +8,7 @@ namespace AdamE.Oahu.Hosting;
 /// right after the sink returns.
 /// </para>
 /// <para>
-/// From the moment a fault is raised the loop takes no more work. A turn that faults at either delivery limit drops
+/// From the moment a fault is raised the loop takes no more work. A turn that faults at any delivery limit drops
 /// its remaining entries. For other faults, the running turn continues with the entries already queued. If a delivery
 /// would exceed the observer limit after disposal or dispatcher refusal has stopped the loop, the observer is skipped
 /// without reporting a delivery-limit fault to the sink. The loop runs no further turns, even if the platform lets the

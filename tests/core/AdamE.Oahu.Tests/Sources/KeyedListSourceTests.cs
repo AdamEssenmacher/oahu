@@ -272,6 +272,46 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void Pending_operation_overflow_does_not_spend_the_turn_allowance()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var operations = Enumerable.Repeat<Op>(new Op.Clear(), 1_000_000).ToArray();
+        operations[^1] = new Op.Insert(0, C);
+
+        host.Loop.Enqueue(new LoggingEntry("apply", [], () =>
+        {
+            // Simulate the full storage boundary, then restore the one operation pending before the turn.
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var pending = typeof(KeyedListSource<Row>).GetField("_pending", fields)!.GetValue(source);
+            var lastEnd = typeof(PendingListOperations<Op>).GetField("_lastEnd", fields)!;
+            lastEnd.SetValue(pending, int.MaxValue);
+            try
+            {
+                Assert.Throws<OverflowException>(() => source.Apply([new Op.Insert(1, B)]));
+            }
+            finally
+            {
+                lastEnd.SetValue(pending, 1);
+            }
+
+            source.Apply(operations);
+        }));
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([C], source.Items);
+        Assert.Equal(2, observer.Values.Count);
+        var delivered = observer.Values[1];
+        Assert.Equal(operations.Length + 1, delivered.Count);
+        Assert.Equal(new Op.Insert(0, A), delivered[0]);
+        Assert.Same(operations[^1], delivered[^1]);
+    }
+
+    [Fact]
     public void A_refused_key_shows_its_code_units_in_the_source_error()
     {
         var source = new KeyedListSource<Row>();
@@ -352,6 +392,205 @@ public sealed class KeyedListSourceTests
         Assert.Equal([new Op.Insert(0, A), new Op.Insert(1, B)], second.Values[1]);
         Assert.Equal([A, B], Held(first));
         Assert.Equal([A, B], Held(second));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_batch_of_more_than_a_million_operations_queued_outside_delivery_is_delivered_in_full(bool post)
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var batch = Enumerable.Repeat<Op>(new Op.Clear(), 1_000_001).ToArray();
+        batch[^1] = new Op.Insert(0, B);
+
+        if (post)
+            OtherThread.Run(() => host.Loop.Post(() => source.Apply(batch)));
+        else
+            source.Apply(batch);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(2, observer.Values.Count);
+        var delivered = observer.Values[1];
+        Assert.Equal(batch.Length, delivered.Count);
+        Assert.Same(batch[0], delivered[0]);
+        Assert.Same(batch[^1], delivered[^1]);
+        Assert.Equal([B], source.Items);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_turn_can_queue_one_million_keyed_list_operations_and_the_next_turn_has_a_fresh_allowance()
+    {
+        using var host = new LoopHarness();
+        var first = new KeyedListSource<Row>();
+        var second = new KeyedListSource<Row>();
+        var firstObserver = new RecordingObserver<Batch>();
+        var secondObserver = new RecordingObserver<Batch>();
+        using var firstSubscription = first.Subscribe(firstObserver);
+        using var secondSubscription = second.Subscribe(secondObserver);
+        var clears = Enumerable.Repeat<Op>(new Op.Clear(), 999_999).ToArray();
+        var trigger = new StateSource<int>(0);
+        using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+            {
+                first.Apply(clears);
+                second.Reconcile([A]);
+            }
+            else if (value == 2)
+            {
+                second.Apply([new Op.Remove(0)]);
+            }
+        }));
+
+        trigger.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(clears.Length, firstObserver.Values[1].Count);
+        Assert.Equal([new Op.Insert(0, A)], secondObserver.Values[1]);
+
+        trigger.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Remove(0)], secondObserver.Values[2]);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Operations_queued_during_a_posted_replay_count_in_the_following_drain()
+    {
+        using var host = new LoopHarness();
+        var first = new KeyedListSource<Row>();
+        var second = new KeyedListSource<Row>();
+        var firstObserver = new RecordingObserver<Batch>();
+        var secondObserver = new RecordingObserver<Batch>();
+        using var firstSubscription = first.Subscribe(firstObserver);
+        using var secondSubscription = second.Subscribe(secondObserver);
+        var clears = Enumerable.Repeat<Op>(new Op.Clear(), 999_999).ToArray();
+        var trigger = new StateSource<int>(0);
+        using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+                second.Apply([new Op.Remove(0)]);
+        }));
+
+        host.Loop.Post(() =>
+        {
+            using var replay = trigger.Subscribe(new RecordingObserver<int>(then: _ =>
+            {
+                using var nested = second.Subscribe(new RecordingObserver<Batch>(then: _ =>
+                    first.Apply([new Op.Clear()])));
+                first.Apply(clears);
+            }));
+
+            second.Apply([new Op.Insert(0, B)]);
+            trigger.Set(1);
+        });
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, firstObserver.Values[1].Count);
+        Assert.Equal([new Op.Insert(0, B)], secondObserver.Values[1]);
+        Assert.Equal(2, secondObserver.Values.Count);
+        Assert.Empty(second.Items);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 keyed-list operations", fault.Message);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Fact]
+    public void Feedback_that_exceeds_the_shared_operation_limit_commits_the_rows_and_stops_delivery()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var other = new KeyedListSource<Row>();
+        var otherObserver = new RecordingObserver<Batch>();
+        using var otherSubscription = other.Subscribe(otherObserver);
+        var clears = Enumerable.Repeat<Op>(new Op.Clear(), 999_997).ToArray();
+        using var first = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch is [Op.Clear])
+            {
+                other.Apply(clears);
+                source.Apply(batch);
+            }
+        }));
+        using var second = source.Subscribe(new RecordingObserver<Batch>(then: batch =>
+        {
+            // The first observer's echo is already in this batch. These three operations would put the
+            // turn one over the limit. The insert makes the overflowing batch's change to Items visible.
+            if (batch is [Op.Clear, Op.Clear])
+                source.Apply([.. batch, new Op.Insert(0, B)]);
+        }));
+        var last = new RecordingObserver<Batch>();
+        using var lastSubscription = source.Subscribe(last);
+
+        source.Apply([new Op.Clear()]);
+        host.Dispatcher.RunNext();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 keyed-list operations", fault.Message);
+        Assert.Equal([B], source.Items);
+        Assert.Single(last.Values);
+        Assert.Single(otherObserver.Values);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal(0, other.PendingCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Exceeding_the_operation_limit_in_another_source_stops_its_observers_and_in_turn_replay(bool useEvents)
+    {
+        using var host = new LoopHarness();
+        var list = Filled(A);
+        using var listSubscription = list.Subscribe(new CountingObserver<Batch>());
+        var replayRows = Filled([.. Enumerable.Range(0, 4096).Select(i => new Row($"row{i}", ""))]);
+        var duringTurn = new RecordingObserver<Batch>();
+        IDisposable? duringSubscription = null;
+        long subscribeBytes = -1;
+        var pendingAfterOverflow = -1;
+        var state = new StateSource<int>(0);
+        var events = new EventSource<int>();
+        IObservable<int> trigger = useEvents ? events : state;
+        using var first = trigger.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+            {
+                list.Apply(Enumerable.Repeat<Op>(new Op.Clear(), 1_000_001).ToArray());
+                pendingAfterOverflow = list.PendingCount;
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                duringSubscription = replayRows.Subscribe(duringTurn);
+                subscribeBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+        }));
+        var last = new RecordingObserver<int>();
+        using var lastSubscription = trigger.Subscribe(last);
+
+        if (useEvents)
+            events.Publish(1);
+        else
+            state.Set(1);
+        host.Dispatcher.RunNext();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 keyed-list operations", fault.Message);
+        Assert.DoesNotContain(1, last.Values);
+        Assert.Empty(duringTurn.Values);
+        // The subscription can allocate, but even the replay's array of references alone would exceed this bound.
+        Assert.InRange(subscribeBytes, 0, (replayRows.Items.Count * IntPtr.Size) - 1);
+        Assert.Equal(1, replayRows.ObserverCount);
+        duringSubscription!.Dispose();
+        Assert.Equal(0, replayRows.ObserverCount);
+        Assert.Equal(0, pendingAfterOverflow);
+        Assert.Empty(list.Items);
+        var afterTurn = new RecordingObserver<Batch>();
+        using var afterSubscription = list.Subscribe(afterTurn);
+        Assert.Equal([new Op.Clear()], Assert.Single(afterTurn.Values));
     }
 
     [Fact]

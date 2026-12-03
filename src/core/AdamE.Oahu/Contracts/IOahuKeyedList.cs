@@ -6,9 +6,8 @@ namespace AdamE.Oahu;
 /// </summary>
 /// <remarks>
 /// <para>
-/// These rules are requirements on every implementation, except where they say what the exporter or the native model
-/// does. Oahu's own sources keep them, and an implementation of your own, such as an adapter, must keep them too,
-/// because the exporter and other observers rely on them.
+/// These rules apply to every implementation, including custom adapters, except where they describe behavior
+/// specific to <see cref="KeyedListSource{T}"/>, the exporter or the native model.
 /// </para>
 /// <para>
 /// <see cref="Items"/> is the rows now, in order. Each row is an <see cref="IOahuKeyed"/>, and no two rows have the same
@@ -33,18 +32,25 @@ namespace AdamE.Oahu;
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
 /// returns, as one batch: a <see cref="ListOp{T}.Clear"/>, then an <see cref="ListOp{T}.Insert"/> of each row of
 /// <see cref="Items"/>, in order, at indexes 0, 1, 2 and on. The batch for an empty list is one
-/// <see cref="ListOp{T}.Clear"/>. If an Oahu source's loop has used all 1,000,000 observer deliveries in its
-/// running turn, the call returns a subscription and skips that replay permanently. A new subscription after the
-/// turn replays the current rows normally.
+/// <see cref="ListOp{T}.Clear"/>. If the running turn has used all 1,000,000 observer deliveries or exceeded its
+/// keyed-list operation limit, <see cref="KeyedListSource{T}"/> returns a subscription and skips that replay
+/// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>
 /// <para>
-/// Then, in later delivery turns, it receives every operation applied since its last delivery, or since its replay,
-/// in order, as one batch. No operation is dropped, merged with another or reordered, and none is delivered to it
-/// twice: an operation applied before it subscribed is part of its replay, not of a later batch. Several batches
-/// applied before a turn reach an observer as one batch, the operations of the first followed by those of the next.
-/// A delivered batch is never empty: an observer that has nothing new receives nothing. An observer can receive more
-/// than one batch in one delivery turn: a turn runs until its queue is empty, so when the list changes during the turn,
-/// after an observer's batch, the observer receives those operations as another batch later in the same turn.
+/// In later delivery turns, subject to the loop's delivery limits, the observer receives every operation applied since
+/// its last delivery or replay, in order, as one batch. Each operation stays distinct and reaches the observer at most
+/// once. An operation applied before it subscribed is part of its replay. Several batches applied before a turn reach
+/// an observer as one batch, the operations of the first followed by those of the next. A delivered batch is never
+/// empty. If the list changes after an observer's batch during a turn, the observer can receive those operations as
+/// another batch later in the same turn.
+/// </para>
+/// <para>
+/// <see cref="KeyedListSource{T}"/> instances on a loop share an allowance of 1,000,000 new operations per turn.
+/// It applies throughout the drain and while a built-in source's synchronous replay callback is running before
+/// the drain. An adapter can share this allowance by delegating its changes and subscriptions to a
+/// <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, it still takes effect in
+/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop reports a fault and
+/// drops the remaining deliveries.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list
