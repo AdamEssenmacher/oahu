@@ -4,11 +4,12 @@ using AdamE.Oahu.Hosting;
 namespace AdamE.Oahu;
 
 /// <summary>
-/// A state computed from other states, as <see cref="OahuState"/> says. It keeps no value: <see cref="Current"/>
-/// computes one on every read. It watches its inputs only while it has observers, or a derived state over it does, so
+/// A state computed from other states, as <see cref="OahuState"/> says. <see cref="Current"/> starts a fresh
+/// evaluation on every read. It watches its inputs only while it has observers, or a derived state over it does, so
 /// it has no lifetime of its own.
 /// </summary>
-internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
+internal sealed class DerivedState<T>
+    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
 {
     private const string NoLoopMessage =
         "A derived state was subscribed to on a thread that has no Oahu loop. A derived state binds to the loop of " +
@@ -26,7 +27,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         "A state delivered a value to a derived state off the derived state's loop's thread. A state delivers only " +
         "on the UI thread.";
 
-    private readonly Func<T> _compute;
+    private readonly DerivedComputation<T> _compute;
     private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
     private readonly int _depth;
 
@@ -48,7 +49,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
     /// <param name="compute">Reads the inputs' current values and computes this state's value from them.</param>
     /// <param name="attach">For each input, in order: has a watcher hear of its changes.</param>
     /// <param name="depth">One more than the greatest depth of the inputs, as <see cref="StateWatch.DepthOver"/>.</param>
-    internal DerivedState(Func<T> compute, Func<IOahuStateWatcher, IDisposable>[] attach, int depth)
+    internal DerivedState(DerivedComputation<T> compute, Func<IOahuStateWatcher, IDisposable>[] attach, int depth)
     {
         _compute = compute;
         _attach = attach;
@@ -56,7 +57,16 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
     }
 
-    public T Current => _compute();
+    public T Current
+    {
+        get
+        {
+            var evaluation = new DerivedEvaluation();
+            return _compute(ref evaluation);
+        }
+    }
+
+    T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) => _compute(ref evaluation);
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
@@ -67,7 +77,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         T value;
         try
         {
-            value = _compute();
+            value = Current;
         }
         catch
         {
@@ -142,7 +152,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
             return;
 
         // A function that throws here is a fault, as any entry that throws is, and no observer receives a value.
-        _observers.Deliver(_loop!, _compute());
+        _observers.Deliver(_loop!, Current);
     }
 
     private OahuLoop BindAndCheckThread()

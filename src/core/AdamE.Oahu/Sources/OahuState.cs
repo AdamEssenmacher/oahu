@@ -3,11 +3,11 @@ namespace AdamE.Oahu;
 /// <summary>States computed from other states.</summary>
 /// <remarks>
 /// <para>
-/// <b>Values.</b> A derived state keeps no value of its own. Its <see cref="IOahuState{T}.Current"/> calls the
-/// function with its inputs' current values on every read, so it changes as soon as an input does and never lags
-/// one. The function must be pure: it only reads the values it is given, returns equal results for equal values, and
-/// neither changes a source nor subscribes to one. Oahu does not check this. It should be cheap too, since it runs on
-/// every read and once for each delivery.
+/// <b>Values.</b> A derived state computes from its inputs' current values, so it changes as soon as an input
+/// does. Each read of <see cref="IOahuState{T}.Current"/>, subscription replay, and delivery starts a fresh
+/// evaluation. Within that evaluation, each shared derived input is computed once.
+/// The function must be pure: it only reads the values it is given, returns equal results for equal values, and
+/// neither changes a source nor subscribes to one. Oahu does not check this.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A derived state delivers as <see cref="StateSource{T}"/> does. A new observer receives the
@@ -60,7 +60,7 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(compute);
 
         return new DerivedState<TResult>(
-            () => compute(input.Current),
+            (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
             [watcher => StateWatch.Attach(input, watcher)],
             StateWatch.DepthOver(input));
     }
@@ -79,7 +79,7 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(compute);
 
         return new DerivedState<TResult>(
-            () => compute(first.Current, second.Current),
+            (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
             [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
             Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)));
     }
@@ -100,7 +100,8 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(compute);
 
         return new DerivedState<TResult>(
-            () => compute(first.Current, second.Current, third.Current),
+            (ref DerivedEvaluation evaluation) =>
+                compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third)),
             [
                 watcher => StateWatch.Attach(first, watcher),
                 watcher => StateWatch.Attach(second, watcher),
@@ -131,7 +132,8 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(compute);
 
         return new DerivedState<TResult>(
-            () => compute(first.Current, second.Current, third.Current, fourth.Current),
+            (ref DerivedEvaluation evaluation) =>
+                compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third), evaluation.Read(fourth)),
             [
                 watcher => StateWatch.Attach(first, watcher),
                 watcher => StateWatch.Attach(second, watcher),

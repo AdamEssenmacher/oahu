@@ -111,7 +111,7 @@ public IOahuState<bool> CanSave { get; }
 CanSave = OahuState.Derive(_draft, _isSaving, (draft, saving) => draft.IsValid && !saving);
 ```
 
-A derived state keeps no value. Its `Current` calls the function with its inputs' current values on every read, so it changes as soon as an input does. The function must be pure: it only reads the values it is given, gives equal results for equal values, and neither changes a source nor subscribes to one. Oahu does not check this. Keep it cheap too: it runs on every read, and once for each delivery.
+A derived state computes from its inputs' current values, so it changes as soon as an input does. Each read of `Current`, subscription replay, and delivery starts a fresh evaluation. If several paths lead to the same derived input, Oahu computes it once within that evaluation. The function must be pure: it only reads the values it is given, gives equal results for equal values, and neither changes a source nor subscribes to one. Oahu does not check this.
 
 It delivers as [the state source](#the-state-source) does. A new observer receives the computed value during its subscribe, by the [replay rule](#sources-and-their-loop). After that the state computes its value once in each of its deliveries and gives it to each observer that last received a different one. So two inputs that changed before a turn reach an observer as one value, as two paths from one input do, and a change that leaves the result equal reaches it as none.
 
