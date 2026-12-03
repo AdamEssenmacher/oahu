@@ -62,10 +62,13 @@ namespace AdamE.Oahu;
 /// watching the inputs, which binds each of them as a subscribe to it would, and is refused as that subscribe would
 /// be. Reading <see cref="IOahuState{T}.Current"/> is not checked: on another thread it can give a stale value,
 /// or a torn one for a large struct, as for <see cref="StateSource{T}"/>, and must not be relied on. Such a read
-/// never changes what the loop's thread reads later: a derived state that keeps its value guards it with a lock.
-/// The lock is held only to read and store the value: the function and a value's Equals run outside it, so two
-/// threads that read at once may each run the function. Only a result computed from the value that is still kept
-/// is stored; a thread that finds another has stored one meanwhile discards its own and reads again. A source follows its loop, so once a source's
+/// cannot leave the state holding a value that is wrong for its inputs: a derived state that keeps its value guards
+/// it with a lock. Like any read, one that completes stores what it computed, which becomes the kept value that the
+/// next result is compared with, so a read on another thread between two changes can keep a value the loop's
+/// thread alone would never have computed. The lock is held only to read and store the value: the function and a
+/// value's Equals run outside it, so two threads that read at once may each run the function. Only a result
+/// computed from the value that is still kept is stored; a thread that finds another has stored one meanwhile
+/// discards its own and reads again. A source follows its loop, so once a source's
 /// loop has stopped, faulted or been disposed, a change of that source still changes what
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
 /// Once a derived state's own loop has ended, input changes no longer queue delivery through that state.
