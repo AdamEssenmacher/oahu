@@ -2491,27 +2491,35 @@ public sealed class DerivedStateTests
     {
         // Read from 128 KiB above the depth where the runtime stops calling the stack safe. One level of the largest
         // values must fit there, so the read works and does not throw.
-        const int StackKb = 4096;
-        const int MarginKb = 128;
-        OnThread(StackKb, () =>
+        const int MarginBytes = 128 * 1024;
+        OnThread(1024, () =>
         {
             IOahuState<Huge> Leaf() =>
                 handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
 
             var last = OahuState.Derive(Leaf(), Leaf(), Leaf(), Leaf(), static (a, b, c, d) => d);
 
-            // How deep this recursion gets before the check fails says how much stack one of its frames takes, which
-            // differs between a Debug and a Release build. From that, how many frames make up the margin.
-            var deepest = Descend(0, readAt: -1);
-            var frames = (int)Math.Ceiling(MarginKb / ((double)StackKb / deepest));
+            // Descend to where the check fails, and measure there how much stack the frames of this recursion took.
+            // A frame's size differs between a Debug and a Release build. From it, how many frames make up the margin.
+            var outcome = "nothing";
+            long used = 0;
+            Span<byte> none = stackalloc byte[1];
+            var deepest = Descend(0, readAt: -1, ref none[0]);
+            var frames = (int)Math.Ceiling(MarginBytes / ((double)used / deepest));
             Assert.InRange(frames, 1, deepest - 1);
 
-            var outcome = "nothing";
-            Descend(0, readAt: deepest - frames);
+            // At that depth a read is refused, so the limit is where the descent found it.
+            Descend(0, readAt: deepest, ref none[0]);
+            Assert.Equal(nameof(InsufficientExecutionStackException), outcome);
+
+            // And above it by the margin, measured in bytes of stack and not taken from the thread's size.
+            outcome = "nothing";
+            Descend(0, readAt: deepest - frames, ref none[0]);
             Assert.Equal("read", outcome);
 
-            // Returns the depth at which the runtime's check first fails.
-            int Descend(int depth, int readAt)
+            // Returns the depth at which the runtime's check first fails, or the depth it read at. Where the check
+            // fails, sets how many bytes of stack lie between the first frame and that one.
+            int Descend(int depth, int readAt, ref byte first)
             {
                 Span<byte> padding = stackalloc byte[1024];
                 padding[depth % padding.Length] = 1;
@@ -2529,10 +2537,14 @@ public sealed class DerivedStateTests
                     return depth;
                 }
 
+                ref var top = ref depth == 0 ? ref padding[0] : ref first;
                 if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                {
+                    used = Math.Abs(System.Runtime.CompilerServices.Unsafe.ByteOffset(ref top, ref padding[0]));
                     return depth;
+                }
 
-                var deepestBelow = Descend(depth + 1, readAt);
+                var deepestBelow = Descend(depth + 1, readAt, ref top);
                 GC.KeepAlive(padding[0]);
                 return deepestBelow;
             }
