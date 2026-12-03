@@ -15,6 +15,11 @@ namespace AdamE.Oahu;
 /// The events never complete and never fail.
 /// </para>
 /// <para>
+/// <b>Holding.</b> All of this describes a source made with no argument. One made with a capacity,
+/// <see cref="EventSource{T}(int)"/>, holds what is published before its first observer and delivers it to that
+/// observer, and differs until that is done as its constructor says.
+/// </para>
+/// <para>
 /// <b>When.</b> Observers receive an occurrence in a delivery turn of the source's loop, never during
 /// <see cref="Publish"/>. A publish made while a delivery turn is running is delivered in that turn; any other publish
 /// is delivered in the next turn. The source has one place in the loop's queue, set when its first pending occurrence
@@ -91,10 +96,77 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     private bool _delivering;
     private bool _disposedWhileDelivering;
 
+    // The most occurrences the source holds for its first observer, or 0 for a source that holds nothing.
+    private readonly int _capacity;
+
+    // The occurrences held, while the source is holding: from its creation, if it holds at all, until its first
+    // subscription or the end of its loop. Null from then on. Read and written under the binding lock while the
+    // source is unbound, and on the loop's thread once it is bound.
+    private Queue<T>? _held;
+
+    // True while the source waits: from a first subscription that found occurrences held until its release has run or
+    // its loop has ended. What is published meanwhile is kept in _pending, behind the held occurrences, and the
+    // source is not queued. The loop's thread only.
+    private bool _waiting;
+
+    // Registered with the loop while the source is bound and still holds occurrences, or keeps them while it waits:
+    // the loop's owner calls it when the loop has ended, so that a source that outlives its loop does not go on
+    // holding values no one can receive. Null while not registered. The loop's thread only.
+    private Action? _dropAtLoopEnd;
+
     /// <summary>Creates a source of events.</summary>
     /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or publish.</remarks>
     public EventSource()
     {
+    }
+
+    /// <summary>
+    /// Creates an event source that holds what is published before its first observer, and delivers it to that
+    /// observer.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The source keeps the newest <paramref name="hold"/> occurrences published before its first subscription that
+    /// succeeds: when it holds that many, publishing another drops the oldest, and nothing says so. Choose a capacity
+    /// that fits what the view model publishes while it is set up, and hold only what can wait.
+    /// </para>
+    /// <para>
+    /// The first observer receives the held occurrences once each, in the order published, and no one after it
+    /// does. They are not delivered during <see cref="Subscribe"/>: the source posts its release to the loop's
+    /// thread, as <see cref="Hosting.OahuLoop"/> posts a turn, and the held occurrences are delivered once that has
+    /// run, in a later pass of the thread's run loop. What is published while the source waits for its release
+    /// waits too, for every observer, and is delivered after the held occurrences; the capacity does not apply to
+    /// it. If nothing is held at the first subscription, there is no waiting. From then on the source behaves as one
+    /// that holds nothing.
+    /// </para>
+    /// <para>
+    /// Before the source is bound, a publish on a thread with no loop is held, where a source that holds nothing
+    /// drops it, so that a view model can publish while it is set up on a thread such as a worker's. Such a publish
+    /// and the binding never overlap: it either completes before the source binds, and is held, or finds the source
+    /// bound and is a fault. A subscribe on a thread with no loop throws, as for any source, and leaves the source
+    /// holding. If the loop stops, faults or is disposed before the release has run, the source drops what it holds.
+    /// </para>
+    /// </remarks>
+    /// <param name="hold">The most occurrences to hold: at least 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="hold"/> is zero or negative.</exception>
+    public EventSource(int hold)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(hold);
+        _capacity = hold;
+        _held = new Queue<T>();
+    }
+
+    /// <summary>The number of occurrences not yet delivered. The loop's thread only. For tests.</summary>
+    internal int PendingCount => _pending.Count;
+
+    /// <summary>The number of occurrences held for the first observer. For tests.</summary>
+    internal int HeldCount
+    {
+        get
+        {
+            lock (_subscriptions)
+                return _held?.Count ?? 0;
+        }
     }
 
     /// <summary>Publishes an occurrence. Each observer subscribed now receives it in a later delivery turn.</summary>
@@ -110,6 +182,12 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// before the source binds or is a fault, never both. Once the source's loop has stopped, faulted or been
     /// disposed, a publish on its thread does nothing.
     /// </para>
+    /// <para>
+    /// A source made with a capacity, <see cref="EventSource{T}(int)"/>, differs until its holding has ended. Before
+    /// its first observer it holds the occurrence, also on a thread with no loop before it is bound, where it is
+    /// not dropped. While it waits for its release, the occurrence waits too: it is delivered once the release has
+    /// run, which can be in the release's own run, and not before, whatever turn is running or comes first.
+    /// </para>
     /// </remarks>
     /// <param name="occurrence">The occurrence's value.</param>
     /// <exception cref="OahuFaultException">
@@ -118,21 +196,121 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// </exception>
     public void Publish(T occurrence)
     {
-        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_subscriptions, ref _loop);
+        var loop = Volatile.Read(ref _loop);
         if (loop is null)
-            return;
+        {
+            loop = _capacity == 0 ? SourceLoop.Bind(_subscriptions, ref _loop) : BindOrHold(occurrence);
+            if (loop is null)
+                return;
+        }
 
         loop.CheckThread(PublishedOffThreadMessage);
 
-        if (loop.DropWorkIfEnded() || _live == 0)
+        if (loop.DropWorkIfEnded())
+        {
+            // A source follows its loop: what it held, or kept while it waited, could only be delivered through it.
+            EndHolding();
+            return;
+        }
+
+        if (_held is { } held)
+        {
+            Hold(held, occurrence);
+            DropAtLoopEnd(loop);
+            return;
+        }
+
+        if (_live == 0)
             return;
 
+        // While the source waits for its release, the occurrence waits too, behind the held ones: the release queues
+        // the source.
         _pending.Enqueue((++_published, occurrence));
-        if (_queued)
+        if (_queued || _waiting)
             return;
 
         _queued = true;
         loop.Enqueue(this);
+    }
+
+    // A publish to a holding source that found it unbound. Under the binding lock: returns the loop to go on with,
+    // the one the source is bound to now or that this publish binds it to, or null when the publish is done, because
+    // it was made on a thread with no loop and is held. So such a publish either completes before the first subscribe
+    // binds the source, and is held for it, or sees the source bound and takes the off-thread fault.
+    private OahuLoop? BindOrHold(T occurrence)
+    {
+        lock (_subscriptions)
+        {
+            var loop = _loop;
+            if (loop is not null)
+                return loop;
+
+            var here = OahuLoop.ForCurrentThread;
+            if (here is null)
+            {
+                // Unbound, so no one has subscribed, and the source is still holding.
+                Hold(_held!, occurrence);
+                return null;
+            }
+
+            Volatile.Write(ref _loop, here);
+            return here;
+        }
+    }
+
+    // The newest occurrences, up to the capacity: the oldest goes to make room.
+    private void Hold(Queue<T> held, T occurrence)
+    {
+        if (held.Count == _capacity)
+            held.Dequeue();
+        held.Enqueue(occurrence);
+    }
+
+    // The loop has ended. Nothing held or kept while waiting can be delivered any more.
+    private void EndHolding()
+    {
+        _held = null;
+        if (_waiting)
+        {
+            _waiting = false;
+            _pending.Clear();
+        }
+
+        NothingLeftToDrop();
+    }
+
+    // Has the loop's owner drop what the source holds or keeps when the loop has ended. Once, on the loop's thread.
+    private void DropAtLoopEnd(OahuLoop loop)
+    {
+        if (_dropAtLoopEnd is null)
+            loop.ReleaseOnEnd(_dropAtLoopEnd = EndHolding);
+    }
+
+    // The source holds and keeps nothing more for the loop's end to drop.
+    private void NothingLeftToDrop()
+    {
+        if (_dropAtLoopEnd is { } drop)
+        {
+            _dropAtLoopEnd = null;
+            _loop!.RemoveReleaseOnEnd(drop);
+        }
+    }
+
+    // The release, posted at the first subscription that found occurrences held. It runs on the loop's thread, as a
+    // run of its own and never inside another, and not at all once the loop has ended. From here the held occurrences
+    // and what was published behind them are ordinary pending deliveries, and this run delivers them.
+    private void Release()
+    {
+        if (!_waiting)
+            return;
+
+        _waiting = false;
+        NothingLeftToDrop();
+        if (_pending.Count == 0 || _queued)
+            return;
+
+        _queued = true;
+        _loop!.Enqueue(this);
     }
 
     /// <summary>
@@ -140,10 +318,18 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// delivery turn.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a publish has bound it
     /// already. The observer receives nothing during this call, nothing published before it, and never
     /// <see cref="IObserver{T}.OnCompleted"/> or <see cref="IObserver{T}.OnError"/>. Once the loop has stopped,
     /// faulted or been disposed, the subscribe succeeds and the observer receives nothing.
+    /// </para>
+    /// <para>
+    /// For a source made with a capacity, <see cref="EventSource{T}(int)"/>, the first subscribe that succeeds is
+    /// different: its observer does receive what was published before it and held, though still not during this
+    /// call. They are delivered once the source's release has run, in a later pass of the loop's thread. A subscribe
+    /// that throws leaves them held for the next.
+    /// </para>
     /// </remarks>
     /// <param name="observer">The observer.</param>
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
@@ -164,9 +350,40 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
-        var subscription = new Subscription(this, observer, _published);
+        // The first subscription that succeeds ends the holding. An occurrence that was held has the number 0, and
+        // only this subscription has a number below it to remember, so only it receives the held occurrences.
+        var since = _published;
+        var waits = false;
+        if (_held is { } held)
+        {
+            _held = null;
+            if (held.Count > 0 && !loop.DropWorkIfEnded())
+            {
+                since = -1;
+                while (held.TryDequeue(out var occurrence))
+                    _pending.Enqueue((0, occurrence));
+
+                // Nothing held is delivered before the release has run, in a later pass of the thread's run loop.
+                waits = true;
+                _waiting = true;
+                DropAtLoopEnd(loop);
+            }
+            else
+            {
+                NothingLeftToDrop();
+            }
+        }
+
+        var subscription = new Subscription(this, observer, since);
         _subscriptions.Add(subscription);
         _live++;
+
+        // Posted last, with the observer subscribed and the source registered for the loop's end. Posting calls the
+        // host's dispatcher, which may run other work before it returns: a publish made there is for this observer
+        // too. And a thread that refuses the release has stopped taking work, so the loop stops, inside this call:
+        // that is not a failure of this subscribe.
+        if (waits)
+            loop.Post(Release);
         return subscription;
     }
 
@@ -235,7 +452,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         // Null once disposed, so that the source holds the observer no longer.
         public IObserver<T>? Observer { get; private set; } = observer;
 
-        // The number of the last occurrence queued before this subscription.
+        // The number of the last occurrence queued before this subscription, or -1 for the first subscription to a
+        // source that held occurrences, which have the number 0.
         public long Since { get; } = since;
 
         public void Dispose()

@@ -11,6 +11,7 @@ AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink) -> void
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void
+AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void
 AdamE.Oahu.EventSource<T>.Publish(T occurrence) -> void
 AdamE.Oahu.EventSource<T>.Subscribe(System.IObserver<T>! observer) -> System.IDisposable!
 AdamE.Oahu.IOahuEditable<T>
