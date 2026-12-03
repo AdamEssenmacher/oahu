@@ -255,10 +255,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     long IOahuWatchedState.CurrentVersion() => Volatile.Read(ref _version);
 
-    // Every write of the value after the constructor's. The version and the process's count move after the value, so
-    // that a derived state that sees either moved reads the new value. The version is published with a volatile
-    // write, and read with a volatile read, so that this holds for a reader on another thread too: one that sees the
-    // new version sees the value written before it. Only one thread writes, so the read here needs no care.
+    // A derived state can read the new version before it sees the process-wide change count advance. Publish the
+    // value through the version too, so a derived state that reads the version before the value cannot cache an old
+    // value under the new version.
     private void Write(T value)
     {
         _current = value;

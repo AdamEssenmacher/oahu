@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
@@ -950,6 +951,82 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Disposing_the_loop_during_a_derived_delivery_still_reaches_later_observers()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var first = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+                host.Loop.Dispose();
+        });
+        var second = new RecordingObserver<int>();
+        using var firstSubscription = doubled.Subscribe(first);
+        using var secondSubscription = doubled.Subscribe(second);
+
+        count.Set(2);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal([2, 4], first.Values);
+        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.Equal([2, 4], second.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_derived_delivery_already_queued_runs_after_an_earlier_entry_faults()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var wasFaultedDuringDelivery = false;
+        var observer = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+                wasFaultedDuringDelivery = host.Loop.IsFaulted;
+        });
+        using var subscription = doubled.Subscribe(observer);
+        var failure = new InvalidOperationException("The earlier entry faulted.");
+
+        host.Loop.Enqueue(new LoggingEntry("faulting entry", [], () => throw failure));
+        count.Set(2);
+        host.Dispatcher.RunNext();
+
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Equal([2, 4], observer.Values);
+        Assert.True(wasFaultedDuringDelivery);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_subscribe_after_the_loop_ends_replays_the_current_computed_value(bool faulted)
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var existing = new RecordingObserver<int>();
+        using var existingSubscription = doubled.Subscribe(existing);
+
+        if (faulted)
+            host.Loop.RaiseFault(new InvalidOperationException("The loop faulted."));
+        else
+            host.Loop.Dispose();
+
+        count.Set(2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+
+        Assert.Equal([4], observer.Values);
+        Assert.Equal([2], existing.Values);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        // Faulting posts the end of the app, and neither path posts a delivery turn.
+        Assert.Equal(faulted ? 1 : 0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
     public void Once_its_loop_is_disposed_it_still_computes_and_delivers_nothing()
     {
         var host = new LoopHarness();
@@ -1220,6 +1297,69 @@ public sealed class DerivedStateTests
         OtherThread.Run(() => count.Set(4));
 
         Assert.Equal(8, doubled.Current);
+    }
+
+    [Fact]
+    public void A_first_read_racing_an_unbound_set_does_not_keep_a_stale_value_after_the_set()
+    {
+        const int Iterations = 3_000;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var race = new Barrier(2);
+        StateSource<int>? count = null;
+        Exception? setterFailure = null;
+        var setter = new Thread(() =>
+        {
+            try
+            {
+                for (var i = 0; i < Iterations; i++)
+                {
+                    race.SignalAndWait(stop.Token);
+                    try
+                    {
+                        count!.Set(4);
+                    }
+                    catch (Exception exception)
+                    {
+                        setterFailure = exception;
+                    }
+
+                    race.SignalAndWait(stop.Token);
+                    if (setterFailure is not null)
+                        return;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancellation lets the setter exit if the reader fails before it reaches the barrier.
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        setter.Start();
+
+        try
+        {
+            for (var i = 0; i < Iterations; i++)
+            {
+                count = new StateSource<int>(1);
+                var doubled = OahuState.Derive(count, value => value * 2);
+
+                race.SignalAndWait(stop.Token);
+                _ = doubled.Current;
+                race.SignalAndWait(stop.Token);
+
+                if (setterFailure is not null)
+                    ExceptionDispatchInfo.Throw(setterFailure);
+
+                Assert.Equal(8, doubled.Current);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            setter.Join();
+        }
     }
 
     [Fact]
