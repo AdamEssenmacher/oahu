@@ -142,13 +142,12 @@ internal sealed class ContractValues
             if (methods.Length == 1)
                 return methods[0].Parameters;
 
-            // A convenience constructor can have its own matching Deconstruct. Among
-            // signatures backed by positional properties, a shorter overload can repeat
-            // some of the primary fields. The full signature must cover every such overload.
+            // Convenience overloads can reorder positional fields or repeat a subset.
+            // Select a signature that covers the fields of every property-backed match.
             var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
                 .ToArray();
             var full = positional.FirstOrDefault(candidate => positional.All(other =>
-                ReferenceEquals(other, candidate) || IsStrictSubset(other.Parameters, candidate.Parameters)));
+                CoversFields(candidate.Parameters, other.Parameters)));
             if (full is not null)
                 return full.Parameters;
         }
@@ -179,8 +178,8 @@ internal sealed class ContractValues
         accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
         !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
 
-    private static bool IsStrictSubset(ImmutableArray<IParameterSymbol> subset, ImmutableArray<IParameterSymbol> fields) =>
-        subset.Length < fields.Length && subset.All(parameter => fields.Any(field => HasSameNameAndType(parameter, field)));
+    private static bool CoversFields(ImmutableArray<IParameterSymbol> fields, ImmutableArray<IParameterSymbol> other) =>
+        fields.Length >= other.Length && other.All(parameter => fields.Any(field => HasSameNameAndType(parameter, field)));
 
     private static bool HasSameNameAndType(IParameterSymbol left, IParameterSymbol right) =>
         left.Name == right.Name && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type);

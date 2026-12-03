@@ -71,6 +71,8 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("CSharp9", "LegacyMarkedUnion", null)]
     [InlineData("CSharp9", "LegacySubsetUnion", null)]
     [InlineData("CSharp9", "LegacySubsetEnvelope", "OAHU001")]
+    [InlineData("CSharp9", "LegacyReorderedUnion", null)]
+    [InlineData("CSharp9", "LegacyReorderedEnvelope", "OAHU001")]
     [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
     [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
     [InlineData("CSharp10", "LegacyReading", null)]
@@ -158,8 +160,11 @@ public sealed class ContractRecordAnalyzerTests
             await AssertDiagnostic(consumer.AddReferences(assembly), null);
     }
 
-    [Fact]
-    public async Task A_longer_deconstruct_with_different_fields_does_not_hide_declared_accessors()
+    [Theory]
+    [InlineData("string Name", "\"\"")]
+    [InlineData("string Name, string Key", "\"\", \"\"")]
+    public async Task A_deconstruct_with_different_fields_does_not_hide_declared_accessors(
+        string primaryParameters, string primaryArguments)
     {
         var token = TestContext.Current.CancellationToken;
         var contract = CSharpSyntaxTree.ParseText("""
@@ -167,10 +172,10 @@ public sealed class ContractRecordAnalyzerTests
             [OahuContract]
             public interface IView { IOahuState<Item> Current { get; } }
             """, cancellationToken: token);
-        var value = CSharpSyntaxTree.ParseText("""
-            public abstract record Item(string Name)
+        var value = CSharpSyntaxTree.ParseText($$"""
+            public abstract record Item({{primaryParameters}})
             {
-                protected Item(int Count, int Size) : this("") { }
+                protected Item(int Count, int Size) : this({{primaryArguments}}) { }
                 public int Count { get; init; }
                 public int Size { get; init; }
 

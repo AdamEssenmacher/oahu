@@ -37,6 +37,22 @@ public abstract record LegacySubsetEnvelope(string Name, LegacyDetail Detail)
     public void Deconstruct(out string Name) => Name = this.Name;
 }
 
+public abstract record LegacyReorderedUnion(string Name, int Count)
+{
+    protected LegacyReorderedUnion(int Count, string Name) : this(Name, Count) { }
+
+    public void Deconstruct(out int Count, out string Name) => (Count, Name) = (this.Count, this.Name);
+}
+
+public abstract record LegacyReorderedEnvelope(string Name, LegacyDetail Detail)
+{
+    protected LegacyReorderedEnvelope(LegacyDetail Detail, string Name) : this(Name, Detail) { }
+    protected LegacyReorderedEnvelope(string Name) : this(Name, new LegacyDetail()) { }
+
+    public void Deconstruct(out LegacyDetail Detail, out string Name) => (Detail, Name) = (this.Detail, this.Name);
+    public void Deconstruct(out string Name) => Name = this.Name;
+}
+
 public sealed record LegacyEnvelope(LegacyDetail Detail);
 
 public sealed record LegacyDetail
