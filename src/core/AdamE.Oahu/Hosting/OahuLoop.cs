@@ -150,6 +150,10 @@ public sealed class OahuLoop : IDisposable
     // They are posted again, in order, when that run ends. The loop's thread only.
     private readonly Queue<Action> _waiting = new();
 
+    // Active watches of custom state inputs, weak so the loop does not keep a whole abandoned graph alive.
+    // Only the loop's thread manages these or runs their release code.
+    private ConditionalWeakTable<Action, object?>? _releaseOnEnd;
+
     // Cached, so that posting a turn allocates no delegate.
     private readonly Action _postedTurn;
 
@@ -377,13 +381,26 @@ public sealed class OahuLoop : IDisposable
     /// thread, queues work on the loop, runs a turn or work posted earlier, or looks for its loop. The next lookup
     /// or creation of a loop on that thread also clears the old registration.
     /// </para>
-    /// <para>Disposing a loop again does nothing.</para>
+    /// <para>
+    /// Derived states release watches of custom state inputs on the loop's thread. If a turn is running, the
+    /// release waits for that turn to exit. After disposal from another thread, the owner releases the watches
+    /// when it next runs a posted turn, uses a bound source, or disposes the loop itself.
+    /// </para>
+    /// <para>Disposing a loop again does nothing once the owner has completed teardown.</para>
     /// </remarks>
     public void Dispose()
     {
         Interlocked.Or(ref _state, Disposed);
         if (ReferenceEquals(t_current, this))
+        {
             Unregister();
+            ReleaseInputsUnlessFinishing();
+        }
+        else if (Volatile.Read(ref _releaseOnEnd) is not null && IsOnThread)
+        {
+            // The owner may have already cleared its registration, or created a replacement loop.
+            ReleaseInputsUnlessFinishing();
+        }
     }
 
     /// <summary>
@@ -405,7 +422,7 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
         {
             entry.Drop();
-            DropQueueUnlessFinishing();
+            FinishEnding();
             return;
         }
 
@@ -425,7 +442,7 @@ public sealed class OahuLoop : IDisposable
         // A refusal stops the loop, and a turn run inside TryPost faults it: either way the queue goes. No turn is
         // running here, since the loop posts only between turns.
         if (!TakesWork)
-            DropEntries();
+            FinishEnding();
     }
 
     /// <summary>
@@ -471,8 +488,11 @@ public sealed class OahuLoop : IDisposable
         CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
             return;
-        if (DropWorkIfEnded())
+        if (!TakesWork)
+        {
+            FinishEnding();
             return;
+        }
 
         RunTurn();
     }
@@ -491,7 +511,8 @@ public sealed class OahuLoop : IDisposable
         if (_dispatcher.IsOnThread)
         {
             // The owner may be using a bound source after a worker ended the loop, without ever running the posted turn.
-            DropWorkIfEnded();
+            if (!TakesWork)
+                FinishEnding();
             return;
         }
 
@@ -580,6 +601,16 @@ public sealed class OahuLoop : IDisposable
     internal bool IsEndOfApp(Exception exception) =>
         _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
+    // The loop's thread only. Register after the input Subscribe calls return, since they can end the loop.
+    internal void ReleaseOnEnd(Action release)
+    {
+        (_releaseOnEnd ??= new()).Add(release, null);
+        if (!TakesWork)
+            FinishEnding();
+    }
+
+    internal void RemoveReleaseOnEnd(Action release) => _releaseOnEnd?.Remove(release);
+
     // A source can own payloads for its queued entry; tell it when that entry can no longer run.
     private void DropEntries()
     {
@@ -614,6 +645,24 @@ public sealed class OahuLoop : IDisposable
             DropEntries();
     }
 
+    // Owner-thread checkpoints that can run custom code, outside any source's binding lock or mutation.
+    internal void FinishEnding()
+    {
+        DropQueueUnlessFinishing();
+        ReleaseInputsUnlessFinishing();
+    }
+
+    private void ReleaseInputsUnlessFinishing()
+    {
+        if (_turnRunning || _posting || _releaseOnEnd is not { } releases)
+            return;
+
+        // Release can run custom code and can remove other watches. Each release is safe to call again.
+        _releaseOnEnd = null;
+        foreach (var (release, _) in releases)
+            release();
+    }
+
     // Kept out of RaiseFault, so that raising a fault already reported allocates nothing.
     private void Report(Exception fault)
     {
@@ -634,6 +683,8 @@ public sealed class OahuLoop : IDisposable
         }
 
         PostEndOfApp(message, inner, ReferenceEquals(Volatile.Read(ref _firstCause), fault));
+        if (ReferenceEquals(t_current, this))
+            ReleaseInputsUnlessFinishing();
     }
 
     // The fault's type and message. A fault whose Message throws is described by its type alone.
@@ -662,7 +713,12 @@ public sealed class OahuLoop : IDisposable
         bool posted;
         try
         {
-            posted = _dispatcher.TryPost(() => throw posting);
+            posted = _dispatcher.TryPost(() =>
+            {
+                if (IsOnThread)
+                    FinishEnding();
+                throw posting;
+            });
         }
         catch (Exception thrown)
         {
@@ -724,8 +780,11 @@ public sealed class OahuLoop : IDisposable
         _turnPosted = false;
         if (_turnRunning)
             return;
-        if (DropWorkIfEnded())
+        if (!TakesWork)
+        {
+            FinishEnding();
             return;
+        }
 
         RunTurn();
     }
@@ -749,7 +808,7 @@ public sealed class OahuLoop : IDisposable
         {
             Interlocked.Or(ref _state, Stopped);
             if (ReferenceEquals(t_current, this))
-                DropQueueUnlessFinishing();
+                FinishEnding();
         }
         return accepted;
     }
@@ -768,8 +827,11 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (DropWorkIfEnded())
+        if (!TakesWork)
+        {
+            FinishEnding();
             return;
+        }
 
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
         // waits and is posted again when that run ends. Otherwise it starts a run of its own.
@@ -854,7 +916,7 @@ public sealed class OahuLoop : IDisposable
             _countKeyedListOperations = false;
             DeliveryLimitExceeded = false;
             if (!TakesWork)
-                DropQueueUnlessFinishing();
+                FinishEnding();
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.

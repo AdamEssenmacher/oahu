@@ -37,6 +37,7 @@ internal sealed class DerivedState<T>
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
     private readonly DerivedLeafRange _leafRange;
+    private readonly Action? _releaseAtLoopEnd;
 
     // The inputs, when every one of them says when its value changes; null otherwise, and then nothing is kept.
     private readonly IOahuWatchedState[]? _versioned;
@@ -95,6 +96,9 @@ internal sealed class DerivedState<T>
         }
         else
         {
+            if (Array.Exists(inputs, static input => input is not IOahuWatchedState))
+                _releaseAtLoopEnd = StopWatchingInputs;
+
             _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
             _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
         }
@@ -247,9 +251,9 @@ internal sealed class DerivedState<T>
         var loop = Volatile.Read(ref _loop)!;
         if (!loop.TakesWork)
         {
-            // A worker can end the loop, but only its own thread can drop the queue.
+            // A worker can end the loop, but only its thread can drop the queue and release the input watches.
             if (loop.IsOnThread)
-                loop.DropWorkIfEnded();
+                loop.FinishEnding();
             return;
         }
 
@@ -281,7 +285,7 @@ internal sealed class DerivedState<T>
 
     private void WatchInputs(OahuLoop loop)
     {
-        if (_inputs is not null)
+        if (_inputs is not null || (_releaseAtLoopEnd is not null && !loop.TakesWork))
             return;
 
         var inputs = new IDisposable[_attach.Length];
@@ -304,18 +308,29 @@ internal sealed class DerivedState<T>
         }
 
         _inputs = inputs;
+        if (_releaseAtLoopEnd is not null)
+            loop.ReleaseOnEnd(_releaseAtLoopEnd);
     }
 
     private void StopWatchingIfUnused()
     {
-        if (_observers.Live > 0 || _watchers is { Count: > 0 } || _inputs is not { } inputs)
+        if (_observers.Live == 0 && _watchers is not { Count: > 0 })
+            StopWatchingInputs();
+    }
+
+    private void StopWatchingInputs()
+    {
+        if (_inputs is not { } inputs)
             return;
 
         _inputs = null;
+        var loop = _loop!;
+        if (_releaseAtLoopEnd is not null)
+            loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
         _switching = true;
         try
         {
-            Release(_loop!, inputs);
+            Release(loop, inputs);
         }
         finally
         {
