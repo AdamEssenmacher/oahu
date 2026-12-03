@@ -1036,6 +1036,66 @@ public sealed class DerivedStateTests
         Assert.Empty(next.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void An_abandoned_post_releases_inputs_after_the_replacement_turn(bool postedWork, bool safeRemoval)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observersAfterNestedPump = 0;
+        using var observer = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 2)
+            {
+                host.Dispatcher.RunNext();
+                observersAfterNestedPump = input.Observers;
+            }
+        }));
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        var abandonedWork = new CountingEntry();
+        if (postedWork)
+            host.Loop.Post(abandonedWork.Run);
+        else
+            host.Loop.Enqueue(abandonedWork);
+
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        OtherThread.Run(host.Dispose);
+
+        // Post the replacement's work during binding so it runs before the scheduled teardown retry.
+        LoopHarness? replacement = null;
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            if (replacement is not null)
+                return;
+
+            replacement = new LoopHarness();
+            replacement.Loop.Post(() =>
+            {
+                if (safeRemoval)
+                    input.DeliverWithSafeRemoval();
+                else
+                    input.DeliverLive();
+            });
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(2, input.Observers);
+        input.Value = 2;
+        next.Dispatcher.RunNext();
+
+        Assert.Empty(next.Sink.Faults);
+        Assert.Equal(2, observersAfterNestedPump);
+        Assert.Equal(0, abandonedWork.Runs);
+
+        next.Dispatcher.RunPosted();
+        Assert.Equal(1, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void Input_disposal_after_replacement_cannot_register_a_second_loop()
     {
@@ -3714,10 +3774,26 @@ public sealed class DerivedStateTests
 
         public int Observers => _observers.Count;
 
+        public void DeliverLive() => Deliver(_observers, Value);
+
+        public void DeliverWithSafeRemoval()
+        {
+            var value = Value;
+            foreach (var observer in _observers.ToArray())
+            {
+                if (_observers.Contains(observer))
+                    observer.OnNext(value);
+            }
+        }
+
         public void SetAndDeliver(T value, bool snapshot = true)
         {
             Value = value;
-            IEnumerable<IObserver<T>> observers = snapshot ? _observers.ToArray() : _observers;
+            Deliver(snapshot ? _observers.ToArray() : _observers, value);
+        }
+
+        private static void Deliver(IEnumerable<IObserver<T>> observers, T value)
+        {
             foreach (var observer in observers)
                 observer.OnNext(value);
         }
