@@ -37,20 +37,19 @@ namespace AdamE.Oahu;
 /// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>
 /// <para>
-/// In later delivery turns, the observer normally receives every operation applied since its last delivery or replay,
-/// in order, as one batch. No operation is dropped, merged with another or reordered, and none is delivered to it
-/// twice: an operation applied before it subscribed is part of its replay, not of a later batch. Several batches
-/// applied before a turn reach an observer as one batch, the operations of the first followed by those of the next.
-/// A delivered batch is never empty: an observer that has nothing new receives nothing. An observer can receive more
-/// than one batch in one delivery turn: a turn runs until its queue is empty, so when the list changes during the turn,
-/// after an observer's batch, the observer receives those operations as another batch later in the same turn.
+/// In later delivery turns, subject to the loop's delivery limits, the observer receives every operation applied since
+/// its last delivery or replay, in order, as one batch. Each operation stays distinct and reaches the observer at most
+/// once. An operation applied before it subscribed is part of its replay. Several batches applied before a turn reach
+/// an observer as one batch, the operations of the first followed by those of the next. A delivered batch is never
+/// empty. If the list changes after an observer's batch during a turn, the observer can receive those operations as
+/// another batch later in the same turn.
 /// </para>
 /// <para>
-/// Only operations that <see cref="KeyedListSource{T}"/> instances queue for observers count toward the shared
-/// limit of 1,000,000 new operations per loop turn. An adapter can share this allowance by delegating its changes
-/// and subscriptions to a <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, the whole
-/// batch still takes effect in <see cref="Items"/>. The loop reports a fault before the source queues that batch
-/// for observers and drops the remaining deliveries.
+/// <see cref="KeyedListSource{T}"/> instances on a loop share an allowance of 1,000,000 new operations per turn
+/// for batches queued during the drain or from a subscription replay callback in that turn. An adapter can share
+/// this allowance by delegating its changes and subscriptions to a <see cref="KeyedListSource{T}"/>. If a valid
+/// batch would exceed the limit, it still takes effect in <see cref="Items"/> in full. The source does not queue
+/// that batch for observers. The loop reports a fault and drops the remaining deliveries.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list

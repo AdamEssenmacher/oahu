@@ -32,12 +32,11 @@ namespace AdamE.Oahu.Hosting;
 /// work. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
-/// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop may queue up to 1,000,000 new operations
-/// for observers in total, including those queued by posted work at the start of its turn.
-/// Each operation counts once when queued.
-/// Operations queued before the turn and subscription replays use none of this allowance. A valid batch that
-/// would exceed the limit still changes the rows. The loop reports a fault, skips the remaining observers and
-/// drops its queued entries.
+/// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop share an allowance of 1,000,000 new
+/// operations queued for observers during the drain or from a subscription replay callback in that turn.
+/// Each operation counts once when queued. Operations queued before the turn or directly by posted work before
+/// the drain use none of this allowance. A valid batch that would exceed the limit still changes the rows.
+/// The source skips queuing that batch, and the loop reports a fault and drops its remaining deliveries.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -167,6 +166,7 @@ public sealed class OahuLoop : IDisposable
     // progress.
     private bool _turnPosted;
     private bool _turnRunning;
+    private bool _countKeyedListOperations;
     private int _observerDeliveries;
     private int _queuedKeyedListOperations;
     private bool _posting;
@@ -290,10 +290,31 @@ public sealed class OahuLoop : IDisposable
         return false;
     }
 
+    // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop, and subsequent
+    // deliveries follow the turn's usual rules. Only this loop's end of the app goes out through the callback.
+    internal void NotifyObserver<T>(IObserver<T> observer, T value)
+    {
+        // A replay callback reached by posted work spends the same allowance as the drain that follows it.
+        var previous = _countKeyedListOperations;
+        _countKeyedListOperations = _turnRunning;
+        try
+        {
+            observer.OnNext(value);
+        }
+        catch (Exception fault) when (!IsEndOfApp(fault))
+        {
+            RaiseFault(fault);
+        }
+        finally
+        {
+            _countKeyedListOperations = previous;
+        }
+    }
+
     // Called once per committed batch, only when there are observers and the loop still takes work.
     internal bool TryQueueKeyedListOperations(int count)
     {
-        if (!_turnRunning)
+        if (!_countKeyedListOperations)
             return true;
 
         if (count <= MaxQueuedKeyedListOperations - _queuedKeyedListOperations)
@@ -793,6 +814,7 @@ public sealed class OahuLoop : IDisposable
                 }
             }
 
+            _countKeyedListOperations = true;
             for (var round = 1; _queue.Count > 0; round++)
             {
                 // FIFO keeps entries added during these deliveries behind everything in this round.
@@ -831,6 +853,7 @@ public sealed class OahuLoop : IDisposable
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
             // faulted, and the queue goes.
             _turnRunning = false;
+            _countKeyedListOperations = false;
             DeliveryLimitExceeded = false;
             if (!TakesWork)
                 DropQueueUnlessFinishing();

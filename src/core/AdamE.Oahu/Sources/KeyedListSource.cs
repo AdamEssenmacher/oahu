@@ -14,8 +14,8 @@ namespace AdamE.Oahu;
 /// <b>Rows.</b> <see cref="Items"/> is the rows now. <see cref="Apply"/> changes it at once, by its whole batch or not
 /// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
 /// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way.
-/// A valid batch that would exceed the loop's limit of 1,000,000 keyed-list operations queued during a turn still
-/// changes <see cref="Items"/> in full. The loop reports a fault and drops the remaining deliveries. A list that
+/// A valid batch that would exceed the loop's keyed-list operation limit still changes <see cref="Items"/> in full.
+/// The source skips queuing the batch, and the loop reports a fault and drops the remaining deliveries. A list that
 /// <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
@@ -361,7 +361,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 foreach (var row in items)
                     replay.Add(new ListOp<T>.Insert(replay.Count - 1, row));
 
-                SourceLoop.NotifyObserver<IReadOnlyList<ListOp<T>>>(loop, observer, replay.MoveToImmutable());
+                loop.NotifyObserver<IReadOnlyList<ListOp<T>>>(observer, replay.MoveToImmutable());
             }
         }
         catch

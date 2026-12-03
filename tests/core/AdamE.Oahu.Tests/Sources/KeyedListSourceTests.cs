@@ -286,8 +286,10 @@ public sealed class KeyedListSourceTests
         Assert.Equal([A, B], Held(second));
     }
 
-    [Fact]
-    public void A_batch_of_more_than_a_million_operations_queued_before_the_turn_is_delivered_in_full()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_batch_of_more_than_a_million_operations_queued_outside_delivery_is_delivered_in_full(bool post)
     {
         using var host = new LoopHarness();
         var source = Filled(A);
@@ -296,7 +298,10 @@ public sealed class KeyedListSourceTests
         var batch = Enumerable.Repeat<Op>(new Op.Clear(), 1_000_001).ToArray();
         batch[^1] = new Op.Insert(0, B);
 
-        source.Apply(batch);
+        if (post)
+            OtherThread.Run(() => host.Loop.Post(() => source.Apply(batch)));
+        else
+            source.Apply(batch);
         host.Dispatcher.RunPosted();
 
         Assert.Equal(2, observer.Values.Count);
@@ -319,22 +324,72 @@ public sealed class KeyedListSourceTests
         using var firstSubscription = first.Subscribe(firstObserver);
         using var secondSubscription = second.Subscribe(secondObserver);
         var clears = Enumerable.Repeat<Op>(new Op.Clear(), 999_999).ToArray();
-
-        host.Loop.Post(() =>
+        var trigger = new StateSource<int>(0);
+        using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
         {
-            first.Apply(clears);
-            second.Reconcile([A]);
-        });
+            if (value == 1)
+            {
+                first.Apply(clears);
+                second.Reconcile([A]);
+            }
+            else if (value == 2)
+            {
+                second.Apply([new Op.Remove(0)]);
+            }
+        }));
+
+        trigger.Set(1);
         host.Dispatcher.RunPosted();
 
         Assert.Equal(clears.Length, firstObserver.Values[1].Count);
         Assert.Equal([new Op.Insert(0, A)], secondObserver.Values[1]);
 
-        host.Loop.Post(() => second.Apply([new Op.Remove(0)]));
+        trigger.Set(2);
         host.Dispatcher.RunPosted();
 
         Assert.Equal([new Op.Remove(0)], secondObserver.Values[2]);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Operations_queued_during_a_posted_replay_count_in_the_following_drain()
+    {
+        using var host = new LoopHarness();
+        var first = new KeyedListSource<Row>();
+        var second = new KeyedListSource<Row>();
+        var firstObserver = new RecordingObserver<Batch>();
+        var secondObserver = new RecordingObserver<Batch>();
+        using var firstSubscription = first.Subscribe(firstObserver);
+        using var secondSubscription = second.Subscribe(secondObserver);
+        var clears = Enumerable.Repeat<Op>(new Op.Clear(), 999_999).ToArray();
+        var trigger = new StateSource<int>(0);
+        using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+                second.Apply([new Op.Remove(0)]);
+        }));
+
+        host.Loop.Post(() =>
+        {
+            using var replay = trigger.Subscribe(new RecordingObserver<int>(then: _ =>
+            {
+                using var nested = second.Subscribe(new RecordingObserver<Batch>(then: _ =>
+                    first.Apply([new Op.Clear()])));
+                first.Apply(clears);
+            }));
+
+            second.Apply([new Op.Insert(0, B)]);
+            trigger.Set(1);
+        });
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, firstObserver.Values[1].Count);
+        Assert.Equal([new Op.Insert(0, B)], secondObserver.Values[1]);
+        Assert.Equal(2, secondObserver.Values.Count);
+        Assert.Empty(second.Items);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 keyed-list operations", fault.Message);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
     [Fact]
