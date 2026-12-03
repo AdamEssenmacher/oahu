@@ -105,6 +105,11 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
             return;
         _lastChange = change;
 
+        // A state follows its loop, as a source does: once its loop takes no more work it delivers nothing and passes
+        // nothing on, also to a derived state bound to a newer loop on this thread.
+        if (!_loop!.TakesWork)
+            return;
+
         changed.Add(this);
         if (_watchers is { Count: > 0 } watchers)
         {

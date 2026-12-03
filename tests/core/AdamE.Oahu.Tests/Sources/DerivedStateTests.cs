@@ -769,6 +769,40 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_derived_state_whose_loop_has_ended_passes_nothing_on_to_a_derived_state_on_a_newer_loop()
+    {
+        var ended = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var live = new StateSource<int>(100);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        doubled.Subscribe(new RecordingObserver<int>()).Dispose();
+        ended.Dispose();
+
+        using var host = new LoopHarness();
+        var tripled = OahuState.Derive(doubled, value => value * 3);
+        var sum = OahuState.Derive(doubled, live, (x, y) => x + y);
+        var tripledObserver = new RecordingObserver<int>();
+        var sumObserver = new RecordingObserver<int>();
+        using var first = tripled.Subscribe(tripledObserver);
+        using var second = sum.Subscribe(sumObserver);
+
+        // The input delivers from inside a turn of the newer loop.
+        host.Loop.Enqueue(new LoggingEntry("input", [], () => input.SetAndDeliver(2)));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(12, tripled.Current);
+        Assert.Equal([6], tripledObserver.Values);
+        Assert.Equal([102], sumObserver.Values);
+        Assert.Empty(host.Sink.Faults);
+
+        // A change that reaches the sum by its other input still delivers, computed from both.
+        live.Set(200);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([6], tripledObserver.Values);
+        Assert.Equal([102, 204], sumObserver.Values);
+    }
+
+    [Fact]
     public void Null_arguments_are_refused()
     {
         var state = new StateSource<int>(0);
