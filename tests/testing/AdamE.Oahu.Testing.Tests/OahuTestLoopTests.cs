@@ -291,6 +291,28 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void A_worker_fault_releases_idle_input_subscriptions_when_the_run_reaches_its_deadline()
+    {
+        using var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        var input = new CustomInput(source);
+        using var subscription = OahuState.Derive(input, x => x + 1).Subscribe(new Observer<int>());
+        var ran = false;
+
+        var observed = Assert.Throws<OahuFaultException>(() => test.Run(() =>
+        {
+            SynchronizationContext.Current!.Post(_ => ran = true, null);
+            test.RunTimeout = TimeSpan.FromTicks(1);
+            Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
+        }));
+
+        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
+        Assert.False(ran);
+        Assert.Equal(0, input.Subscriptions);
+        test.Finish();
+    }
+
+    [Fact]
     public void What_a_task_throws_is_thrown_after_the_queue_has_emptied()
     {
         using var test = new OahuTestLoop();
@@ -525,18 +547,24 @@ public sealed class OahuTestLoopTests
     {
         using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
-        source.Subscribe(new Observer<int>());
+        var input = new CustomInput(source);
+        using var subscription = OahuState.Derive(input, x => x + 1).Subscribe(new Observer<int>());
+        Assert.Equal(1, input.Subscriptions);
         var context = ContextOf(test);
-        void ThrowDiagnostic() => throw test.Loop.GetFirstFault()!;
+        OahuFaultException? first = null;
+        void ThrowDiagnostic() => throw first!;
         if (queued)
             context.Post(_ => ThrowDiagnostic(), null);
 
         var offThread = OnOtherThread(() => source.Set(1));
         Assert.IsType<OahuFaultException>(offThread);
+        first = test.Loop.GetFirstFault();
         var observed = Assert.Throws<OahuFaultException>(
             queued ? test.RunPosted : () => test.Run(ThrowDiagnostic));
 
-        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
+        Assert.Same(first, observed);
+        Assert.Equal(0, input.Subscriptions);
+        Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
         var ended = Assert.Throws<ObjectDisposedException>(test.RunPosted);
         Assert.Contains("this loop's first-fault diagnostic", ended.Message);
         test.Finish();

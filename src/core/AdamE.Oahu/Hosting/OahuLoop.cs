@@ -676,8 +676,10 @@ public sealed class OahuLoop : IDisposable
         return true;
     }
 
-    private void FinishShutdownDuringTermination()
+    // The loop's thread only. The test host also calls this when it surfaces a diagnostic directly.
+    internal void FinishShutdownDuringTermination()
     {
+        Debug.Assert(_dispatcher.IsOnThread);
         try
         {
             FinishShutdownIfEnded();
