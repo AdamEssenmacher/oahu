@@ -872,6 +872,7 @@ public sealed class DerivedStateTests
         Assert.Equal([2, 4], first.Values);
         Assert.Null(OahuLoop.ForCurrentThread);
         Assert.Equal([2, 4], second.Values);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -916,6 +917,8 @@ public sealed class DerivedStateTests
         Assert.Equal([4], observer.Values);
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, host.Loop.QueuedCount);
+        // Faulting posts the end of the app, and neither path posts a delivery turn.
+        Assert.Equal(faulted ? 1 : 0, host.Dispatcher.PostedCount);
     }
 
     [Fact]
