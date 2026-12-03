@@ -36,6 +36,7 @@ internal sealed class DerivedState<T>
     private readonly int _depth;
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
+    private readonly DerivedLeafRange _leafRange;
 
     // The inputs, when every one of them says when its value changes; null otherwise, and then nothing is kept.
     private readonly IOahuWatchedState[]? _versioned;
@@ -97,6 +98,9 @@ internal sealed class DerivedState<T>
             _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
             _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
         }
+
+        // A state that keeps its value has no derived inputs here, so it is a leaf of its own.
+        _leafRange = DerivedLeafRange.ForInputs(_derivedInputs);
     }
 
     public T Current
@@ -114,6 +118,8 @@ internal sealed class DerivedState<T>
     ReadOnlySpan<IDerivedStateNode> IDerivedStateNode.Inputs => _derivedInputs;
 
     bool IDerivedStateNode.HasSharedInputs => _hasSharedInputs;
+
+    DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
         _versioned is not null ? UpToDate() : _compute(ref evaluation);
