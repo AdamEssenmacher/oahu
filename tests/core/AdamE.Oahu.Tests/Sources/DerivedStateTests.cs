@@ -489,8 +489,89 @@ public sealed class DerivedStateTests
 
         Assert.Throws<DivideByZeroException>(() => inverse.Subscribe(new RecordingObserver<int>()));
 
+        // The cleanup's exception is a fault of its own.
         Assert.Equal(0, input.Observers);
+        Assert.Equal("The subscription could not be disposed.", Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void An_input_whose_subscription_throws_when_disposed_is_a_fault_and_the_other_inputs_are_still_released()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var second = new HandWrittenState<int>(2);
+        var sum = OahuState.Derive(first, second, (x, y) => x + y);
+        var subscription = sum.Subscribe(new RecordingObserver<int>());
+
+        subscription.Dispose();
+
+        Assert.Equal("The subscription could not be disposed.", Assert.Single(host.Sink.Faults).Message);
+        Assert.Equal(0, first.Observers);
+        Assert.Equal(0, second.Observers);
+    }
+
+    [Fact]
+    public void The_end_of_the_app_during_the_replay_is_what_the_subscriber_is_thrown_even_if_the_cleanup_throws()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var broke = new InvalidOperationException("Something broke.");
+
+        // The observer pumps a nested run loop, as a modal dialog does, and the end of the app runs there.
+        var thrown = Assert.Throws<OahuFaultException>(() => doubled.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            host.Loop.RaiseFault(broke);
+            host.Dispatcher.RunPosted();
+        })));
+
+        Assert.Same(broke, thrown.InnerException);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(2, host.Sink.Faults.Count);
+    }
+
+    [Fact]
+    public void A_subscribe_from_inside_an_inputs_own_subscribe_throws_and_nothing_stays_watched()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var inner = new RecordingObserver<int>();
+        var outer = new RecordingObserver<int>();
+        input.Subscribing = () => doubled.Subscribe(inner);
+
+        var thrown = Assert.Throws<InvalidOperationException>(() => doubled.Subscribe(outer));
+
+        Assert.IsNotType<OahuFaultException>(thrown);
+        Assert.Contains("starting or stopping to watch", thrown.Message, StringComparison.Ordinal);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(inner.Values);
+        Assert.Empty(outer.Values);
         Assert.Empty(host.Sink.Faults);
+
+        // And it works again once the input behaves.
+        input.Subscribing = null;
+        using var subscription = doubled.Subscribe(outer);
+        Assert.Equal([2], outer.Values);
+        Assert.Equal(1, input.Observers);
+    }
+
+    [Fact]
+    public void A_subscribe_from_inside_an_inputs_own_dispose_is_refused_and_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var inner = new RecordingObserver<int>();
+        var subscription = doubled.Subscribe(new RecordingObserver<int>());
+        input.Disposing = () => doubled.Subscribe(inner);
+
+        subscription.Dispose();
+
+        var fault = Assert.IsType<InvalidOperationException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("starting or stopping to watch", fault.Message, StringComparison.Ordinal);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(inner.Values);
     }
 
     [Fact]
@@ -689,6 +770,12 @@ public sealed class DerivedStateTests
 
         public bool DisposeThrows { get; set; }
 
+        /// <summary>Runs inside <see cref="Subscribe"/>, before the observer is added.</summary>
+        public Action? Subscribing { get; set; }
+
+        /// <summary>Runs inside a subscription's dispose, after the observer is removed.</summary>
+        public Action? Disposing { get; set; }
+
         public T Current => Value;
 
         public int Observers => _observers.Count;
@@ -702,6 +789,7 @@ public sealed class DerivedStateTests
 
         public IDisposable Subscribe(IObserver<T> observer)
         {
+            Subscribing?.Invoke();
             _observers.Add(observer);
             observer.OnNext(Value);
             return new Subscription(this, observer);
@@ -712,6 +800,7 @@ public sealed class DerivedStateTests
             public void Dispose()
             {
                 state._observers.Remove(observer);
+                state.Disposing?.Invoke();
                 if (state.DisposeThrows)
                     throw new InvalidOperationException("The subscription could not be disposed.");
             }

@@ -1,4 +1,3 @@
-using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -26,6 +25,10 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         "A state delivered a value to a derived state off the derived state's loop's thread. A state delivers only " +
         "on the UI thread.";
 
+    private const string BusyMessage =
+        "A derived state was subscribed to while it was starting or stopping to watch its inputs. An input's own " +
+        "Subscribe, and its subscription's Dispose, must not use a derived state computed from that input.";
+
     private readonly Func<T> _compute;
     private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
     private readonly int _depth;
@@ -40,6 +43,11 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
     private List<IOahuStateWatcher>? _watchers;
     private IDisposable[]? _inputs;
     private bool _queued;
+
+    // True while this state starts or stops watching its inputs, which runs the code of an input that is not Oahu's
+    // own. A subscribe from that code is refused: it would watch the inputs a second time, or stay subscribed to a
+    // state whose watch is then rolled back.
+    private bool _switching;
     private long _lastChange;
 
     // Only while a state that cannot be watched tells this one that it delivered.
@@ -63,7 +71,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread();
-        WatchInputs();
+        WatchInputs(loop);
         T value;
         try
         {
@@ -71,15 +79,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         }
         catch
         {
-            try
-            {
-                StopWatchingIfUnused();
-            }
-            catch
-            {
-                // The function's exception is the failure to report.
-            }
-
+            StopWatchingIfUnused();
             throw;
         }
 
@@ -89,7 +89,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
     {
         var loop = BindAndCheckThread();
-        WatchInputs();
+        WatchInputs(loop);
         (_watchers ??= []).Add(watcher);
         return new Watching(this, loop, watcher);
     }
@@ -151,16 +151,19 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
             ?? SourceLoop.Bind(_observers, ref _loop)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
+        if (_switching)
+            throw new InvalidOperationException(BusyMessage);
         return loop;
     }
 
-    private void WatchInputs()
+    private void WatchInputs(OahuLoop loop)
     {
         if (_inputs is not null)
             return;
 
         var inputs = new IDisposable[_attach.Length];
         var attached = 0;
+        _switching = true;
         try
         {
             for (; attached < inputs.Length; attached++)
@@ -169,16 +172,12 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         catch
         {
             // An input refused the watch, as one bound to another thread's loop does. None may stay watched.
-            try
-            {
-                DisposeAll(inputs.AsSpan(0, attached));
-            }
-            catch
-            {
-                // The refusal is the failure to report.
-            }
-
+            Release(loop, inputs.AsSpan(0, attached));
             throw;
+        }
+        finally
+        {
+            _switching = false;
         }
 
         _inputs = inputs;
@@ -190,26 +189,33 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
             return;
 
         _inputs = null;
-        DisposeAll(inputs);
+        _switching = true;
+        try
+        {
+            Release(_loop!, inputs);
+        }
+        finally
+        {
+            _switching = false;
+        }
     }
 
-    // Disposes every one, also when one throws, as a hand-written state's subscription may; then throws the first.
-    private static void DisposeAll(ReadOnlySpan<IDisposable> inputs)
+    // Disposes every one. A state of Oahu's own does not throw here. One that is not, and throws, has broken the
+    // state contract: that is a fault, and never thrown to the caller, so that what the caller is thrown is always the
+    // outcome of its own call. Only the loop's end of the app goes on out.
+    private static void Release(OahuLoop loop, ReadOnlySpan<IDisposable> inputs)
     {
-        ExceptionDispatchInfo? first = null;
         foreach (var input in inputs)
         {
             try
             {
                 input.Dispose();
             }
-            catch (Exception failure)
+            catch (Exception fault) when (!loop.IsEndOfApp(fault))
             {
-                first ??= ExceptionDispatchInfo.Capture(failure);
+                loop.RaiseFault(fault);
             }
         }
-
-        first?.Throw();
     }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable

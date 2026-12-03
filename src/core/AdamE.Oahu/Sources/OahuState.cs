@@ -42,6 +42,15 @@ namespace AdamE.Oahu;
 /// be. Reading <see cref="IOahuState{T}.Current"/> is not checked.
 /// </para>
 /// <para>
+/// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
+/// <see cref="IObservable{T}.Subscribe"/> and disposes the subscription it returned. That code must not use a
+/// derived state computed from the input: a subscribe to the derived state from it throws an
+/// <see cref="InvalidOperationException"/> and subscribes nothing. An input whose
+/// <see cref="IObservable{T}.Subscribe"/> throws is not watched, nor is any other input, and the exception goes to
+/// the code that subscribed to the derived state. An input whose subscription throws when it is disposed is a fault
+/// of the loop: the other inputs are still released, and the exception is not thrown to the caller.
+/// </para>
+/// <para>
 /// <b>A function that throws.</b> On a read of <see cref="IOahuState{T}.Current"/> the exception goes to the reader,
 /// and during a subscribe to the subscriber, and then nothing is subscribed. In a delivery it is a fault of the
 /// loop, and no observer receives a value from that delivery.
