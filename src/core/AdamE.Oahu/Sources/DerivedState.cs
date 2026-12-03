@@ -48,7 +48,7 @@ internal sealed class DerivedState<T>
 
     // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
     // when the inputs were last found unchanged, _version moves when a stored value differs from the one before, and
-    // _generation moves each time a value is stored.
+    // _generation moves each time the kept value is stored or dropped.
     //
     // All of it is read and written under the monitor of _seen, on whatever thread reads Current: reading Current is
     // not checked, and a read writes here. Without the lock, a read on another thread could leave an old value
@@ -57,6 +57,11 @@ internal sealed class DerivedState<T>
     // The lock is held only to read and write these fields. Nothing of the app's runs under it: not the function,
     // not a value's Equals, not an input being brought up to date. So it cannot be part of a deadlock, whatever
     // locks that code takes.
+    //
+    // Two threads can therefore compute at once. One rule keeps that safe: a result is stored only if the kept value
+    // has not been stored or dropped since the read took it. Otherwise the result is discarded and the read starts
+    // again from what is kept now. So a computation never replaces one that started after it, and the value a
+    // result was compared with is always the one it replaces.
     private readonly long[]? _seen;
     private bool _kept;
     private T _value = default!;
@@ -153,91 +158,111 @@ internal sealed class DerivedState<T>
     // Only for a state whose inputs are all versioned.
     private T UpToDate(out long version)
     {
-        // Read before the inputs, so that a change made while this runs is found by the next read.
-        var changes = StateWatch.Changes;
         var seen = _seen!;
-        long generation;
-        lock (seen)
+        var inputs = _versioned!;
+        Span<long> versions = stackalloc long[inputs.Length];
+        while (true)
         {
-            if (_kept && _checked == changes)
-            {
-                version = _version;
-                return _value;
-            }
-
-            generation = _generation;
-        }
-
-        // From here on, anything that throws leaves nothing kept: an input as it is brought up to date, the function,
-        // or the comparison. The next read then has nothing to compare with, and stores what it computes.
-        //
-        // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
-        // each level of a graph, and a handler at each level would run on top of the stack the failure left: a few
-        // hundred of them, nested, overflow it.
-        var done = false;
-        try
-        {
-            // Each input is brought up to date here, which is what makes one read compute each state once. The
-            // versions are taken before the function reads the values: a version that is older than its value only
-            // costs another computation.
-            var inputs = _versioned!;
-            Span<long> versions = stackalloc long[inputs.Length];
-            for (var i = 0; i < inputs.Length; i++)
-                versions[i] = inputs[i].CurrentVersion();
-
-            bool had;
-            T previous;
+            // Read before the inputs, so that a change made while this runs is found by the next read.
+            var changes = StateWatch.Changes;
+            long generation;
             lock (seen)
             {
-                had = _kept;
-                if (had && versions.SequenceEqual(seen))
+                if (_kept && _checked == changes)
                 {
-                    _checked = changes;
                     version = _version;
-                    done = true;
                     return _value;
                 }
 
-                previous = _value;
                 generation = _generation;
             }
 
-            // The function and the comparison run with no lock held.
-            var evaluation = new DerivedEvaluation(reuseInputs: false);
-            var value = _compute(ref evaluation);
-            var equal = had && EqualityComparer<T>.Default.Equals(previous, value);
+            // From here on, anything that throws leaves nothing kept: an input as it is brought up to date, the
+            // function, or the comparison. The next read then has nothing to compare with, and stores what it
+            // computes.
+            //
+            // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
+            // each level of a graph, and a handler at each level would run on top of the stack the failure left: a
+            // few hundred of them, nested, overflow it.
+            var settled = false;
+            try
+            {
+                // Each input is brought up to date here, which is what makes one read compute each state once. The
+                // versions are taken before the function reads the values: a version that is older than its value
+                // only costs another computation.
+                for (var i = 0; i < inputs.Length; i++)
+                    versions[i] = inputs[i].CurrentVersion();
 
-            lock (seen)
-            {
-                // The value is stored with the versions it was computed from, which is all a later read relies on: if
-                // an input has moved past them, that read computes again. Another thread may have stored a value
-                // meanwhile. This one replaces it, and then the comparison above was with a value that is no longer
-                // the kept one, so it counts as a change. A value equal to the kept one is no change: the states
-                // computed from this one keep theirs.
-                if (!equal || _generation != generation)
-                    _version++;
-                _generation++;
-                versions.CopyTo(seen);
-                _value = value;
-                _kept = true;
-                _checked = changes;
-                version = _version;
-                done = true;
-                return value;
-            }
-        }
-        finally
-        {
-            if (!done)
-            {
-                // Unless another thread has stored a value since: that one is not this read's to drop.
+                bool had;
+                T previous;
                 lock (seen)
                 {
-                    if (_generation == generation)
+                    // If another thread has stored a value since this read began, this is that value, and the result
+                    // computed below will be discarded for it: the generation is the one this read began with.
+                    had = _kept;
+                    if (had && versions.SequenceEqual(seen))
                     {
-                        _kept = false;
-                        _value = default!;
-                        _generation++;
+                        _checked = changes;
+                        version = _version;
+                        settled = true;
+                        return _value;
+                    }
+
+                    previous = _value;
+                }
+
+                // The function and the comparison run with no lock held.
+                var evaluation = new DerivedEvaluation(reuseInputs: false);
+                var value = _compute(ref evaluation);
+
+                // Another thread may have stored a value while this one computed, perhaps from newer inputs. Then
+                // this result is discarded, and the read starts again from what is kept now. Looked at here too, so
+                // that a result that is already out of date is not compared with anything.
+                lock (seen)
+                {
+                    if (_generation != generation)
+                    {
+                        settled = true;
+                        continue;
+                    }
+                }
+
+                var equal = had && EqualityComparer<T>.Default.Equals(previous, value);
+
+                lock (seen)
+                {
+                    if (_generation != generation)
+                    {
+                        settled = true;
+                        continue;
+                    }
+
+                    // A value equal to the kept one is no change: the states computed from this one keep theirs.
+                    if (!equal)
+                        _version++;
+                    _generation++;
+                    versions.CopyTo(seen);
+                    _value = value;
+                    _kept = true;
+                    _checked = changes;
+                    version = _version;
+                    settled = true;
+                    return value;
+                }
+            }
+            finally
+            {
+                if (!settled)
+                {
+                    // Unless another thread has stored a value since: that one is not this read's to drop.
+                    lock (seen)
+                    {
+                        if (_generation == generation)
+                        {
+                            _kept = false;
+                            _value = default!;
+                            _generation++;
+                        }
                     }
                 }
             }

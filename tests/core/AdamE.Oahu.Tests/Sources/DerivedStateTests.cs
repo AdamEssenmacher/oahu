@@ -1757,49 +1757,123 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_value_stored_over_another_threads_counts_as_a_change_even_when_it_equals_the_one_it_was_compared_with()
+    public void A_slow_computation_does_not_replace_a_value_stored_after_it_started()
     {
         var token = TestContext.Current.CancellationToken;
+        using var host = new LoopHarness();
         var source = new StateSource<int>(0);
         using var paused = new ManualResetEventSlim();
         using var resume = new ManualResetEventSlim();
         Thread? slow = null;
+        var calls = 0;
 
-        // The function reads the source itself, late, which stands for a thread that is held up between taking the
-        // kept value to compare with and reading its inputs.
-        var parity = OahuState.Derive(source, _ =>
+        // The value for 1 cannot be compared with any other, so that a comparison with it would show.
+        var touchy = OahuState.Derive(source, value =>
         {
+            Interlocked.Increment(ref calls);
             if (ReferenceEquals(Thread.CurrentThread, slow))
             {
                 paused.Set();
                 resume.Wait(token);
             }
 
-            return source.Current % 2;
+            return new Touchy(value, Throws: value == 1);
         });
-        var above = OahuState.Derive(parity, value => value * 100);
-        Assert.Equal(0, above.Current);
+        var observer = new RecordingObserver<Touchy>();
+        using var subscription = touchy.Subscribe(observer);
 
-        // The slow thread starts to compute for a source of 1, having taken the kept 0 to compare with.
+        // The slow thread starts to compute for a source of 1.
         source.Set(1);
-        slow = new Thread(() => GC.KeepAlive(parity.Current))
+        Touchy? slowRead = null;
+        Exception? slowFailure = null;
+        slow = new Thread(() => slowFailure = Record.Exception(() => slowRead = touchy.Current))
         {
             IsBackground = true,
         };
         slow.Start();
         paused.Wait(token);
 
-        // Meanwhile this thread stores 1, and the state above computes from it.
-        Assert.Equal(100, above.Current);
-
-        // The slow thread now computes 0 from a source of 2, equal to the 0 it compares with, and stores it over the 1.
+        // Meanwhile the loop's thread sets the source to 2 and reads, which stores the value for 2.
         source.Set(2);
+        Assert.Equal(2, touchy.Current.Number);
+        var callsBefore = Volatile.Read(ref calls);
+
+        // The slow thread's result, for 1, is discarded. It reads again and is given the kept value, for 2.
         resume.Set();
         Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.Null(slowFailure);
+        Assert.Equal(2, slowRead!.Number);
 
-        // That was a change from 1, though not from the value it was compared with, so the state above computes again.
-        Assert.Equal(0, parity.Current);
-        Assert.Equal(0, above.Current);
+        // The delivery gives the kept value: nothing is computed again, and nothing is compared with the result for 1.
+        host.Dispatcher.RunPosted();
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([0, 2], observer.Values.Select(static value => value.Number));
+        Assert.Equal(2, touchy.Current.Number);
+    }
+
+    [Fact]
+    public void A_result_is_not_stored_if_another_was_stored_while_it_was_being_compared()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(0);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+        var calls = 0;
+
+        // A value whose Equals pauses on the slow thread: the last moment before a result is stored.
+        var slowToCompare = OahuState.Derive(source, value =>
+        {
+            Interlocked.Increment(ref calls);
+            return new Paused(value, () =>
+            {
+                if (ReferenceEquals(Thread.CurrentThread, slow))
+                {
+                    paused.Set();
+                    resume.Wait(token);
+                }
+            });
+        });
+        Assert.Equal(0, slowToCompare.Current.Number);
+
+        // The slow thread computes for a source of 1 and stops in the comparison with the kept value.
+        source.Set(1);
+        Paused? slowRead = null;
+        slow = new Thread(() => slowRead = slowToCompare.Current)
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile this thread stores the value for 2.
+        source.Set(2);
+        Assert.Equal(2, slowToCompare.Current.Number);
+        var callsBefore = Volatile.Read(ref calls);
+
+        // The slow thread's result is not stored over it. It reads again and is given the kept value.
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.Equal(2, slowRead!.Number);
+        Assert.Equal(2, slowToCompare.Current.Number);
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+    }
+
+    /// <summary>A value whose Equals runs what the test gives it first.</summary>
+    private sealed class Paused(int number, Action comparing) : IEquatable<Paused>
+    {
+        public int Number { get; } = number;
+
+        public bool Equals(Paused? other)
+        {
+            comparing();
+            return other is not null && Number == other.Number;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Paused);
+
+        public override int GetHashCode() => Number;
     }
 
     [Fact]
