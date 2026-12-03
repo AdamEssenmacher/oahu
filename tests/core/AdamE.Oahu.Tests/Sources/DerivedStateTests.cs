@@ -1183,6 +1183,55 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_first_read_racing_an_unbound_set_does_not_keep_a_stale_value_after_the_set()
+    {
+        const int Iterations = 3_000;
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var race = new Barrier(2);
+        StateSource<int>? count = null;
+        var setter = new Thread(() =>
+        {
+            try
+            {
+                for (var i = 0; i < Iterations; i++)
+                {
+                    race.SignalAndWait(stop.Token);
+                    count!.Set(4);
+                    race.SignalAndWait(stop.Token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancellation lets the setter exit if the reader fails before it reaches the barrier.
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        setter.Start();
+
+        try
+        {
+            for (var i = 0; i < Iterations; i++)
+            {
+                count = new StateSource<int>(1);
+                var doubled = OahuState.Derive(count, value => value * 2);
+
+                race.SignalAndWait(stop.Token);
+                _ = doubled.Current;
+                race.SignalAndWait(stop.Token);
+
+                Assert.Equal(8, doubled.Current);
+            }
+        }
+        finally
+        {
+            stop.Cancel();
+            setter.Join();
+        }
+    }
+
+    [Fact]
     public void Over_a_state_that_is_not_Oahus_own_nothing_is_kept_between_reads_at_any_height()
     {
         var input = new HandWrittenState<int>(1);
