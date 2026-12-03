@@ -796,6 +796,230 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_loop_another_thread_ended_is_found_when_a_source_of_an_older_loop_changes()
+    {
+        using var older = new LoopHarness();
+        var bound = new StateSource<int>(0);
+        using var boundSubscription = bound.Subscribe(new RecordingObserver<int>());
+        older.Dispose();
+
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+        host.Dispatcher.Mode = PostMode.Refuses;
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, input.Observers);
+
+        // The source belongs to the older loop, so its thread check looks at that loop only.
+        bound.Set(1);
+
+        Assert.Equal(1, bound.Current);
+        Assert.Equal(0, input.Observers);
+    }
+
+    [Fact]
+    public void A_loop_that_a_release_creates_and_ends_is_released_in_the_same_pass()
+    {
+        using var host = new LoopHarness();
+        var later = new HandWrittenState<int>(2);
+        LoopHarness? created = null;
+        IDisposable? laterSubscription = null;
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () =>
+            {
+                created = new LoopHarness();
+                laterSubscription = OahuState.Derive(later, value => value * 2)
+                    .Subscribe(new RecordingObserver<int>());
+                created.Dispose();
+            },
+        };
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+
+        host.Dispose();
+
+        using var made = Assert.IsType<LoopHarness>(created);
+        using var second = laterSubscription;
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, later.Observers);
+    }
+
+    [Fact]
+    public void A_loop_whose_creation_releases_an_older_loop_into_its_end_of_the_app_is_not_the_threads_loop()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () =>
+            {
+                if (host.Dispatcher.PostedCount > 0)
+                    host.Dispatcher.RunNext();
+            },
+        };
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+        var failure = new InvalidOperationException("Something broke.");
+        host.Loop.RaiseFault(failure);
+        host.Dispatcher.Mode = PostMode.Refuses;
+        OtherThread.Run(host.Dispose);
+        host.Dispatcher.Mode = PostMode.Queues;
+
+        // Creating the next loop releases the older one's watch, whose disposer pumps the end of the app.
+        var thrown = Assert.Throws<OahuFaultException>(() => new LoopHarness());
+
+        Assert.Same(failure, thrown.InnerException);
+        Assert.Null(OahuLoop.ForCurrentThread);
+        using var next = new LoopHarness();
+        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+    }
+
+    [Theory]
+    [InlineData("state")]
+    [InlineData("events")]
+    [InlineData("keyed list")]
+    [InlineData("derived")]
+    public void A_subscribe_whose_release_throws_as_it_ends_leaves_nothing_subscribed(string kind)
+    {
+        using var host = new LoopHarness();
+        var state = new StateSource<int>(1);
+        var events = new EventSource<int>();
+        var list = new KeyedListSource<BindingValue>();
+        var derived = OahuState.Derive(state, value => value + 1);
+        using var stateSubscription = state.Subscribe(new RecordingObserver<int>());
+        using var eventsSubscription = events.Subscribe(new RecordingObserver<int>());
+        using var listSubscription = list.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<BindingValue>>>());
+        using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
+
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () =>
+            {
+                if (host.Dispatcher.PostedCount > 0)
+                    host.Dispatcher.RunNext();
+            },
+        };
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+        host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
+        host.Dispatcher.Mode = PostMode.Refuses;
+        OtherThread.Run(host.Dispose);
+        host.Dispatcher.Mode = PostMode.Queues;
+
+        // The subscribe is the thread's next use of Oahu. The release that runs as it ends pumps the end of the app.
+        Assert.Throws<OahuFaultException>(() => kind switch
+        {
+            "state" => state.Subscribe(new RecordingObserver<int>()),
+            "events" => events.Subscribe(new RecordingObserver<int>()),
+            "keyed list" => list.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<BindingValue>>>()),
+            _ => derived.Subscribe(new RecordingObserver<int>()),
+        });
+
+        // Each has the one observer it had before.
+        Assert.Equal(1, state.ObserverCount);
+        Assert.Equal(1, events.ObserverCount);
+        Assert.Equal(1, list.ObserverCount);
+        Assert.Equal(1, state.WatcherCount);
+    }
+
+    [Fact]
+    public void A_message_an_exporter_is_handing_out_is_an_operation_until_the_sink_returns()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+        var bound = new StateSource<int>(0);
+        using var boundSubscription = bound.Subscribe(new RecordingObserver<int>());
+        var stream = new HandWrittenState<int>(0);
+        var observersInsideTheSink = -1;
+        var sink = new CallbackSink(() =>
+        {
+            bound.Set(bound.Current + 1);
+            observersInsideTheSink = input.Observers;
+        });
+        using var exporter = new ExporterOfOneStream(stream);
+        exporter.Connect(sink);
+        exporter.Subscribe(0);
+
+        host.Dispatcher.Mode = PostMode.Refuses;
+        OtherThread.Run(host.Dispose);
+
+        // The stream is not Oahu's own, and delivers outside any turn.
+        stream.SetAndDeliverWithSafeRemoval(5);
+
+        Assert.Equal(1, observersInsideTheSink);
+        Assert.Equal(0, input.Observers);
+    }
+
+    [Fact]
+    public void Disposing_another_threads_loop_is_an_operation_on_the_disposing_thread()
+    {
+        // A loop of another thread, with a watch to release, so that disposing it from here posts the cleanup.
+        LoopHarness? elsewhere = null;
+        IDisposable? elsewhereSubscription = null;
+        OtherThread.Run(() =>
+        {
+            elsewhere = new LoopHarness();
+            elsewhereSubscription = OahuState.Derive(new HandWrittenState<int>(1), value => value * 2)
+                .Subscribe(new RecordingObserver<int>());
+        });
+
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>());
+
+        // The other loop's dispatcher calls back while it takes the post, and this thread's loop is disposed there.
+        var observersInsideThePost = -1;
+        elsewhere!.Dispatcher.BeforePost = () =>
+        {
+            host.Dispose();
+            observersInsideThePost = input.Observers;
+        };
+
+        elsewhere.Dispose();
+
+        Assert.Equal(1, observersInsideThePost);
+        Assert.Equal(0, input.Observers);
+        GC.KeepAlive(elsewhereSubscription);
+    }
+
+    [Fact]
+    public void A_loop_whose_last_watch_was_removed_posts_nothing_when_another_thread_disposes_it()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        OahuState.Derive(input, value => value * 2).Subscribe(new RecordingObserver<int>()).Dispose();
+        Assert.Equal(0, input.Observers);
+
+        OtherThread.Run(host.Dispose);
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+    }
+
+    [Fact]
+    public void A_source_change_allocates_nothing_after_an_earlier_loop_released_its_watches()
+    {
+        using (var earlier = new LoopHarness())
+        {
+            var input = new HandWrittenState<int>(1);
+            using var subscription = OahuState.Derive(input, value => value * 2)
+                .Subscribe(new RecordingObserver<int>());
+            earlier.Dispose();
+            Assert.Equal(0, input.Observers);
+        }
+
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var observed = source.Subscribe(new RecordingObserver<int>());
+        source.Set(1);
+        source.Set(2);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var value = 0; value < 10_000; value++)
+            source.Set(value);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
     public void Two_ended_loops_of_one_thread_are_both_released_when_a_source_change_is_over()
     {
         using var host = new LoopHarness();
@@ -935,11 +1159,13 @@ public sealed class DerivedStateTests
 
         try
         {
-            // The input lets a subscription be disposed while it delivers, as every stream must.
-            input.SetAndDeliver(2);
+            // The input lets a subscription be disposed while it delivers, as every stream must, and does not call
+            // an observer that was removed: the first observer was called, and the derived state's watch was not.
+            input.SetAndDeliverWithSafeRemoval(2);
 
             var next = Assert.IsType<LoopHarness>(replacement);
             Assert.Equal(1, input.Observers);
+            Assert.Equal(1, input.SafeDeliveries);
             Assert.Equal(0, next.Dispatcher.PostedCount);
             Assert.Empty(host.Sink.Faults);
             Assert.Empty(next.Sink.Faults);
@@ -1022,9 +1248,8 @@ public sealed class DerivedStateTests
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, newWatches);
 
-        // The loop has ended, and the subscribe was the thread's next use of Oahu: its watches were released when
-        // the subscribe was over.
-        Assert.Equal(0, input.Observers);
+        // A loop that faulted releases its watches when its end of the app runs, not when the subscribe is over.
+        Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         // The fault posts termination, and the replay posts no delivery turn.
         Assert.Equal(1, host.Dispatcher.PostedCount);
@@ -1206,8 +1431,12 @@ public sealed class DerivedStateTests
 
         Assert.Equal([2, 4], observer.Values);
         Assert.Equal(1, observersDuringDelivery);
-        Assert.Equal(0, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
+
+        // The loop faulted, so it releases when its end of the app runs.
+        Assert.Equal(1, input.Observers);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
     }
 
     [Fact]
@@ -1270,8 +1499,10 @@ public sealed class DerivedStateTests
         // The outer input lets a subscription be disposed while it delivers, as every stream must. The subscribe made
         // from its delivery ended the loop while it attached, and released the loop's watches when it was over: its
         // own, and the one on the input that was delivering.
-        outer.SetAndDeliver(2);
+        outer.SetAndDeliverWithSafeRemoval(2);
 
+        // The watch that was removed during the delivery was not called.
+        Assert.Equal(1, outer.SafeDeliveries);
         using var attached = attachingWatch;
         Assert.Equal([2], replay.Values);
         Assert.Equal(0, host.Loop.QueuedCount);
@@ -1611,11 +1842,14 @@ public sealed class DerivedStateTests
 
         // The input lets a subscription be disposed while it delivers, as every stream must. The change of the bound
         // source, made from its delivery, released the ended loop's watch when it was over.
-        input.SetAndDeliver(2);
+        input.SetAndDeliverWithSafeRemoval(2);
 
         Assert.Equal(2, source.Current);
         Assert.Equal([0], observer.Values);
         Assert.Equal(1, input.Observers);
+
+        // The watch that was removed during the delivery was not called.
+        Assert.Equal(1, input.SafeDeliveries);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -1641,12 +1875,14 @@ public sealed class DerivedStateTests
         var ranNestedWork = false;
         Assert.True(host.Dispatcher.TryPost(() => ranNestedWork = true));
 
-        // The input lets a subscription be disposed while it delivers, as every stream must.
-        input.SetAndDeliver(1);
+        // The input lets a subscription be disposed while it delivers, as every stream must, and does not call an
+        // observer that was removed: the two observers were called, and the derived state's watch was not.
+        input.SetAndDeliverWithSafeRemoval(1);
 
         Assert.True(ranNestedWork);
         Assert.Equal(1, source.Current);
         Assert.Equal(2, input.Observers);
+        Assert.Equal(2, input.SafeDeliveries);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
@@ -3672,6 +3908,17 @@ public sealed class DerivedStateTests
         public override int GetHashCode() => 0;
     }
 
+    private sealed class ExporterOfOneStream(IObservable<int> stream) : OahuExporter
+    {
+        protected override IDisposable OpenStream(int number) =>
+            number == 0 ? Forward(number, stream, static (writer, value) => writer.WriteInt(value)) : throw UnknownStream(number);
+    }
+
+    private sealed class CallbackSink(Action onReceive) : IOahuSink
+    {
+        public void Receive(int stream, ReadOnlySpan<byte> message) => onReceive();
+    }
+
     private sealed class ExporterWithNoStreams : OahuExporter
     {
         protected override IDisposable OpenStream(int stream) => throw UnknownStream(stream);
@@ -3701,14 +3948,30 @@ public sealed class DerivedStateTests
 
         public void DeliverLive() => Deliver(_observers, Value);
 
+        /// <summary>How many times <see cref="DeliverWithSafeRemoval"/> has called an observer.</summary>
+        public int SafeDeliveries { get; private set; }
+
+        /// <summary>
+        /// Delivers as the contract requires: an observer whose subscription was disposed during the delivery is
+        /// not called.
+        /// </summary>
         public void DeliverWithSafeRemoval()
         {
             var value = Value;
             foreach (var observer in _observers.ToArray())
             {
-                if (_observers.Contains(observer))
-                    observer.OnNext(value);
+                if (!_observers.Contains(observer))
+                    continue;
+
+                SafeDeliveries++;
+                observer.OnNext(value);
             }
+        }
+
+        public void SetAndDeliverWithSafeRemoval(T value)
+        {
+            Value = value;
+            DeliverWithSafeRemoval();
         }
 
         public void SetAndDeliver(T value, bool snapshot = true)

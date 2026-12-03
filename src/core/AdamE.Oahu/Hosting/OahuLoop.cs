@@ -135,10 +135,11 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static OahuLoop? t_current;
 
-    // The loops of this thread that have ended and still have releases to run. Weak keys, so that a thread does not
-    // keep an otherwise abandoned loop alive.
+    // The loops of this thread that have a release registered, ended or not, so that the thread finds one that
+    // another thread ended. Weak, so that a thread does not keep an otherwise abandoned loop alive. Null or empty on
+    // a thread whose loops watch no input that is not Oahu's own.
     [ThreadStatic]
-    private static ConditionalWeakTable<OahuLoop, object?>? t_pendingRelease;
+    private static List<WeakReference<OahuLoop>>? t_releasing;
 
     // How many of Oahu's own regions are in progress on this thread: a source's binding, a run, a post to the
     // dispatcher, a fault report, a release. Inside one, an ended loop's releases wait, because they run code of
@@ -168,6 +169,21 @@ public sealed class OahuLoop : IDisposable
     // Active watches of custom state inputs, weak so the loop does not keep a whole abandoned graph alive.
     // Only the loop's thread manages these or runs their release code.
     private ConditionalWeakTable<Action, object?>? _releaseOnEnd;
+
+    // How many releases are registered, so that none of the checks walks the table. Written on the loop's thread. It
+    // can be too high when a registered release was collected, and is counted again after the releases have run.
+    private int _releases;
+
+    // Whether the loop is in t_releasing.
+    private bool _listed;
+
+    // A loop that faulted, and that nothing has disposed, releases when its end of the app runs, and not before: a
+    // release runs an input's code, which could pump the run loop and so run the end of the app inside whatever
+    // operation happened to end. The first is written on any thread, the second on the loop's.
+    private bool _endOfAppPosted;
+    private bool _endOfAppRan;
+
+    private bool WaitsForItsEndOfApp => Volatile.Read(ref _endOfAppPosted) && !_endOfAppRan && !Is(Disposed);
 
     // Posted once when another thread disposes the loop, so that its own thread releases what it holds.
     private Action? _releaseWhenDisposedElsewhere;
@@ -231,10 +247,9 @@ public sealed class OahuLoop : IDisposable
         }
 
         t_creatingLoop = true;
+        t_regions++;
         try
         {
-            // An ended loop of this thread that still has releases to run runs them when this region ends.
-            using var region = EnterRegion();
             if (!dispatcher.IsOnThread)
             {
                 throw new InvalidOperationException(
@@ -250,6 +265,25 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             t_creatingLoop = false;
+            t_regions--;
+        }
+
+        // An ended loop of this thread that still has releases to run runs them here, unless the loop is created
+        // inside another operation. A release can throw that loop's end of the app. The caller then gets no loop, so
+        // the thread must have none either.
+        if (t_regions != 0)
+            return;
+
+        try
+        {
+            ReleasePending();
+        }
+        catch
+        {
+            Interlocked.Or(ref _state, Disposed);
+            if (ReferenceEquals(t_current, this))
+                t_current = null;
+            throw;
         }
     }
 
@@ -426,6 +460,9 @@ public sealed class OahuLoop : IDisposable
     /// </remarks>
     public void Dispose()
     {
+        // An operation on whichever thread calls it: that thread may have loops of its own, and the dispatcher can
+        // call back into them while it takes the post below.
+        using var region = EnterRegion();
         var first = (Interlocked.Or(ref _state, Disposed) & Disposed) == 0;
         if (IsOnThread)
         {
@@ -434,7 +471,7 @@ public sealed class OahuLoop : IDisposable
                 Unregister();
             FinishEnding();
         }
-        else if (first && Volatile.Read(ref _releaseOnEnd) is not null)
+        else if (first && Volatile.Read(ref _releases) > 0)
         {
             // Another thread cannot run the releases. One post, from the call that disposed the loop, asks the loop's
             // own thread to. A dispatcher that refuses it, or throws, leaves them for the next time that thread uses
@@ -738,16 +775,18 @@ public sealed class OahuLoop : IDisposable
     internal void ReleaseOnEnd(Action release)
     {
         (_releaseOnEnd ??= new()).Add(release, null);
+        _releases++;
+        if (_listed)
+            return;
 
-        // A custom input can end this loop before its watch is registered.
-        if (!TakesWork)
-            (t_pendingRelease ??= new()).TryAdd(this, null);
+        _listed = true;
+        (t_releasing ??= []).Add(new WeakReference<OahuLoop>(this));
     }
 
     internal void RemoveReleaseOnEnd(Action release)
     {
-        if (_releaseOnEnd is { } releases && releases.Remove(release) && !releases.Any())
-            t_pendingRelease?.Remove(this);
+        if (_releaseOnEnd is { } releases && releases.Remove(release))
+            _releases--;
     }
 
     // A source can own payloads for its queued entry; tell it when that entry can no longer run.
@@ -762,7 +801,6 @@ public sealed class OahuLoop : IDisposable
     private void Unregister()
     {
         t_current = null;
-        NoteReleases();
         DropEntries();
         _waiting.Clear();
     }
@@ -777,7 +815,6 @@ public sealed class OahuLoop : IDisposable
             return false;
 
         DropQueueUnlessFinishing();
-        NoteReleases();
         return true;
     }
 
@@ -799,6 +836,23 @@ public sealed class OahuLoop : IDisposable
         return default;
     }
 
+    // Leaves the region of an operation that made a subscription. A release that runs as the region ends can throw
+    // its loop's end of the app. The caller then gets no subscription, so the one just made is ended.
+    internal static IDisposable LeaveWith(Region region, IDisposable subscription)
+    {
+        try
+        {
+            region.Dispose();
+        }
+        catch
+        {
+            subscription.Dispose();
+            throw;
+        }
+
+        return subscription;
+    }
+
     internal readonly struct Region : IDisposable
     {
         public void Dispose()
@@ -813,37 +867,53 @@ public sealed class OahuLoop : IDisposable
     private void FinishEnding()
     {
         DropQueueUnlessFinishing();
-        NoteReleases();
         if (t_regions == 0)
             ReleasePending();
     }
 
-    private void NoteReleases()
-    {
-        if (_releaseOnEnd is { } releases && releases.Any())
-            (t_pendingRelease ??= new()).TryAdd(this, null);
-    }
-
-    // The thread is outside every region. Runs the releases of each of its ended loops that still has some.
+    // The thread is outside every region. Runs the releases of each of its loops that has ended and still has some,
+    // also one that another thread ended and that nothing on this thread has looked at since. It goes round again
+    // while a release makes progress, because a release can end another loop, or create one and end it.
     private static void ReleasePending()
     {
-        if (t_pendingRelease is not { } pending || !pending.Any())
+        if (t_releasing is not { Count: > 0 } listed)
             return;
 
-        foreach (var (loop, _) in pending.ToArray())
-            loop.RunReleases(pending);
+        bool again;
+        do
+        {
+            again = false;
+            for (var index = listed.Count - 1; index >= 0; index--)
+            {
+                if (!listed[index].TryGetTarget(out var loop) || loop._releases <= 0)
+                {
+                    // Collected, or nothing left to release: a later registration lists the loop again.
+                    if (loop is not null)
+                        loop._listed = false;
+                    listed.RemoveAt(index);
+                    continue;
+                }
+
+                if (loop.TakesWork || loop.WaitsForItsEndOfApp)
+                    continue;
+
+                var before = loop._releases;
+                var loops = listed.Count;
+                loop.RunReleases();
+                again |= loop._releases < before || listed.Count != loops;
+
+                // The release may have listed or removed loops.
+                index = Math.Min(index, listed.Count);
+            }
+        }
+        while (again);
     }
 
     // A release runs code of an input that is not Oahu's own, which can use Oahu, so releasing is a region too. A
     // completed release removes its own registration. One that was interrupted stays, and is run again later.
-    private void RunReleases(ConditionalWeakTable<OahuLoop, object?> pending)
+    private void RunReleases()
     {
-        if (_releaseOnEnd is not { } releases)
-        {
-            pending.Remove(this);
-            return;
-        }
-
+        var releases = _releaseOnEnd!;
         t_regions++;
         try
         {
@@ -853,8 +923,12 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             t_regions--;
-            if (!releases.Any())
-                pending.Remove(this);
+
+            // Counted again: a registered release that was collected never took itself off the count.
+            var left = 0;
+            foreach (var unused in releases)
+                left++;
+            _releases = left;
         }
     }
 
@@ -921,7 +995,11 @@ public sealed class OahuLoop : IDisposable
             posted = _dispatcher.TryPost(() =>
             {
                 if (IsOnThread)
+                {
+                    _endOfAppRan = true;
                     FinishEndingDuringTermination();
+                }
+
                 throw posting;
             });
         }
@@ -932,7 +1010,10 @@ public sealed class OahuLoop : IDisposable
         }
 
         if (posted)
+        {
+            Volatile.Write(ref _endOfAppPosted, true);
             return;
+        }
 
         OahuFaultException end;
         if (ReferenceEquals(postFailure, posting))

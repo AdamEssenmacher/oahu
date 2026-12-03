@@ -157,6 +157,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     }
 
     /// <summary>The number of occurrences not yet delivered. The loop's thread only. For tests.</summary>
+    /// <summary>How many observers are subscribed. Only the core's tests use it.</summary>
+    internal int ObserverCount => _live;
+
     internal int PendingCount => _pending.Count;
 
     /// <summary>The number of occurrences held for the first observer. For tests.</summary>
@@ -345,8 +348,25 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
-        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
-        using var region = OahuLoop.EnterRegion();
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends. If one of them
+        // throws then, the caller gets no subscription, so the one just made is undone.
+        var region = OahuLoop.EnterRegion();
+        IDisposable subscription;
+        try
+        {
+            subscription = SubscribeInRegion(observer);
+        }
+        catch
+        {
+            region.Dispose();
+            throw;
+        }
+
+        return OahuLoop.LeaveWith(region, subscription);
+    }
+
+    private IDisposable SubscribeInRegion(IObserver<T> observer)
+    {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Volatile.Read(ref _loop)

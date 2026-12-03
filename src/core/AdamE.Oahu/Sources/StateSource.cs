@@ -124,6 +124,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// <summary>The number of derived states watching this source. For tests.</summary>
     internal int WatcherCount => _watchers?.Count ?? 0;
 
+    /// <summary>How many observers are subscribed. Only the core's tests use it.</summary>
+    internal int ObserverCount => _observers.Live;
+
     /// <summary>Creates a state whose value is <paramref name="initial"/>.</summary>
     /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
     /// <param name="initial">The value <see cref="Current"/> starts with.</param>
@@ -242,8 +245,25 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
-        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
-        using var region = OahuLoop.EnterRegion();
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends. If one of them
+        // throws then, the caller gets no subscription, so the one just made is undone.
+        var region = OahuLoop.EnterRegion();
+        IDisposable subscription;
+        try
+        {
+            subscription = SubscribeInRegion(observer);
+        }
+        catch
+        {
+            region.Dispose();
+            throw;
+        }
+
+        return OahuLoop.LeaveWith(region, subscription);
+    }
+
+    private IDisposable SubscribeInRegion(IObserver<T> observer)
+    {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);

@@ -269,6 +269,9 @@ public abstract class OahuExporter : IDisposable
     private void Send<TObserver, T>(Subscription subscription, int stream, TObserver encoder, T value)
         where TObserver : IEncoder<T>
     {
+        // A stream that is not Oahu's own can deliver outside any operation. No release of an ended loop runs
+        // until the sink has returned.
+        using var region = OahuLoop.EnterRegion();
         try
         {
             _loop.CheckThread(OffThreadMessage);
