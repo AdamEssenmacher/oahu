@@ -1358,6 +1358,275 @@ public sealed class DerivedStateTests
         Assert.Equal(0, input.Observers);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Posted_cleanup_waits_for_source_binding_after_worker_disposal(bool postWorkFirst)
+    {
+        using var host = new LoopHarness();
+        var releaseThreads = new List<int>();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => releaseThreads.Add(Environment.CurrentManagedThreadId),
+        };
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        if (postWorkFirst)
+            host.Loop.Post(() => workRan = true);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            var nested = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunPosted));
+            nested.Set(new Paused(1, () => { }));
+
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            Assert.Equal(0, host.Loop.QueuedCount);
+            Assert.Equal(1, input.Observers);
+        }));
+        source.Set(new Paused(1, () => { }));
+
+        Assert.Empty(releaseThreads);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        // A nested pump can reach the retry during another comparison. It must wait again.
+        var other = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunPosted));
+        other.Set(new Paused(1, () => { }));
+        Assert.Empty(releaseThreads);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Null(OahuLoop.ForCurrentThread);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([2], observer.Values);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Refused_posted_cleanup_runs_after_the_source_change(bool replaceDuringBinding)
+    {
+        using var host = new LoopHarness();
+        LoopHarness? replacement = null;
+        var valuesSeenByDisposer = new List<int>();
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            host.Dispatcher.RunNext();
+            if (replaceDuringBinding)
+                replacement = new LoopHarness();
+        }));
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => valuesSeenByDisposer.Add(source.Current.Number),
+        };
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+        host.Dispatcher.Mode = PostMode.Refuses;
+
+        try
+        {
+            source.Set(new Paused(2, () => { }));
+
+            Assert.Equal(1, host.Dispatcher.Refusals);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            Assert.Equal(0, input.Observers);
+            Assert.Equal([2], valuesSeenByDisposer);
+            Assert.Equal([2], observer.Values);
+            Assert.Empty(host.Sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+            replacement?.Dispatcher.RunPosted();
+        }
+    }
+
+    [Fact]
+    public void Refused_posted_cleanup_during_delivery_posting_leaves_the_input_enumeration_intact()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            OtherThread.Run(host.Dispose);
+            var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+            source.Set(new Paused(1, () => { }));
+            host.Dispatcher.Mode = PostMode.Refuses;
+        };
+
+        input.SetAndDeliver(2, snapshot: false);
+
+        Assert.False(workRan);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(2, host.Dispatcher.Refusals);
+        Assert.Equal(1, input.Observers);
+        host.Dispose();
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Replacement_during_a_posted_cleanup_retry_waits_for_input_enumeration(bool retryAccepted)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        LoopHarness? replacement = null;
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            OtherThread.Run(host.Dispose);
+            var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+            source.Set(new Paused(1, () => { }));
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Dispatcher.BeforePost = () =>
+            {
+                host.Dispatcher.BeforePost = null;
+                host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+                replacement = new LoopHarness();
+            };
+        };
+
+        try
+        {
+            input.SetAndDeliver(2, snapshot: false);
+
+            var next = Assert.IsType<LoopHarness>(replacement);
+            Assert.False(workRan);
+            Assert.Equal([2], observer.Values);
+            Assert.Equal(1, input.Observers);
+            Assert.Equal(1, next.Dispatcher.PostedCount);
+
+            next.Dispatcher.RunPosted();
+            host.Dispatcher.RunPosted();
+
+            Assert.Equal(0, input.Observers);
+            Assert.Empty(host.Sink.Faults);
+            Assert.Empty(next.Sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Posted_cleanup_coalesces_requests_pumped_during_a_retry(bool retryAccepted)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+
+        var attempts = 0;
+        host.Dispatcher.BeforePost = () =>
+        {
+            // A dispatcher may pump earlier work before accepting a new callback. Bound the pump so a
+            // regression fails the assertion instead of overflowing the test thread's stack.
+            if (++attempts < 8 && host.Dispatcher.PostedCount != 0)
+                host.Dispatcher.RunNext();
+        };
+        host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+        var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+        source.Set(new Paused(1, () => { }));
+        host.Dispatcher.BeforePost = null;
+
+        Assert.Equal(retryAccepted ? 1 : 2, attempts);
+        Assert.Equal(retryAccepted ? 1 : 0, input.Observers);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([2], observer.Values);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Posted_cleanup_coalesces_requests_for_two_ended_loops_on_one_dispatcher(bool retryAccepted)
+    {
+        using var host = new LoopHarness();
+        var firstInput = new HandWrittenState<int>(1);
+        using var firstSubscription = OahuState.Derive(firstInput, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        OtherThread.Run(host.Dispose);
+
+        OahuLoop? replacement = null;
+        var creating = new StateSource<Paused>(new Paused(1, () =>
+            replacement = new OahuLoop(host.Dispatcher, host.Sink)));
+        creating.Set(new Paused(1, () => { }));
+        using var next = Assert.IsType<OahuLoop>(replacement);
+        var secondInput = new HandWrittenState<int>(2);
+        using var secondSubscription = OahuState.Derive(secondInput, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(next.Dispose);
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+
+        var attempts = 0;
+        host.Dispatcher.BeforePost = () =>
+        {
+            // The earlier callback belongs to the other loop. Bound the pump so a regression
+            // fails the assertion instead of overflowing the test thread's stack.
+            if (++attempts < 12 && host.Dispatcher.PostedCount != 0)
+                host.Dispatcher.RunNext();
+        };
+        var pumping = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+        var valuesSeenByDisposers = new List<int>();
+        firstInput.Disposing = () => valuesSeenByDisposers.Add(pumping.Current.Number);
+        secondInput.Disposing = () => valuesSeenByDisposers.Add(pumping.Current.Number);
+        host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+        pumping.Set(new Paused(retryAccepted ? 1 : 2, () => { }));
+        host.Dispatcher.BeforePost = null;
+
+        Assert.Equal(retryAccepted ? 1 : 2, attempts);
+        Assert.Equal(retryAccepted ? 1 : 0, host.Dispatcher.PostedCount);
+        Assert.Equal(retryAccepted ? 1 : 0, firstInput.Observers);
+        Assert.Equal(retryAccepted ? 1 : 0, secondInput.Observers);
+
+        if (retryAccepted)
+        {
+            // The combined callback can itself be reached by another binding callback.
+            pumping.Set(new Paused(1, () => { }));
+            Assert.Equal(1, firstInput.Observers);
+            Assert.Equal(1, secondInput.Observers);
+        }
+
+        host.Dispatcher.RunPosted();
+
+        var expectedValue = retryAccepted ? 1 : 2;
+        Assert.Equal([expectedValue, expectedValue], valuesSeenByDisposers);
+        Assert.Equal(0, firstInput.Observers);
+        Assert.Equal(0, secondInput.Observers);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_bound_source_change_inside_custom_delivery_defers_watch_release_after_worker_disposal()
     {
