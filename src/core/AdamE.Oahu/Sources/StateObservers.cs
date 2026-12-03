@@ -132,6 +132,8 @@ internal sealed class StateObservers<T>(
 
         public void Dispose()
         {
+            // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+            using var region = OahuLoop.EnterRegion();
             Release(out var next, out var nextInputs);
             if (next is not null)
                 StateWatch.Release(next, nextInputs!);

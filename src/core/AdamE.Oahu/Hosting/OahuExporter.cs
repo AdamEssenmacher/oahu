@@ -53,6 +53,8 @@ public abstract class OahuExporter : IDisposable
     /// <param name="sink">The screen's sink.</param>
     public void Connect(IOahuSink sink)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         if (!TryEnter(out var outermost))
             return;
 
@@ -90,6 +92,8 @@ public abstract class OahuExporter : IDisposable
     /// <param name="stream">The stream's number in its contract.</param>
     public void Subscribe(int stream)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         if (!TryEnter(out var outermost))
             return;
 
@@ -139,6 +143,8 @@ public abstract class OahuExporter : IDisposable
     /// <param name="stream">The stream's number in its contract.</param>
     public void Unsubscribe(int stream)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         if (!TryEnter(out var outermost))
             return;
 
@@ -164,6 +170,8 @@ public abstract class OahuExporter : IDisposable
     /// </remarks>
     public void Dispose()
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         if (_disposed)
             return;
 

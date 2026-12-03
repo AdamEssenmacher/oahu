@@ -77,6 +77,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public void Edit(T value)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = Hosting.OahuLoop.EnterRegion();
         _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }

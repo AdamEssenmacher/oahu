@@ -196,6 +196,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// </exception>
     public void Publish(T occurrence)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
@@ -343,6 +345,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Volatile.Read(ref _loop)
@@ -458,6 +462,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 
         public void Dispose()
         {
+            // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+            using var region = OahuLoop.EnterRegion();
             Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
             if (Observer is null)
                 return;

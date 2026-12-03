@@ -292,6 +292,8 @@ internal sealed class DerivedState<T>
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread();
@@ -404,7 +406,7 @@ internal sealed class DerivedState<T>
         var loop = Volatile.Read(ref _loop)!;
         if (loop.IsOnThread)
         {
-            // The input may still be enumerating its observers. Leave subscription disposal to an owner checkpoint.
+            // Nothing is released here, in the middle of the input's delivery, though the input must allow it.
             if (loop.DropWorkIfEnded())
                 return;
         }
@@ -469,8 +471,6 @@ internal sealed class DerivedState<T>
             return null;
         }
 
-        // Custom Subscribe can create and unregister a replacement before its watch is registered.
-        using OahuLoop.TeardownDeferral? teardown = _releaseAtLoopEnd is not null ? OahuLoop.DeferTeardown() : null;
         var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
         Exception? refusal = null;
@@ -505,7 +505,7 @@ internal sealed class DerivedState<T>
         if (refusal is not null)
             return refusal;
 
-        // An input's Subscribe may have ended the loop. The caller can still be inside custom input delivery.
+        // An input's Subscribe may have ended the loop.
         if (_releaseAtLoopEnd is not null)
             loop.DropWorkIfEnded();
         return null;

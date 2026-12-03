@@ -169,6 +169,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </exception>
     public void Apply(IReadOnlyList<ListOp<T>> batch)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(batch);
         Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
         ThrowIfBusy();
@@ -212,6 +214,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </exception>
     public void Reconcile(IEnumerable<T> rows)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(rows);
         Volatile.Read(ref _loop)?.CheckThread(AppliedOffThreadMessage);
         ThrowIfBusy();
@@ -229,7 +233,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            using var teardown = OahuLoop.DeferTeardown(finishOnRefusal: true);
             lock (_subscriptions)
             {
                 loop = _loop;
@@ -352,6 +355,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </exception>
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(observer);
         ThrowIfBusy();
 
@@ -602,6 +607,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         public void Dispose()
         {
+            // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+            using var region = OahuLoop.EnterRegion();
             Volatile.Read(ref source._loop)!.CheckThread(DisposedOffThreadMessage);
             Detach();
         }

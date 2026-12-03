@@ -164,10 +164,11 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </exception>
     public void Set(T value)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            using var teardown = OahuLoop.DeferTeardown(finishOnRefusal: true);
             loop = SetUnbound(value, out var boundHere);
             if (loop is null)
                 return;
@@ -241,6 +242,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
+        // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+        using var region = OahuLoop.EnterRegion();
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
@@ -339,7 +342,12 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         private bool _disposed;
 
-        public void Dispose() => Release(out _, out _);
+        public void Dispose()
+        {
+            // No release of an ended loop runs inside the operation. Those that waited run when it ends.
+            using var region = OahuLoop.EnterRegion();
+            Release(out _, out _);
+        }
 
         // A source has no inputs of its own, so there is never a state to release next.
         public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
