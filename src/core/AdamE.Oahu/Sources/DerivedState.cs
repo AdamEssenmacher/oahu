@@ -45,6 +45,11 @@ internal sealed class DerivedState<T>
     private readonly DerivedLeafRange _leafRange;
     private readonly Action? _releaseAtLoopEnd;
 
+    // Registered with the loop while a release of this state's inputs stands interrupted, for a state that has no
+    // _releaseAtLoopEnd: the loop's owner then finishes the release when it tries again. A state that has one is
+    // registered through it already, and is never registered twice. The loop's thread only.
+    private Action? _finishRelease;
+
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
     private readonly IOahuWatchedState[] _builtInInputs;
 
@@ -561,20 +566,32 @@ internal sealed class DerivedState<T>
         }
 
         // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones are then
-        // kept. The loop's owner releases them when it tries again, if this state has an input that is not Oahu's
-        // own.
+        // kept, and the loop's owner releases them when it tries again.
         inputs[index] = null;
     }
 
     void IOahuReleasing.Released(bool completed)
     {
         _switching = false;
+        var loop = _loop!;
         if (!completed)
+        {
+            // The loop's end of the app interrupted the release, and some inputs are still watched. A state with an
+            // input that is not Oahu's own is registered with the loop already. Any other is registered now, so that
+            // the loop's owner finishes every interrupted release when it tries again, whatever the state's inputs.
+            if (_releaseAtLoopEnd is null && _finishRelease is null)
+                loop.ReleaseOnEnd(_finishRelease = StopWatchingInputs);
             return;
+        }
 
         _inputs = null;
         if (_releaseAtLoopEnd is not null)
-            _loop!.RemoveReleaseOnEnd(_releaseAtLoopEnd);
+            loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
+        if (_finishRelease is { } finish)
+        {
+            _finishRelease = null;
+            loop.RemoveReleaseOnEnd(finish);
+        }
     }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
