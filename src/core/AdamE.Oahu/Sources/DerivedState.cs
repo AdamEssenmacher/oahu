@@ -138,28 +138,27 @@ internal sealed class DerivedState<T>
         // Each input is brought up to date here, which is what makes one read compute each state once. The versions
         // are taken before the function reads the values: a version that is older than its value only costs another
         // computation.
+        //
+        // The kept value is dropped the moment one version is found moved, before that version is recorded. From
+        // then on the recorded versions are those of new values, so the old value must never be given again: not if
+        // a later input throws as it is brought up to date, nor if the function or the comparison throws.
         var inputs = _versioned!;
         var seen = _seen!;
-        var moved = !_kept;
+        var had = _kept;
+        var previous = _value;
         for (var i = 0; i < inputs.Length; i++)
         {
             var version = inputs[i].CurrentVersion();
             if (seen[i] != version)
             {
+                _kept = false;
+                _value = default!;
                 seen[i] = version;
-                moved = true;
             }
         }
 
-        if (moved)
+        if (!_kept)
         {
-            // Nothing is kept while the function runs, or if it or the comparison throws: the versions above are
-            // already those of the new values, so the old value must not be given again.
-            var had = _kept;
-            var previous = _value;
-            _kept = false;
-            _value = default!;
-
             var evaluation = new DerivedEvaluation(reuseInputs: false);
             var value = _compute(ref evaluation);
 

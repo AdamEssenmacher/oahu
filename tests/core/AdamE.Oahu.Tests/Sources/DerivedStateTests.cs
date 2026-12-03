@@ -1031,6 +1031,32 @@ public sealed class DerivedStateTests
         Assert.Equal(5, calls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_input_that_throws_as_it_is_brought_up_to_date_does_not_leave_the_old_value_in_place(bool throwsFirst)
+    {
+        var number = new StateSource<int>(1);
+        var divisor = new StateSource<int>(1);
+        var inverse = OahuState.Derive(divisor, value => 10 / value);
+        var positive = OahuState.Derive(inverse, value => value > 0);
+
+        // The input that changes is checked before the one that throws, or after it.
+        var result = throwsFirst
+            ? OahuState.Derive(positive, number, (ok, x) => ok ? x : -x)
+            : OahuState.Derive(number, positive, (x, ok) => ok ? x : -x);
+        Assert.Equal(1, result.Current);
+
+        number.Set(2);
+        divisor.Set(0);
+        Assert.Throws<DivideByZeroException>(() => result.Current);
+
+        // The input that threw, two states up, computes again, and the state between gets the value it had before:
+        // its version does not move, so only the changed source can tell the result to compute again.
+        divisor.Set(1);
+        Assert.Equal(2, result.Current);
+    }
+
     [Fact]
     public void A_value_whose_Equals_throws_on_a_read_throws_to_the_reader_and_keeps_nothing()
     {

@@ -39,9 +39,10 @@ namespace AdamE.Oahu;
 /// turn, after the entries already queued.
 /// </para>
 /// <para>
-/// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does.
-/// It holds nothing otherwise and needs no disposing: once its last observer has disposed its subscription, its
-/// inputs no longer refer to it.
+/// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does,
+/// and needs no disposing: once its last observer has disposed its subscription, its inputs no longer refer to it.
+/// It still refers to its inputs, and a derived state that keeps its last value goes on holding that value, and
+/// what the value refers to, with or without observers, until it computes another or is itself collected.
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> A derived state binds to a loop at its first subscribe, on a thread that has a loop,

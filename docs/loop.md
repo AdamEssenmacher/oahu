@@ -125,7 +125,7 @@ One change queues the source's own delivery first, and then every derived state 
 
 This holds over a state source, an editable source and another derived state. Any other implementation of `IOahuState<T>` cannot tell a derived state that it changed, only deliver to it, so a derived state over one delivers later in the turn its input delivers in, after the entries already queued.
 
-A derived state has no lifetime of its own, and nothing to dispose. It watches its inputs only while it has observers, or a derived state over it does. Once its last observer has disposed its subscription, its inputs no longer refer to it.
+A derived state has no lifetime of its own, and nothing to dispose. It watches its inputs only while it has observers, or a derived state over it does. Once its last observer has disposed its subscription, its inputs no longer refer to it. It still refers to its inputs. A derived state that keeps its last value goes on holding that value, and what the value refers to, whether or not it has observers, until it computes another or is itself collected.
 
 It binds to a loop at its first subscribe, on a thread that has a loop, and never to another. A subscribe on a thread with no loop, before it is bound, throws an `InvalidOperationException` and subscribes nothing. Once it is bound, a subscribe or disposing a subscription on another thread is a fault. Its first subscribe starts watching its inputs, which binds each input as a subscribe to it would, and is refused as that subscribe would be: over a source bound to another thread's loop it is a fault, and nothing is subscribed or stays watched. Reading `Current` is not checked.
 
