@@ -475,6 +475,45 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void The_last_observer_releases_a_custom_input_when_it_disposes_in_its_callback()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var calls = 0;
+        var doubled = OahuState.Derive(input, value =>
+        {
+            calls++;
+            return value * 2;
+        });
+        IDisposable? subscription = null;
+        int? inputObserversAfterDispose = null;
+        var observer = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+            {
+                subscription!.Dispose();
+                inputObserversAfterDispose = input.Observers;
+            }
+        });
+        using var cleanup = subscription = doubled.Subscribe(observer);
+        Assert.Equal(1, input.Observers);
+        calls = 0;
+
+        input.SetAndDeliver(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, inputObserversAfterDispose);
+        Assert.Equal(1, calls);
+
+        input.SetAndDeliver(3);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(1, calls);
+        Assert.Equal([2, 4], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_derived_state_with_no_observers_watches_while_a_derived_state_over_it_has_one()
     {
         using var host = new LoopHarness();
