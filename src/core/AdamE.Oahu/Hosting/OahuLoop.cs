@@ -823,7 +823,7 @@ public sealed class OahuLoop : IDisposable
     private void FinishPostedTeardown(Action? action)
     {
         if (action is null)
-            FinishEndingFromPostedCallback();
+            FinishEndingOrDefer();
         else
             RetryReplacementTeardown();
     }
@@ -855,7 +855,7 @@ public sealed class OahuLoop : IDisposable
         ReleaseInputsUnlessFinishing();
     }
 
-    private void FinishEndingFromPostedCallback()
+    private void FinishEndingOrDefer()
     {
         if (t_teardownDeferrals == 0)
         {
@@ -1021,7 +1021,7 @@ public sealed class OahuLoop : IDisposable
             return;
         if (!TakesWork)
         {
-            FinishEndingFromPostedCallback();
+            FinishEndingOrDefer();
             return;
         }
 
@@ -1072,7 +1072,7 @@ public sealed class OahuLoop : IDisposable
 
         if (!TakesWork)
         {
-            FinishEndingFromPostedCallback();
+            FinishEndingOrDefer();
             return;
         }
 
@@ -1168,7 +1168,13 @@ public sealed class OahuLoop : IDisposable
             if (terminating)
                 FinishEndingDuringTermination();
             else if (!TakesWork)
-                FinishEnding();
+            {
+                // The turn owns one deferral. An enclosing scope can still hold a source's binding lock.
+                if (t_teardownDeferrals > 1)
+                    FinishEndingOrDefer();
+                else
+                    FinishEnding();
+            }
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.
@@ -1197,7 +1203,7 @@ public sealed class OahuLoop : IDisposable
         public void Finish()
         {
             foreach (var loop in EndedLoops)
-                loop.FinishEndingFromPostedCallback();
+                loop.FinishEndingOrDefer();
 
             foreach (var loop in ReplacementCallbacks)
                 loop.RetryReplacementTeardown();
