@@ -621,6 +621,135 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Disposing_the_loop_releases_custom_inputs_and_later_subscriptions_only_replay()
+    {
+        using var host = new LoopHarness();
+        var releases = 0;
+        var input = new HandWrittenState<int>(1) { Disposing = () => releases++ };
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var result = OahuState.Derive(doubled, value => value + 1);
+        using var subscription = result.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(1, input.Observers);
+
+        host.Dispose();
+        Assert.Equal(0, input.Observers);
+
+        input.Value = 3;
+        var observer = new RecordingObserver<int>();
+        using var replay = doubled.Subscribe(observer);
+        Assert.Equal([6], observer.Values);
+        Assert.Equal(7, result.Current);
+        Assert.Equal(0, input.Observers);
+
+        subscription.Dispose();
+        Assert.Equal(1, releases);
+    }
+
+    [Fact]
+    public void Tracking_custom_input_watches_does_not_keep_an_abandoned_graph_alive()
+    {
+        using var host = new LoopHarness();
+        var derived = SubscribeToAnUnrootedGraph();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(derived.TryGetTarget(out _));
+        Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static WeakReference<IOahuState<int>> SubscribeToAnUnrootedGraph()
+        {
+            var input = new HandWrittenState<int>(1);
+            var state = OahuState.Derive(input, value => value * 2);
+            state.Subscribe(new RecordingObserver<int>());
+            return new WeakReference<IOahuState<int>>(state);
+        }
+    }
+
+    [Fact]
+    public void A_refused_post_releases_custom_inputs()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+
+        host.Dispatcher.Mode = PostMode.Refuses;
+        input.SetAndDeliver(2);
+
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_faulting_turn_finishes_its_queued_derived_delivery_before_releasing_custom_inputs()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var observersDuringDelivery = 0;
+        var observer = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+                observersDuringDelivery = input.Observers;
+        });
+        using var subscription = derived.Subscribe(observer);
+        var failure = new InvalidOperationException("The earlier entry faulted.");
+        host.Loop.Enqueue(new LoggingEntry("faulting entry", [], () => throw failure));
+        input.SetAndDeliver(2);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal([2, 4], observer.Values);
+        Assert.Equal(1, observersDuringDelivery);
+        Assert.Equal(0, input.Observers);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void Releasing_a_custom_watch_that_pumps_the_dispatcher_preserves_the_posted_replay_fault()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () =>
+            {
+                if (host.Dispatcher.PostedCount > 0)
+                    host.Dispatcher.RunNext();
+            },
+        };
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("The observer failed during replay.");
+
+        using var subscription = derived.Subscribe(new RecordingObserver<int>(then: _ => throw failure));
+
+        Assert.Empty(host.FailFasts);
+        Assert.Empty(host.LastResorts);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
+    }
+
+    [Fact]
+    public void A_custom_watch_that_ends_the_loop_during_attach_is_released()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1) { Subscribing = host.Dispose };
+        var derived = OahuState.Derive(input, value => value * 2);
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = derived.Subscribe(observer);
+
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_custom_input_delivery_off_thread_after_loop_disposal_is_ignored()
     {
         using var host = new LoopHarness();
@@ -628,7 +757,8 @@ public sealed class DerivedStateTests
         var doubled = OahuState.Derive(input, value => value * 2);
         var observer = new RecordingObserver<int>();
         using var subscription = doubled.Subscribe(observer);
-        host.Dispose();
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, input.Observers);
 
         OtherThread.Run(() => input.SetAndDeliver(2));
 
@@ -636,6 +766,11 @@ public sealed class DerivedStateTests
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal([2], observer.Values);
         Assert.Equal(4, doubled.Current);
+        Assert.Equal(1, input.Observers);
+
+        Assert.Null(OahuLoop.ForCurrentThread);
+        host.Dispose();
+        Assert.Equal(0, input.Observers);
     }
 
     [Fact]
@@ -654,6 +789,7 @@ public sealed class DerivedStateTests
 
         input.SetAndDeliver(3);
 
+        Assert.Equal(0, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
@@ -904,6 +1040,30 @@ public sealed class DerivedStateTests
         Assert.Throws<OahuFaultException>(() => sum.Subscribe(observer));
 
         Assert.Equal(0, input.Observers);
+        Assert.Empty(observer.Values);
+        Assert.Single(foreign.Harness.Sink.Faults);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_first_subscription_after_the_loop_stops_checks_builtin_input_threads(bool nested)
+    {
+        using var foreign = new ForeignLoop();
+        using var host = new LoopHarness();
+        var customSubscriptions = 0;
+        var custom = new HandWrittenState<int>(1) { Subscribing = () => customSubscriptions++ };
+        var builtIn = nested ? OahuState.Derive(foreign.Source, value => value * 2) : foreign.Source;
+        var sum = OahuState.Derive(custom, builtIn, (x, y) => x + y);
+        var observer = new RecordingObserver<int>();
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Loop.Post(static () => { });
+        Assert.True(host.Loop.IsStopped);
+
+        Assert.Throws<OahuFaultException>(() => sum.Subscribe(observer));
+
+        Assert.Equal(0, customSubscriptions);
         Assert.Empty(observer.Values);
         Assert.Single(foreign.Harness.Sink.Faults);
         Assert.Empty(host.Sink.Faults);
