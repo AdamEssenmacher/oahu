@@ -462,6 +462,46 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_run_that_surfaces_a_replay_fault_before_the_post_releases_custom_input_watches(bool reachesDeadline)
+    {
+        using var test = new OahuTestLoop();
+        var input = new CustomState(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("Replay failed.");
+        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        Assert.Equal(1, input.ActiveWatches);
+
+        OahuFaultException? direct = null;
+        if (reachesDeadline)
+            test.RunTimeout = TimeSpan.FromMilliseconds(1);
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() =>
+        {
+            if (!reachesDeadline)
+            {
+                direct = test.Loop.GetFirstFault()!;
+                throw direct;
+            }
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SpinWait.SpinUntil(() => clock.Elapsed > test.RunTimeout);
+        }));
+
+        Assert.Same(failure, fault.InnerException);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        if (!reachesDeadline)
+            Assert.Same(direct, fault);
+        Assert.Equal(0, input.ActiveWatches);
+
+        // Finishing the faulted test loop leaves a replacement loop on this thread usable.
+        using var replacement = new OahuTestLoop();
+        test.Finish();
+        using var replay = new StateSource<int>(0).Subscribe(new Observer<int>());
+        replacement.Finish();
+    }
+
     [Fact]
     public void Only_the_first_fault_reaches_the_test()
     {
