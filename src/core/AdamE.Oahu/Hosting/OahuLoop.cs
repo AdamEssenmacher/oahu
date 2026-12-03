@@ -346,9 +346,10 @@ public sealed class OahuLoop : IDisposable
     // deliveries follow the turn's usual rules. Only this loop's end of the app goes out through the callback.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
-        // A replay callback reached by posted work spends the same allowance as the drain that follows it.
+        // A replay callback reached by posted work, or inside a native call, spends the same allowance as the drain
+        // that follows it.
         var previous = _countKeyedListOperations;
-        _countKeyedListOperations = _turnRunning;
+        _countKeyedListOperations = _turnRunning || _nativeCalls > 0;
         try
         {
             observer.OnNext(value);
@@ -568,7 +569,9 @@ public sealed class OahuLoop : IDisposable
     /// disposed, stopped or faulted it runs nothing. It never runs posted work.
     /// </remarks>
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>
-    internal void Drain()
+    internal void Drain() => Drain(keepQueuedOperations: false);
+
+    private void Drain(bool keepQueuedOperations)
     {
         CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
@@ -579,7 +582,7 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        RunTurn();
+        RunTurn(keepQueuedOperations: keepQueuedOperations);
     }
 
     /// <summary>
@@ -593,7 +596,14 @@ public sealed class OahuLoop : IDisposable
     internal bool EnterNativeCall()
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread first.");
-        return ++_nativeCalls == 1;
+        if (++_nativeCalls != 1)
+            return false;
+
+        // The call and the drain at its end share one allowance of keyed-list operations, as posted work and its
+        // drain do: what a replay callback queues during the call counts towards the drain's limit.
+        if (!_turnRunning)
+            _queuedKeyedListOperations = 0;
+        return true;
     }
 
     /// <summary>
@@ -610,7 +620,7 @@ public sealed class OahuLoop : IDisposable
         try
         {
             if (drain)
-                Drain();
+                Drain(keepQueuedOperations: true);
         }
         finally
         {
@@ -1148,12 +1158,13 @@ public sealed class OahuLoop : IDisposable
     // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
     // run. A turn limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
     // the current entry.
-    private void RunTurn(Action? work = null)
+    private void RunTurn(Action? work = null, bool keepQueuedOperations = false)
     {
         using var teardown = DeferTeardown();
         _turnRunning = true;
         _observerDeliveries = 0;
-        _queuedKeyedListOperations = 0;
+        if (!keepQueuedOperations)
+            _queuedKeyedListOperations = 0;
         var terminating = false;
         try
         {

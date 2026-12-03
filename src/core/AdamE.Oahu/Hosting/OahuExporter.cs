@@ -264,7 +264,7 @@ public abstract class OahuExporter : IDisposable
         try
         {
             _loop.CheckThread(OffThreadMessage);
-            if (subscription.Stopped)
+            if (_disposed || subscription.Stopped)
                 return;
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
@@ -272,6 +272,11 @@ public abstract class OahuExporter : IDisposable
             try
             {
                 var message = encoder.Encode(writer, value);
+
+                // The codec is the contract's code and may have ended the stream or the exporter.
+                if (_disposed || subscription.Stopped)
+                    return;
+
                 _loop.EnterNativeCall();
                 try
                 {

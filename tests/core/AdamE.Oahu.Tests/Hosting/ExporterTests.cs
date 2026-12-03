@@ -257,6 +257,111 @@ public sealed class ExporterTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void Disposing_stops_every_stream_before_it_ends_any_of_them()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Count);
+        screen.ViewModel.Count.Set(2);
+
+        // Ending the first stream pumps the run loop, which runs the turn posted for the second.
+        screen.ViewModel.Custom.OnDispose = host.Dispatcher.RunPosted;
+        screen.Exporter.Dispose();
+
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_codec_that_unsubscribes_its_stream_sends_nothing_of_the_value_it_was_writing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+
+        screen.ViewModel.Custom.Send(SampleExporter.UnsubscribesWhileWriting);
+
+        Assert.Empty(screen.Sink.Messages);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Keyed_list_operations_queued_by_a_replay_inside_a_call_count_towards_its_drain()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+
+        // While the sink receives the state's replay, the list changes by more operations than a turn may queue.
+        var tooMany = new ListOp<Row>[1_000_001];
+        Array.Fill(tooMany, new ListOp<Row>.Clear());
+        screen.Sink.OnReceive = stream =>
+        {
+            if (stream == Count)
+                screen.ViewModel.Rows.Apply(tooMany);
+        };
+        screen.Exporter.Subscribe(Count);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("keyed-list operations", fault.Message, StringComparison.Ordinal);
+        Assert.Single(screen.Sink.Bytes(Rows));
+    }
+
+    [Fact]
+    public void A_call_and_its_drain_share_one_allowance_of_keyed_list_operations()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+
+        // The state's replay queues more than half of what a turn may queue, and so does the sink when the drain
+        // hands it that batch: together they are over the limit.
+        var many = new ListOp<Row>[600_000];
+        Array.Fill(many, new ListOp<Row>.Clear());
+        var again = true;
+        screen.Sink.OnReceive = stream =>
+        {
+            if (stream == Count)
+            {
+                screen.ViewModel.Rows.Apply(many);
+            }
+            else if (stream == Rows && again)
+            {
+                again = false;
+                screen.ViewModel.Rows.Apply(many);
+            }
+        };
+        screen.Exporter.Subscribe(Count);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("keyed-list operations", fault.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_outermost_call_has_an_allowance_of_keyed_list_operations_of_its_own()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+        var many = new ListOp<Row>[600_000];
+        Array.Fill(many, new ListOp<Row>.Clear());
+        screen.Sink.OnReceive = stream =>
+        {
+            if (stream == Count)
+                screen.ViewModel.Rows.Apply(many);
+        };
+
+        screen.Exporter.Subscribe(Count);
+        screen.Exporter.Unsubscribe(Count);
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(3, screen.Sink.Bytes(Rows).Count);
+    }
+
     [Theory]
     [InlineData("twice")]
     [InlineData("unknown")]
@@ -501,6 +606,8 @@ public sealed class ExporterTests
     {
         private IObserver<int>? _observer;
 
+        public Action? OnDispose { get; set; }
+
         public IDisposable Subscribe(IObserver<int> observer)
         {
             _observer = observer;
@@ -515,7 +622,11 @@ public sealed class ExporterTests
 
         private sealed class Unsubscriber(InlineStream stream) : IDisposable
         {
-            public void Dispose() => stream._observer = null;
+            public void Dispose()
+            {
+                stream._observer = null;
+                stream.OnDispose?.Invoke();
+            }
         }
     }
 
@@ -557,6 +668,8 @@ public sealed class ExporterTests
 
     private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
     {
+        public const int UnsubscribesWhileWriting = 77;
+
         protected override IDisposable OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
@@ -566,7 +679,12 @@ public sealed class ExporterTests
             Null => null!,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
-            Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteCount(value)),
+            Custom => Forward(stream, viewModel.Custom, (writer, value) =>
+            {
+                if (value == UnsubscribesWhileWriting)
+                    Unsubscribe(Custom);
+                writer.WriteCount(value);
+            }),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
             _ => throw UnknownStream(stream),
         };
