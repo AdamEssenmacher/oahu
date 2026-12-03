@@ -33,4 +33,4 @@ kotlinc Aux_.kt Probe.kt -d artifacts/probe.jar
 kotlin -classpath artifacts/probe.jar devicecheck.ProbeKt
 ```
 
-With direct JAR output, `devicecheck/Aux.class` is an archive entry. A build that writes class files before packaging them still needs its output directory to accept `Aux.class`. [Milestone 16](../../../../docs/roadmap.md#android) extends the check to generated source for all 22 device names, including `Nul`, and verifies that the Android build produces classes a consumer can load.
+With direct JAR output, `devicecheck/Aux.class` is an archive entry. A build that writes class files before packaging them still needs its output directory to accept `Aux.class`. [Milestone 16](../../../../docs/roadmap.md#android) extends the check to all types covered by the source filename suffix rule, including `Nul`, and verifies that the Android build produces classes a consumer can load.
