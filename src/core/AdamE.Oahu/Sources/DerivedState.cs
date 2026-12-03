@@ -252,7 +252,16 @@ internal sealed class DerivedState<T>
     // observer or watcher has been added yet, and the subscriber is given the computed value itself.
     void IOahuStateWatcher.InputDelivered()
     {
-        _loop!.CheckThread(DeliveredOffThreadMessage);
+        var loop = Volatile.Read(ref _loop)!;
+        if (!loop.TakesWork)
+        {
+            // A worker can end the loop, but only its own thread can drop the queue.
+            if (loop.IsOnThread)
+                loop.DropWorkIfEnded();
+            return;
+        }
+
+        loop.CheckThread(DeliveredOffThreadMessage);
         StateWatch.Changed(_self ??= [this]);
     }
 
