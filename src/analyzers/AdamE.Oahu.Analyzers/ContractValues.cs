@@ -139,15 +139,18 @@ internal sealed class ContractValues
                 method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
                 record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method))).ToArray();
 
-            // A convenience constructor can have its own matching Deconstruct. Prefer the
-            // signature backed by positional auto-properties, including inherited ones.
-            if (methods.Length > 1)
-            {
-                methods = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
-                    .Take(2).ToArray();
-            }
             if (methods.Length == 1)
                 return methods[0].Parameters;
+
+            // A convenience constructor can have its own matching Deconstruct. Among
+            // signatures backed by positional properties, a shorter overload can repeat
+            // some of the primary fields. The full signature must cover every such overload.
+            var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
+                .ToArray();
+            var full = positional.FirstOrDefault(candidate => positional.All(other =>
+                ReferenceEquals(other, candidate) || IsStrictSubset(other.Parameters, candidate.Parameters)));
+            if (full is not null)
+                return full.Parameters;
         }
 
         return ImmutableArray<IParameterSymbol>.Empty;
@@ -176,6 +179,12 @@ internal sealed class ContractValues
         accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
         !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
 
+    private static bool IsStrictSubset(ImmutableArray<IParameterSymbol> subset, ImmutableArray<IParameterSymbol> fields) =>
+        subset.Length < fields.Length && subset.All(parameter => fields.Any(field => HasSameNameAndType(parameter, field)));
+
+    private static bool HasSameNameAndType(IParameterSymbol left, IParameterSymbol right) =>
+        left.Name == right.Name && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type);
+
     private static bool MatchesConstructor(IMethodSymbol constructor, IMethodSymbol deconstruct)
     {
         if (constructor.Parameters.Length != deconstruct.Parameters.Length)
@@ -185,8 +194,7 @@ internal sealed class ContractValues
         {
             var input = constructor.Parameters[i];
             var output = deconstruct.Parameters[i];
-            if (input.RefKind is not (RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter) || input.Name != output.Name ||
-                !SymbolEqualityComparer.IncludeNullability.Equals(input.Type, output.Type))
+            if (input.RefKind is not (RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter) || !HasSameNameAndType(input, output))
                 return false;
         }
 

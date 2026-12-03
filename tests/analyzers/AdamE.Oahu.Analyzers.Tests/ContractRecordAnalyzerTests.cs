@@ -69,6 +69,8 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("CSharp9", "LegacyItem", null)]
     [InlineData("CSharp9", "LegacyUnion", null)]
     [InlineData("CSharp9", "LegacyMarkedUnion", null)]
+    [InlineData("CSharp9", "LegacySubsetUnion", null)]
+    [InlineData("CSharp9", "LegacySubsetEnvelope", "OAHU001")]
     [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
     [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
     [InlineData("CSharp10", "LegacyReading", null)]
@@ -154,6 +156,39 @@ public sealed class ContractRecordAnalyzerTests
         var consumer = Compile("Consumer", contract);
         foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
             await AssertDiagnostic(consumer.AddReferences(assembly), null);
+    }
+
+    [Fact]
+    public async Task A_longer_deconstruct_with_different_fields_does_not_hide_declared_accessors()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IView { IOahuState<Item> Current { get; } }
+            """, cancellationToken: token);
+        var value = CSharpSyntaxTree.ParseText("""
+            public abstract record Item(string Name)
+            {
+                protected Item(int Count, int Size) : this("") { }
+                public int Count { get; init; }
+                public int Size { get; init; }
+
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int Count, out int Size) => (Count, Size) = (this.Count, this.Size);
+            }
+            """, cancellationToken: token);
+        var library = Compile("Library", value);
+        var consumer = Compile("Consumer", contract);
+
+        foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
+        {
+            var diagnostics = await GetDiagnostics(consumer.AddReferences(assembly));
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU002" &&
+                diagnostic.GetMessage().Contains("Item.Count", StringComparison.Ordinal));
+            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU002" &&
+                diagnostic.GetMessage().Contains("Item.Size", StringComparison.Ordinal));
+        }
     }
 
     [Theory]
