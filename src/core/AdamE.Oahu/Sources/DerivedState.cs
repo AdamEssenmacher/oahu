@@ -123,8 +123,9 @@ internal sealed class DerivedState<T>
 
     void IOahuStateWatcher.Collect(List<IOahuStateWatcher> changed, long change)
     {
+        // A change cannot propagate through a state whose loop no longer takes work.
         // Several paths from one change reach this state; the first one is enough.
-        if (_lastChange == change)
+        if (!_loop!.TakesWork || _lastChange == change)
             return;
         _lastChange = change;
 
