@@ -129,7 +129,11 @@ internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action?
 
         public void Dispose()
         {
+            // The check can release other states' inputs, on a loop that has ended. Only what detaching leads to is
+            // this subscription's last step.
+            var own = StateWatch.SuspendOwnWatch();
             loop.CheckThread(owner.DisposedOffThreadMessage);
+            StateWatch.ResumeOwnWatch(own);
             Detach();
         }
 

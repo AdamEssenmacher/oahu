@@ -340,6 +340,8 @@ internal sealed class DerivedState<T>
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs)
     {
+        // No stack check here, as none where a change is collected: this carries no value and stops at an input that
+        // is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
         BindAndCheckThread();
         if (_inputs is null)
             CheckInputWatchThreads(checkedInputs);
@@ -560,12 +562,16 @@ internal sealed class DerivedState<T>
 
         public void Dispose()
         {
+            // The check can release other states' inputs, on a loop that has ended. Only the release of this watch's
+            // own state is its last step.
+            var own = StateWatch.SuspendOwnWatch();
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;
 
             _disposed = true;
             state._watchers!.Remove(watcher);
+            StateWatch.ResumeOwnWatch(own);
             state.StopWatchingIfUnused();
         }
     }

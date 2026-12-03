@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -267,7 +268,10 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         watch = null;
         var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop);
         if (loop is null)
-            return new InvalidOperationException(NoLoopMessage);
+        {
+            // Never thrown from here, so given this call's stack trace by hand: it names the source that refused.
+            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(NoLoopMessage));
+        }
 
         try
         {
@@ -336,6 +340,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
         public void Dispose()
         {
+            // The check can release other states' inputs, on a loop that has ended, and this watch releases nothing
+            // of its own after it.
+            StateWatch.SuspendOwnWatch();
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;

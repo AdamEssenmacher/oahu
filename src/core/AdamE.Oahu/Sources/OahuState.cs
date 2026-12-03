@@ -46,9 +46,9 @@ namespace AdamE.Oahu;
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
 /// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
 /// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
-/// stack than its thread has inside the limit. Each step that goes a level deeper, in a read or a subscribe, first
-/// asks the runtime whether enough stack is left, and throws an <see cref="InsufficientExecutionStackException"/>
-/// if not; in a delivery that is a fault. The check tells only whether a fixed reserve is left, and one level takes
+/// stack than its thread has inside the limit. Each step that goes a level deeper to read a state or to start
+/// watching one first asks the runtime whether enough stack is left, and throws an
+/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. The check tells only whether a fixed reserve is left, and one level takes
 /// about five times the size of a struct value. So a derived state's value, and each of its inputs' values, may be
 /// a struct of at most 4 KiB: making one with a larger struct throws an <see cref="InvalidOperationException"/>.
 /// Carry a larger value in a reference type, such as a record class. Disposing a subscription takes the same stack

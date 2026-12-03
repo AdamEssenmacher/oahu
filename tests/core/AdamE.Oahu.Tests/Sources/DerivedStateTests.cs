@@ -2017,7 +2017,8 @@ public sealed class DerivedStateTests
     [InlineData(true)]
     public void A_shallow_graph_with_four_inputs_of_the_largest_values_works_with_little_stack_left(bool handWritten)
     {
-        // Read from as deep in the stack as the runtime calls safe: one level's worth must fit in what is left.
+        // Read from 128 KiB above the depth where the runtime stops calling the stack safe. One level of the largest
+        // values must fit there, so the read works and does not throw.
         OnThread(1024, () =>
         {
             IOahuState<Huge> Leaf() =>
@@ -2025,28 +2026,32 @@ public sealed class DerivedStateTests
 
             var last = OahuState.Derive(Leaf(), Leaf(), Leaf(), Leaf(), static (a, b, c, d) => d);
             var outcome = "nothing";
-            ReadWhereStackRunsLow(0);
-            Assert.Contains(outcome, new[] { "read", nameof(InsufficientExecutionStackException) });
+            Descend(0);
+            Assert.Equal("read", outcome);
 
-            void ReadWhereStackRunsLow(int depth)
+            // Returns how many frames of 1 KiB lie between this one and the first where the check fails.
+            int Descend(int depth)
             {
                 Span<byte> padding = stackalloc byte[1024];
                 padding[depth % padding.Length] = 1;
-                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    return 0;
+
+                var above = Descend(depth + 1) + 1;
+                if (above == 128)
                 {
-                    ReadWhereStackRunsLow(depth + 1);
-                    GC.KeepAlive(padding[0]);
-                    return;
+                    try
+                    {
+                        outcome = last.Current[0] == 1.0 ? "read" : "wrong";
+                    }
+                    catch (InsufficientExecutionStackException)
+                    {
+                        outcome = nameof(InsufficientExecutionStackException);
+                    }
                 }
 
-                try
-                {
-                    outcome = last.Current[0] == 1.0 ? "read" : "wrong";
-                }
-                catch (InsufficientExecutionStackException)
-                {
-                    outcome = nameof(InsufficientExecutionStackException);
-                }
+                GC.KeepAlive(padding[0]);
+                return above;
             }
         });
     }
@@ -2164,8 +2169,11 @@ public sealed class DerivedStateTests
             var source = new StateSource<int>(1);
             var last = DeepThroughOtherStates(source, levels: 2000);
 
-            Assert.Throws<InsufficientExecutionStackException>(() => last.Subscribe(new RecordingObserver<int>()));
+            var thrown = Assert.Throws<InsufficientExecutionStackException>(
+                () => last.Subscribe(new RecordingObserver<int>()));
 
+            // The refusal was handed back as a value from where the stack ran out, and still says where that was.
+            Assert.Contains("WatchInputs", thrown.StackTrace, StringComparison.Ordinal);
             Assert.Equal(0, source.WatcherCount);
             Assert.Empty(host.Sink.Faults);
         });
@@ -2276,6 +2284,35 @@ public sealed class DerivedStateTests
 
         againSubscription!.Dispose();
         Assert.Equal(0, source.WatcherCount);
+    }
+
+    [Fact]
+    public void A_release_made_by_a_watchs_thread_check_is_finished_in_place_and_not_left_for_later()
+    {
+        // While one state releases its inputs, the first of them ends the loop, from another thread. The second is a
+        // watch of a derived state, and its thread check, on the loop that has ended, releases the inputs of every
+        // state that has one that is not Oahu's own. That must happen there, before the watch releases its own state.
+        var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var inner = OahuState.Derive(source, static value => value + 1);
+        var ending = new HandWrittenState<int>(0);
+        var outer = OahuState.Derive(ending, inner, static (x, y) => x + y);
+        var other = new HandWrittenState<int>(0);
+        var elsewhere = OahuState.Derive(other, static value => value);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+        var kept = elsewhere.Subscribe(new RecordingObserver<int>());
+
+        ending.Disposing = () => OtherThread.Run(host.Dispose);
+        var watchersWhenOtherWasReleased = -1;
+        other.Disposing = () => watchersWhenOtherWasReleased = source.WatcherCount;
+        subscription.Dispose();
+
+        // The inner state was still watching its source: its release is the watch's last step, and comes after.
+        Assert.Equal(1, watchersWhenOtherWasReleased);
+        Assert.Equal(0, source.WatcherCount);
+        Assert.Equal(0, other.Observers);
+        Assert.Empty(host.Sink.Faults);
+        kept.Dispose();
     }
 
     [Fact]

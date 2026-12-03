@@ -213,11 +213,30 @@ internal static class StateWatch
         }
     }
 
+    /// <summary>
+    /// For a watch or subscription of Oahu's own, at the start of its dispose: takes note of whether the loop in
+    /// <see cref="Release"/> is disposing it, and has the releases made before the last thing it does finish in
+    /// place. Its dispose checks the thread first, and on a loop that has ended that check can release other states'
+    /// inputs: those releases are not this watch's last step, and must not be left for the loop to do later.
+    /// </summary>
+    internal static bool SuspendOwnWatch()
+    {
+        var own = t_disposingOwnWatch;
+        t_disposingOwnWatch = false;
+        return own;
+    }
+
+    /// <summary>What <see cref="SuspendOwnWatch"/> returned, given back just before the watch's last step.</summary>
+    internal static void ResumeOwnWatch(bool own) => t_disposingOwnWatch = own;
+
     /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
+    /// <remarks>It is given this call's stack trace, which names the state that ran out, since it may never be thrown
+    /// from here.</remarks>
     internal static InsufficientExecutionStackException? OutOfStack() =>
         System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()
             ? null
-            : new InsufficientExecutionStackException(OutOfStackMessage);
+            : (InsufficientExecutionStackException)System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                .SetCurrentStackTrace(new InsufficientExecutionStackException(OutOfStackMessage));
 
     // Moves on every change of every source, on any thread. A derived state that has checked its inputs since the
     // last move need not check them again, so one change costs each derived state one check, whatever the paths.
