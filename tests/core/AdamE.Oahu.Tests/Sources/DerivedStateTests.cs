@@ -1428,12 +1428,20 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    public enum ReplacementTiming
+    {
+        AfterAttach,
+        DuringAttach,
+        DisposedDuringAttach,
+        UnregisteredDuringAttach,
+    }
+
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public void A_replacement_loop_releases_a_watch_registered_after_owner_disposal(
-        bool replaceDuringAttach, bool disposeReplacementDuringAttach)
+    [InlineData(ReplacementTiming.AfterAttach)]
+    [InlineData(ReplacementTiming.DuringAttach)]
+    [InlineData(ReplacementTiming.DisposedDuringAttach)]
+    [InlineData(ReplacementTiming.UnregisteredDuringAttach)]
+    public void A_replacement_loop_releases_a_watch_registered_after_owner_disposal(ReplacementTiming timing)
     {
         using var host = new LoopHarness();
         LoopHarness? replacement = null;
@@ -1442,11 +1450,18 @@ public sealed class DerivedStateTests
             Subscribing = () =>
             {
                 host.Dispose();
-                if (replaceDuringAttach)
+                if (timing == ReplacementTiming.AfterAttach)
+                    return;
+
+                replacement = new LoopHarness();
+                if (timing is ReplacementTiming.DisposedDuringAttach or ReplacementTiming.UnregisteredDuringAttach)
+                    OtherThread.Run(replacement.Dispose);
+
+                if (timing == ReplacementTiming.UnregisteredDuringAttach)
                 {
-                    replacement = new LoopHarness();
-                    if (disposeReplacementDuringAttach)
-                        OtherThread.Run(replacement.Dispose);
+                    // Looking up a loop to bind this source clears the disposed replacement's registration.
+                    new StateSource<int>(0).Set(1);
+                    Assert.Equal(0, replacement.Dispatcher.PostedCount);
                 }
             },
         };
@@ -1462,6 +1477,37 @@ public sealed class DerivedStateTests
         Assert.Equal(0, input.Observers);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(next.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_replacement_loop_does_not_post_cleanup_when_attachment_leaves_no_watch(bool partialAttach)
+    {
+        using var host = new LoopHarness();
+        LoopHarness? replacement = null;
+        var failure = new InvalidOperationException("The input refused to subscribe.");
+        var input = new HandWrittenState<int>(1)
+        {
+            Subscribing = () =>
+            {
+                host.Dispose();
+                replacement = new LoopHarness();
+                throw failure;
+            },
+        };
+        var first = new HandWrittenState<int>(2);
+        var derived = partialAttach
+            ? OahuState.Derive(first, input, static (a, b) => a + b)
+            : OahuState.Derive(input, static value => value * 2);
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(
+            () => derived.Subscribe(new RecordingObserver<int>())));
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(0, next.Dispatcher.PostedCount);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, first.Observers);
     }
 
     [Fact]

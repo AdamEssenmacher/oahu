@@ -469,6 +469,8 @@ internal sealed class DerivedState<T>
             return null;
         }
 
+        // Custom Subscribe can create and unregister a replacement before its watch is registered.
+        using OahuLoop.TeardownDeferral? teardown = _releaseAtLoopEnd is not null ? OahuLoop.DeferTeardown() : null;
         var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
         Exception? refusal = null;

@@ -254,8 +254,9 @@ public sealed class OahuLoop : IDisposable
             _faultSink = faultSink;
             _postedTurn = RunPostedTurn;
             t_current = this;
-            if (t_pendingTeardown is { } pending && pending.Any())
-                ScheduleReplacementTeardown();
+            // An outer operation can register a release after this loop has already been unregistered.
+            if (t_teardownDeferrals > 1 || (t_pendingTeardown is { } pending && pending.Any()))
+                AddReplacementTeardownCandidate();
         }
         finally
         {
@@ -700,11 +701,18 @@ public sealed class OahuLoop : IDisposable
         if (t_current is { } replacement)
         {
             using var teardown = DeferTeardown();
-            replacement.ScheduleReplacementTeardown();
+            replacement.AddReplacementTeardownCandidate();
         }
     }
 
-    internal void RemoveReleaseOnEnd(Action release) => _releaseOnEnd?.Remove(release);
+    internal void RemoveReleaseOnEnd(Action release)
+    {
+        if (_releaseOnEnd is { } releases && releases.Remove(release) &&
+            !ReferenceEquals(t_current, this) && t_pendingTeardown is { } pending && !releases.Any())
+        {
+            pending.Remove(this);
+        }
+    }
 
     // A source can own payloads for its queued entry; tell it when that entry can no longer run.
     private void DropEntries()
@@ -777,13 +785,17 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    private void ScheduleReplacementTeardown() => (t_newReplacementTeardown ??= []).Add(this);
+    private void AddReplacementTeardownCandidate() => (t_newReplacementTeardown ??= []).Add(this);
 
     private static void PostDeferredReplacementTeardown(
         List<OahuLoop>? replacements, HashSet<OahuLoop>? callbacks, bool finishOnRefusal)
     {
-        if (replacements is not { Count: > 0 } && callbacks is not { Count: > 0 })
+        // An operation can discover replacement dispatchers without leaving any releases to retry.
+        if (callbacks is not { Count: > 0 } &&
+            (replacements is not { Count: > 0 } || t_pendingTeardown is not { } pending || !pending.Any()))
+        {
             return;
+        }
 
         OahuLoop[] refusedCallbacks;
         using (DeferTeardown(finishOnRefusal))
