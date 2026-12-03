@@ -154,7 +154,11 @@ internal sealed class DerivedState<T>
     // observer or watcher has been added yet, and the subscriber is given the computed value itself.
     void IOahuStateWatcher.InputDelivered()
     {
-        _loop!.CheckThread(DeliveredOffThreadMessage);
+        var loop = _loop!;
+        if (!loop.TakesWork)
+            return;
+
+        loop.CheckThread(DeliveredOffThreadMessage);
         StateWatch.Changed(_self ??= [this]);
     }
 

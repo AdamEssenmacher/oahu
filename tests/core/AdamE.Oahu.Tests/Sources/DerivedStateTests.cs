@@ -529,6 +529,24 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_custom_input_delivery_off_thread_after_loop_disposal_is_ignored()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+        host.Dispose();
+
+        OtherThread.Run(() => input.SetAndDeliver(2));
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(4, doubled.Current);
+    }
+
+    [Fact]
     public void A_function_that_throws_on_a_read_throws_to_the_reader()
     {
         var count = new StateSource<int>(0);
