@@ -579,21 +579,33 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_custom_input_delivery_off_thread_after_loop_disposal_is_ignored()
+    public void Disposing_the_loop_releases_a_custom_input_and_later_subscriptions_only_replay()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
         var doubled = OahuState.Derive(input, value => value * 2);
         var observer = new RecordingObserver<int>();
         using var subscription = doubled.Subscribe(observer);
+        var disposingThreads = new List<int>();
+        input.Disposing = () => disposingThreads.Add(Environment.CurrentManagedThreadId);
+        Assert.Equal(1, input.Observers);
+
         host.Dispose();
 
-        OtherThread.Run(() => input.SetAndDeliver(2));
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([Environment.CurrentManagedThreadId], disposingThreads);
+        input.Value = 2;
+        var later = new RecordingObserver<int>();
+        using var replay = doubled.Subscribe(later);
 
+        Assert.Equal([2], observer.Values);
+        Assert.Equal([4], later.Values);
+        Assert.Equal(4, doubled.Current);
+        Assert.Equal(0, input.Observers);
+        subscription.Dispose();
+        Assert.Single(disposingThreads);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal(0, host.Dispatcher.PostedCount);
-        Assert.Equal([2], observer.Values);
-        Assert.Equal(4, doubled.Current);
     }
 
     [Fact]
@@ -609,14 +621,92 @@ public sealed class DerivedStateTests
         OtherThread.Run(host.Dispose);
         Assert.Equal(1, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(1, input.Observers);
 
+        OtherThread.Run(() => input.SetAndDeliver(2));
+        Assert.Equal(1, input.Observers);
         input.SetAndDeliver(3);
 
+        Assert.Equal(0, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal([2], observer.Values);
         Assert.Equal(6, doubled.Current);
+    }
+
+    [Fact]
+    public void A_replacement_loop_releases_an_idle_input_watch_after_worker_disposal()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        var disposingThreads = new List<int>();
+        input.Disposing = () => disposingThreads.Add(Environment.CurrentManagedThreadId);
+
+        OtherThread.Run(host.Dispose);
+        Assert.Empty(disposingThreads);
+
+        using var replacement = new LoopHarness();
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([Environment.CurrentManagedThreadId], disposingThreads);
+        Assert.Same(replacement.Loop, OahuLoop.ForCurrentThread);
+    }
+
+    [Fact]
+    public void Shutdown_during_input_attachment_releases_the_obtained_watch_and_skips_the_rest()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1) { Subscribing = host.Dispose };
+        var second = new HandWrittenState<int>(2);
+        var secondAttachments = 0;
+        second.Subscribing = () => secondAttachments++;
+        var sum = OahuState.Derive(first, second, (x, y) => x + y);
+        var observer = new RecordingObserver<int>();
+
+        using var subscription = sum.Subscribe(observer);
+
+        Assert.Equal(0, first.Observers);
+        Assert.Equal(0, secondAttachments);
+        Assert.Equal([3], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_worker_fault_releases_idle_watches_when_the_owner_runs_the_end_of_the_app()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        var fault = new InvalidOperationException("Broken.");
+
+        OtherThread.Run(() => host.Loop.RaiseFault(fault));
+        Assert.Equal(1, input.Observers);
+
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void Input_watches_survive_a_fault_until_the_rest_of_the_turn_has_run()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = derived.Subscribe(observer);
+
+        host.Loop.Enqueue(new LoggingEntry("fault", [], () => throw new InvalidOperationException("Fault.")));
+        input.SetAndDeliver(2);
+        host.Loop.Enqueue(new LoggingEntry("check", [], () => Assert.Equal(1, input.Observers)));
+        host.Dispatcher.RunNext();
+
+        Assert.Equal([2, 4], observer.Values);
+        Assert.Equal(0, input.Observers);
+        Assert.Single(host.Sink.Faults);
     }
 
     [Fact]
@@ -1294,6 +1384,7 @@ public sealed class DerivedStateTests
         Assert.Equal(faulted, host.Loop.IsFaulted);
         Assert.Equal(!faulted, host.Loop.IsStopped);
         Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+        Assert.Equal(0, input.Observers);
 
         var postsBeforeDelivery = host.Dispatcher.PostedCount;
         var faultsBeforeDelivery = host.Sink.Faults.Count;

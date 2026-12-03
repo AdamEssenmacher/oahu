@@ -9,7 +9,7 @@ namespace AdamE.Oahu;
 /// does, so it has no lifetime of its own.
 /// </summary>
 internal sealed class DerivedState<T>
-    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
+    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher, IOahuInputWatch
 {
     private const string NoLoopMessage =
         "A derived state was subscribed to on a thread that has no Oahu loop. A derived state binds to the loop of " +
@@ -203,8 +203,10 @@ internal sealed class DerivedState<T>
     {
         var loop = BindAndCheckThread();
         WatchInputs(loop);
-        (_watchers ??= []).Add(watcher);
-        return new Watching(this, loop, watcher);
+        var activeWatcher = loop.TakesWork ? watcher : null;
+        if (activeWatcher is not null)
+            (_watchers ??= []).Add(activeWatcher);
+        return new Watching(this, loop, activeWatcher);
     }
 
     int IOahuWatchedState.Depth => _depth;
@@ -281,7 +283,7 @@ internal sealed class DerivedState<T>
 
     private void WatchInputs(OahuLoop loop)
     {
-        if (_inputs is not null)
+        if (!loop.TakesWork || _inputs is not null)
             return;
 
         var inputs = new IDisposable[_attach.Length];
@@ -289,7 +291,7 @@ internal sealed class DerivedState<T>
         _switching = true;
         try
         {
-            for (; attached < inputs.Length; attached++)
+            for (; attached < inputs.Length && loop.TakesWork; attached++)
                 inputs[attached] = _attach[attached](this);
         }
         catch
@@ -303,19 +305,42 @@ internal sealed class DerivedState<T>
             _switching = false;
         }
 
+        if (attached < inputs.Length)
+        {
+            // Only the subscriptions obtained before shutdown need to be released.
+            ReleaseInputs(loop, inputs.AsSpan(0, attached));
+            return;
+        }
+
         _inputs = inputs;
+        loop.TrackInputWatch(this);
     }
 
     private void StopWatchingIfUnused()
     {
-        if (_observers.Live > 0 || _watchers is { Count: > 0 } || _inputs is not { } inputs)
+        if (_observers.Live == 0 && _watchers is not { Count: > 0 })
+            StopWatching();
+    }
+
+    void IOahuInputWatch.ReleaseInputs() => StopWatching();
+
+    private void StopWatching()
+    {
+        if (_inputs is not { } inputs)
             return;
 
+        var loop = _loop!;
         _inputs = null;
+        loop.UntrackInputWatch(this);
+        ReleaseInputs(loop, inputs);
+    }
+
+    private void ReleaseInputs(OahuLoop loop, ReadOnlySpan<IDisposable> inputs)
+    {
         _switching = true;
         try
         {
-            Release(_loop!, inputs);
+            Release(loop, inputs);
         }
         finally
         {
@@ -341,14 +366,14 @@ internal sealed class DerivedState<T>
         }
     }
 
-    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
+    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher? watcher) : IDisposable
     {
         private bool _disposed;
 
         public void Dispose()
         {
             loop.CheckThread(DisposedOffThreadMessage);
-            if (_disposed)
+            if (_disposed || watcher is null)
                 return;
 
             _disposed = true;

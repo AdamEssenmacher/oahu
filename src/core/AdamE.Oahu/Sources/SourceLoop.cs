@@ -11,16 +11,16 @@ internal static class SourceLoop
     // check then fails.
     internal static OahuLoop? Bind(object gate, ref OahuLoop? loop)
     {
+        // Looking up the current loop can release input subscriptions from a loop that ended.
+        var candidate = OahuLoop.ForCurrentThread;
         lock (gate)
         {
-            var bound = loop;
-            if (bound is not null)
-                return bound;
+            if (loop is not null)
+                return loop;
 
-            bound = OahuLoop.ForCurrentThread;
-            if (bound is not null)
-                Volatile.Write(ref loop, bound);
-            return bound;
+            if (candidate is not null)
+                Volatile.Write(ref loop, candidate);
+            return candidate;
         }
     }
 
