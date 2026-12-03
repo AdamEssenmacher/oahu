@@ -254,8 +254,9 @@ public sealed class OahuLoop : IDisposable
             _faultSink = faultSink;
             _postedTurn = RunPostedTurn;
             t_current = this;
-            if (t_pendingTeardown is { } pending && pending.Any())
-                ScheduleReplacementTeardown();
+            // An outer operation can register a release after this loop has already been unregistered.
+            if (t_teardownDeferrals > 1 || (t_pendingTeardown is { } pending && pending.Any()))
+                AddReplacementTeardownCandidate();
         }
         finally
         {
@@ -687,9 +688,31 @@ public sealed class OahuLoop : IDisposable
         _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
     // The loop's thread only. Register after the input Subscribe calls return, since they can end the loop.
-    internal void ReleaseOnEnd(Action release) => (_releaseOnEnd ??= new()).Add(release, null);
+    internal void ReleaseOnEnd(Action release)
+    {
+        (_releaseOnEnd ??= new()).Add(release, null);
 
-    internal void RemoveReleaseOnEnd(Action release) => _releaseOnEnd?.Remove(release);
+        // A custom input can dispose this loop before its watch is registered. Once the old loop is
+        // unregistered, a replacement can find the late release only through the pending teardown table.
+        if (ReferenceEquals(t_current, this) || !(t_pendingTeardown ??= new()).TryAdd(this, null))
+            return;
+
+        // A worker may have disposed the replacement while its dispatcher can still run teardown.
+        if (t_current is { } replacement)
+        {
+            using var teardown = DeferTeardown();
+            replacement.AddReplacementTeardownCandidate();
+        }
+    }
+
+    internal void RemoveReleaseOnEnd(Action release)
+    {
+        if (_releaseOnEnd is { } releases && releases.Remove(release) &&
+            !ReferenceEquals(t_current, this) && t_pendingTeardown is { } pending && !releases.Any())
+        {
+            pending.Remove(this);
+        }
+    }
 
     // A source can own payloads for its queued entry; tell it when that entry can no longer run.
     private void DropEntries()
@@ -762,13 +785,17 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    private void ScheduleReplacementTeardown() => (t_newReplacementTeardown ??= []).Add(this);
+    private void AddReplacementTeardownCandidate() => (t_newReplacementTeardown ??= []).Add(this);
 
     private static void PostDeferredReplacementTeardown(
         List<OahuLoop>? replacements, HashSet<OahuLoop>? callbacks, bool finishOnRefusal)
     {
-        if (replacements is not { Count: > 0 } && callbacks is not { Count: > 0 })
+        // An operation can discover replacement dispatchers without leaving any releases to retry.
+        if (callbacks is not { Count: > 0 } &&
+            (replacements is not { Count: > 0 } || t_pendingTeardown is not { } pending || !pending.Any()))
+        {
             return;
+        }
 
         OahuLoop[] refusedCallbacks;
         using (DeferTeardown(finishOnRefusal))
@@ -849,7 +876,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Owner-thread checkpoints that can run custom code, outside any source's binding lock or mutation.
-    internal void FinishEnding()
+    private void FinishEnding()
     {
         DropQueueUnlessFinishing();
         ReleaseInputsUnlessFinishing();

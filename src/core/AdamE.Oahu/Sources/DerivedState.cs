@@ -469,6 +469,8 @@ internal sealed class DerivedState<T>
             return null;
         }
 
+        // Custom Subscribe can create and unregister a replacement before its watch is registered.
+        using OahuLoop.TeardownDeferral? teardown = _releaseAtLoopEnd is not null ? OahuLoop.DeferTeardown() : null;
         var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
         Exception? refusal = null;
@@ -503,9 +505,9 @@ internal sealed class DerivedState<T>
         if (refusal is not null)
             return refusal;
 
-        // An input's Subscribe may have ended the loop before its watch was registered.
-        if (_releaseAtLoopEnd is not null && !loop.TakesWork)
-            loop.FinishEnding();
+        // An input's Subscribe may have ended the loop. The caller can still be inside custom input delivery.
+        if (_releaseAtLoopEnd is not null)
+            loop.DropWorkIfEnded();
         return null;
     }
 
