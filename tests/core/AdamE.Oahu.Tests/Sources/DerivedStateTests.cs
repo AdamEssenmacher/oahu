@@ -1620,8 +1620,8 @@ public sealed class DerivedStateTests
     [InlineData(true, 1024)]
     public void A_graph_too_deep_for_its_values_throws_where_it_would_overflow_the_stack(bool handWritten, int stackKb)
     {
-        // 256 levels that each hold an 8 KiB value need more than either stack, however a platform lays out its
-        // frames. A stack overflow here would end the test run, so reaching the assertions is the first thing checked.
+        // 256 levels that each hold a 4 KiB value, the largest allowed, need more than either stack, however a platform
+        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first thing checked.
         OnThread(stackKb, () =>
         {
             using var host = new LoopHarness();
@@ -1645,6 +1645,43 @@ public sealed class DerivedStateTests
             Assert.Equal(0, written.Observers);
             Assert.Empty(host.Sink.Faults);
         });
+    }
+
+    [Fact]
+    public void A_struct_value_larger_than_4_KiB_is_refused_where_the_state_is_made_at_any_type_position()
+    {
+        var big = new StateSource<TooLarge>(default);
+        var small = new StateSource<int>(0);
+        var largest = new StateSource<Huge>(default);
+
+        // As the value of an input, in every position.
+        var thrown = Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, _ => 0));
+        Assert.Contains("at most 4,096 bytes", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains("4,104", thrown.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, (_, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, (_, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, small, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, small, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, big, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, small, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, small, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, big, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, small, big, (_, _, _, _) => 0));
+
+        // As the value of the derived state, for every number of inputs.
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, _ => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, (_, _) => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(
+            () => OahuState.Derive(small, small, small, (_, _, _) => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(
+            () => OahuState.Derive(small, small, small, small, (_, _, _, _) => default(TooLarge)));
+
+        // A nullable one is larger still, and a reference to one is not a struct at all.
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, _ => (Huge?)null));
+        Assert.Equal(0, OahuState.Derive(new StateSource<object>(default(TooLarge)), _ => 0).Current);
+
+        // A struct of exactly 4 KiB is allowed, as an input's value and as the state's own.
+        Assert.Equal(0.0, OahuState.Derive(largest, value => value).Current[0]);
     }
 
     [Theory]
@@ -1935,10 +1972,30 @@ public sealed class DerivedStateTests
         thrown?.Throw();
     }
 
-    /// <summary>A struct of 8 KiB: 1,024 doubles held inline.</summary>
+    /// <summary>A struct one field larger than a derived state may carry: 513 doubles held inline.</summary>
+    private struct TooLarge
+    {
+        private Doubles _doubles;
+
+        public double First
+        {
+            readonly get => _doubles[0];
+            set => _doubles[0] = value;
+        }
+
+        [System.Runtime.CompilerServices.InlineArray(513)]
+        private struct Doubles
+        {
+            private double _first;
+        }
+    }
+
+    /// <summary>A struct of 4 KiB, the largest a derived state may carry: 512 doubles held inline.</summary>
     private struct Huge : IEquatable<Huge>
     {
         private Doubles _doubles;
+
+        public readonly double this[int index] => _doubles[index];
 
         public static Huge Of(double first)
         {
@@ -1953,7 +2010,7 @@ public sealed class DerivedStateTests
 
         public override readonly int GetHashCode() => _doubles[0].GetHashCode();
 
-        [System.Runtime.CompilerServices.InlineArray(1024)]
+        [System.Runtime.CompilerServices.InlineArray(512)]
         private struct Doubles
         {
             private double _first;

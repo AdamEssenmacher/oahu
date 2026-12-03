@@ -92,7 +92,8 @@ internal static class StateWatch
     /// The runtime tells only whether a fixed reserve is left: about 118 KiB as measured on the desktop runtime on
     /// arm64, and not measured elsewhere. One level of a read takes about five times the size of a struct value,
     /// measured there in a Release build. So the check covers values of up to a few kilobytes. One level of a
-    /// larger struct can take more than the reserve, and then the stack overflows after the check has passed.
+    /// larger struct can take more than the reserve, and then the stack overflows after the check has passed, which
+    /// is why <see cref="CheckValueSize"/> refuses one.
     /// </remarks>
     /// <exception cref="InsufficientExecutionStackException">The thread is nearly out of stack.</exception>
     internal static void EnsureStack()
@@ -173,6 +174,26 @@ internal static class StateWatch
     }
 
     private readonly record struct Releasing(IOahuReleasing State, IDisposable[] Inputs, int Next = 0);
+
+    /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
+    internal const int MaxValueSize = 4096;
+
+    /// <summary>
+    /// Throws if <typeparamref name="T"/> is a struct larger than <see cref="MaxValueSize"/>. At that size one level
+    /// of a read takes about 20 KiB, well inside the reserve <see cref="EnsureStack"/> can vouch for.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The type is a struct that is too large.</exception>
+    internal static void CheckValueSize<T>()
+    {
+        if (typeof(T).IsValueType && System.Runtime.CompilerServices.Unsafe.SizeOf<T>() > MaxValueSize)
+        {
+            throw new InvalidOperationException(
+                $"A derived state's value, and the values of its inputs, may be structs of at most {MaxValueSize:N0} " +
+                $"bytes, and {typeof(T)} takes {System.Runtime.CompilerServices.Unsafe.SizeOf<T>():N0}. Reading a " +
+                "derived state takes stack in proportion to the size of a struct value, for each derived state it " +
+                "is computed through. Carry the value in a reference type, such as a record class.");
+        }
+    }
 
     /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
     internal static InsufficientExecutionStackException? OutOfStack() =>

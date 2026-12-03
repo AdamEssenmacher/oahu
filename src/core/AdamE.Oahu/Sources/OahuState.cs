@@ -48,9 +48,10 @@ namespace AdamE.Oahu;
 /// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
 /// stack than its thread has inside the limit. Each step that goes a level deeper, in a read or a subscribe, first
 /// asks the runtime whether enough stack is left, and throws an <see cref="InsufficientExecutionStackException"/>
-/// if not; in a delivery that is a fault. The check tells whether a fixed reserve is left, so it protects values of
-/// up to a few kilobytes: one level takes about five times the size of a struct value, and a struct of tens of
-/// kilobytes can overflow the stack before the check can throw. Disposing a subscription takes the same stack
+/// if not; in a delivery that is a fault. The check tells only whether a fixed reserve is left, and one level takes
+/// about five times the size of a struct value. So a derived state's value, and each of its inputs' values, may be
+/// a struct of at most 4 KiB: making one with a larger struct throws an <see cref="InvalidOperationException"/>.
+/// Carry a larger value in a reference type, such as a record class. Disposing a subscription takes the same stack
 /// however deep the graph is.
 /// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
 /// that is not Oahu's own counts as a source, whatever it is computed from.
@@ -97,11 +98,15 @@ public static class OahuState
     /// <param name="compute">A pure function from the input's value to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
@@ -116,13 +121,18 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
     {
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(second);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
@@ -141,7 +151,9 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
     {
@@ -149,6 +161,10 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(second);
         ArgumentNullException.ThrowIfNull(third);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<T3>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
@@ -170,7 +186,9 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
         IOahuState<T1> first,
         IOahuState<T2> second,
@@ -183,6 +201,11 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(third);
         ArgumentNullException.ThrowIfNull(fourth);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<T3>();
+        StateWatch.CheckValueSize<T4>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
