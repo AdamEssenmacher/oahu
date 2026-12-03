@@ -577,7 +577,7 @@ public sealed class OahuLoop : IDisposable
             return;
         if (!TakesWork)
         {
-            FinishEnding();
+            FinishEndingOrDefer();
             return;
         }
 
