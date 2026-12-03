@@ -13,9 +13,10 @@ namespace AdamE.Oahu;
 /// <see cref="IOahuState{T}.Current"/>, subscription replay or delivery after an input's value has changed, with
 /// the inputs' values at that time, and not before. So several changes between two reads run it once, with the
 /// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
-/// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it. So a function that reads anything but its inputs gives a
-/// stale value, and a derived state holds its last value until it computes another. If the function throws, or the
-/// result's own Equals does, nothing is kept and the next read runs the function again. Over any other
+/// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it.
+/// So a function that reads anything but its inputs gives a stale value, and a derived state holds its last value
+/// until it computes another. If the function throws, or the result's own Equals does, nothing is kept and the next
+/// read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
 /// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
 /// within which each shared derived input is computed once. Keep such a function cheap.
@@ -43,10 +44,22 @@ namespace AdamE.Oahu;
 /// <b>Depth.</b> A derived state over sources has a depth of 1, and a derived state over other derived states is
 /// one deeper than its deepest input. A derived state may be at most 256 deep: making a deeper one throws an
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
-/// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
-/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can overflow
-/// inside the limit. Compute a long fold, such as a total over the items of a list, in one
+/// and a stack overflow ends the process. Compute a long fold, such as a total over the items of a list, in one
 /// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
+/// </para>
+/// <para>
+/// <b>Stack.</b> The depth limit bounds the number of levels, not the stack each one takes: a level takes more
+/// stack the larger the struct values it carries, so a deep graph of large structs can need more stack than its
+/// thread has inside the limit. Reading a state, and starting to watch one, first ask the runtime at each level
+/// whether enough stack is left, and throw an <see cref="InsufficientExecutionStackException"/> if not; in a
+/// delivery that is a fault. Collecting a change, and checking the inputs' threads, do not ask: they carry no value,
+/// and the depth limit bounds the stack they take. The runtime tells only whether a fixed reserve is left, and one
+/// level takes several times the size of the struct values it carries, the most where several inputs are large
+/// structs and are not Oahu's own. So a derived state's value, and each of its inputs' values, may be a struct of
+/// at most 4 KiB: making one with a larger struct throws an <see cref="InvalidOperationException"/>. Carry a larger
+/// value in a reference type, such as a record class. Disposing a subscription takes the same stack however deep
+/// the graph is, through watches and subscriptions of Oahu's own. An input that is not Oahu's own, whose
+/// disposable runs code that disposes a subscription in its turn, takes stack for each such one in a row.
 /// </para>
 /// <para>
 /// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does,
@@ -99,15 +112,19 @@ public static class OahuState
     /// <param name="compute">A pure function from the input's value to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
-            [watcher => StateWatch.Attach(input, watcher)],
+            [(IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(input, watcher, out watch)],
             StateWatch.DepthOver(input),
             input);
     }
@@ -118,17 +135,25 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
     {
         ArgumentNullException.ThrowIfNull(first);
         ArgumentNullException.ThrowIfNull(second);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
-            [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
+            [
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+            ],
             Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
             first, second);
     }
@@ -140,7 +165,9 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
     {
@@ -148,14 +175,18 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(second);
         ArgumentNullException.ThrowIfNull(third);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<T3>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third)),
             [
-                watcher => StateWatch.Attach(first, watcher),
-                watcher => StateWatch.Attach(second, watcher),
-                watcher => StateWatch.Attach(third, watcher),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(third, watcher, out watch),
             ],
             Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))),
             first, second, third);
@@ -169,7 +200,9 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
-    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
         IOahuState<T1> first,
         IOahuState<T2> second,
@@ -182,15 +215,20 @@ public static class OahuState
         ArgumentNullException.ThrowIfNull(third);
         ArgumentNullException.ThrowIfNull(fourth);
         ArgumentNullException.ThrowIfNull(compute);
+        StateWatch.CheckValueSize<T1>();
+        StateWatch.CheckValueSize<T2>();
+        StateWatch.CheckValueSize<T3>();
+        StateWatch.CheckValueSize<T4>();
+        StateWatch.CheckValueSize<TResult>();
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third), evaluation.Read(fourth)),
             [
-                watcher => StateWatch.Attach(first, watcher),
-                watcher => StateWatch.Attach(second, watcher),
-                watcher => StateWatch.Attach(third, watcher),
-                watcher => StateWatch.Attach(fourth, watcher),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(third, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(fourth, watcher, out watch),
             ],
             Math.Max(
                 Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),

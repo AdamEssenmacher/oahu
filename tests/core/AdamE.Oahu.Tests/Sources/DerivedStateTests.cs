@@ -1809,7 +1809,8 @@ public sealed class DerivedStateTests
         var input = new HandWrittenState<int>(1);
         var derived = OahuState.Derive(input, value => value * 2);
         var watcher = new ChangeRecorder();
-        using var subscription = ((IOahuWatchedState)derived).Watch(watcher);
+        Assert.Null(((IOahuWatchedState)derived).TryWatch(watcher, out var subscription));
+        using var watching = subscription;
 
         host.Loop.Enqueue(new LoggingEntry("live input", [], () => input.SetAndDeliver(2)));
         host.Dispatcher.RunPosted();
@@ -1944,7 +1945,510 @@ public sealed class DerivedStateTests
         return last;
     }
 
-    private static void OnSmallStack(Action action)
+    private static void OnSmallStack(Action action) => OnThread(512, action);
+
+    [Theory]
+    [InlineData(false, 512)]
+    [InlineData(false, 1024)]
+    [InlineData(true, 512)]
+    [InlineData(true, 1024)]
+    public void A_graph_too_deep_for_its_values_throws_where_it_would_overflow_the_stack(bool handWritten, int stackKb)
+    {
+        // 256 levels that each hold a 4 KiB value, the largest allowed, need more than either stack, however a platform
+        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first
+        // thing checked.
+        OnThread(stackKb, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<Huge>(default);
+            var written = new HandWrittenState<Huge>(default);
+            IOahuState<Huge> last = handWritten ? written : source;
+            for (var level = 0; level < 256; level++)
+                last = OahuState.Derive(last, static value => value);
+
+            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+
+            // It keeps nothing from the read that failed, and fails the same way again.
+            source.Set(Huge.Of(1));
+            written.Value = Huge.Of(1);
+            var thrown = Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+            Assert.Contains("ran out of stack", thrown.Message, StringComparison.Ordinal);
+
+            // A subscribe computes the value to replay, fails the same way, and leaves nothing subscribed or watched.
+            Assert.Throws<InsufficientExecutionStackException>(() => last.Subscribe(new RecordingObserver<Huge>()));
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Equal(0, written.Observers);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Fact]
+    public void A_struct_value_larger_than_4_KiB_is_refused_where_the_state_is_made_at_any_type_position()
+    {
+        var big = new StateSource<TooLarge>(default);
+        var small = new StateSource<int>(0);
+        var largest = new StateSource<Huge>(default);
+
+        // As the value of an input, in every position.
+        var thrown = Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, _ => 0));
+        Assert.Contains("at most 4,096 bytes", thrown.Message, StringComparison.Ordinal);
+        Assert.Contains("4,104", thrown.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, (_, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, (_, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, small, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, small, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, big, (_, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(big, small, small, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, big, small, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, big, small, (_, _, _, _) => 0));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, small, big, (_, _, _, _) => 0));
+
+        // As the value of the derived state, for every number of inputs.
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, _ => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, small, (_, _) => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(
+            () => OahuState.Derive(small, small, small, (_, _, _) => default(TooLarge)));
+        Assert.Throws<InvalidOperationException>(
+            () => OahuState.Derive(small, small, small, small, (_, _, _, _) => default(TooLarge)));
+
+        // A nullable one is larger still, and a reference to one is not a struct at all.
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(small, _ => (Huge?)null));
+        Assert.Equal(0, OahuState.Derive(new StateSource<object>(default(TooLarge)), _ => 0).Current);
+
+        // A struct of exactly 4 KiB is allowed, as an input's value and as the state's own.
+        Assert.Equal(0.0, OahuState.Derive(largest, value => value).Current[0]);
+    }
+
+    [Theory]
+    [InlineData(false, 512)]
+    [InlineData(false, 1024)]
+    [InlineData(true, 512)]
+    [InlineData(true, 1024)]
+    public void A_deep_graph_with_four_inputs_of_the_largest_values_throws_and_does_not_overflow(
+        bool handWritten, int stackKb)
+    {
+        // The most a level can carry: four inputs and a result that are all structs of the largest size, with the
+        // deep input read last, so that the other three are on the stack as the read goes a level deeper.
+        OnThread(stackKb, () =>
+        {
+            IOahuState<Huge> Leaf() =>
+                handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
+
+            var last = Leaf();
+            for (var level = 0; level < StateWatch.MaxDepth; level++)
+                last = OahuState.Derive(Leaf(), Leaf(), Leaf(), last, static (a, b, c, deep) => deep);
+
+            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shallow_graph_with_four_inputs_of_the_largest_values_works_with_little_stack_left(bool handWritten)
+    {
+        // Read from 128 KiB above the depth where the runtime stops calling the stack safe. One level of the largest
+        // values must fit there, so the read works and does not throw.
+        OnThread(1024, () =>
+        {
+            IOahuState<Huge> Leaf() =>
+                handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
+
+            var last = OahuState.Derive(Leaf(), Leaf(), Leaf(), Leaf(), static (a, b, c, d) => d);
+            var outcome = "nothing";
+            Descend(0);
+            Assert.Equal("read", outcome);
+
+            // Returns how many frames of 1 KiB lie between this one and the first where the check fails.
+            int Descend(int depth)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[depth % padding.Length] = 1;
+                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    return 0;
+
+                var above = Descend(depth + 1) + 1;
+                if (above == 128)
+                {
+                    try
+                    {
+                        outcome = last.Current[0] == 1.0 ? "read" : "wrong";
+                    }
+                    catch (InsufficientExecutionStackException)
+                    {
+                        outcome = nameof(InsufficientExecutionStackException);
+                    }
+                }
+
+                GC.KeepAlive(padding[0]);
+                return above;
+            }
+        });
+    }
+
+    [Fact]
+    public void A_read_that_runs_out_of_stack_keeps_nothing_to_compare_the_next_value_with()
+    {
+        OnThread(1024, () =>
+        {
+            // The value for 3 cannot be compared with any other.
+            var count = new StateSource<int>(1);
+            var touchy = OahuState.Derive(count, static value => new Touchy(value, Throws: value == 3));
+            Assert.Equal(1, touchy.Current.Number);
+
+            // Read where the runtime no longer calls the stack safe: the read throws before the function runs.
+            count.Set(3);
+            Exception? thrown = null;
+            ReadWhereStackRunsLow(0);
+            Assert.IsType<InsufficientExecutionStackException>(thrown);
+
+            // Back where there is stack. Nothing was kept, so the value is not compared with the one for 1.
+            Assert.Equal(3, touchy.Current.Number);
+
+            void ReadWhereStackRunsLow(int depth)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[depth % padding.Length] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                {
+                    ReadWhereStackRunsLow(depth + 1);
+                    GC.KeepAlive(padding[0]);
+                    return;
+                }
+
+                thrown = Record.Exception(() => touchy.Current);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shallow_graph_of_large_values_works_on_a_small_stack(bool handWritten)
+    {
+        OnThread(512, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<Large>(Large.Of(1));
+            var written = new HandWrittenState<Large>(Large.Of(1));
+            IOahuState<Large> last = handWritten ? written : source;
+            for (var level = 0; level < 16; level++)
+                last = OahuState.Derive(last, static value => value);
+            var observer = new RecordingObserver<Large>();
+
+            using var subscription = last.Subscribe(observer);
+            source.Set(Large.Of(2));
+            written.SetAndDeliver(Large.Of(2));
+            host.Dispatcher.RunPosted();
+
+            Assert.Equal([1.0, 2.0], observer.Values.Select(static value => value[0]));
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Fact]
+    public void Subscribing_changing_and_releasing_with_little_stack_left_throw_or_work_and_never_overflow()
+    {
+        // A chain of small values, used from deeper and deeper in the stack until almost none is left. A subscribe
+        // works or throws the stack exception, a delivery arrives or is a fault, and the process is still here.
+        OnThread(512, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            IOahuState<int> last = source;
+            for (var level = 0; level < 256; level++)
+                last = OahuState.Derive(last, static value => value + 1);
+
+            var outcomes = new HashSet<string>();
+            UseFromDeeper(0);
+            Assert.Contains("worked", outcomes);
+            Assert.True(
+                outcomes.Contains(nameof(InsufficientExecutionStackException)) || outcomes.Contains("fault"),
+                "The stack never ran low.");
+
+            static void AssertOutOfStack(IReadOnlyList<Exception> faults) =>
+                Assert.All(faults, static fault => Assert.IsType<InsufficientExecutionStackException>(fault));
+
+            void UseFromDeeper(int depth)
+            {
+                // Padding makes each level of this recursion take a known amount of stack.
+                Span<byte> padding = stackalloc byte[2048];
+                padding[depth % padding.Length] = 1;
+                var value = source.Current + 1;
+                try
+                {
+                    var observer = new RecordingObserver<int>();
+                    var subscription = last.Subscribe(observer);
+                    try
+                    {
+                        // The change is delivered here, from this depth, before the subscription is released.
+                        source.Set(value);
+                        host.Dispatcher.RunPosted();
+                    }
+                    finally
+                    {
+                        subscription.Dispose();
+                    }
+
+                    // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
+                    if (host.Sink.Faults.Count > 0)
+                    {
+                        AssertOutOfStack(host.Sink.Faults);
+                        outcomes.Add("fault");
+                        return;
+                    }
+
+                    Assert.Equal(value + 256, observer.Values[^1]);
+                    outcomes.Add("worked");
+                }
+                catch (InsufficientExecutionStackException)
+                {
+                    outcomes.Add(nameof(InsufficientExecutionStackException));
+                    return;
+                }
+                catch (OahuFaultException) when (host.Sink.Faults.Count > 0)
+                {
+                    // The loop's end of the app, after a delivery that ran out of stack.
+                    AssertOutOfStack(host.Sink.Faults);
+                    outcomes.Add("fault");
+                    return;
+                }
+
+                if (depth < 400)
+                    UseFromDeeper(depth + 1);
+                GC.KeepAlive(padding[0]);
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(512)]
+    [InlineData(1024)]
+    public void An_input_that_refuses_at_the_bottom_of_a_deep_graph_throws_to_the_subscriber(int stackKb)
+    {
+        // The refusal passes back through every level, each of which releases what it had watched. A stack overflow
+        // here would end the test run.
+        OnThread(stackKb, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            var refusing = new HandWrittenState<int>(1);
+            refusing.Subscribing = () => throw new InvalidOperationException("The input refused.");
+            IOahuState<int> last = OahuState.Derive(source, refusing, static (x, y) => x + y);
+            for (var level = 1; level < StateWatch.MaxDepth; level++)
+                last = OahuState.Derive(source, last, static (x, y) => x + y);
+
+            var thrown = Assert.Throws<InvalidOperationException>(() => last.Subscribe(new RecordingObserver<int>()));
+
+            Assert.Equal("The input refused.", thrown.Message);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Equal(0, refusing.Observers);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Fact]
+    public void Watching_a_graph_too_deep_for_the_stack_throws_and_leaves_nothing_watched()
+    {
+        // 2,000 derived states of small values, more than the depth limit allows without states that are not Oahu's
+        // own in between. Watching them takes more than this stack, and computing is not reached.
+        OnThread(512, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            var last = DeepThroughOtherStates(source, levels: 2000);
+
+            var thrown = Assert.Throws<InsufficientExecutionStackException>(
+                () => last.Subscribe(new RecordingObserver<int>()));
+
+            // The refusal was handed back as a value from where the stack ran out, and still says where that was.
+            Assert.Contains("WatchInputs", thrown.StackTrace, StringComparison.Ordinal);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Theory]
+    [InlineData(2000, 200)]
+    [InlineData(600, 1)]
+    public void Releasing_a_deep_graph_with_little_stack_left_releases_all_of_it(int levels, int otherStateEvery)
+    {
+        // With a state that is not Oahu's own after every 200 derived states, and after every one: 600 of them in a
+        // row, each handing on the subscription it was given.
+        OnThread(4096, () =>
+        {
+            using var host = new LoopHarness();
+            var source = new StateSource<int>(1);
+            var last = DeepThroughOtherStates(source, levels, otherStateEvery);
+            var subscription = last.Subscribe(new RecordingObserver<int>());
+            Assert.Equal(1, source.WatcherCount);
+
+            // Disposed from as deep in the stack as the runtime calls safe, where 2,000 levels of calls would not fit.
+            Exception? thrown = null;
+            DisposeWhereStackRunsLow(0);
+
+            Assert.Null(thrown);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
+
+            // Nothing was left half released: the graph can be subscribed to and released again.
+            last.Subscribe(new RecordingObserver<int>()).Dispose();
+            Assert.Equal(0, source.WatcherCount);
+
+            void DisposeWhereStackRunsLow(int depth)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[depth % padding.Length] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                {
+                    DisposeWhereStackRunsLow(depth + 1);
+                    GC.KeepAlive(padding[0]);
+                    return;
+                }
+
+                try
+                {
+                    subscription.Dispose();
+                }
+                catch (Exception exception)
+                {
+                    thrown = exception;
+                }
+            }
+        });
+    }
+
+    [Fact]
+    public void An_inputs_own_dispose_can_subscribe_to_an_input_released_before_it()
+    {
+        // The left input is a derived state, released first. The right one is not Oahu's own, and its dispose
+        // subscribes to the left one, which by then must be released and not still in the middle of it.
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var left = OahuState.Derive(source, static value => value * 2);
+        var right = new HandWrittenState<int>(10);
+        var sum = OahuState.Derive(left, right, static (x, y) => x + y);
+        var subscription = sum.Subscribe(new RecordingObserver<int>());
+
+        var late = new RecordingObserver<int>();
+        IDisposable? lateSubscription = null;
+        right.Disposing = () => lateSubscription = left.Subscribe(late);
+        subscription.Dispose();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([2], late.Values);
+        Assert.Equal(1, source.WatcherCount);
+        Assert.Equal(0, right.Observers);
+
+        lateSubscription!.Dispose();
+        Assert.Equal(0, source.WatcherCount);
+    }
+
+    [Fact]
+    public void An_inputs_own_dispose_finds_a_state_it_released_ready_to_use_again()
+    {
+        // An input that is not Oahu's own holds a subscription to a derived state. Its dispose releases that
+        // subscription and at once subscribes to the same state again.
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var inner = OahuState.Derive(OahuState.Derive(source, static value => value + 1), static value => value * 2);
+        var holder = new HandWrittenState<int>(0);
+        var held = inner.Subscribe(new RecordingObserver<int>());
+        var outer = OahuState.Derive(holder, static value => value);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+
+        var again = new RecordingObserver<int>();
+        IDisposable? againSubscription = null;
+        holder.Disposing = () =>
+        {
+            held.Dispose();
+            Assert.Equal(0, source.WatcherCount);
+            againSubscription = inner.Subscribe(again);
+        };
+        subscription.Dispose();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([4], again.Values);
+        Assert.Equal(1, source.WatcherCount);
+
+        againSubscription!.Dispose();
+        Assert.Equal(0, source.WatcherCount);
+    }
+
+    [Fact]
+    public void A_release_made_by_a_watchs_thread_check_is_finished_in_place_and_not_left_for_later()
+    {
+        // While one state releases its inputs, the first of them ends the loop, from another thread. The second is a
+        // watch of a derived state, and its thread check, on the loop that has ended, releases the inputs of every
+        // state that has one that is not Oahu's own. That must happen there, before the watch releases its own state.
+        var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var inner = OahuState.Derive(source, static value => value + 1);
+        var ending = new HandWrittenState<int>(0);
+        var outer = OahuState.Derive(ending, inner, static (x, y) => x + y);
+        var other = new HandWrittenState<int>(0);
+        var elsewhere = OahuState.Derive(other, static value => value);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+        var kept = elsewhere.Subscribe(new RecordingObserver<int>());
+
+        ending.Disposing = () => OtherThread.Run(host.Dispose);
+        var watchersWhenOtherWasReleased = -1;
+        other.Disposing = () => watchersWhenOtherWasReleased = source.WatcherCount;
+        subscription.Dispose();
+
+        // The inner state was still watching its source: its release is the watch's last step, and comes after.
+        Assert.Equal(1, watchersWhenOtherWasReleased);
+        Assert.Equal(0, source.WatcherCount);
+        Assert.Equal(0, other.Observers);
+        Assert.Empty(host.Sink.Faults);
+        kept.Dispose();
+    }
+
+    [Fact]
+    public void A_watch_refused_for_want_of_stack_releases_what_was_watched_before_it()
+    {
+        // The second input is too deep to watch on this stack, after the first one, also deep, was watched.
+        OnThread(512, () =>
+        {
+            using var host = new LoopHarness();
+            var first = new StateSource<int>(1);
+            var second = new StateSource<int>(1);
+            var shallow = DeepThroughOtherStates(first, levels: 400);
+            var deep = DeepThroughOtherStates(second, levels: 2000);
+            var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
+
+            Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
+
+            Assert.Equal(0, first.WatcherCount);
+            Assert.Equal(0, second.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
+    // the depth count again, so that the chain can be deeper than the limit.
+    private static IOahuState<int> DeepThroughOtherStates(IOahuState<int> source, int levels, int every = 200)
+    {
+        var last = source;
+        for (var level = 1; level <= levels; level++)
+        {
+            last = OahuState.Derive(last, static value => value + 1);
+            if (level % every == 0)
+                last = new PassThrough<int>(last);
+        }
+
+        return last;
+    }
+
+    /// <summary>A state that is not Oahu's own and hands everything on to another state.</summary>
+    private sealed class PassThrough<T>(IOahuState<T> inner) : IOahuState<T>
+    {
+        public T Current => inner.Current;
+
+        public IDisposable Subscribe(IObserver<T> observer) => inner.Subscribe(observer);
+    }
+
+    private static void OnThread(int stackKb, Action action)
     {
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
         var thread = new Thread(
@@ -1959,10 +2463,83 @@ public sealed class DerivedStateTests
                     thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
                 }
             },
-            512 * 1024);
+            stackKb * 1024);
         thread.Start();
         thread.Join();
         thrown?.Throw();
+    }
+
+    /// <summary>A struct one field larger than a derived state may carry: 513 doubles held inline.</summary>
+    private struct TooLarge
+    {
+        private Doubles _doubles;
+
+        public double First
+        {
+            readonly get => _doubles[0];
+            set => _doubles[0] = value;
+        }
+
+        [System.Runtime.CompilerServices.InlineArray(513)]
+        private struct Doubles
+        {
+            private double _first;
+        }
+    }
+
+    /// <summary>A struct of 4 KiB, the largest a derived state may carry: 512 doubles held inline.</summary>
+    private struct Huge : IEquatable<Huge>
+    {
+        private Doubles _doubles;
+
+        public readonly double this[int index] => _doubles[index];
+
+        public static Huge Of(double first)
+        {
+            var huge = default(Huge);
+            huge._doubles[0] = first;
+            return huge;
+        }
+
+        public readonly bool Equals(Huge other) => _doubles[0].Equals(other._doubles[0]);
+
+        public override readonly bool Equals(object? obj) => obj is Huge other && Equals(other);
+
+        public override readonly int GetHashCode() => _doubles[0].GetHashCode();
+
+        [System.Runtime.CompilerServices.InlineArray(512)]
+        private struct Doubles
+        {
+            private double _first;
+        }
+    }
+
+    /// <summary>A struct of 1 KiB: 128 doubles held inline.</summary>
+    private struct Large : IEquatable<Large>
+    {
+        private Doubles _doubles;
+
+        public double this[int index] => _doubles[index];
+
+        public static Large Of(double first)
+        {
+            var large = default(Large);
+            large._doubles[0] = first;
+            return large;
+        }
+
+        public readonly bool Equals(Large other) =>
+            ((ReadOnlySpan<double>)_doubles).SequenceEqual(other._doubles);
+
+        public override readonly bool Equals(object? obj) => obj is Large other && Equals(other);
+
+        public override readonly int GetHashCode() => _doubles[0].GetHashCode();
+
+        [System.Runtime.CompilerServices.InlineArray(128)]
+        private struct Doubles
+        {
+            private double _first;
+        }
     }
 
     [Fact]

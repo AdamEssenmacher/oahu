@@ -14,9 +14,14 @@ internal interface IOahuWatchedState
 
     /// <summary>
     /// Starts telling <paramref name="watcher"/> of each change. It binds the state and checks the thread as a
-    /// subscribe does, and replays nothing. Disposing the result stops it, on the loop's thread.
+    /// subscribe does, and replays nothing. Disposing <paramref name="watch"/> stops it, on the loop's thread.
     /// </summary>
-    IDisposable Watch(IOahuStateWatcher watcher);
+    /// <returns>
+    /// Null, or why the state refused the watch, and then <paramref name="watch"/> is null. The refusal is returned
+    /// and not thrown: a derived state watches its inputs level by level, and an exception handler at each level,
+    /// to release what that level had watched, would run on top of the stack the failure left, and overflow it.
+    /// </returns>
+    Exception? TryWatch(IOahuStateWatcher watcher, out IDisposable? watch);
 
     /// <summary>
     /// Binds and checks the thread as a watch would, without adding a watcher. The set avoids checking shared inputs
@@ -39,6 +44,46 @@ internal interface IOahuWatchedState
     long CurrentVersion();
 }
 
+/// <summary>A derived state whose inputs <see cref="StateWatch.Release"/> stops watching.</summary>
+internal interface IOahuReleasing
+{
+    /// <summary>
+    /// Releases what watching one input returned, if it is still there, and then clears it from
+    /// <paramref name="inputs"/>. A failure of the input's own code is a fault.
+    /// </summary>
+    /// <param name="inputs">What watching each input returned.</param>
+    /// <param name="index">The one to release.</param>
+    /// <param name="next">
+    /// The derived state that this left with no observer and no watcher, if the input was a watch or subscription of
+    /// Oahu's own: the state to release next. Null otherwise.
+    /// </param>
+    /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
+    void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
+
+    /// <summary>
+    /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
+    /// of the app interrupted it and what was not released is kept for another try.
+    /// </summary>
+    void Released(bool completed);
+}
+
+/// <summary>What watching a state of Oahu's own, or subscribing to one, returned.</summary>
+/// <remarks>
+/// Its <see cref="IDisposable.Dispose"/> is for anyone: it detaches, and if that leaves its state with no observer and
+/// no watcher, it has the state release its own inputs before it returns. <see cref="Release"/> is for the loop in
+/// <see cref="StateWatch.Release"/>, which is releasing a graph: it detaches in the same way, and hands the state back
+/// to that loop to release, so that the loop does not go a level deeper for each state. Either one checks its thread
+/// first, and on a loop that has ended that check can release other states' inputs, which runs the app's code.
+/// </remarks>
+internal interface IOahuWatching : IDisposable
+{
+    /// <summary>Detaches, and gives the state this leaves unused, with its inputs, or null.</summary>
+    void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs);
+}
+
+/// <summary>Has a watcher hear of one input's changes, as <see cref="StateWatch.Attach"/> does.</summary>
+internal delegate Exception? WatchInput(IOahuStateWatcher watcher, out IDisposable? watch);
+
 /// <summary>What a watched state, or the observer of any other state, tells a derived state.</summary>
 internal interface IOahuStateWatcher
 {
@@ -60,6 +105,129 @@ internal interface IOahuStateWatcher
 
 internal static class StateWatch
 {
+    private const string OutOfStackMessage =
+        "A derived state ran out of stack. Reading, subscribing to and changing a derived state take stack for each " +
+        "derived state it is computed through, and more the larger a struct value is. Make the graph shallower, or " +
+        "carry large values in a reference type, such as a record class.";
+
+    /// <summary>
+    /// Throws if the thread is nearly out of stack. Called by each step that goes one derived state deeper, before
+    /// it changes anything, so that a graph too deep for its thread fails with an exception that can be caught. A
+    /// stack overflow ends the process.
+    /// </summary>
+    /// <remarks>
+    /// The runtime tells only whether a fixed reserve is left: about 118 KiB as measured on the desktop runtime on
+    /// arm64, and not measured elsewhere. One level of a read takes about five times the size of a struct value,
+    /// measured there in a Release build. So the check covers values of up to a few kilobytes. One level of a
+    /// larger struct can take more than the reserve, and then the stack overflows after the check has passed, which
+    /// is why <see cref="CheckValueSize"/> refuses one.
+    /// </remarks>
+    /// <exception cref="InsufficientExecutionStackException">The thread is nearly out of stack.</exception>
+    internal static void EnsureStack()
+    {
+        if (OutOfStack() is { } failure)
+            throw failure;
+    }
+
+    // The releases in progress on this thread, innermost last.
+    [ThreadStatic]
+    private static List<Releasing>? t_releasing;
+
+    /// <summary>
+    /// Has <paramref name="state"/> stop watching <paramref name="inputs"/>, one after another, each with all that
+    /// its release leads to, before the next. It is done when this returns.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Releasing an input that is a derived state can leave that state unused, so that it releases its own inputs,
+    /// and so on down a graph. Done by one call inside another, that takes stack for every level, and a release
+    /// cannot be undone halfway if the stack runs out. So the states that are releasing are kept in a list, and this
+    /// loop works through them, innermost first, which is the order the calls would have had.
+    /// </para>
+    /// <para>
+    /// A watch or subscription of Oahu's own, released by this loop, does not release its state: it hands the state
+    /// back, and the loop adds it to the list. Nothing else tells the loop what comes next. An input's own
+    /// disposable is disposed by calling it. If its code releases a state of Oahu's, by disposing a subscription,
+    /// that is a call of this method from inside this one, and it is finished before that code goes on. That takes
+    /// a level of stack for each such disposable in a row, as its own code does.
+    /// </para>
+    /// </remarks>
+    internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
+    {
+        var releasing = t_releasing ??= [];
+        var outer = releasing.Count;
+        releasing.Add(new Releasing(state, inputs));
+        try
+        {
+            while (releasing.Count > outer)
+            {
+                var innermost = releasing[^1];
+                if (innermost.Next == innermost.Inputs.Length)
+                {
+                    releasing.RemoveAt(releasing.Count - 1);
+                    innermost.State.Released(completed: true);
+                    continue;
+                }
+
+                var index = innermost.Next;
+                releasing[^1] = innermost with { Next = index + 1 };
+                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
+                if (next is not null)
+                    releasing.Add(new Releasing(next, nextInputs!));
+            }
+        }
+        finally
+        {
+            // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
+            // released. The loop's owner releases them when it tries again, for a state that has an input that is
+            // not Oahu's own, which is what the loop keeps track of. For any other state nothing tries again.
+            while (releasing.Count > outer)
+            {
+                var interrupted = releasing[^1];
+                releasing.RemoveAt(releasing.Count - 1);
+                interrupted.State.Released(completed: false);
+            }
+        }
+    }
+
+    private readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
+
+    /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
+    internal const int MaxValueSize = 4096;
+
+    /// <summary>
+    /// Throws if <typeparamref name="T"/> is a struct larger than <see cref="MaxValueSize"/>. At that size one level
+    /// of a read takes about 20 KiB for a state that keeps its value, whatever the number of inputs: its inputs are
+    /// brought up to date before its function is called, so only its own value is on the stack while a read goes
+    /// deeper. For a state that keeps nothing, the function's arguments are on the stack as the last one is read:
+    /// with four inputs of this size a level takes about 36 KiB. Both are inside the reserve
+    /// <see cref="EnsureStack"/> can vouch for, which is about 118 KiB where it was measured.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The type is a struct that is too large.</exception>
+    internal static void CheckValueSize<T>()
+    {
+        if (typeof(T).IsValueType && System.Runtime.CompilerServices.Unsafe.SizeOf<T>() > MaxValueSize)
+        {
+            // The same text whatever the culture of the thread, as every message of Oahu's is.
+            var size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+            throw new InvalidOperationException(string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"A derived state's value, and the values of its inputs, may be structs of at most {MaxValueSize:N0} " +
+                $"bytes, and {typeof(T)} takes {size:N0}. Reading a derived state takes stack in proportion to the " +
+                $"size of a struct value, for each derived state it is computed through. Carry the value in a " +
+                $"reference type, such as a record class."));
+        }
+    }
+
+    /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
+    /// <remarks>It is given this call's stack trace, which names the state that ran out, since it may never be thrown
+    /// from here.</remarks>
+    internal static InsufficientExecutionStackException? OutOfStack() =>
+        System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? null
+            : (InsufficientExecutionStackException)System.Runtime.ExceptionServices.ExceptionDispatchInfo
+                .SetCurrentStackTrace(new InsufficientExecutionStackException(OutOfStackMessage));
+
     // Moves on every change of every source, on any thread. A derived state that has checked its inputs since the
     // last move need not check them again, so one change costs each derived state one check, whatever the paths.
     private static long s_changes;
@@ -117,12 +285,12 @@ internal static class StateWatch
     }
 
     /// <summary>
-    /// The greatest depth a derived state may have. Watching, collecting a change, releasing a watch and computing a
-    /// value each take stack for every level, and a stack overflow ends the process and cannot be caught. A graph
+    /// The greatest depth a derived state may have. Watching, collecting a change and computing a value each take
+    /// stack for every level, and a stack overflow ends the process and cannot be caught. A graph
     /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
     /// frames: a Debug build, another processor, the functions' own locals. It does not make a graph safe whatever
     /// its values are: a level's frames grow with the size of a struct value, and 256 levels of 1 KiB structs
-    /// overflow a 1 MiB stack.
+    /// need more than a 1 MiB stack. <see cref="EnsureStack"/> is what keeps that from ending the process.
     /// </summary>
     internal const int MaxDepth = 256;
 
@@ -133,8 +301,24 @@ internal static class StateWatch
     /// Has <paramref name="watcher"/> hear of the changes of <paramref name="input"/>: as it changes, if it is a state
     /// of Oahu's own, and otherwise as it delivers.
     /// </summary>
-    internal static IDisposable Attach<T>(IOahuState<T> input, IOahuStateWatcher watcher) =>
-        input is IOahuWatchedState watched ? watched.Watch(watcher) : input.Subscribe(new Delivered<T>(watcher));
+    /// <returns>Null, or why the input refused, as <see cref="IOahuWatchedState.TryWatch"/> says.</returns>
+    internal static Exception? Attach<T>(IOahuState<T> input, IOahuStateWatcher watcher, out IDisposable? watch)
+    {
+        if (input is IOahuWatchedState watched)
+            return watched.TryWatch(watcher, out watch);
+
+        // The one place an input's own code runs. Caught here, at the level it was thrown, and handed back.
+        try
+        {
+            watch = input.Subscribe(new Delivered<T>(watcher));
+            return null;
+        }
+        catch (Exception refusal)
+        {
+            watch = null;
+            return refusal;
+        }
+    }
 
     // The observer a derived state gives a state that cannot be watched. Such a state never completes or fails; one
     // that does anyway tells the derived state nothing.

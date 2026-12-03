@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -9,7 +10,7 @@ namespace AdamE.Oahu;
 /// does, so it has no lifetime of its own.
 /// </summary>
 internal sealed class DerivedState<T>
-    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
+    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher, IOahuReleasing
 {
     private const string NoLoopMessage =
         "A derived state was subscribed to on a thread that has no Oahu loop. A derived state binds to the loop of " +
@@ -37,7 +38,7 @@ internal sealed class DerivedState<T>
         "fold, such as a total over the items of a list, in one derived state over the list.";
 
     private readonly DerivedComputation<T> _compute;
-    private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
+    private readonly WatchInput[] _attach;
     private readonly int _depth;
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
@@ -96,7 +97,7 @@ internal sealed class DerivedState<T>
     /// <param name="inputs">The states read by <paramref name="compute"/>, in order.</param>
     internal DerivedState(
         DerivedComputation<T> compute,
-        Func<IOahuStateWatcher, IDisposable>[] attach,
+        WatchInput[] attach,
         int depth,
         params object[] inputs)
     {
@@ -106,7 +107,7 @@ internal sealed class DerivedState<T>
         _compute = compute;
         _attach = attach;
         _depth = depth;
-        _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
+        _observers = new StateObservers<T>(DisposedOffThreadMessage, this, TakeInputsIfUnused);
 
         if (Array.TrueForAll(inputs, static input => input is IOahuWatchedState { IsVersioned: true }))
         {
@@ -138,7 +139,7 @@ internal sealed class DerivedState<T>
                 return UpToDate(out _);
 
             var evaluation = new DerivedEvaluation(_hasSharedInputs);
-            return _compute(ref evaluation);
+            return Compute(ref evaluation);
         }
     }
 
@@ -149,7 +150,14 @@ internal sealed class DerivedState<T>
     DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
-        _seen is not null ? UpToDate(out _) : _compute(ref evaluation);
+        _seen is not null ? UpToDate(out _) : Compute(ref evaluation);
+
+    // For a state that keeps nothing. Each derived input the function reads is one level deeper.
+    private T Compute(ref DerivedEvaluation evaluation)
+    {
+        StateWatch.EnsureStack();
+        return _compute(ref evaluation);
+    }
 
     bool IOahuWatchedState.IsVersioned => _seen is not null;
 
@@ -182,9 +190,9 @@ internal sealed class DerivedState<T>
                 generation = _generation;
             }
 
-            // From here on, anything that throws leaves nothing kept: an input as it is brought up to date, the
-            // function, or the comparison. The next read then has nothing to compare with, and stores what it
-            // computes.
+            // From here on, anything that throws leaves nothing kept: the check for stack, an input as it is brought up
+            // to date, the function, or the comparison. The next read then has nothing to compare with, and stores
+            // what it computes.
             //
             // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
             // each level of a graph, and a handler at each level would run on top of the stack the failure left: a
@@ -192,6 +200,9 @@ internal sealed class DerivedState<T>
             var settled = false;
             try
             {
+                // Each input brought up to date below is one level deeper, and so is each one the function reads.
+                StateWatch.EnsureStack();
+
                 // Each input is brought up to date here, which is what makes one read compute each state once. The
                 // versions are taken before the function reads the values: a version that is older than its value
                 // only costs another computation.
@@ -279,31 +290,58 @@ internal sealed class DerivedState<T>
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread();
-        WatchInputs(loop);
+        if (WatchInputs(loop) is { } refusal)
+            ExceptionDispatchInfo.Throw(refusal);
+
+        // The inputs are released after the handler has ended, not inside it: a handler runs on top of the stack the
+        // failure left, and releasing a deep graph there could overflow it.
         T value;
+        ExceptionDispatchInfo? failed = null;
         try
         {
             value = Current;
         }
-        catch
+        catch (Exception failure)
+        {
+            failed = ExceptionDispatchInfo.Capture(failure);
+            value = default!;
+        }
+
+        if (failed is not null)
         {
             StopWatchingIfUnused();
-            throw;
+            failed.Throw();
         }
 
         return _observers.Add(loop, observer, value);
     }
 
-    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
+    Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
-        var loop = BindAndCheckThread();
-        WatchInputs(loop);
+        watch = null;
+        OahuLoop loop;
+        try
+        {
+            loop = BindAndCheckThread();
+        }
+        catch (Exception refusal) when (refusal is InvalidOperationException)
+        {
+            // No loop, another thread, or busy: thrown and caught at this level, and handed back.
+            return refusal;
+        }
+
+        if (WatchInputs(loop) is { } failure)
+            return failure;
+
         (_watchers ??= []).Add(watcher);
-        return new Watching(this, loop, watcher);
+        watch = new Watching(this, loop, watcher);
+        return null;
     }
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs)
     {
+        // No stack check here, as none where a change is collected: this carries no value and stops at an input that
+        // is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
         BindAndCheckThread();
         if (_inputs is null)
             CheckInputWatchThreads(checkedInputs);
@@ -328,6 +366,9 @@ internal sealed class DerivedState<T>
         // Several paths from one change reach this state; the first one is enough.
         if (!_loop!.TakesWork || _lastChange == change)
             return;
+
+        // No stack check here, unlike the other steps that go a level deeper: this one carries no value and stops at
+        // an input that is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
         _lastChange = change;
 
         changed.Add(this);
@@ -394,26 +435,50 @@ internal sealed class DerivedState<T>
         return loop;
     }
 
-    private void WatchInputs(OahuLoop loop)
+    // Starts watching the inputs, unless it is watching them. Returns null, or why an input refused, and then no
+    // input stays watched. The refusal comes back as a value from every level, as TryWatch says.
+    private Exception? WatchInputs(OahuLoop loop)
     {
         if (_inputs is not null)
-            return;
+            return null;
+
+        // Each derived input watched below is one level deeper.
+        if (StateWatch.OutOfStack() is { } outOfStack)
+            return outOfStack;
 
         if (_releaseAtLoopEnd is not null && !loop.TakesWork)
         {
-            // Replay still observes the built-in inputs' affinity, even though it does not keep them watched.
-            if (_builtInInputs.Length > 0)
-                CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance));
-            return;
+            // Replay still observes the built-in inputs' affinity, even though it does not keep them watched. A
+            // refusal is thrown from wherever in the graph it is found, with no handler on the way, and is caught
+            // here once, to be handed back as every other refusal is.
+            try
+            {
+                if (_builtInInputs.Length > 0)
+                    CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance));
+            }
+            catch (Exception wrongThread) when (wrongThread is InvalidOperationException)
+            {
+                return wrongThread;
+            }
+
+            return null;
         }
 
         var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
+        Exception? refusal = null;
         _switching = true;
         try
         {
             for (; attached < inputs.Length; attached++)
-                inputs[attached] = _attach[attached](this);
+            {
+                // As one bound to another thread's loop does. The refusal comes back as a value.
+                refusal = _attach[attached](this, out var watch);
+                if (refusal is not null)
+                    break;
+
+                inputs[attached] = watch;
+            }
         }
         finally
         {
@@ -425,73 +490,119 @@ internal sealed class DerivedState<T>
                     loop.ReleaseOnEnd(_releaseAtLoopEnd);
             }
 
-            // A refused attachment rolls back the watches already obtained.
+            // A refused attachment rolls back the watches already obtained. None may stay watched.
             if (attached < inputs.Length)
                 StopWatchingInputs();
         }
 
+        if (refusal is not null)
+            return refusal;
+
         // An input's Subscribe may have ended the loop before its watch was registered.
         if (_releaseAtLoopEnd is not null && !loop.TakesWork)
             loop.FinishEnding();
+        return null;
     }
 
     private void StopWatchingIfUnused()
     {
-        if (_observers.Live == 0 && _watchers is not { Count: > 0 })
-            StopWatchingInputs();
+        if (TakeInputsIfUnused() is { } inputs)
+            StateWatch.Release(this, inputs);
     }
 
+    // Whatever uses this state: when its loop ends, and to roll back a watch that was refused.
     private void StopWatchingInputs()
     {
+        if (TakeInputs() is { } inputs)
+            StateWatch.Release(this, inputs);
+    }
+
+    // The inputs to release, if no observer and no watcher is left, and null otherwise. Whoever is given them must
+    // have StateWatch.Release release them, or hand them to the loop there that asked.
+    private IDisposable?[]? TakeInputsIfUnused() =>
+        _observers.Live == 0 && _watchers is not { Count: > 0 } ? TakeInputs() : null;
+
+    private IDisposable?[]? TakeInputs()
+    {
         if (_switching || _inputs is not { } inputs)
+            return null;
+
+        // Busy from now until the inputs are released, which StateWatch.Release does without going a level deeper for
+        // each derived input: it needs no stack check, and cannot stop halfway for want of stack. Each input is
+        // released, with all that leads to, before the next.
+        _switching = true;
+        return inputs;
+    }
+
+    void IOahuReleasing.ReleaseInput(
+        IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs)
+    {
+        next = null;
+        nextInputs = null;
+        if (inputs[index] is not { } input)
             return;
 
         var loop = _loop!;
-        _switching = true;
         try
         {
-            for (var i = 0; i < inputs.Length; i++)
-            {
-                if (inputs[i] is not { } input)
-                    continue;
-
-                try
-                {
-                    input.Dispose();
-                }
-                catch (Exception fault) when (!loop.IsEndOfApp(fault))
-                {
-                    // An input's Dispose must not throw. Report the fault and release the remaining subscriptions.
-                    loop.RaiseFault(fault);
-                }
-
-                // A nested end of the app can interrupt Dispose. Keep that input and all remaining ones pending.
-                inputs[i] = null;
-            }
-
-            _inputs = null;
-            if (_releaseAtLoopEnd is not null)
-                loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
+            // A watch or subscription of Oahu's own hands back the state to release next. Anything else is the
+            // input's own, and is disposed by calling it.
+            if (input is IOahuWatching own)
+                own.Release(out next, out nextInputs);
+            else
+                input.Dispose();
         }
-        finally
+        catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
-            _switching = false;
+            // An input's Dispose must not throw. A state of Oahu's own does not. One that is not, and throws, has
+            // broken the state contract: that is a fault, and never thrown to the caller, so that what the caller is
+            // thrown is always the outcome of its own call. The remaining inputs are still released.
+            loop.RaiseFault(fault);
         }
+
+        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones are then
+        // kept. The loop's owner releases them when it tries again, if this state has an input that is not Oahu's
+        // own.
+        inputs[index] = null;
     }
 
-    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
+    void IOahuReleasing.Released(bool completed)
+    {
+        _switching = false;
+        if (!completed)
+            return;
+
+        _inputs = null;
+        if (_releaseAtLoopEnd is not null)
+            _loop!.RemoveReleaseOnEnd(_releaseAtLoopEnd);
+    }
+
+    private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {
         private bool _disposed;
 
+        // Only a derived state holds a watch, and it releases it through the loop in StateWatch.Release, which calls
+        // Release below. This is here for what a dispose must mean, and nothing of Oahu's calls it.
         public void Dispose()
         {
+            Release(out var next, out var nextInputs);
+            if (next is not null)
+                StateWatch.Release(next, nextInputs!);
+        }
+
+        public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
+        {
+            next = null;
+            nextInputs = null;
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;
 
             _disposed = true;
             state._watchers!.Remove(watcher);
-            state.StopWatchingIfUnused();
+            nextInputs = state.TakeInputsIfUnused();
+            if (nextInputs is not null)
+                next = state;
         }
     }
 }

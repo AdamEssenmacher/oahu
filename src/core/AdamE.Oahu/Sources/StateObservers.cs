@@ -8,15 +8,17 @@ namespace AdamE.Oahu;
 /// keep the same rules. The loop's thread only.
 /// </summary>
 /// <param name="disposedOffThreadMessage">The fault message for a subscription disposed off the loop's thread.</param>
-/// <param name="removed">
-/// If given, called synchronously on the loop's thread after the observer is detached and <see cref="Live"/> is
-/// updated. This includes when <see cref="Add"/> rolls back a subscription because the loop's end-of-app exception
-/// escaped the replay. The callback may call user code. During <see cref="Deliver"/>, the detached subscription
-/// stays in the list until delivery ends. The callback must guard its subscription changes against reentrancy and
-/// let the loop schedule any resulting delivery on this instance. It must handle ordinary exceptions from user code
-/// and may let the loop's end-of-app exception propagate.
+/// <param name="releasing">The derived state these are the observers of, or null for a source.</param>
+/// <param name="takeInputsIfUnused">
+/// For a derived state: called on the loop's thread after an observer is detached and <see cref="Live"/> is updated,
+/// also when <see cref="Add"/> rolls back a subscription because the loop's end of the app escaped the replay. It
+/// returns the state's inputs to release if nothing uses the state any more, and null otherwise. It runs none of the
+/// app's code. During <see cref="Deliver"/>, the detached subscription stays in the list until delivery ends.
 /// </param>
-internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action? removed = null)
+internal sealed class StateObservers<T>(
+    string disposedOffThreadMessage,
+    IOahuReleasing? releasing = null,
+    Func<IDisposable?[]?>? takeInputsIfUnused = null)
 {
     // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
     // so that the delivery's indexes hold.
@@ -44,7 +46,7 @@ internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action?
         catch
         {
             // Only the end of the app gets here. The caller gets no subscription to dispose, so none may stay.
-            subscription.Detach();
+            subscription.DetachAndRelease();
             throw;
         }
 
@@ -106,18 +108,21 @@ internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action?
         }
     }
 
-    private void Remove(Subscription subscription)
+    // Returns the inputs of the derived state these are the observers of, if that left it unused.
+    private IDisposable?[]? Remove(Subscription subscription)
     {
         Live--;
         if (_delivering)
             _disposedWhileDelivering = true;
         else
             _subscriptions.Remove(subscription);
-        removed?.Invoke();
+        return takeInputsIfUnused?.Invoke();
     }
 
+    // An IOahuWatching, as a watch is: a state that is not Oahu's own may hand this subscription on as its own, and a
+    // derived state over it then releases this, and through it the state it is a subscription to.
     private sealed class Subscription(StateObservers<T> owner, OahuLoop loop, IObserver<T> observer, T last)
-        : IDisposable
+        : IOahuWatching
     {
         // Null once disposed, so that the state holds the observer no longer.
         public IObserver<T>? Observer { get; private set; } = observer;
@@ -127,21 +132,44 @@ internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action?
 
         public void Dispose()
         {
-            loop.CheckThread(owner.DisposedOffThreadMessage);
-            Detach();
+            Release(out var next, out var nextInputs);
+            if (next is not null)
+                StateWatch.Release(next, nextInputs!);
         }
 
-        // The loop's thread only.
-        public void Detach()
+        public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
         {
+            next = null;
+            nextInputs = null;
+            loop.CheckThread(owner.DisposedOffThreadMessage);
+            Detach(out next, out nextInputs);
+        }
+
+        // The loop's thread only. With no thread check: the caller has made it, or is on the loop's thread by its
+        // own rules.
+        public void DetachAndRelease()
+        {
+            Detach(out var next, out var nextInputs);
+            if (next is not null)
+                StateWatch.Release(next, nextInputs!);
+        }
+
+        private void Detach(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
+        {
+            next = null;
+            nextInputs = null;
             if (Observer is null)
                 return;
 
             Observer = null;
             Last = default!;
-            owner.Remove(this);
+            nextInputs = owner.Remove(this);
+            if (nextInputs is not null)
+                next = owner.Releasing;
         }
     }
 
     private string DisposedOffThreadMessage => disposedOffThreadMessage;
+
+    private IOahuReleasing? Releasing => releasing;
 }

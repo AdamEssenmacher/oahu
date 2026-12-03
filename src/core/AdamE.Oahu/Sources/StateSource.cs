@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -262,12 +263,28 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         StateWatch.NoteChange();
     }
 
-    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
+    Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
-        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        watch = null;
+        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop);
+        if (loop is null)
+        {
+            // Never thrown from here, so given this call's stack trace by hand: it names the source that refused.
+            return ExceptionDispatchInfo.SetCurrentStackTrace(new InvalidOperationException(NoLoopMessage));
+        }
+
+        try
+        {
+            loop.CheckThread(SubscribedOffThreadMessage);
+        }
+        catch (OahuFaultException fault)
+        {
+            return fault;
+        }
 
         (_watchers ??= []).Add(watcher);
-        return new Watching(this, loop, watcher);
+        watch = new Watching(this, loop, watcher);
+        return null;
     }
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
@@ -317,12 +334,17 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         }
     }
 
-    private sealed class Watching(StateSource<T> source, OahuLoop loop, IOahuStateWatcher watcher) : IDisposable
+    private sealed class Watching(StateSource<T> source, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {
         private bool _disposed;
 
-        public void Dispose()
+        public void Dispose() => Release(out _, out _);
+
+        // A source has no inputs of its own, so there is never a state to release next.
+        public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
         {
+            next = null;
+            nextInputs = null;
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;
