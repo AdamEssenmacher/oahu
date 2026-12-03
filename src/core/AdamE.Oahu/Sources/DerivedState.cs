@@ -43,7 +43,13 @@ internal sealed class DerivedState<T>
 
     // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
     // when the inputs were last found unchanged, and _version moves when a computed value differs from the one
-    // before. Read and written wherever Current is read, which is not checked: the loop's thread, by the rules.
+    // before.
+    //
+    // All of it is read and written under the monitor of _seen, on whatever thread reads Current: reading Current is
+    // not checked, and a read writes here. Without the lock, a read on another thread could leave an old value
+    // beside new versions, and the loop's thread would go on giving that value. The state's function and the
+    // value's Equals run under it. A state takes its inputs' locks while it holds its own, and never the other way,
+    // so the locks cannot deadlock on each other.
     private readonly long[]? _seen;
     private bool _kept;
     private T _value = default!;
@@ -108,7 +114,7 @@ internal sealed class DerivedState<T>
         get
         {
             if (_versioned is not null)
-                return UpToDate();
+                return UpToDate(out _);
 
             var evaluation = new DerivedEvaluation(_hasSharedInputs);
             return _compute(ref evaluation);
@@ -122,24 +128,35 @@ internal sealed class DerivedState<T>
     DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
-        _versioned is not null ? UpToDate() : _compute(ref evaluation);
+        _versioned is not null ? UpToDate(out _) : _compute(ref evaluation);
 
     bool IOahuWatchedState.IsVersioned => _versioned is not null;
 
     long IOahuWatchedState.CurrentVersion()
     {
-        UpToDate();
-        return _version;
+        UpToDate(out var version);
+        return version;
     }
 
-    // The kept value, computed again first if an input's version has moved since it was computed. Only for a state
-    // whose inputs are all versioned.
-    private T UpToDate()
+    // The kept value and its version, computed again first if an input's version has moved since it was computed.
+    // Only for a state whose inputs are all versioned.
+    private T UpToDate(out long version)
+    {
+        lock (_seen!)
+        {
+            return UpToDateLocked(out version);
+        }
+    }
+
+    private T UpToDateLocked(out long version)
     {
         // Read before the inputs, so that a change made while this runs is found by the next read.
         var changes = StateWatch.Changes;
         if (_kept && _checked == changes)
+        {
+            version = _version;
             return _value;
+        }
 
         // Each input is brought up to date here, which is what makes one read compute each state once. The versions
         // are taken before the function reads the values: a version that is older than its value only costs another
@@ -154,12 +171,12 @@ internal sealed class DerivedState<T>
         var previous = _value;
         for (var i = 0; i < inputs.Length; i++)
         {
-            var version = inputs[i].CurrentVersion();
-            if (seen[i] != version)
+            var inputVersion = inputs[i].CurrentVersion();
+            if (seen[i] != inputVersion)
             {
                 _kept = false;
                 _value = default!;
-                seen[i] = version;
+                seen[i] = inputVersion;
             }
         }
 
@@ -176,6 +193,7 @@ internal sealed class DerivedState<T>
         }
 
         _checked = changes;
+        version = _version;
         return _value;
     }
 

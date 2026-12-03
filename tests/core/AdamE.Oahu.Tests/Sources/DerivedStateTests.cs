@@ -1329,6 +1329,57 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Reads_on_another_thread_never_change_what_the_writing_thread_reads()
+    {
+        var source = new StateSource<int>(0);
+        var boxed = OahuState.Derive(source, value => new Boxed(value));
+        var doubled = OahuState.Derive(source, value => value * 2);
+        var both = OahuState.Derive(boxed, doubled, (box, twice) => (Box: box, Twice: twice));
+        var above = OahuState.Derive(both, pair => pair.Box.Number + pair.Twice);
+
+        // The other thread only reads, which is not checked and may give it stale values. It ignores what it reads.
+        var stop = false;
+        Exception? readerFailure = null;
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                while (!Volatile.Read(ref stop))
+                {
+                    GC.KeepAlive(above.Current);
+                    GC.KeepAlive(both.Current);
+                    GC.KeepAlive(boxed.Current);
+                }
+            }
+            catch (Exception exception)
+            {
+                readerFailure = exception;
+            }
+        });
+        reader.Start();
+        try
+        {
+            // This thread sets and reads, as the loop's thread does. Each read must give the value just set.
+            for (var value = 1; value <= 200_000; value++)
+            {
+                source.Set(value);
+                var (box, twice) = both.Current;
+                if (box is null || box.Number != value || twice != value * 2 || above.Current != value * 3)
+                    Assert.Fail($"After a set of {value}: box {box?.Number.ToString() ?? "null"}, twice {twice}.");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            reader.Join();
+        }
+
+        Assert.Null(readerFailure);
+    }
+
+    private sealed record Boxed(int Number);
+
+    [Fact]
     public void Null_arguments_are_refused()
     {
         var state = new StateSource<int>(0);
