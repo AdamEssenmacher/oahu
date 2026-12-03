@@ -1419,6 +1419,57 @@ public sealed class DerivedStateTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Turn_exit_waits_for_source_binding_if_a_worker_disposes_the_loop(bool postedWork, bool refuseRetry)
+    {
+        using var host = new LoopHarness();
+        var releaseThreads = new List<int>();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => releaseThreads.Add(Environment.CurrentManagedThreadId),
+        };
+        using var subscription = OahuState.Derive(input, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+
+        var ran = false;
+        void DisposeDuringRun()
+        {
+            ran = true;
+            if (refuseRetry)
+                host.Dispatcher.Mode = PostMode.Refuses;
+            OtherThread.Run(host.Dispose);
+        }
+
+        if (postedWork)
+            host.Loop.Post(DisposeDuringRun);
+        else
+            host.Loop.Enqueue(new LoggingEntry("dispose", [], DisposeDuringRun));
+
+        // Pump a callback that starts while the loop is still live, with the source binding lock held.
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            host.Dispatcher.RunNext();
+
+            Assert.True(ran);
+            Assert.Empty(releaseThreads);
+            Assert.Equal(1, input.Observers);
+        }));
+
+        source.Set(new Paused(1, () => { }));
+
+        Assert.Equal(refuseRetry ? 0 : 1, host.Dispatcher.PostedCount);
+        Assert.Equal(refuseRetry ? 0 : 1, input.Observers);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Posted_cleanup_waits_for_source_binding_after_worker_disposal(bool postWorkFirst)
