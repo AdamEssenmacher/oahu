@@ -131,10 +131,14 @@ internal sealed class ContractValues
             // another marked Deconstruct overload with unrelated outputs.
             bool acceptsUnmarked = EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality);
             var methods = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
-                method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
-                (acceptsUnmarked || IsCompilerGenerated(method)) &&
-                method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
+                IsDeconstructSignature(method) && (acceptsUnmarked || IsCompilerGenerated(method)) &&
                 record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method))).ToArray();
+
+            // A fieldless case cannot repeat any base fields. This also rules out
+            // a lone convenience overload on a union with no positional fields.
+            var cases = record.IsAbstract && methods.Length > 0 ? UnionCases(record).ToArray() : [];
+            if (cases.Any(IsFieldlessCase))
+                return ImmutableArray<IParameterSymbol>.Empty;
 
             if (methods.Length == 1)
                 return methods[0].Parameters;
@@ -143,11 +147,11 @@ internal sealed class ContractValues
             // Select a signature that covers the fields of every property-backed match.
             var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
                 .ToArray();
-            if (record.IsAbstract && positional.Length > 1)
+            if (cases.Length > 0 && positional.Length > 1)
             {
                 // Each union case repeats the base positional fields. A legacy overload
                 // can include a declared auto-property that a case does not repeat.
-                var caseFields = UnionCases(record).Select(type => PositionalParameters(type, cancellationToken))
+                var caseFields = cases.Select(type => PositionalParameters(type, cancellationToken))
                     .Where(fields => !fields.IsEmpty).ToArray();
                 var supported = positional.Where(method => caseFields.All(fields => CoversFields(fields, method.Parameters)))
                     .ToArray();
@@ -166,6 +170,14 @@ internal sealed class ContractValues
 
     private static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+
+    private static bool IsFieldlessCase(INamedTypeSymbol type) =>
+        type.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty) &&
+        !type.GetMembers("Deconstruct").OfType<IMethodSymbol>().Any(IsDeconstructSignature);
+
+    private static bool IsDeconstructSignature(IMethodSymbol method) =>
+        method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
+        method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out);
 
     private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
     {

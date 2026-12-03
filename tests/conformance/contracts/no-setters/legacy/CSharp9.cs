@@ -29,7 +29,21 @@ public abstract record LegacySubsetUnion(string Name, int Count)
 
     public void Deconstruct(out string Name) => Name = this.Name;
 
-    public sealed record Case(string Name, int Count) : LegacySubsetUnion(Name, Count);
+    public sealed record Case(string Name, int Count) : LegacySubsetUnion(Name, Count)
+    {
+        public Case() : this("", 0) { }
+    }
+}
+
+public abstract record LegacyFieldlessUnion
+{
+    protected LegacyFieldlessUnion() { }
+    protected LegacyFieldlessUnion(int Count) => this.Count = Count;
+
+    public int Count { get; init; }
+    public void Deconstruct(out int Count) => Count = this.Count;
+
+    public sealed record Case : LegacyFieldlessUnion;
 }
 
 public abstract record LegacyNonPositionalInit(string Name)
