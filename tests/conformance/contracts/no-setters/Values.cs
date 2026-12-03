@@ -9,11 +9,18 @@ public sealed record Snapshot(string Name)
 
 public readonly record struct Reading(int Value);
 
-public abstract record Stroke
+public interface IHasKey
+{
+    string Key { get; }
+}
+
+public sealed record KeyedRow(string Key) : IHasKey;
+
+public abstract record Stroke(string Color)
 {
     public abstract int Width { get; }
 
-    public sealed record Line(int Pixels) : Stroke
+    public sealed record Line(string Color, int Pixels) : Stroke(Color)
     {
         public override int Width => Pixels;
     }
@@ -57,9 +64,42 @@ public sealed record Label(string Text)
     public string Text { get; init; } = Text;
 }
 
+public abstract record Section(string Key)
+{
+    public virtual string Key { get; init; } = Key.Trim();
+
+    public sealed record Heading(string Key) : Section(Key);
+}
+
+public sealed record RequiredLabel(string Text)
+{
+    public required string Text { get; init; } = Text;
+}
+
+public sealed record ObsoleteInitLabel(string Text)
+{
+    public string Text { get; [System.Obsolete("Use the constructor", true)] init; } = Text.Trim();
+}
+
+public sealed record ObsoletePropertyLabel([property: System.Obsolete("Use the constructor", true)] string Text);
+
 public record struct MutableReading(int Value);
 
 public sealed record ReferencedPrivateSetter(int Value)
 {
     public int Computed { get => Value; private set { } }
+}
+
+public abstract record Row(string Key)
+{
+    public sealed record Card(string Key, string Title) : Row(Key)
+    {
+        public new string Key { get; init; } = Key;
+    }
+}
+
+public sealed record InternalSetter(string Name)
+{
+    public string Name { get; internal set; } = Name;
+    public void Rename(string name) => Name = name;
 }

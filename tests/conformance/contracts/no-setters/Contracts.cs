@@ -7,6 +7,8 @@ public interface IValid
 {
     IOahuState<Snapshot> Current { get; }
     void Adjust(Reading reading);
+    IOahuState<KeyedRow> Row { get; }
+    IOahuState<ObsoletePropertyLabel> Label { get; }
     IOahuEvents<Stroke> Strokes { get; }
 }
 
@@ -38,6 +40,36 @@ public interface IComputedInit
 public interface IExplicitPositionalInit
 {
     IOahuState<Label> Current { get; }
+}
+
+[OahuContract]
+public interface IVirtualPositionalInit
+{
+    IOahuState<Section> Current { get; }
+}
+
+[OahuContract]
+public interface IRequiredPositionalInit
+{
+    IOahuState<RequiredLabel> Current { get; }
+}
+
+[OahuContract]
+public interface IObsoletePositionalInit
+{
+    IOahuState<ObsoleteInitLabel> Current { get; }
+}
+
+[OahuContract]
+public interface IHiddenPositionalInit
+{
+    IOahuState<Row> Current { get; }
+}
+
+[OahuContract]
+public interface IReferencedInternalSetter
+{
+    IOahuState<InternalSetter> Current { get; }
 }
 
 [OahuContract]

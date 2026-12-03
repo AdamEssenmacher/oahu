@@ -11,6 +11,7 @@
         <IsPackable>true</IsPackable>
         <PackageId>AdamE.Oahu</PackageId>
         <Description>Oahu for .NET (One App, Host-native UIs): C# view models with native SwiftUI and Jetpack Compose screens. The platform-neutral core.</Description>
+        <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackContractAnalyzer</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
     <ItemGroup>
@@ -19,7 +20,16 @@
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="../../analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
         <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     </ItemGroup>
+
+    <Target Name="PackContractAnalyzer" DependsOnTargets="ResolveProjectReferences">
+        <ItemGroup>
+            <TfmSpecificPackageFile Include="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'AdamE.Oahu.Analyzers'"
+                                    PackagePath="analyzers/dotnet/cs/" />
+        </ItemGroup>
+    </Target>
 
 </Project>

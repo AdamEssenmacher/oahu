@@ -1,0 +1,255 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace AdamE.Oahu.Analyzers;
+
+internal sealed class ContractValues
+{
+    private readonly INamedTypeSymbol _attribute;
+    private readonly INamedTypeSymbol _list;
+    private readonly INamedTypeSymbol? _equatable;
+    private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
+
+    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, INamedTypeSymbol? equatable,
+        ImmutableHashSet<INamedTypeSymbol> streams)
+    {
+        _attribute = attribute;
+        _list = list;
+        _equatable = equatable;
+        _streams = streams;
+    }
+
+    internal static ContractValues? Create(Compilation compilation)
+    {
+        var core = compilation.AssemblyName == "AdamE.Oahu" ? compilation.Assembly :
+            compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(assembly => assembly.Name == "AdamE.Oahu");
+        if (core?.GetTypeByMetadataName("AdamE.Oahu.OahuContractAttribute") is not { } attribute ||
+            core.GetTypeByMetadataName("AdamE.Oahu.OahuList`1") is not { } list)
+        {
+            return null;
+        }
+
+        var streams = ImmutableHashSet.CreateBuilder<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var name in new[] { "IOahuState", "IOahuEditable", "IOahuEvents", "IOahuKeyedList" })
+        {
+            if (core.GetTypeByMetadataName($"AdamE.Oahu.{name}`1") is { } stream)
+            {
+                streams.Add(stream);
+            }
+        }
+
+        return new ContractValues(attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable());
+    }
+
+    internal bool IsContract(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
+            SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
+
+    internal IEnumerable<INamedTypeSymbol> ReachableFrom(INamedTypeSymbol contract, CancellationToken cancellationToken)
+    {
+        var pending = new Stack<ITypeSymbol>();
+        foreach (var member in contract.GetMembers())
+        {
+            if (member is IPropertySymbol { IsStatic: false, Type: INamedTypeSymbol stream } &&
+                _streams.Contains(stream.OriginalDefinition))
+            {
+                pending.Push(stream.TypeArguments[0]);
+            }
+            else if (member is IMethodSymbol { IsStatic: false, MethodKind: MethodKind.Ordinary } method)
+            {
+                // Contract methods accept values, and return only void or Task.
+                foreach (var parameter in method.Parameters)
+                {
+                    pending.Push(parameter.Type);
+                }
+            }
+        }
+
+        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (pending.Pop() is not INamedTypeSymbol value || !visited.Add(value))
+            {
+                continue;
+            }
+
+            if (value.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
+                SymbolEqualityComparer.Default.Equals(value.OriginalDefinition, _list))
+            {
+                pending.Push(value.TypeArguments[0]);
+                continue;
+            }
+
+            if (value.IsGenericType || !IsRecord(value, cancellationToken))
+            {
+                continue;
+            }
+
+            yield return value;
+            foreach (var field in PositionalParameters(value, cancellationToken))
+            {
+                pending.Push(field.Type);
+            }
+
+            if (value.BaseType is { IsRecord: true } parent)
+            {
+                pending.Push(parent);
+            }
+
+            if (value.IsAbstract)
+            {
+                foreach (var nested in UnionCases(value))
+                {
+                    pending.Push(nested);
+                }
+            }
+        }
+    }
+
+    internal static ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
+    {
+        if (!record.DeclaringSyntaxReferences.IsEmpty)
+        {
+            foreach (var constructor in record.InstanceConstructors)
+            {
+                if (constructor.DeclaringSyntaxReferences.Any(reference =>
+                    reference.GetSyntax(cancellationToken) is RecordDeclarationSyntax { ParameterList: not null }))
+                {
+                    return constructor.Parameters;
+                }
+            }
+        }
+        else
+        {
+            // Older compilers leave both the record equality operator and Deconstruct unmarked.
+            // Match the constructor even for marked methods: a source generator can add
+            // another marked Deconstruct overload with unrelated outputs.
+            bool acceptsUnmarked = EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality);
+            var methods = DeconstructsWithMatchingConstructors(record)
+                .Where(method => acceptsUnmarked || IsCompilerGenerated(method)).ToArray();
+
+            // A fieldless case cannot repeat any base fields. This also rules out
+            // a lone convenience overload on a union with no positional fields.
+            var cases = record.IsAbstract && methods.Length > 0 ? UnionCases(record).ToArray() : [];
+            if (cases.Any(IsFieldlessCase))
+                return ImmutableArray<IParameterSymbol>.Empty;
+
+            if (methods.Length == 1)
+                return methods[0].Parameters;
+
+            // Convenience overloads can reorder positional fields or repeat a subset.
+            // Select a signature that covers the fields of every property-backed match.
+            var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
+                .ToArray();
+            if (cases.Length > 0 && positional.Length > 1)
+            {
+                // Each union case repeats the base positional fields. A legacy overload
+                // can include a declared auto-property that a case does not repeat.
+                var caseFields = cases.Select(type => PositionalParameters(type, cancellationToken))
+                    .Where(fields => !fields.IsEmpty).ToArray();
+                var supported = positional.Where(method => caseFields.All(fields => CoversFields(fields, method.Parameters)))
+                    .ToArray();
+                if (supported.Length > 0)
+                    positional = supported;
+            }
+
+            var full = positional.FirstOrDefault(candidate => positional.All(other =>
+                CoversFields(candidate.Parameters, other.Parameters)));
+            if (full is not null)
+                return full.Parameters;
+        }
+
+        return ImmutableArray<IParameterSymbol>.Empty;
+    }
+
+    private static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+
+    private static bool IsFieldlessCase(INamedTypeSymbol type) =>
+        type.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty) &&
+        !DeconstructsWithMatchingConstructors(type).Any();
+
+    private static IEnumerable<IMethodSymbol> DeconstructsWithMatchingConstructors(INamedTypeSymbol type) =>
+        type.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
+            method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
+            method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
+            type.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)));
+
+    private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
+    {
+        for (INamedTypeSymbol? type = record; type is not null; type = type.BaseType)
+        {
+            if (type.GetMembers(parameter.Name).OfType<IPropertySymbol>().Any(property =>
+                HasPositionalPropertyShape(property) &&
+                SymbolEqualityComparer.IncludeNullability.Equals(property.Type, parameter.Type)))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool HasPositionalPropertyShape(IPropertySymbol property) =>
+        !property.IsStatic && !property.IsIndexer && !property.IsVirtual && !property.IsRequired &&
+        property.SetMethod?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
+        IsPublicGeneratedAccessor(property.GetMethod) && IsPublicGeneratedAccessor(property.SetMethod);
+
+    private static bool IsPublicGeneratedAccessor(IMethodSymbol? accessor) =>
+        // A positional parameter can mark its property obsolete. Marking an individual
+        // accessor obsolete requires an accessor declaration, even on an auto-property.
+        accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
+        !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
+
+    private static bool CoversFields(ImmutableArray<IParameterSymbol> fields, ImmutableArray<IParameterSymbol> other) =>
+        fields.Length >= other.Length && other.All(parameter => fields.Any(field => HasSameNameAndType(parameter, field)));
+
+    private static bool HasSameNameAndType(IParameterSymbol left, IParameterSymbol right) =>
+        left.Name == right.Name && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type);
+
+    private static bool MatchesConstructor(IMethodSymbol constructor, IMethodSymbol deconstruct)
+    {
+        if (constructor.Parameters.Length != deconstruct.Parameters.Length)
+            return false;
+
+        for (int i = 0; i < constructor.Parameters.Length; i++)
+        {
+            var input = constructor.Parameters[i];
+            var output = deconstruct.Parameters[i];
+            if (input.RefKind is not (RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter) || !HasSameNameAndType(input, output))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static IMethodSymbol? EqualityOperator(INamedTypeSymbol type) =>
+        type.GetMembers("op_Equality").OfType<IMethodSymbol>().FirstOrDefault(method =>
+            method.MethodKind == MethodKind.UserDefinedOperator && method.Parameters.Length == 2 &&
+            method.ReturnType.SpecialType == SpecialType.System_Boolean &&
+            method.Parameters.All(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, type)));
+
+    private bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken)
+    {
+        if (type.IsRecord)
+            return true;
+        if (type.TypeKind != TypeKind.Struct || !type.DeclaringSyntaxReferences.IsEmpty ||
+            EqualityOperator(type) is not { } equality)
+            return false;
+        if (IsCompilerGenerated(equality))
+            return true;
+
+        // A C# 10 positional record struct also implements IEquatable<Self> and exposes
+        // the same fields through its constructor and Deconstruct. An equality operator
+        // by itself is common on ordinary structs (including built-in contract values).
+        return type.AllInterfaces.Any(iface => SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, _equatable) &&
+                SymbolEqualityComparer.Default.Equals(iface.TypeArguments[0], type)) &&
+            !PositionalParameters(type, cancellationToken).IsEmpty;
+    }
+
+    private static bool IsCompilerGenerated(ISymbol symbol) =>
+        symbol.GetAttributes().Any(attribute =>
+            attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
+}

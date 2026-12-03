@@ -18,8 +18,10 @@ namespace AdamE.Oahu;
 /// compared ignoring letter case and underscores, so no field named, for example, <c>ID</c>, <c>id</c>, <c>iD</c>,
 /// <c>I_d</c> or <c>Id_</c> either: a native row can be identified by its key under the name <c>id</c>, as a Swift
 /// <c>Identifiable</c> is, and native code writes field names in its own casing and splits and joins their words, so a
-/// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared. The
-/// analyzer, which comes in a later milestone, will enforce these rules. Nothing enforces them yet.
+/// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared.
+/// Analyzer checks for the positional key, its forwarding in union cases and reserved field names are planned.
+/// The analyzer included in <c>AdamE.Oahu</c> already checks instance setters, declared <c>init</c> accessors
+/// and the <c>readonly</c> requirement on contract record structs. See Rules for values in docs/contracts.md.
 /// </para>
 /// <para>
 /// The key is the row's identity: a later operation that names a row with this key names the same row, which a native
