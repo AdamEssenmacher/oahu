@@ -919,11 +919,11 @@ public sealed class OahuLoop : IDisposable
         RunTurn();
     }
 
-    // The dispatcher can reach an old callback in a protected operation on the replacement loop.
-    // Drop abandoned work now and release its input watches on a later pass.
+    // A nested dispatcher pump can reach an abandoned callback before the owner clears the loop's registration.
+    // Drop abandoned work now and release its input watches after the protected operation exits.
     private void FinishEndingFromAbandonedPost()
     {
-        if (t_replacementTeardownDeferrals != 0 && !ReferenceEquals(t_current, this))
+        if (t_replacementTeardownDeferrals != 0)
         {
             DropQueueUnlessFinishing();
             if (_releaseOnEnd is { } releases && releases.Any())

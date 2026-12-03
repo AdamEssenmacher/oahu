@@ -982,6 +982,47 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_abandoned_post_releases_inputs_after_unbound_source_equality(bool postedWork)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        var abandonedWork = new CountingEntry();
+        if (postedWork)
+            host.Loop.Post(abandonedWork.Run);
+        else
+            host.Loop.Enqueue(abandonedWork);
+
+        var observersInsideEquality = 0;
+        var postsInsideEquality = 0;
+        var value = new BindingValue(() =>
+        {
+            host.Dispatcher.RunNext();
+            observersInsideEquality = input.Observers;
+            postsInsideEquality = host.Dispatcher.PostedCount;
+        });
+        var source = new StateSource<BindingValue>(value);
+
+        OtherThread.Run(host.Dispose);
+        // Equality runs under the binding lock, before any lookup clears the disposed loop's registration.
+        source.Set(value);
+
+        Assert.Equal(1, observersInsideEquality);
+        Assert.Equal(0, postsInsideEquality);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, abandonedWork.Runs);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void Input_disposal_after_replacement_cannot_register_a_second_loop()
     {
