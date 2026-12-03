@@ -1543,6 +1543,53 @@ public sealed class DerivedStateTests
         Assert.Equal(2, result.Current);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void After_a_function_or_an_input_throws_the_next_value_is_not_compared_with_the_one_kept_before(bool inputThrows)
+    {
+        var count = new StateSource<int>(1);
+        Touchy Make(int value) =>
+            value == 2 ? throw new InvalidOperationException("The function threw.") : new Touchy(value, Throws: value == 3);
+
+        // The function that throws is this state's own, or that of the state it is computed from.
+        var touchy = inputThrows
+            ? OahuState.Derive(OahuState.Derive(count, value => value == 2 ? 10 / (value - 2) : value), Make)
+            : OahuState.Derive(count, Make);
+        Assert.Equal(1, touchy.Current.Number);
+
+        count.Set(2);
+        Assert.ThrowsAny<Exception>(() => touchy.Current);
+
+        // The value for 3 cannot be compared with anything. Nothing was kept, so it is not compared, and is given.
+        count.Set(3);
+        Assert.Equal(3, touchy.Current.Number);
+    }
+
+    [Fact]
+    public void A_function_that_throws_at_the_bottom_of_a_deep_graph_throws_to_the_reader_on_a_small_stack()
+    {
+        // The exception passes through every level. A stack overflow here would end the test run.
+        Exception? thrown = null;
+        var thread = new Thread(
+            () =>
+            {
+                var count = new StateSource<int>(1);
+                IOahuState<int> last = OahuState.Derive(count, value => 10 / (value - 2));
+                for (var level = 1; level < StateWatch.MaxDepth; level++)
+                    last = OahuState.Derive(last, static value => value + 1);
+                GC.KeepAlive(last.Current);
+
+                count.Set(2);
+                thrown = Record.Exception(() => last.Current);
+            },
+            512 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.IsType<DivideByZeroException>(thrown);
+    }
+
     [Fact]
     public void A_value_whose_Equals_throws_on_a_read_throws_to_the_reader_and_keeps_nothing()
     {
@@ -1889,6 +1936,292 @@ public sealed class DerivedStateTests
         thread.Join();
         thrown?.Throw();
     }
+
+    [Fact]
+    public void Reads_on_another_thread_never_change_what_the_writing_thread_reads()
+    {
+        var source = new StateSource<int>(0);
+        var boxed = OahuState.Derive(source, value => new Boxed(value));
+        var doubled = OahuState.Derive(source, value => value * 2);
+        var both = OahuState.Derive(boxed, doubled, (box, twice) => (Box: box, Twice: twice));
+        var above = OahuState.Derive(both, pair => pair.Box.Number + pair.Twice);
+
+        // The other thread only reads, which is not checked and may give it stale values. It ignores what it reads.
+        var stop = false;
+        Exception? readerFailure = null;
+        var reader = new Thread(() =>
+        {
+            try
+            {
+                while (!Volatile.Read(ref stop))
+                {
+                    GC.KeepAlive(above.Current);
+                    GC.KeepAlive(both.Current);
+                    GC.KeepAlive(boxed.Current);
+                }
+            }
+            catch (Exception exception)
+            {
+                readerFailure = exception;
+            }
+        });
+        reader.Start();
+        try
+        {
+            // This thread sets and reads, as the loop's thread does. Each read must give the value just set.
+            for (var value = 1; value <= 200_000; value++)
+            {
+                source.Set(value);
+                var (box, twice) = both.Current;
+                if (box is null || box.Number != value || twice != value * 2 || above.Current != value * 3)
+                    Assert.Fail($"After a set of {value}: box {box?.Number.ToString() ?? "null"}, twice {twice}.");
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref stop, true);
+            reader.Join();
+        }
+
+        Assert.Null(readerFailure);
+    }
+
+    [Fact]
+    public void A_read_on_another_thread_that_waits_in_a_values_Equals_cannot_deadlock_with_a_read_under_that_lock()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(1);
+        var guarded = OahuState.Derive(source, value => new Guarded(value / 10));
+        Assert.Equal(0, guarded.Current.Number);
+        source.Set(2);
+
+        using var holding = new ManualResetEventSlim();
+        Guarded.Waiting.Reset();
+        var read = -1;
+
+        // One thread holds the lock the value's Equals takes, as code that guards the value would, and reads Current
+        // once the other thread is waiting for that lock inside Equals.
+        var holder = new Thread(() =>
+        {
+            lock (Guarded.Gate)
+            {
+                holding.Set();
+                Guarded.Waiting.Wait(token);
+                read = guarded.Current.Number;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+
+        // The other thread reads after the change: the new value is compared with the kept one.
+        var reader = new Thread(() =>
+        {
+            holding.Wait(token);
+            GC.KeepAlive(guarded.Current);
+        })
+        {
+            IsBackground = true,
+        };
+        holder.Start();
+        reader.Start();
+
+        // If the reader held the state's lock while it waited in Equals, the holder would wait for the reader and the
+        // reader for the holder.
+        Assert.True(holder.Join(TimeSpan.FromSeconds(30)), "The two reads deadlocked.");
+        Assert.True(reader.Join(TimeSpan.FromSeconds(30)), "The reader never finished.");
+        Assert.Equal(0, read);
+        Assert.Equal(0, guarded.Current.Number);
+    }
+
+    [Fact]
+    public void A_slow_computation_does_not_replace_a_value_stored_after_it_started()
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+        var calls = 0;
+
+        // The value for 1 cannot be compared with any other, so that a comparison with it would show.
+        var touchy = OahuState.Derive(source, value =>
+        {
+            Interlocked.Increment(ref calls);
+            if (ReferenceEquals(Thread.CurrentThread, slow))
+            {
+                paused.Set();
+                resume.Wait(token);
+            }
+
+            return new Touchy(value, Throws: value == 1);
+        });
+        var observer = new RecordingObserver<Touchy>();
+        using var subscription = touchy.Subscribe(observer);
+
+        // The slow thread starts to compute for a source of 1.
+        source.Set(1);
+        Touchy? slowRead = null;
+        Exception? slowFailure = null;
+        slow = new Thread(() => slowFailure = Record.Exception(() => slowRead = touchy.Current))
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile the loop's thread sets the source to 2 and reads, which stores the value for 2.
+        source.Set(2);
+        Assert.Equal(2, touchy.Current.Number);
+        var callsBefore = Volatile.Read(ref calls);
+
+        // The slow thread's result, for 1, is discarded. It reads again and is given the kept value, for 2.
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.Null(slowFailure);
+        Assert.Equal(2, slowRead!.Number);
+
+        // The delivery gives the kept value: nothing is computed again, and nothing is compared with the result for 1.
+        host.Dispatcher.RunPosted();
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([0, 2], observer.Values.Select(static value => value.Number));
+        Assert.Equal(2, touchy.Current.Number);
+    }
+
+    [Fact]
+    public void A_result_is_not_stored_if_another_was_stored_while_it_was_being_compared()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(0);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+        var calls = 0;
+
+        // A value whose Equals pauses on the slow thread: the last moment before a result is stored.
+        var slowToCompare = OahuState.Derive(source, value =>
+        {
+            Interlocked.Increment(ref calls);
+            return new Paused(value, () =>
+            {
+                if (ReferenceEquals(Thread.CurrentThread, slow))
+                {
+                    paused.Set();
+                    resume.Wait(token);
+                }
+            });
+        });
+        Assert.Equal(0, slowToCompare.Current.Number);
+
+        // The slow thread computes for a source of 1 and stops in the comparison with the kept value.
+        source.Set(1);
+        Paused? slowRead = null;
+        slow = new Thread(() => slowRead = slowToCompare.Current)
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile this thread stores the value for 2.
+        source.Set(2);
+        Assert.Equal(2, slowToCompare.Current.Number);
+        var callsBefore = Volatile.Read(ref calls);
+
+        // The slow thread's result is not stored over it. It reads again and is given the kept value.
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.Equal(2, slowRead!.Number);
+        Assert.Equal(2, slowToCompare.Current.Number);
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+    }
+
+    /// <summary>A value whose Equals runs what the test gives it first.</summary>
+    private sealed class Paused(int number, Action comparing) : IEquatable<Paused>
+    {
+        public int Number { get; } = number;
+
+        public bool Equals(Paused? other)
+        {
+            comparing();
+            return other is not null && Number == other.Number;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Paused);
+
+        public override int GetHashCode() => Number;
+    }
+
+    [Fact]
+    public void A_read_that_fails_does_not_drop_a_value_another_thread_has_stored_since()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(1);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+        var calls = 0;
+        var doubled = OahuState.Derive(source, value =>
+        {
+            Interlocked.Increment(ref calls);
+            if (ReferenceEquals(Thread.CurrentThread, slow))
+            {
+                paused.Set();
+                resume.Wait(token);
+                throw new InvalidOperationException("The slow read failed.");
+            }
+
+            return value * 2;
+        });
+        Assert.Equal(2, doubled.Current);
+
+        // The slow thread starts to compute for a source of 2, and will fail.
+        source.Set(2);
+        Exception? failure = null;
+        slow = new Thread(() => failure = Record.Exception(() => doubled.Current))
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile this thread computes and stores the value.
+        Assert.Equal(4, doubled.Current);
+        var callsBefore = Volatile.Read(ref calls);
+
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+        Assert.IsType<InvalidOperationException>(failure);
+
+        // The stored value is still kept: reading it runs nothing.
+        Assert.Equal(4, doubled.Current);
+        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+    }
+
+    /// <summary>A value whose Equals takes a lock, as one that guards what it compares would.</summary>
+    private sealed class Guarded(int number) : IEquatable<Guarded>
+    {
+        public static readonly Lock Gate = new();
+
+        public static readonly ManualResetEventSlim Waiting = new();
+
+        public int Number { get; } = number;
+
+        public bool Equals(Guarded? other)
+        {
+            Waiting.Set();
+            lock (Gate)
+                return other is not null && Number == other.Number;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Guarded);
+
+        public override int GetHashCode() => Number;
+    }
+
+    private sealed record Boxed(int Number);
 
     [Fact]
     public void Null_arguments_are_refused()
