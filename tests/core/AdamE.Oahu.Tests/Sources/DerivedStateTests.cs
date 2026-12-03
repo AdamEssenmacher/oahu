@@ -873,6 +873,85 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Posting_replacement_teardown_does_not_run_an_earlier_retry_during_custom_input_delivery()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        OahuLoop? replacement = null;
+        var dispatcher = new FakeDispatcher();
+        var sink = new RecordingFaultSink();
+        using var observer = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 2)
+                replacement = new OahuLoop(dispatcher, sink);
+        }));
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(host.Dispose);
+        using var earlier = new LoopHarness();
+        earlier.Dispose();
+        Assert.Equal(1, earlier.Dispatcher.PostedCount);
+        dispatcher.BeforePost = () =>
+        {
+            dispatcher.BeforePost = null;
+            earlier.Dispatcher.RunNext();
+        };
+
+        try
+        {
+            input.SetAndDeliver(2, snapshot: false);
+
+            Assert.NotNull(replacement);
+            Assert.Equal(2, input.Observers);
+            Assert.Equal(0, earlier.Dispatcher.PostedCount);
+            Assert.Equal(1, dispatcher.PostedCount);
+
+            dispatcher.RunPosted();
+
+            Assert.Equal(1, input.Observers);
+            Assert.Empty(host.Sink.Faults);
+            Assert.Empty(earlier.Sink.Faults);
+            Assert.Empty(sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void Teardown_tries_another_dispatcher_when_the_first_disposed_replacement_refuses()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? first = null;
+        LoopHarness? second = null;
+        OtherThread.Run(host.Dispose);
+
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            using (var earlier = first = new LoopHarness())
+                earlier.Dispatcher.Mode = PostMode.Refuses;
+            using var later = second = new LoopHarness();
+        })).Set(new BindingValue());
+
+        var refused = Assert.IsType<LoopHarness>(first);
+        var accepted = Assert.IsType<LoopHarness>(second);
+        Assert.Equal(1, refused.Dispatcher.Refusals);
+        Assert.Equal(1, accepted.Dispatcher.PostedCount);
+        Assert.Equal(1, input.Observers);
+
+        accepted.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(refused.Sink.Faults);
+        Assert.Empty(accepted.Sink.Faults);
+    }
+
+    [Fact]
     public void An_accepted_teardown_retry_waits_for_a_newer_loops_turn()
     {
         using var host = new LoopHarness();
