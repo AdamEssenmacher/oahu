@@ -45,8 +45,8 @@ namespace AdamE.Oahu;
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
 /// Once a derived state's own loop has ended, input changes no longer queue delivery through that state.
 /// Its <see cref="IOahuState{T}.Current"/> still computes from the inputs' current values.
-/// A delivery already running goes on, within the turn's limits, and a new subscription still follows the replay
-/// rule, as for <see cref="StateSource{T}"/>.
+/// Nothing else changes for it: what its loop still runs once it has ended, and what a new subscription
+/// receives, are as <see cref="StateSource{T}"/> says for a source.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
