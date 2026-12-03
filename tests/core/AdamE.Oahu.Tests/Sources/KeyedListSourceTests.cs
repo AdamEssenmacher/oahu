@@ -808,24 +808,39 @@ public sealed class KeyedListSourceTests
         Assert.Equal(expected, retained);
         Assert.Equal(expected, retained.ToArray());
         Assert.Equal(expected, retained.ToList());
+        Assert.Equal(expected[^1], retained.Last());
+        const int firstPageLength = 211;
+        Assert.Equal(expected[firstPageLength], retained.ElementAt(firstPageLength));
         for (var i = 0; i < expected.Length; i++)
             Assert.Equal(expected[i], retained[i]);
-        Assert.Throws<ArgumentOutOfRangeException>(() => retained[-1]);
-        Assert.Throws<ArgumentOutOfRangeException>(() => retained[retained.Count]);
+        var negative = Assert.Throws<ArgumentOutOfRangeException>("index", () => retained[-1]);
+        Assert.Equal(-1, negative.ActualValue);
+        var pastEnd = Assert.Throws<ArgumentOutOfRangeException>("index", () => retained[retained.Count]);
+        Assert.Equal(retained.Count, pastEnd.ActualValue);
 
-        var collection = Assert.IsAssignableFrom<ICollection<Op>>(retained);
-        Assert.True(collection.IsReadOnly);
-        Assert.Throws<NotSupportedException>(() => collection.Add(new Op.Clear()));
-        Assert.Throws<NotSupportedException>(() => collection.Remove(expected[0]));
-        Assert.Throws<NotSupportedException>(collection.Clear);
+        var list = Assert.IsAssignableFrom<IList<Op>>(retained);
+        Assert.Equal(expected[^1], list[^1]);
+        Assert.Equal(0, list.IndexOf(expected[0]));
+        Assert.Equal(firstPageLength, list.IndexOf(expected[firstPageLength]));
+        Assert.Equal(expected.Length - 1, list.IndexOf(expected[^1]));
+        Assert.Equal(-1, list.IndexOf(new Op.Clear()));
+        var earlyList = Assert.IsAssignableFrom<IList<Op>>(early.Values[1]);
+        Assert.Equal(0, earlyList.IndexOf(new Op.Move(0, 0)));
+        Assert.True(list.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => list[0] = new Op.Clear());
+        Assert.Throws<NotSupportedException>(() => list.Insert(0, new Op.Clear()));
+        Assert.Throws<NotSupportedException>(() => list.RemoveAt(0));
+        Assert.Throws<NotSupportedException>(() => list.Add(new Op.Clear()));
+        Assert.Throws<NotSupportedException>(() => list.Remove(expected[0]));
+        Assert.Throws<NotSupportedException>(list.Clear);
 
         var sentinel = new Op.Clear();
         var destination = Enumerable.Repeat<Op>(sentinel, expected.Length + 2).ToArray();
-        Assert.Throws<ArgumentNullException>(() => collection.CopyTo(null!, 0));
-        Assert.Throws<ArgumentOutOfRangeException>(() => collection.CopyTo(destination, -1));
-        Assert.Throws<ArgumentException>(() => collection.CopyTo(destination, 3));
+        Assert.Throws<ArgumentNullException>(() => list.CopyTo(null!, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => list.CopyTo(destination, -1));
+        Assert.Throws<ArgumentException>(() => list.CopyTo(destination, 3));
         Assert.All(destination, item => Assert.Same(sentinel, item));
-        collection.CopyTo(destination, 1);
+        list.CopyTo(destination, 1);
         Assert.Equal(expected.Prepend(sentinel).Append(sentinel), destination);
     }
 

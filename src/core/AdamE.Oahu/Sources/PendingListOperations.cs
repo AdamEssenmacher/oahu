@@ -111,7 +111,8 @@ internal sealed class PendingListOperations<T>
         _lastEnd = 0;
     }
 
-    private sealed class Batch(T[] first, T[][] middle, T[] last, int count) : IReadOnlyList<T>, ICollection<T>
+    // IList also lets LINQ use the indexer for Last and ElementAt.
+    private sealed class Batch(T[] first, T[][] middle, T[] last, int count) : IReadOnlyList<T>, IList<T>
     {
         public int Count => count;
 
@@ -119,7 +120,8 @@ internal sealed class PendingListOperations<T>
         {
             get
             {
-                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)index, (uint)Count, nameof(index));
+                if (index < 0 || index >= Count)
+                    throw new ArgumentOutOfRangeException(nameof(index), index, "The index is outside the batch.");
                 if (index < first.Length)
                     return first[index];
 
@@ -145,6 +147,12 @@ internal sealed class PendingListOperations<T>
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
+        T IList<T>.this[int index]
+        {
+            get => this[index];
+            set => throw new NotSupportedException();
+        }
+
         // Let LINQ and List<T> materialize the batch with one allocation for its elements.
         void ICollection<T>.CopyTo(T[] array, int arrayIndex)
         {
@@ -164,21 +172,32 @@ internal sealed class PendingListOperations<T>
             last.CopyTo(array, arrayIndex);
         }
 
-        bool ICollection<T>.Contains(T item)
+        bool ICollection<T>.Contains(T item) => IndexOf(item) >= 0;
+
+        public int IndexOf(T item)
         {
-            if (Array.IndexOf(first, item) >= 0)
-                return true;
+            var index = Array.IndexOf(first, item);
+            if (index >= 0)
+                return index;
 
+            var offset = first.Length;
             foreach (var page in middle)
-                if (Array.IndexOf(page, item) >= 0)
-                    return true;
+            {
+                index = Array.IndexOf(page, item);
+                if (index >= 0)
+                    return offset + index;
+                offset += page.Length;
+            }
 
-            return Array.IndexOf(last, item) >= 0;
+            index = Array.IndexOf(last, item);
+            return index >= 0 ? offset + index : -1;
         }
 
         bool ICollection<T>.IsReadOnly => true;
         void ICollection<T>.Add(T item) => throw new NotSupportedException();
         void ICollection<T>.Clear() => throw new NotSupportedException();
         bool ICollection<T>.Remove(T item) => throw new NotSupportedException();
+        void IList<T>.Insert(int index, T item) => throw new NotSupportedException();
+        void IList<T>.RemoveAt(int index) => throw new NotSupportedException();
     }
 }
