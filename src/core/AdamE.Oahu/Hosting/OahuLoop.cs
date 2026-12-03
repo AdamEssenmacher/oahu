@@ -428,8 +428,8 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// Derived states release watches of custom state inputs on the loop's thread. If a turn is running, the
     /// release waits for that turn to exit. After disposal from another thread, owner-thread cleanup can run when
-    /// a posted turn or posted work arrives, the owner drains or disposes the old loop, or the replacement
-    /// dispatcher's teardown callback runs. If the owner never reaches a cleanup point, the watches can remain attached.
+    /// a posted turn or posted work arrives, the owner disposes the old loop, or the replacement dispatcher's teardown
+    /// callback runs. If the owner never reaches a cleanup point, the watches can remain attached.
     /// </para>
     /// <para>Disposing a loop again does nothing once the owner has completed teardown.</para>
     /// </remarks>
