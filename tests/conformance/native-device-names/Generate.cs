@@ -23,7 +23,7 @@ string[] typeNames =
 [
     "Aux", "Con", "Nul", "Prn",
     "Com1", "Com2", "Com3", "Com4", "Com5", "Com6", "Com7", "Com8", "Com9",
-    "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
+    "Lpt0", "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
 ];
 
 List<string> consumer = [];
@@ -63,11 +63,11 @@ foreach (string name in typeNames)
 
 if (swift)
 {
-    consumer.Add($"print(\"Loaded {typeNames.Length} device names\")");
+    consumer.Add($"print(\"Loaded {typeNames.Length} types\")");
 }
 else
 {
-    consumer.Add($"    println(\"Loaded {typeNames.Length} device names\")");
+    consumer.Add($"    println(\"Loaded {typeNames.Length} types\")");
     consumer.Add("}");
 }
 

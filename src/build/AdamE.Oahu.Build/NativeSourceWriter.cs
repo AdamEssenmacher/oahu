@@ -3,8 +3,9 @@ namespace AdamE.Oahu.Build;
 /// <summary>Writes generated Swift and Kotlin types to portable source filenames in one directory.</summary>
 /// <remarks>
 /// Type names start with an uppercase ASCII letter and contain only ASCII letters, digits, and
-/// underscores. Windows device names receive a trailing underscore before the extension on every
-/// operating system, so a type named <c>Aux</c> is written to <c>Aux_.swift</c> or <c>Aux_.kt</c>.
+/// underscores. Names reserved by Windows or Git for Windows receive a trailing underscore before
+/// the extension on every operating system. A type named <c>Aux</c> is written to <c>Aux_.swift</c>
+/// or <c>Aux_.kt</c>.
 /// Use one writer for all contracts sharing an output directory and give it exclusive use of that
 /// directory throughout generation. Writes can run concurrently. An existing or reserved filename
 /// that matches the requested filename ignoring case causes an <see cref="IOException"/> on every
@@ -14,11 +15,11 @@ namespace AdamE.Oahu.Build;
 /// </remarks>
 public sealed class NativeSourceWriter
 {
-    private static readonly HashSet<string> WindowsDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> ReservedFileStems = new(StringComparer.OrdinalIgnoreCase)
     {
         "AUX", "CON", "NUL", "PRN",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
     private readonly string _outputDirectory;
@@ -50,7 +51,7 @@ public sealed class NativeSourceWriter
                 nameof(typeName));
         }
 
-        string stem = WindowsDeviceNames.Contains(typeName) ? typeName + "_" : typeName;
+        string stem = ReservedFileStems.Contains(typeName) ? typeName + "_" : typeName;
         string fileName = stem + extension;
         lock (_fileNames)
         {

@@ -75,16 +75,20 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Compile directly to a JAR and run its consumer
+      - name: Check out Kotlin sources and run the consumer from a JAR
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
           $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
           $sources = Join-Path $env:RUNNER_TEMP sources
+          $checkout = Join-Path $env:RUNNER_TEMP source-checkout
           $jar = Join-Path $env:RUNNER_TEMP probe.jar
           dotnet run --file tests/conformance/native-device-names/Generate.cs -- kotlin $sources
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $files = (Get-ChildItem $sources -Filter *.kt).FullName
+          git init --quiet $sources
+          git -C $sources add -- .
+          git -C $sources -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
+          git clone --quiet -- $sources $checkout
+          $files = (Get-ChildItem $checkout -Filter *.kt -File).FullName
           kotlinc @files -d $jar
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           kotlin -classpath $jar devicecheck.ProbeKt

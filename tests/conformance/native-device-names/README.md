@@ -1,6 +1,6 @@
-# Compile and use the 22 Windows device names
+# Compile and use types with suffixed source filenames
 
-`Generate.cs` passes a minimal declaration for each [reserved device name](../../../docs/contracts.md#names) to the production source writer. It checks for each expected filename, such as `Aux_.swift` or `Aux_.kt`, and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 22 device names` on success.
+`Generate.cs` passes a minimal declaration for each name covered by the [source filename suffix rule](../../../docs/contracts.md#names) to the production source writer. It checks for each expected filename, such as `Aux_.swift` or `Lpt0_.kt`, and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 23 types` on success.
 
 Run the commands from the repository root with the .NET SDK specified in `global.json`. The generator creates the output directory if needed and requires it to be empty before writing any files.
 
@@ -17,7 +17,7 @@ dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$o
 
 ## Kotlin on Windows
 
-Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. Compile directly to a JAR, then run the consumer using that JAR as the classpath.
+Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI checks out the generated sources with Git for Windows before compiling and running the consumer. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
 
 ```powershell
 $out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
