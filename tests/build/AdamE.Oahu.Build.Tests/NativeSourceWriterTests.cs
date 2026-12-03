@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Xunit;
 
@@ -91,6 +92,36 @@ public sealed class NativeSourceWriterTests : IDisposable
         AssertSingleFile(_directory, longest + extension, source);
     }
 
+    [Theory]
+    [InlineData(".swift", "struct Aux {}", "struct AUX_ {}")]
+    [InlineData(".kt", "class Aux", "class AUX_")]
+    public async Task Concurrent_colliding_writes_publish_only_the_winning_declaration(
+        string extension, string auxSource, string aliasSource)
+    {
+        var writer = new NativeSourceWriter(_directory.FullName);
+        Action<string, string> write = extension == ".swift" ? writer.WriteSwift : writer.WriteKotlin;
+        using var start = new Barrier(2);
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        Task<Exception?> WriteOnWorker(string name, string source) => Task.Factory.StartNew(
+            () =>
+            {
+                start.SignalAndWait(cancellationToken);
+                return Record.Exception(() => write(name, source));
+            },
+            cancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        var results = await Task.WhenAll(WriteOnWorker("Aux", auxSource), WriteOnWorker("AUX_", aliasSource));
+
+        Assert.Single(results, result => result is null);
+        var failure = Assert.IsType<IOException>(Assert.Single(results, result => result is not null));
+        Assert.Contains("is already in use", failure.Message, StringComparison.Ordinal);
+        if (results[0] is null)
+            AssertSingleFile(_directory, "Aux_" + extension, auxSource);
+        else
+            AssertSingleFile(_directory, "AUX_" + extension, aliasSource);
+    }
+
     [Fact]
     public void A_writer_preserves_case_aliases_already_in_the_staging_directory()
     {
@@ -132,6 +163,39 @@ public sealed class NativeSourceWriterTests : IDisposable
         const string source = "struct Aux {}\n// \U0001F680";
         writer.WriteSwift("Aux", source);
         AssertSingleFile(_directory, "Aux_.swift", source);
+    }
+
+    public static bool IsMacOS => OperatingSystem.IsMacOS();
+
+    [Fact(Skip = "Requires macOS filesystem ACLs.", SkipUnless = nameof(IsMacOS))]
+    public async Task Cleanup_failure_preserves_the_original_write_exception()
+    {
+        var writer = new NativeSourceWriter(_directory.FullName);
+
+        // The ACL permits file creation but denies unlinking children of the staging directory.
+        await RunChmod("+a", "everyone deny delete_child", _directory.FullName);
+        try
+        {
+            Assert.Throws<EncoderFallbackException>(() => writer.WriteSwift("Aux", "struct Aux {}\n// \uD800"));
+            var temporary = Assert.Single(_directory.EnumerateFiles());
+            Assert.Throws<UnauthorizedAccessException>(() => temporary.Delete());
+        }
+        finally
+        {
+            await RunChmod("-N", _directory.FullName);
+        }
+    }
+
+    private static async Task RunChmod(params string[] arguments)
+    {
+        var startInfo = new ProcessStartInfo("/bin/chmod") { RedirectStandardError = true };
+        foreach (var argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+
+        using var chmod = Process.Start(startInfo)!;
+        string error = await chmod.StandardError.ReadToEndAsync();
+        await chmod.WaitForExitAsync();
+        Assert.True(chmod.ExitCode == 0, error);
     }
 
     [Theory]

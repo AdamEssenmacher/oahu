@@ -98,7 +98,14 @@ public sealed class NativeSourceWriter
         }
         catch
         {
-            File.Delete(temporary);
+            try
+            {
+                File.Delete(temporary);
+            }
+            catch
+            {
+                // Cleanup is best-effort. Preserve the exception that caused the write to fail.
+            }
             throw;
         }
     }
