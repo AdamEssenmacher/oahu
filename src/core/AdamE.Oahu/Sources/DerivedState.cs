@@ -156,7 +156,12 @@ internal sealed class DerivedState<T>
     {
         var loop = _loop!;
         if (!loop.TakesWork)
+        {
+            // A worker can end the loop, but only its own thread can drop the queue.
+            if (loop.IsOnThread)
+                loop.DropWorkIfEnded();
             return;
+        }
 
         loop.CheckThread(DeliveredOffThreadMessage);
         StateWatch.Changed(_self ??= [this]);
