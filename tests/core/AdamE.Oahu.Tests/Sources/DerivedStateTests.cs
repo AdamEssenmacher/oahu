@@ -742,6 +742,67 @@ public sealed class DerivedStateTests
         Assert.Empty(next.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public void Accepted_replacement_teardown_survives_disposal_of_the_replacement(
+        bool workerDisposes, bool retryDuringTurn, bool retryDuringBinding)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringCallback = 0;
+        var ordinaryWorkRan = false;
+        OtherThread.Run(host.Dispose);
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            var next = replacement = new LoopHarness();
+            if (retryDuringTurn)
+            {
+                next.Loop.Post(() =>
+                {
+                    next.Dispatcher.RunNext();
+                    observersDuringCallback = input.Observers;
+                    OtherThread.Run(next.Dispose);
+                });
+            }
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        next.Loop.Post(() => ordinaryWorkRan = true);
+        Assert.Equal(1, input.Observers);
+
+        if (!retryDuringTurn)
+        {
+            if (workerDisposes)
+                OtherThread.Run(next.Dispose);
+            else
+                next.Dispose();
+
+            if (retryDuringBinding)
+            {
+                new StateSource<BindingValue>(new BindingValue(() =>
+                {
+                    next.Dispatcher.RunNext();
+                    observersDuringCallback = input.Observers;
+                })).Set(new BindingValue());
+            }
+        }
+
+        next.Dispatcher.RunPosted();
+
+        if (retryDuringTurn || retryDuringBinding)
+            Assert.Equal(1, observersDuringCallback);
+        Assert.False(ordinaryWorkRan);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
     [Fact]
     public void Input_disposal_during_replacement_cannot_register_a_second_loop()
     {

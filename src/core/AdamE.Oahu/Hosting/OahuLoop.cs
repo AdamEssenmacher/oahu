@@ -148,7 +148,12 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static bool t_retryReplacementTeardown;
 
-    private static readonly Action s_retryReplacementTeardown = FinishPendingReplacementTeardown;
+    // If an accepted retry reached a protected source operation, its dispatcher can retry again even when there
+    // is no longer a current loop.
+    [ThreadStatic]
+    private static OahuLoop? t_replacementTeardownRetryLoop;
+
+    private static readonly Action s_retryReplacementTeardown = static () => FinishPendingReplacementTeardown();
 
     // The dispatcher and the old loop's input disposals can both call back into Oahu during construction.
     [ThreadStatic]
@@ -196,6 +201,7 @@ public sealed class OahuLoop : IDisposable
     // progress.
     private bool _turnPosted;
     private bool _turnRunning;
+    private bool _retryReplacementTeardownAtTurnEnd;
     private bool _countKeyedListOperations;
     private int _observerDeliveries;
     private int _queuedKeyedListOperations;
@@ -209,6 +215,7 @@ public sealed class OahuLoop : IDisposable
     /// counts. Creating a replacement can invoke custom input subscription disposal on this thread, before the
     /// replacement becomes the thread's loop. If creation occurs inside a source's binding operation or while
     /// the old loop is posting a turn, the replacement dispatcher is asked to retry after that operation exits.
+    /// An accepted retry can release the old inputs even if the replacement is disposed before the retry runs.
     /// </para>
     /// <para>
     /// The loop calls <paramref name="dispatcher"/> and <paramref name="faultSink"/> as their documentation says, and
@@ -508,6 +515,11 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
             return;
 
+        PostWork(action);
+    }
+
+    private void PostWork(Action action)
+    {
         var work = new PostedWork(this, action);
         var accepted = TryPostOrStop(work.Run);
         work.Returned();
@@ -704,23 +716,37 @@ public sealed class OahuLoop : IDisposable
                 return;
 
             t_retryReplacementTeardown = false;
-            ForCurrentThread?.Post(s_retryReplacementTeardown);
+            var retryLoop = t_replacementTeardownRetryLoop;
+            t_replacementTeardownRetryLoop = null;
+            if (retryLoop is not null)
+                retryLoop.PostWork(s_retryReplacementTeardown);
+            else
+                ForCurrentThread?.Post(s_retryReplacementTeardown);
         }
     }
 
-    private static void FinishPendingReplacementTeardown()
+    private static void FinishPendingReplacementTeardown(OahuLoop? retryLoop = null)
     {
-        if (t_pendingTeardown is not { } pending)
-            return;
-
         if (t_replacementTeardownDeferrals != 0)
         {
-            t_retryReplacementTeardown |= pending.Any();
+            if ((t_pendingTeardown is { } pendingReleases && pendingReleases.Any()) ||
+                retryLoop is { TakesWork: false })
+            {
+                t_retryReplacementTeardown = true;
+                t_replacementTeardownRetryLoop ??= retryLoop;
+            }
+
             return;
         }
 
-        foreach (var (loop, _) in pending)
-            loop.FinishEnding();
+        if (retryLoop is { TakesWork: false })
+            retryLoop.FinishEnding();
+
+        if (t_pendingTeardown is { } pending)
+        {
+            foreach (var (loop, _) in pending)
+                loop.FinishEnding();
+        }
     }
 
     // Owner-thread checkpoints that can run custom code, outside any source's binding lock or mutation.
@@ -923,6 +949,17 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
+        // This post services teardown for the owner thread. It survives the replacement ending and stays
+        // outside the replacement's fault-handling frame, since disposal can surface an old loop's termination.
+        if (ReferenceEquals(action, s_retryReplacementTeardown))
+        {
+            if (_turnRunning)
+                _retryReplacementTeardownAtTurnEnd = true;
+            else
+                FinishPendingReplacementTeardown(this);
+            return;
+        }
+
         if (!TakesWork)
         {
             FinishEnding();
@@ -934,14 +971,6 @@ public sealed class OahuLoop : IDisposable
         if (_turnRunning)
         {
             _waiting.Enqueue(action);
-            return;
-        }
-
-        // Old-loop teardown can surface an end-of-app action that the old loop has already reported.
-        // Run it before entering the replacement's fault-handling frame.
-        if (ReferenceEquals(action, s_retryReplacementTeardown))
-        {
-            FinishPendingReplacementTeardown();
             return;
         }
 
@@ -1029,6 +1058,13 @@ public sealed class OahuLoop : IDisposable
                 FinishEndingDuringTermination();
             else if (!TakesWork)
                 FinishEnding();
+
+            if (_retryReplacementTeardownAtTurnEnd)
+            {
+                _retryReplacementTeardownAtTurnEnd = false;
+                if (!terminating)
+                    FinishPendingReplacementTeardown(this);
+            }
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.
