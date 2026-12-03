@@ -839,6 +839,41 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void An_accepted_teardown_retry_finishes_when_the_turn_ends_even_if_the_dispatcher_stops()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringTurn = 0;
+        OtherThread.Run(host.Dispose);
+
+        // Queue the turn ahead of the teardown retry so the turn can pump the accepted retry.
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            var next = replacement = new LoopHarness();
+            next.Loop.Post(() =>
+            {
+                next.Dispatcher.RunNext();
+                observersDuringTurn = input.Observers;
+                next.Dispatcher.Mode = PostMode.Refuses;
+            });
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(2, next.Dispatcher.PostedCount);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(1, observersDuringTurn);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, next.Dispatcher.Refusals);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Fact]
     public void Creating_a_replacement_during_custom_input_delivery_leaves_the_observer_list_intact()
     {
         using var host = new LoopHarness();

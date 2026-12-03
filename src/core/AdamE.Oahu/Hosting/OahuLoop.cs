@@ -149,7 +149,12 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static List<OahuLoop>? t_replacementTeardownRetryLoops;
 
-    private static readonly Action s_retryReplacementTeardown = static () => FinishPendingReplacementTeardown();
+    // An accepted callback reached a protected operation. The outermost turn can service it as it exits.
+    [ThreadStatic]
+    private static OahuLoop? t_acceptedReplacementTeardown;
+
+    // RunPostedWork recognizes this marker and services teardown outside the ordinary posted work path.
+    private static readonly Action s_retryReplacementTeardown = static () => { };
 
     // The dispatcher's thread check and posting code can call back into Oahu during construction.
     [ThreadStatic]
@@ -716,7 +721,10 @@ public sealed class OahuLoop : IDisposable
         public void Dispose()
         {
             if (--t_replacementTeardownDeferrals == 0)
+            {
+                t_acceptedReplacementTeardown = null;
                 PostDeferredReplacementTeardown();
+            }
         }
     }
 
@@ -755,19 +763,14 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             candidates.Clear();
+            t_acceptedReplacementTeardown = null;
             t_replacementTeardownDeferrals--;
         }
     }
 
-    private static void FinishPendingReplacementTeardown(OahuLoop? retryLoop = null)
+    private static void FinishPendingReplacementTeardown(OahuLoop retryLoop)
     {
-        if (t_replacementTeardownDeferrals != 0)
-        {
-            retryLoop?.ScheduleReplacementTeardown();
-            return;
-        }
-
-        if (retryLoop is { TakesWork: false })
+        if (!retryLoop.TakesWork)
             retryLoop.FinishEnding();
 
         if (t_pendingTeardown is { } pending)
@@ -981,7 +984,13 @@ public sealed class OahuLoop : IDisposable
         // outside the replacement's fault-handling frame, since disposal can surface an old loop's termination.
         if (ReferenceEquals(action, s_retryReplacementTeardown))
         {
-            FinishPendingReplacementTeardown(this);
+            if (t_replacementTeardownDeferrals == 0)
+                FinishPendingReplacementTeardown(this);
+            else
+            {
+                t_acceptedReplacementTeardown ??= this;
+                ScheduleReplacementTeardown();
+            }
             return;
         }
 
@@ -1089,6 +1098,16 @@ public sealed class OahuLoop : IDisposable
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.
             while (_waiting.TryDequeue(out var waiting))
                 Post(waiting);
+
+            // The last protected operation was this turn. Finish a retry already accepted by a dispatcher
+            // here, since the dispatcher may have stopped taking work while the turn was running.
+            if (!terminating && t_replacementTeardownDeferrals == 1 && t_reportingFaults == 0 &&
+                t_acceptedReplacementTeardown is { } retryLoop)
+            {
+                t_acceptedReplacementTeardown = null;
+                t_replacementTeardownRetryLoops?.Clear();
+                FinishPendingReplacementTeardown(retryLoop);
+            }
         }
     }
 
