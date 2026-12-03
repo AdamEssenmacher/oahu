@@ -620,6 +620,212 @@ public sealed class DerivedStateTests
         Assert.Equal([2], observer.Values);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Creating_a_replacement_releases_custom_inputs_after_worker_disposal(bool bindBeforeReplacement)
+    {
+        using var host = new LoopHarness();
+        var releaseThread = 0;
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => releaseThread = Environment.CurrentManagedThreadId,
+        };
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(1, input.Observers);
+
+        OtherThread.Run(host.Dispose);
+        if (bindBeforeReplacement)
+            new StateSource<int>(0).Set(1);
+        Assert.Equal(1, input.Observers);
+
+        using var next = new LoopHarness();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(Environment.CurrentManagedThreadId, releaseThread);
+        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+    }
+
+    [Fact]
+    public void Replacing_a_loop_during_its_turn_defers_input_disposal_until_the_turn_exits()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+
+        var observersDuringTurn = 0;
+        host.Loop.Enqueue(new LoggingEntry("replace loop", [], () =>
+        {
+            OtherThread.Run(host.Dispose);
+            using var replacement = new LoopHarness();
+            observersDuringTurn = input.Observers;
+        }));
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(1, observersDuringTurn);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Replacement_during_source_binding_releases_inputs_in_a_later_post(bool keyedList)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringBinding = 0;
+        var postsDuringBinding = 0;
+        void ReplaceLoop()
+        {
+            if (replacement is not null)
+                return;
+
+            replacement = new LoopHarness();
+            observersDuringBinding = input.Observers;
+            postsDuringBinding = replacement.Dispatcher.PostedCount;
+        }
+
+        OtherThread.Run(host.Dispose);
+        if (keyedList)
+            new KeyedListSource<BindingValue>().Reconcile([new BindingValue(ReplaceLoop)]);
+        else
+            new StateSource<BindingValue>(new BindingValue(ReplaceLoop)).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, observersDuringBinding);
+        Assert.Equal(0, postsDuringBinding);
+        Assert.Equal(1, input.Observers);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Fact]
+    public void Replacement_during_a_refused_post_retries_input_disposal_on_the_replacement_dispatcher()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringPost = 0;
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Dispatcher.BeforePost = () =>
+        {
+            OtherThread.Run(host.Dispose);
+            replacement = new LoopHarness();
+            observersDuringPost = input.Observers;
+        };
+
+        input.SetAndDeliver(2, snapshot: false);
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, observersDuringPost);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, host.Dispatcher.Refusals);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public void Accepted_replacement_teardown_survives_disposal_of_the_replacement(
+        bool workerDisposes, bool retryDuringTurn, bool retryDuringBinding)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringCallback = 0;
+        var ordinaryWorkRan = false;
+        OtherThread.Run(host.Dispose);
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            var next = replacement = new LoopHarness();
+            if (retryDuringTurn)
+            {
+                next.Loop.Post(() =>
+                {
+                    next.Dispatcher.RunNext();
+                    observersDuringCallback = input.Observers;
+                    OtherThread.Run(next.Dispose);
+                });
+            }
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        next.Loop.Post(() => ordinaryWorkRan = true);
+        Assert.Equal(1, input.Observers);
+
+        if (!retryDuringTurn)
+        {
+            if (workerDisposes)
+                OtherThread.Run(next.Dispose);
+            else
+                next.Dispose();
+
+            if (retryDuringBinding)
+            {
+                new StateSource<BindingValue>(new BindingValue(() =>
+                {
+                    next.Dispatcher.RunNext();
+                    observersDuringCallback = input.Observers;
+                })).Set(new BindingValue());
+            }
+        }
+
+        next.Dispatcher.RunPosted();
+
+        if (retryDuringTurn || retryDuringBinding)
+            Assert.Equal(1, observersDuringCallback);
+        Assert.False(ordinaryWorkRan);
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Fact]
+    public void Input_disposal_during_replacement_cannot_register_a_second_loop()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        InvalidOperationException? nestedFailure = null;
+        input.Disposing = () =>
+        {
+            Assert.Null(OahuLoop.ForCurrentThread);
+            nestedFailure = Assert.Throws<InvalidOperationException>(() => new LoopHarness());
+        };
+
+        OtherThread.Run(host.Dispose);
+        using var replacement = new LoopHarness();
+
+        Assert.NotNull(nestedFailure);
+        Assert.Equal(0, input.Observers);
+        Assert.Same(replacement.Loop, OahuLoop.ForCurrentThread);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void Disposing_the_loop_releases_custom_inputs_and_later_subscriptions_only_replay()
     {
@@ -2893,6 +3099,28 @@ public sealed class DerivedStateTests
                 : other is not null && Number == other.Number;
 
         public override int GetHashCode() => Number;
+    }
+
+    private sealed class BindingValue(Action? onBinding = null) : IEquatable<BindingValue>, IOahuKeyed
+    {
+        public string Key
+        {
+            get
+            {
+                onBinding?.Invoke();
+                return "row";
+            }
+        }
+
+        public bool Equals(BindingValue? other)
+        {
+            onBinding?.Invoke();
+            return ReferenceEquals(this, other);
+        }
+
+        public override bool Equals(object? obj) => obj is BindingValue value && Equals(value);
+
+        public override int GetHashCode() => 0;
     }
 
     /// <summary>
