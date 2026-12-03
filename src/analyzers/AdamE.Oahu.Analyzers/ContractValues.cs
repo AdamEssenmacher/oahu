@@ -130,9 +130,8 @@ internal sealed class ContractValues
             // Match the constructor even for marked methods: a source generator can add
             // another marked Deconstruct overload with unrelated outputs.
             bool acceptsUnmarked = EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality);
-            var methods = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
-                IsDeconstructSignature(method) && (acceptsUnmarked || IsCompilerGenerated(method)) &&
-                record.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method))).ToArray();
+            var methods = DeconstructsWithMatchingConstructors(record)
+                .Where(method => acceptsUnmarked || IsCompilerGenerated(method)).ToArray();
 
             // A fieldless case cannot repeat any base fields. This also rules out
             // a lone convenience overload on a union with no positional fields.
@@ -173,11 +172,13 @@ internal sealed class ContractValues
 
     private static bool IsFieldlessCase(INamedTypeSymbol type) =>
         type.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty) &&
-        !type.GetMembers("Deconstruct").OfType<IMethodSymbol>().Any(IsDeconstructSignature);
+        !DeconstructsWithMatchingConstructors(type).Any();
 
-    private static bool IsDeconstructSignature(IMethodSymbol method) =>
-        method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
-        method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out);
+    private static IEnumerable<IMethodSymbol> DeconstructsWithMatchingConstructors(INamedTypeSymbol type) =>
+        type.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
+            method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
+            method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
+            type.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)));
 
     private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
     {

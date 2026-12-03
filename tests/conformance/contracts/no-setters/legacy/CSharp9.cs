@@ -46,6 +46,23 @@ public abstract record LegacyFieldlessUnion
     public sealed record Case : LegacyFieldlessUnion;
 }
 
+public abstract record LegacyFieldlessUnionWithDeconstruct
+{
+    protected LegacyFieldlessUnionWithDeconstruct() { }
+    protected LegacyFieldlessUnionWithDeconstruct(int Count) => this.Count = Count;
+
+    public int Count { get; init; }
+    public void Deconstruct(out int Count) => Count = this.Count;
+
+    public sealed record Case : LegacyFieldlessUnionWithDeconstruct
+    {
+        public Case() { }
+        public Case(int Caption) { }
+
+        public void Deconstruct(out string Caption) => Caption = "Default";
+    }
+}
+
 public abstract record LegacyNonPositionalInit(string Name)
 {
     protected LegacyNonPositionalInit(string Name, int Count) : this(Name) => this.Count = Count;
