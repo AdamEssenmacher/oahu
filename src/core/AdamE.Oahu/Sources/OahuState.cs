@@ -40,7 +40,9 @@ namespace AdamE.Oahu;
 /// <see cref="InvalidOperationException"/> and subscribes nothing. Once it is bound, subscribing or disposing a
 /// subscription on another thread is a fault, as for <see cref="StateSource{T}"/>. The first subscribe starts
 /// watching the inputs, which binds each of them as a subscribe to it would, and is refused as that subscribe would
-/// be. Reading <see cref="IOahuState{T}.Current"/> is not checked.
+/// be. Reading <see cref="IOahuState{T}.Current"/> is not checked. A source follows its loop, so once a source's
+/// loop has stopped, faulted or been disposed, a change of that source still changes what
+/// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its

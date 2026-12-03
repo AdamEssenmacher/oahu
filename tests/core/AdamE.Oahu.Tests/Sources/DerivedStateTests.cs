@@ -829,6 +829,38 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_change_of_a_source_whose_loop_has_ended_delivers_nothing_through_a_derived_state_on_a_newer_loop()
+    {
+        var ended = new LoopHarness();
+        var old = new StateSource<int>(1);
+        old.Subscribe(new RecordingObserver<int>()).Dispose();
+        ended.Dispose();
+
+        using var host = new LoopHarness();
+        var live = new StateSource<int>(10);
+        var doubled = OahuState.Derive(old, value => value * 2);
+        var sum = OahuState.Derive(old, live, (x, y) => x + y);
+        var doubledObserver = new RecordingObserver<int>();
+        var sumObserver = new RecordingObserver<int>();
+        using var first = doubled.Subscribe(doubledObserver);
+        using var second = sum.Subscribe(sumObserver);
+
+        old.Set(2);
+
+        // The old source follows its own loop, which delivers nothing more.
+        Assert.Equal(4, doubled.Current);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([2], doubledObserver.Values);
+
+        // A change of the live input still delivers, computed from both.
+        live.Set(20);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([2], doubledObserver.Values);
+        Assert.Equal([11, 22], sumObserver.Values);
+    }
+
+    [Fact]
     public void Null_arguments_are_refused()
     {
         var state = new StateSource<int>(0);

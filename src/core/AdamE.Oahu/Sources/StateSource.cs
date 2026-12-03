@@ -197,7 +197,10 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
         // After this source's own entry, so that a derived state delivers behind the state it is computed from. A
         // watcher only queues, so no user code runs here and the list cannot change.
-        if (_watchers is { Count: > 0 } watchers)
+        //
+        // A source follows its loop: once that loop takes no more work, a change queues nothing, for a derived state
+        // either. Without this check a derived state bound to a newer loop on this thread would still deliver it.
+        if (_watchers is { Count: > 0 } watchers && loop.TakesWork)
             StateWatch.Changed(watchers);
     }
 
