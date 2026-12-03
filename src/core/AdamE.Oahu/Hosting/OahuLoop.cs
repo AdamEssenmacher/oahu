@@ -687,7 +687,21 @@ public sealed class OahuLoop : IDisposable
         _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
     // The loop's thread only. Register after the input Subscribe calls return, since they can end the loop.
-    internal void ReleaseOnEnd(Action release) => (_releaseOnEnd ??= new()).Add(release, null);
+    internal void ReleaseOnEnd(Action release)
+    {
+        (_releaseOnEnd ??= new()).Add(release, null);
+
+        // A custom input can dispose this loop before its watch is registered. Once the old loop is
+        // unregistered, a replacement can find the late release only through the pending teardown table.
+        if (ReferenceEquals(t_current, this) || !(t_pendingTeardown ??= new()).TryAdd(this, null))
+            return;
+
+        if (t_current is { TakesWork: true } replacement)
+        {
+            using var teardown = DeferTeardown();
+            replacement.ScheduleReplacementTeardown();
+        }
+    }
 
     internal void RemoveReleaseOnEnd(Action release) => _releaseOnEnd?.Remove(release);
 
@@ -849,7 +863,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Owner-thread checkpoints that can run custom code, outside any source's binding lock or mutation.
-    internal void FinishEnding()
+    private void FinishEnding()
     {
         DropQueueUnlessFinishing();
         ReleaseInputsUnlessFinishing();
