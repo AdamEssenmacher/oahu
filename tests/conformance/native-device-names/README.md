@@ -1,23 +1,23 @@
-# Compile and use types with suffixed source filenames
+# Compile types with portable source filenames
 
-`Generate.cs` passes a minimal declaration for each name covered by the [source filename suffix rule](../../../docs/contracts.md#names) to the production source writer. It checks for each expected filename, such as `Aux_.swift` or `Lpt0_.kt`, and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 23 types` on success.
+`Generate.cs` passes a minimal declaration for each name covered by the [source filename suffix rule](../../../docs/contracts.md#names) and a type with a 200-character filename stem to the production source writer. It checks each expected filename and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 24 types` on success.
 
 Run the commands from the repository root with the .NET SDK specified in `global.json`. The generator creates the output directory if needed and requires it to be empty before writing any files.
 
 ## Swift on macOS
 
-With `swiftc` on the path, generate into a fresh directory, compile the declarations and run the consumer.
+With Swift on the path, generate into a fresh package and run the consumer. Building the package also exercises the compiler's intermediate and index filenames for the longest source filename.
 
 ```sh
 out=$(mktemp -d)
-dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$out/src" &&
-  swiftc "$out"/src/*.swift -o "$out/probe" &&
-  "$out/probe"
+cp tests/conformance/native-device-names/Package.swift "$out/" &&
+  dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$out/sources" &&
+  swift run --package-path "$out" Probe
 ```
 
 ## Kotlin on Windows
 
-Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI checks out the generated sources with Git for Windows before compiling and running the consumer. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
+Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI clones the generated sources into equally deep Android project layouts with `core.longpaths` explicitly disabled and enabled. It checks that Git reports a filename length error for the longest Kotlin source when the setting is disabled and checks out that source at an absolute path of at least 260 characters when enabled. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
 
 ```powershell
 $out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())

@@ -40,6 +40,8 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
   The emitter's name-lookup test compiles a module named `Results` with a type named `Results`, a record named `Error`, and a union `Result` with an `Error` case. A client constructs the union's `Failed` case with the outer record, as [Case names](contracts.md#rules-for-values) requires.
 
+  The emitter checks the [source filename length](contracts.md#names) before writing sources. The conformance package builds a type at the limit and checks that the next length produces a diagnostic for the originating contract type.
+
 - [ ] **10. Build integration.** The native code generator, with one command line that writes its output or checks that it is current; the build targets that run it, build the app's Swift package into an XCFramework and package it with each build; the `AdamE.Oahu.Build` package. Tests for a cold build, an incremental build, a renamed contract that leaves no stale output, and a generation error that stops the native build.
 - [ ] **11. iOS host.** The binding of the fixed interface; the port; screen lookup; showing a container or a mount in a .NET iOS app; the `AdamE.Oahu.iOS` package. A small sample app, built and run on a simulator in continuous integration.
 - [ ] **12. Property-change adapter.** The public seam adapters build on; sources over an existing `INotifyPropertyChanged` view model, its commands and its collections.
@@ -52,6 +54,8 @@ Android follows iOS with the same three native layers. These milestones are less
 
 - [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
+
+  The emitter checks the [source filename length](contracts.md#names) before writing sources. Where the build writes loose class files, check the class filename lengths too, including a long union and case whose combined class filename is too long even though the union's source filename fits. The conformance suite checks both the longest accepted filenames and diagnostics at the first rejected lengths.
 
   On each supported Windows build platform, compile generated types for every name covered by the [source filename suffix rule](contracts.md#names) through the Android build, including any intermediate class directories. Load and use each expected class from the final output, including `Nul`, so that a missing class fails the check even if compilation succeeds. If a supported build loses a class or cannot write it, decide whether its output path can preserve the declared names or the naming rule must change before claiming support. The [hand-written `Aux` probe](../tests/conformance/kotlin/windows-device-name/README.md) gives the directory and JAR results for that name.
 

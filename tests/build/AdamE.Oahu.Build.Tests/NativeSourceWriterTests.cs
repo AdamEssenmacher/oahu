@@ -72,6 +72,27 @@ public sealed class NativeSourceWriterTests : IDisposable
     }
 
     [Theory]
+    [InlineData(".swift", "struct")]
+    [InlineData(".kt", "class")]
+    public void Source_filename_stems_accept_200_characters_and_reject_201(string extension, string declaration)
+    {
+        var writer = new NativeSourceWriter(_directory.FullName);
+        Action<string, string> write = extension == ".swift" ? writer.WriteSwift : writer.WriteKotlin;
+        string tooLong = new('A', 201);
+
+        var error = Assert.Throws<ArgumentException>("typeName", () => write(tooLong, $"{declaration} {tooLong} {{}}"));
+        Assert.Contains(tooLong + extension, error.Message, StringComparison.Ordinal);
+        Assert.Contains("201 characters", error.Message, StringComparison.Ordinal);
+        Assert.Contains("The limit is 200.", error.Message, StringComparison.Ordinal);
+        Assert.Empty(_directory.EnumerateFileSystemInfos());
+
+        string longest = new('A', 200);
+        string source = $"{declaration} {longest} {{}}";
+        write(longest, source);
+        AssertSingleFile(_directory, longest + extension, source);
+    }
+
+    [Theory]
     [InlineData(".swift", "struct Aux {}", "struct AUX_ {}")]
     [InlineData(".kt", "class Aux", "class AUX_")]
     public async Task Concurrent_colliding_writes_publish_only_the_winning_declaration(

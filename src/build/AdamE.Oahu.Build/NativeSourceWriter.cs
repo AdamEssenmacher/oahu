@@ -6,6 +6,8 @@ namespace AdamE.Oahu.Build;
 /// underscores. Names reserved by Windows or Git for Windows receive a trailing underscore before
 /// the extension on every operating system. A type named <c>Aux</c> is written to <c>Aux_.swift</c>
 /// or <c>Aux_.kt</c>.
+/// The filename stem, including any added underscore, is limited to 200 ASCII characters.
+/// An overlong stem causes an <see cref="ArgumentException"/> before any file for that type is written.
 /// Use one writer for all contracts sharing an output directory and give it exclusive use of that
 /// directory throughout generation. Writes can run concurrently. An existing or reserved filename
 /// that matches the requested filename ignoring case causes an <see cref="IOException"/> on every
@@ -15,6 +17,8 @@ namespace AdamE.Oahu.Build;
 /// </remarks>
 public sealed class NativeSourceWriter
 {
+    private const int MaxFileStemLength = 200;
+
     private static readonly HashSet<string> ReservedFileStems = new(StringComparer.OrdinalIgnoreCase)
     {
         "AUX", "CON", "NUL", "PRN",
@@ -53,6 +57,13 @@ public sealed class NativeSourceWriter
 
         string stem = ReservedFileStems.Contains(typeName) ? typeName + "_" : typeName;
         string fileName = stem + extension;
+        if (stem.Length > MaxFileStemLength)
+        {
+            throw new ArgumentException(
+                $"The generated source filename '{fileName}' for type '{typeName}' has a stem of {stem.Length} characters. The limit is {MaxFileStemLength}.",
+                nameof(typeName));
+        }
+
         lock (_fileNames)
         {
             if (!_fileNames.Add(fileName))

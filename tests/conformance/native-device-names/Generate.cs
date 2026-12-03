@@ -19,7 +19,7 @@ if (Directory.EnumerateFileSystemEntries(outputDirectory).Any())
 
 var writer = new NativeSourceWriter(outputDirectory);
 
-string[] typeNames =
+string[] reservedNames =
 [
     "Aux", "Con", "Nul", "Prn",
     "Com1", "Com2", "Com3", "Com4", "Com5", "Com6", "Com7", "Com8", "Com9",
@@ -34,6 +34,8 @@ if (!swift)
     consumer.Add("fun main() {");
 }
 
+string longestName = new('A', 200);
+string[] typeNames = [.. reservedNames, longestName];
 foreach (string name in typeNames)
 {
     if (swift)
@@ -51,10 +53,9 @@ foreach (string name in typeNames)
 var actualFileNames = Directory.EnumerateFiles(outputDirectory)
     .Select(Path.GetFileName)
     .ToHashSet(StringComparer.Ordinal);
-string suffix = swift ? "_.swift" : "_.kt";
-foreach (string name in typeNames)
+string extension = swift ? ".swift" : ".kt";
+foreach (string expectedFileName in reservedNames.Select(name => name + "_" + extension).Append(longestName + extension))
 {
-    string expectedFileName = name + suffix;
     if (!actualFileNames.Contains(expectedFileName))
     {
         throw new InvalidOperationException($"Expected the source writer to produce {expectedFileName}.");
