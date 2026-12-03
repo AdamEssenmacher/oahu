@@ -2085,6 +2085,41 @@ public sealed class DerivedStateTests
         });
     }
 
+    [Fact]
+    public void A_read_that_runs_out_of_stack_keeps_nothing_to_compare_the_next_value_with()
+    {
+        OnThread(1024, () =>
+        {
+            // The value for 3 cannot be compared with any other.
+            var count = new StateSource<int>(1);
+            var touchy = OahuState.Derive(count, static value => new Touchy(value, Throws: value == 3));
+            Assert.Equal(1, touchy.Current.Number);
+
+            // Read where the runtime no longer calls the stack safe: the read throws before the function runs.
+            count.Set(3);
+            Exception? thrown = null;
+            ReadWhereStackRunsLow(0);
+            Assert.IsType<InsufficientExecutionStackException>(thrown);
+
+            // Back where there is stack. Nothing was kept, so the value is not compared with the one for 1.
+            Assert.Equal(3, touchy.Current.Number);
+
+            void ReadWhereStackRunsLow(int depth)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[depth % padding.Length] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                {
+                    ReadWhereStackRunsLow(depth + 1);
+                    GC.KeepAlive(padding[0]);
+                    return;
+                }
+
+                thrown = Record.Exception(() => touchy.Current);
+            }
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

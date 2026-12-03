@@ -53,7 +53,8 @@ namespace AdamE.Oahu;
 /// state's value, and each of its inputs' values, may be a struct of at most 4 KiB: making one with a larger
 /// struct throws an <see cref="InvalidOperationException"/>.
 /// Carry a larger value in a reference type, such as a record class. Disposing a subscription takes the same stack
-/// however deep the graph is.
+/// however deep the graph is, through watches and subscriptions of Oahu's own. An input that is not Oahu's own,
+/// whose disposable runs code that disposes a subscription in its turn, takes stack for each such one in a row.
 /// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
 /// that is not Oahu's own counts as a source, whatever it is computed from.
 /// </para>

@@ -190,12 +190,9 @@ internal sealed class DerivedState<T>
                 generation = _generation;
             }
 
-            // Each input brought up to date below is one level deeper, and so is each one the function reads.
-            StateWatch.EnsureStack();
-
-            // From here on, anything that throws leaves nothing kept: an input as it is brought up to date, the
-            // function, or the comparison. The next read then has nothing to compare with, and stores what it
-            // computes.
+            // From here on, anything that throws leaves nothing kept: the check for stack, an input as it is brought up
+            // to date, the function, or the comparison. The next read then has nothing to compare with, and stores
+            // what it computes.
             //
             // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
             // each level of a graph, and a handler at each level would run on top of the stack the failure left: a
@@ -203,6 +200,9 @@ internal sealed class DerivedState<T>
             var settled = false;
             try
             {
+                // Each input brought up to date below is one level deeper, and so is each one the function reads.
+                StateWatch.EnsureStack();
+
                 // Each input is brought up to date here, which is what makes one read compute each state once. The
                 // versions are taken before the function reads the values: a version that is older than its value
                 // only costs another computation.
