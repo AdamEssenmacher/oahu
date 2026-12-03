@@ -158,6 +158,7 @@ public sealed class OahuLoop : IDisposable
     // Active watches of custom state inputs, weak so the loop does not keep a whole abandoned graph alive.
     // Only the loop's thread manages these or runs their release code.
     private ConditionalWeakTable<Action, object?>? _releaseOnEnd;
+    private bool _releasingInputs;
 
     // Cached, so that posting a turn allocates no delegate.
     private readonly Action _postedTurn;
@@ -427,7 +428,7 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
         {
             entry.Drop();
-            FinishEnding();
+            DropWorkIfEnded();
             return;
         }
 
@@ -446,8 +447,7 @@ public sealed class OahuLoop : IDisposable
 
         // A refusal stops the loop, and a turn run inside TryPost faults it: either way the queue goes. No turn is
         // running here, since the loop posts only between turns.
-        if (!TakesWork)
-            FinishEnding();
+        DropWorkIfEnded();
     }
 
     /// <summary>
@@ -475,8 +475,10 @@ public sealed class OahuLoop : IDisposable
             return;
 
         var work = new PostedWork(this, action);
-        TryPostOrStop(work.Run);
+        var accepted = TryPostOrStop(work.Run);
         work.Returned();
+        if (!accepted && ReferenceEquals(t_current, this))
+            FinishEnding();
     }
 
     /// <summary>
@@ -612,12 +614,7 @@ public sealed class OahuLoop : IDisposable
         _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
     // The loop's thread only. Register after the input Subscribe calls return, since they can end the loop.
-    internal void ReleaseOnEnd(Action release)
-    {
-        (_releaseOnEnd ??= new()).Add(release, null);
-        if (!TakesWork)
-            FinishEnding();
-    }
+    internal void ReleaseOnEnd(Action release) => (_releaseOnEnd ??= new()).Add(release, null);
 
     internal void RemoveReleaseOnEnd(Action release) => _releaseOnEnd?.Remove(release);
 
@@ -664,13 +661,35 @@ public sealed class OahuLoop : IDisposable
 
     private void ReleaseInputsUnlessFinishing()
     {
-        if (_turnRunning || _posting || t_reportingFaults != 0 || _releaseOnEnd is not { } releases)
+        if (_turnRunning || _posting || _releasingInputs || t_reportingFaults != 0 ||
+            _releaseOnEnd is not { } releases)
+        {
             return;
+        }
 
-        // Release can run custom code and can remove other watches. Each release is safe to call again.
-        _releaseOnEnd = null;
-        foreach (var (release, _) in releases)
-            release();
+        // Completed releases remove their own registrations. An interrupted release can be retried by the owner.
+        _releasingInputs = true;
+        try
+        {
+            foreach (var (release, _) in releases)
+                release();
+        }
+        finally
+        {
+            _releasingInputs = false;
+        }
+    }
+
+    private void FinishEndingDuringTermination()
+    {
+        try
+        {
+            FinishEnding();
+        }
+        catch (Exception end) when (IsEndOfApp(end))
+        {
+            // The nested fault was reported already. Preserve the termination already in flight.
+        }
     }
 
     // Kept out of RaiseFault, so that raising a fault already reported allocates nothing.
@@ -724,7 +743,7 @@ public sealed class OahuLoop : IDisposable
             posted = _dispatcher.TryPost(() =>
             {
                 if (IsOnThread)
-                    FinishEnding();
+                    FinishEndingDuringTermination();
                 throw posting;
             });
         }
@@ -798,8 +817,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
-    // loop stops. A refusal on the loop's thread drops the queue now. A refusal on another thread leaves the queue
-    // for the next time the loop's thread reaches it.
+    // loop stops. The owner-thread caller drops the queue at the end of its posting path.
     private bool TryPostOrStop(Action action)
     {
         bool accepted;
@@ -813,11 +831,7 @@ public sealed class OahuLoop : IDisposable
         }
 
         if (!accepted)
-        {
             Interlocked.Or(ref _state, Stopped);
-            if (ReferenceEquals(t_current, this))
-                FinishEnding();
-        }
         return accepted;
     }
 
@@ -868,6 +882,7 @@ public sealed class OahuLoop : IDisposable
         _turnRunning = true;
         _observerDeliveries = 0;
         _queuedKeyedListOperations = 0;
+        var terminating = false;
         try
         {
             if (work is not null)
@@ -916,6 +931,11 @@ public sealed class OahuLoop : IDisposable
                 }
             }
         }
+        catch (Exception end) when (IsEndOfApp(end))
+        {
+            terminating = true;
+            throw;
+        }
         finally
         {
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
@@ -923,7 +943,9 @@ public sealed class OahuLoop : IDisposable
             _turnRunning = false;
             _countKeyedListOperations = false;
             DeliveryLimitExceeded = false;
-            if (!TakesWork)
+            if (terminating)
+                FinishEndingDuringTermination();
+            else if (!TakesWork)
                 FinishEnding();
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
