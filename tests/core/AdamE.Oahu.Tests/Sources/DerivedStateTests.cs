@@ -1326,8 +1326,10 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    [Fact]
-    public void Posted_cleanup_coalesces_requests_for_two_ended_loops_on_one_dispatcher()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Posted_cleanup_coalesces_requests_for_two_ended_loops_on_one_dispatcher(bool retryAccepted)
     {
         using var host = new LoopHarness();
         var firstInput = new HandWrittenState<int>(1);
@@ -1357,21 +1359,30 @@ public sealed class DerivedStateTests
                 host.Dispatcher.RunNext();
         };
         var pumping = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
-        pumping.Set(new Paused(1, () => { }));
+        var valuesSeenByDisposers = new List<int>();
+        firstInput.Disposing = () => valuesSeenByDisposers.Add(pumping.Current.Number);
+        secondInput.Disposing = () => valuesSeenByDisposers.Add(pumping.Current.Number);
+        host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+        pumping.Set(new Paused(retryAccepted ? 1 : 2, () => { }));
         host.Dispatcher.BeforePost = null;
 
-        Assert.Equal(1, attempts);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        Assert.Equal(1, firstInput.Observers);
-        Assert.Equal(1, secondInput.Observers);
+        Assert.Equal(retryAccepted ? 1 : 2, attempts);
+        Assert.Equal(retryAccepted ? 1 : 0, host.Dispatcher.PostedCount);
+        Assert.Equal(retryAccepted ? 1 : 0, firstInput.Observers);
+        Assert.Equal(retryAccepted ? 1 : 0, secondInput.Observers);
 
-        // The combined callback can itself be reached by another binding callback.
-        pumping.Set(new Paused(1, () => { }));
-        Assert.Equal(1, firstInput.Observers);
-        Assert.Equal(1, secondInput.Observers);
+        if (retryAccepted)
+        {
+            // The combined callback can itself be reached by another binding callback.
+            pumping.Set(new Paused(1, () => { }));
+            Assert.Equal(1, firstInput.Observers);
+            Assert.Equal(1, secondInput.Observers);
+        }
 
         host.Dispatcher.RunPosted();
 
+        var expectedValue = retryAccepted ? 1 : 2;
+        Assert.Equal([expectedValue, expectedValue], valuesSeenByDisposers);
         Assert.Equal(0, firstInput.Observers);
         Assert.Equal(0, secondInput.Observers);
         Assert.False(workRan);

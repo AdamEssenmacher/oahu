@@ -522,18 +522,19 @@ public sealed class OahuLoop : IDisposable
     }
 
     // A null action posts only an owner-thread cleanup checkpoint for a loop that has ended.
-    private bool PostWork(Action? action)
+    private void PostWork(Action? action, bool finishOnRefusal = false)
     {
         var work = new PostedWork(this, action);
+        var teardownRetry = action is null || ReferenceEquals(action, s_retryReplacementTeardown);
         bool accepted;
         // A dispatcher can create a replacement while posting, including while we are retrying cleanup after
         // enqueueing a delivery from a custom input's observer callback.
-        using (DeferTeardown())
+        using (DeferTeardown(finishOnRefusal))
         {
             accepted = TryPostOrStop(work.Run);
             // A retry can pump an older cleanup callback. Carry its requests on the accepted post so callbacks
             // for ended loops on this owner thread cannot keep synchronously reposting one another.
-            if (accepted && (action is null || ReferenceEquals(action, s_retryReplacementTeardown)))
+            if (accepted && teardownRetry)
             {
                 work.DeferredTeardown = t_deferredTeardown;
                 t_deferredTeardown = null;
@@ -542,9 +543,18 @@ public sealed class OahuLoop : IDisposable
             work.Returned();
         }
 
-        if (!accepted && action is not null && ReferenceEquals(t_current, this))
+        if (accepted)
+            return;
+
+        if (teardownRetry)
+        {
+            if (finishOnRefusal)
+                FinishPostedTeardown(action);
+        }
+        else if (ReferenceEquals(t_current, this))
+        {
             FinishEnding();
-        return accepted;
+        }
     }
 
     /// <summary>
@@ -745,18 +755,26 @@ public sealed class OahuLoop : IDisposable
             if (deferred is not null)
             {
                 foreach (var loop in deferred.EndedLoops)
-                {
-                    if (!loop.PostWork(action: null) && finishOnRefusal)
-                        loop.FinishEnding();
-                }
+                    loop.PostWork(action: null, finishOnRefusal);
 
                 foreach (var loop in deferred.ReplacementCallbacks)
-                    loop.PostWork(s_retryReplacementTeardown);
+                    loop.PostWork(s_retryReplacementTeardown, finishOnRefusal);
             }
 
-            if (retryNewReplacement && deferred?.ReplacementCallbacks.Count is not > 0)
-                ForCurrentThread?.Post(s_retryReplacementTeardown);
+            if (retryNewReplacement && deferred?.ReplacementCallbacks.Count is not > 0 &&
+                ForCurrentThread is { TakesWork: true } replacement)
+            {
+                replacement.PostWork(s_retryReplacementTeardown, finishOnRefusal);
+            }
         }
+    }
+
+    private void FinishPostedTeardown(Action? action)
+    {
+        if (action is null)
+            FinishEndingFromPostedCallback();
+        else
+            RetryReplacementTeardown();
     }
 
     private void RetryReplacementTeardown()
@@ -1010,11 +1028,7 @@ public sealed class OahuLoop : IDisposable
         // surface an old loop's termination.
         if (action is null || ReferenceEquals(action, s_retryReplacementTeardown))
         {
-            if (action is null)
-                FinishEndingFromPostedCallback();
-            else
-                RetryReplacementTeardown();
-
+            FinishPostedTeardown(action);
             deferred?.Finish();
             return;
         }
