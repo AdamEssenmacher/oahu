@@ -179,8 +179,7 @@ internal static class StateWatch
         finally
         {
             // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
-            // released. The loop's owner releases them when it tries again, for a state that has an input that is
-            // not Oahu's own, which is what the loop keeps track of. For any other state nothing tries again.
+            // released, and has the loop's owner release them when it tries again.
             while (releasing.Count > outer)
             {
                 var interrupted = releasing[^1];
