@@ -881,7 +881,12 @@ public sealed class DerivedStateTests
         using var host = new LoopHarness();
         var count = new StateSource<int>(1);
         var doubled = OahuState.Derive(count, value => value * 2);
-        var observer = new RecordingObserver<int>();
+        var wasFaultedDuringDelivery = false;
+        var observer = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+                wasFaultedDuringDelivery = host.Loop.IsFaulted;
+        });
         using var subscription = doubled.Subscribe(observer);
         var failure = new InvalidOperationException("The earlier entry faulted.");
 
@@ -892,6 +897,7 @@ public sealed class DerivedStateTests
         Assert.True(host.Loop.IsFaulted);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
         Assert.Equal([2, 4], observer.Values);
+        Assert.True(wasFaultedDuringDelivery);
     }
 
     [Theory]
