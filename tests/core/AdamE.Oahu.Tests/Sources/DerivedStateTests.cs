@@ -642,6 +642,9 @@ public sealed class DerivedStateTests
 
         using var next = new LoopHarness();
 
+        Assert.Equal(1, input.Observers);
+        next.Dispatcher.RunPosted();
+
         Assert.Equal(0, input.Observers);
         Assert.Equal(Environment.CurrentManagedThreadId, releaseThread);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
@@ -803,24 +806,143 @@ public sealed class DerivedStateTests
         Assert.Empty(next.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Replacement_teardown_is_posted_even_if_the_replacement_is_disposed_during_binding(bool workerDisposes)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        OtherThread.Run(host.Dispose);
+
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            replacement = new LoopHarness();
+            if (workerDisposes)
+                OtherThread.Run(replacement.Dispose);
+            else
+                replacement.Dispose();
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, next.Dispatcher.PostedCount);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
     [Fact]
-    public void Input_disposal_during_replacement_cannot_register_a_second_loop()
+    public void Creating_a_replacement_during_custom_input_delivery_leaves_the_observer_list_intact()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        LoopHarness? replacement = null;
+        using var observer = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 2)
+                replacement = new LoopHarness();
+        }));
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(host.Dispose);
+
+        try
+        {
+            input.SetAndDeliver(2, snapshot: false);
+
+            var next = Assert.IsType<LoopHarness>(replacement);
+            Assert.Equal(2, input.Observers);
+
+            next.Dispatcher.RunPosted();
+
+            Assert.Equal(1, input.Observers);
+            Assert.Empty(host.Sink.Faults);
+            Assert.Empty(next.Sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void An_accepted_teardown_retry_waits_for_a_newer_loops_turn()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        LoopHarness? replacement = null;
+        var observersDuringDelivery = 0;
+        using var observer = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value != 2)
+                return;
+
+            replacement!.Dispatcher.RunNext();
+            observersDuringDelivery = input.Observers;
+        }));
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(host.Dispose);
+
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            replacement = new LoopHarness();
+        })).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, next.Dispatcher.PostedCount);
+        next.Dispose();
+
+        // Queue the newer loop's work ahead of its own retry so delivery pumps the earlier loop's retry first.
+        LoopHarness? newer = null;
+        new StateSource<BindingValue>(new BindingValue(() =>
+        {
+            newer = new LoopHarness();
+            newer.Loop.Post(() => input.SetAndDeliver(2, snapshot: false));
+        })).Set(new BindingValue());
+
+        using var latest = Assert.IsType<LoopHarness>(newer);
+        latest.Dispatcher.RunNext();
+
+        Assert.Equal(2, observersDuringDelivery);
+        Assert.Empty(latest.Sink.Faults);
+
+        next.Dispatcher.RunPosted();
+        latest.Dispatcher.RunPosted();
+
+        Assert.Equal(1, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Fact]
+    public void Input_disposal_after_replacement_cannot_register_a_second_loop()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
         var derived = OahuState.Derive(input, value => value * 2);
         using var subscription = derived.Subscribe(new RecordingObserver<int>());
         InvalidOperationException? nestedFailure = null;
+        OahuLoop? currentDuringDisposal = null;
         input.Disposing = () =>
         {
-            Assert.Null(OahuLoop.ForCurrentThread);
+            currentDuringDisposal = OahuLoop.ForCurrentThread;
             nestedFailure = Assert.Throws<InvalidOperationException>(() => new LoopHarness());
         };
 
         OtherThread.Run(host.Dispose);
         using var replacement = new LoopHarness();
+        replacement.Dispatcher.RunPosted();
 
         Assert.NotNull(nestedFailure);
+        Assert.Same(replacement.Loop, currentDuringDisposal);
         Assert.Equal(0, input.Observers);
         Assert.Same(replacement.Loop, OahuLoop.ForCurrentThread);
         Assert.Empty(host.Sink.Faults);
