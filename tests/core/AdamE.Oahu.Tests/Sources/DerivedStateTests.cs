@@ -1,3 +1,4 @@
+using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
 
@@ -798,6 +799,58 @@ public sealed class DerivedStateTests
         live.Set(1);
         replacement.Dispatcher.RunPosted();
         Assert.Equal([6, 13], downstream.Values);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_ended_loop_does_not_notify_watchers_while_still_registered(bool faulted)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var watcher = new ChangeRecorder();
+        using var subscription = ((IOahuWatchedState)derived).Watch(watcher);
+
+        host.Loop.Enqueue(new LoggingEntry("live input", [], () => input.SetAndDeliver(2)));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, watcher.Changes);
+
+        if (faulted)
+        {
+            host.Loop.RaiseFault(new InvalidOperationException("The loop faulted."));
+        }
+        else
+        {
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Loop.Enqueue(new LoggingEntry("refused", []));
+        }
+
+        Assert.Equal(faulted, host.Loop.IsFaulted);
+        Assert.Equal(!faulted, host.Loop.IsStopped);
+        Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+
+        input.SetAndDeliver(3);
+
+        Assert.Equal(6, derived.Current);
+        Assert.Equal(1, watcher.Changes);
+    }
+
+    private sealed class ChangeRecorder : IOahuStateWatcher
+    {
+        public int Depth => 2;
+
+        public int Changes { get; private set; }
+
+        public void Collect(List<IOahuStateWatcher> changed, long change) => Changes++;
+
+        public void QueueDelivery()
+        {
+        }
+
+        public void InputDelivered()
+        {
+        }
     }
 
     [Fact]
