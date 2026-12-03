@@ -52,6 +52,8 @@ namespace AdamE.Oahu;
 /// be. Reading <see cref="IOahuState{T}.Current"/> is not checked. A source follows its loop, so once a source's
 /// loop has stopped, faulted or been disposed, a change of that source still changes what
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
+/// Once a derived state's own loop has ended, input changes no longer queue delivery through that state.
+/// Its <see cref="IOahuState{T}.Current"/> still computes from the inputs' current values.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
