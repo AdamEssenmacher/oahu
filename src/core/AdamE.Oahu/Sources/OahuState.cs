@@ -4,11 +4,20 @@ namespace AdamE.Oahu;
 /// <remarks>
 /// <para>
 /// <b>Values.</b> A derived state computes from its inputs' current values, so it changes as soon as an input
-/// does. Each read of <see cref="IOahuState{T}.Current"/>, subscription replay, and delivery starts a fresh
-/// evaluation. Within that evaluation, each shared derived input is computed once.
-/// The function must be pure: it only reads the values it is given, returns equal results for equal values, and
-/// neither changes a source nor subscribes to one. Oahu does not check this. Keep the function cheap, since its
-/// result is only reused within a single evaluation.
+/// does. The function must be pure: it only reads the values it is given, returns equal results for equal values,
+/// and neither changes a source nor subscribes to one. Oahu does not check this.
+/// </para>
+/// <para>
+/// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and derived
+/// states over those, a derived state keeps its last value and runs its function again only when an input's value
+/// has changed since: once for each change, however often <see cref="IOahuState{T}.Current"/> is read, with or
+/// without observers. A result equal to the one before, as <see cref="EqualityComparer{T}.Default"/> compares them,
+/// counts as no change for the states computed from it. So a function that reads anything but its inputs gives a
+/// stale value, and a derived state holds its last value until it computes another. If the function throws, or the
+/// result's own Equals does, nothing is kept and the next read runs the function again. Over any other
+/// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
+/// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
+/// within which each shared derived input is computed once. Keep such a function cheap.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> A derived state delivers as <see cref="StateSource{T}"/> does. A new observer receives the
@@ -75,7 +84,7 @@ public static class OahuState
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
             [watcher => StateWatch.Attach(input, watcher)],
             StateWatch.DepthOver(input),
-            input as IDerivedStateNode);
+            input);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of two states.</summary>
@@ -95,7 +104,7 @@ public static class OahuState
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
             [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
             Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
-            first as IDerivedStateNode, second as IDerivedStateNode);
+            first, second);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of three states.</summary>
@@ -122,7 +131,7 @@ public static class OahuState
                 watcher => StateWatch.Attach(third, watcher),
             ],
             Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))),
-            first as IDerivedStateNode, second as IDerivedStateNode, third as IDerivedStateNode);
+            first, second, third);
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of four states.</summary>
@@ -158,9 +167,6 @@ public static class OahuState
             Math.Max(
                 Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
                 Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))),
-            first as IDerivedStateNode,
-            second as IDerivedStateNode,
-            third as IDerivedStateNode,
-            fourth as IDerivedStateNode);
+            first, second, third, fourth);
     }
 }

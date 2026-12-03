@@ -99,5 +99,9 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
 
     int IOahuWatchedState.Depth => 0;
 
+    bool IOahuWatchedState.IsVersioned => true;
+
+    long IOahuWatchedState.CurrentVersion() => ((IOahuWatchedState)_state).CurrentVersion();
+
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher) => ((IOahuWatchedState)_state).Watch(watcher);
 }

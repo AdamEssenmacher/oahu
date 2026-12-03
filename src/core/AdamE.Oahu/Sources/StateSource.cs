@@ -113,6 +113,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     private T _current;
 
+    // Moves on every change of the value, for the derived states that keep a value computed from this one.
+    private long _version;
+
     // The loop's thread only. The watchers are the derived states over this one that have observers.
     private List<IOahuStateWatcher>? _watchers;
     private bool _queued;
@@ -185,7 +188,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     private void Change(OahuLoop loop, T value)
     {
-        _current = value;
+        Write(value);
 
         // Once per change since the last delivery, so that sources deliver in the order they first changed. A loop that
         // has stopped, faulted or been disposed drops the entry, and stays that way, so the flag staying set is right.
@@ -248,6 +251,19 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     int IOahuWatchedState.Depth => 0;
 
+    bool IOahuWatchedState.IsVersioned => true;
+
+    long IOahuWatchedState.CurrentVersion() => _version;
+
+    // Every write of the value after the constructor's. The version and the process's count move after the value, so
+    // that a derived state that sees either moved reads the new value.
+    private void Write(T value)
+    {
+        _current = value;
+        _version++;
+        StateWatch.NoteChange();
+    }
+
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
     {
         var loop = Volatile.Read(ref _loop)
@@ -293,7 +309,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
             var here = OahuLoop.ForCurrentThread;
             if (here is null)
             {
-                _current = value;
+                Write(value);
                 return null;
             }
 

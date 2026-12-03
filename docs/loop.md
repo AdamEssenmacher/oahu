@@ -111,7 +111,11 @@ public IOahuState<bool> CanSave { get; }
 CanSave = OahuState.Derive(_draft, _isSaving, (draft, saving) => draft.IsValid && !saving);
 ```
 
-A derived state computes from its inputs' current values, so it changes as soon as an input does. Each read of `Current`, subscription replay, and delivery starts a fresh evaluation. If several paths lead to the same derived input, Oahu computes it once within that evaluation. The function must be pure: it only reads the values it is given, gives equal results for equal values, and neither changes a source nor subscribes to one. Oahu does not check this. Keep the function cheap.
+A derived state computes from its inputs' current values, so it changes as soon as an input does. The function must be pure: it only reads the values it is given, gives equal results for equal values, and neither changes a source nor subscribes to one. Oahu does not check this.
+
+Over a state source, an editable source and derived states over those, a derived state keeps its last value, and runs its function again only when an input's value has changed since. So the function runs once for each change, however often `Current` is read and whether or not the state has observers, and a change of a source it is not computed from runs nothing. A result equal to the one before counts as no change for the states computed from it: with `OahuState.Derive(account, value => value is null)`, a new account that is still not null runs nothing further up. This is why purity matters: a function that reads anything but its inputs gives a stale value until an input changes. A derived state holds its last value, and what that value refers to, until it computes another.
+
+Over any other implementation of `IOahuState<T>`, which cannot say when it changes, nothing is kept, for that derived state or any computed from it. Each read of `Current`, subscription replay, and delivery starts a fresh evaluation, and if several paths lead to the same derived input, Oahu computes it once within that evaluation. Keep such a function cheap.
 
 It delivers as [the state source](#the-state-source) does. A new observer receives the computed value during its subscribe, by the [replay rule](#sources-and-their-loop). After that the state computes its value once in each of its deliveries and gives it to each observer that last received a different one. So two inputs that changed before a turn reach an observer as one value, as two paths from one input do, and a change that leaves the result equal reaches it as none.
 
@@ -129,7 +133,7 @@ A source follows its loop, and so does what is derived from it. Once a source's 
 
 Starting and stopping to watch an input that is not Oahu's own runs that input's code: its `Subscribe`, and the `Dispose` of the subscription it returned. That code must not use a derived state computed from the input. A subscribe to the derived state from it throws an `InvalidOperationException` and subscribes nothing, because it could leave an input watched twice, or an observer subscribed to a state that watches nothing. An input whose `Subscribe` throws is not watched, nor is any other input, and the exception goes to the code that subscribed to the derived state. An input whose subscription throws when it is disposed has broken the state contract: that is a fault. The other inputs are still released, and the exception is never thrown to the caller, so what a caller is thrown is always the outcome of its own call.
 
-A function that throws is handled by where it throws. On a read of `Current` the exception goes to the code that read it. During a subscribe it goes to the code that subscribed, and nothing is subscribed. In a delivery it is a fault, and no observer receives a value from that delivery.
+A function that throws is handled by where it throws, and nothing is kept, so the next read runs it again. The same holds for a result whose own `Equals` throws as it is compared with the one before. On a read of `Current` the exception goes to the code that read it. During a subscribe it goes to the code that subscribed, and nothing is subscribed. In a delivery it is a fault, and no observer receives a value from that delivery.
 
 ### The keyed-list source
 

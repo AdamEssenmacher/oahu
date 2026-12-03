@@ -17,6 +17,20 @@ internal interface IOahuWatchedState
     /// subscribe does, and replays nothing. Disposing the result stops it, on the loop's thread.
     /// </summary>
     IDisposable Watch(IOahuStateWatcher watcher);
+
+    /// <summary>
+    /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
+    /// derived state whose inputs are all states of Oahu's own for which it is true. A derived state over such
+    /// states keeps its value between reads.
+    /// </summary>
+    bool IsVersioned { get; }
+
+    /// <summary>
+    /// A count that moves whenever the state's value changes. A derived state brings itself up to date first, which
+    /// runs its function if an input changed, and throws what the function throws. Only when
+    /// <see cref="IsVersioned"/> is true.
+    /// </summary>
+    long CurrentVersion();
 }
 
 /// <summary>What a watched state, or the observer of any other state, tells a derived state.</summary>
@@ -40,6 +54,16 @@ internal interface IOahuStateWatcher
 
 internal static class StateWatch
 {
+    // Moves on every change of every source, on any thread. A derived state that has checked its inputs since the
+    // last move need not check them again, so one change costs each derived state one check, whatever the paths.
+    private static long s_changes;
+
+    /// <summary>The number of source changes so far, in the whole process.</summary>
+    internal static long Changes => Volatile.Read(ref s_changes);
+
+    /// <summary>Records that a source's value changed. After the source has written its value and its version.</summary>
+    internal static void NoteChange() => Interlocked.Increment(ref s_changes);
+
     // Every state of a loop changes on that loop's thread, so a number is never reused there, and the list is free
     // whenever a change starts: telling the watchers runs no user code.
     [ThreadStatic]
