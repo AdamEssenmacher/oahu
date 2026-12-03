@@ -1130,7 +1130,12 @@ public sealed class DerivedStateTests
         var observer = new RecordingObserver<int>();
         using var sourceSubscription = source.Subscribe(observer);
         var input = new HandWrittenState<int>(0);
-        using var sibling = input.Subscribe(new RecordingObserver<int>(then: source.Set));
+        using var sibling = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            source.Set(value);
+            // Check before the derived watcher can drop the same queued work.
+            Assert.Equal(0, host.Loop.QueuedCount);
+        }));
         var derived = OahuState.Derive(input, static value => value * 2);
         using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
 
@@ -1143,7 +1148,6 @@ public sealed class DerivedStateTests
         Assert.Equal(2, source.Current);
         Assert.Equal([0], observer.Values);
         Assert.Equal(2, input.Observers);
-        Assert.Equal(0, host.Loop.QueuedCount);
 
         host.Dispatcher.RunNext();
         Assert.Equal(1, input.Observers);
