@@ -852,6 +852,73 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Disposing_the_loop_during_a_derived_delivery_still_reaches_later_observers()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var first = new RecordingObserver<int>(then: value =>
+        {
+            if (value == 4)
+                host.Loop.Dispose();
+        });
+        var second = new RecordingObserver<int>();
+        using var firstSubscription = doubled.Subscribe(first);
+        using var secondSubscription = doubled.Subscribe(second);
+
+        count.Set(2);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal([2, 4], first.Values);
+        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.Equal([2, 4], second.Values);
+    }
+
+    [Fact]
+    public void A_derived_delivery_already_queued_runs_after_an_earlier_entry_faults()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+        var failure = new InvalidOperationException("The earlier entry faulted.");
+
+        host.Loop.Enqueue(new LoggingEntry("faulting entry", [], () => throw failure));
+        count.Set(2);
+        host.Dispatcher.RunNext();
+
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+        Assert.Equal([2, 4], observer.Values);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_subscribe_after_the_loop_ends_replays_the_current_computed_value(bool faulted)
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var existing = new RecordingObserver<int>();
+        using var existingSubscription = doubled.Subscribe(existing);
+
+        if (faulted)
+            host.Loop.RaiseFault(new InvalidOperationException("The loop faulted."));
+        else
+            host.Loop.Dispose();
+
+        count.Set(2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+
+        Assert.Equal([4], observer.Values);
+        Assert.Equal([2], existing.Values);
+        Assert.Equal(0, host.Loop.QueuedCount);
+    }
+
+    [Fact]
     public void Once_its_loop_is_disposed_it_still_computes_and_delivers_nothing()
     {
         var host = new LoopHarness();
