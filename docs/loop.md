@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state arrives next in milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. What is left of milestone 3 of the [roadmap](roadmap.md) is the event source's hold. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -69,7 +69,7 @@ Once a source is bound, it is used only on its loop's thread:
 
 **A source follows its loop.** Once its loop has stopped, faulted or been disposed, a change still changes the source's value. A subscription on the loop's thread still follows the replay rule above. The loop runs no further delivery turn and drops undeliverable work, as [One loop per thread](#one-loop-per-thread) says. A change, a subscribe or disposing a subscription on another thread is still a fault.
 
-**Code a source calls must not use that source.** A source runs code of the values it holds: a value's `Equals`, a row's `Key`, an editable's accept function. That code only reads what it is given. What happens if it changes or subscribes to the source that called it depends on what could go wrong. Where the source would stay consistent and the caller would only get a surprising result, as for a state or an editable, it is not checked. Where the source and its observers could end up holding different things, as for a keyed list, it throws an `InvalidOperationException`, as [the keyed-list source](#the-keyed-list-source) says.
+**Code a source calls must not use that source.** A source runs code of the values it holds: a value's `Equals`, a row's `Key`, an editable's accept function, a derived state's function. That code only reads what it is given. What happens if it changes or subscribes to the source that called it depends on what could go wrong. Where the source would stay consistent and the caller would only get a surprising result, as for a state, an editable or a derived state, it is not checked. Where the source and its observers could end up holding different things, as for a keyed list, it throws an `InvalidOperationException`, as [the keyed-list source](#the-keyed-list-source) says.
 
 **An observer that throws** is a fault of the source's loop, reported once for each observer that throws, unless the loop has reported that same exception instance already: one instance that two observers throw is reported once, and an `OahuFaultException` that this loop threw to the observer, because it broke this loop's rules, was reported when it was thrown and is not reported again. It is not thrown to the code that changed the source or subscribed. The source catches what its observers throw by the rule the loop's turn keeps for its entries, so an `OahuFaultException` that another loop threw to the observer, because it broke that loop's rules, is a fault of this loop too. The turn continues with the remaining observers, subject to the [turn's limits](#delivery-turns). A state's observer that throws during its subscribe, as it receives the current value, is a fault in the same way.
 
@@ -100,6 +100,28 @@ public EditableSource<string> Title { get; } = new("", (current, proposed) => pr
 ```
 
 An edit binds the source to its thread's loop first, as a subscribe does, so the accept function always runs on the loop's thread. An edit on another thread is a fault, and an edit on a thread with no loop, before the source is bound, throws an `InvalidOperationException`; the accept function is not called for either. An edit that is refused still binds the source. An exception the accept function throws goes to the code that called `Edit`, and its result is not set.
+
+### Derived state
+
+`OahuState.Derive` makes a state whose value is computed from one to four other states:
+
+```csharp
+public IOahuState<bool> CanSave { get; }
+
+CanSave = OahuState.Derive(_draft, _isSaving, (draft, saving) => draft.IsValid && !saving);
+```
+
+A derived state keeps no value. Its `Current` calls the function with its inputs' current values on every read, so it changes as soon as an input does. The function must be pure: it only reads the values it is given, gives equal results for equal values, and neither changes a source nor subscribes to one. Oahu does not check this. Keep it cheap too: it runs on every read, and once for each delivery.
+
+It delivers as [the state source](#the-state-source) does. A new observer receives the computed value during its subscribe, by the [replay rule](#sources-and-their-loop). After that the state computes its value once in each of its deliveries and gives it to each observer that last received a different one. So two inputs that changed before a turn reach an observer as one value, as two paths from one input do, and a change that leaves the result equal reaches it as none.
+
+A derived state takes its place in the order the sources changed. Its delivery is queued when its input changes, behind that input's own delivery, at its inputs' first change since its last delivery. So a view model that sets a state and then publishes an event delivers the derived value before the event. A derived state over a derived state is queued at that same change, so a chain of them costs no extra [rounds](#delivery-turns), however long it is. This holds over a state source, an editable source and another derived state. Any other implementation of `IOahuState<T>` cannot tell a derived state that it changed, only deliver to it, so a derived state over one delivers later in the turn its input delivers in, after the entries already queued.
+
+A derived state has no lifetime of its own, and nothing to dispose. It watches its inputs only while it has observers, or a derived state over it does. Once its last observer has disposed its subscription, its inputs no longer refer to it.
+
+It binds to a loop at its first subscribe, on a thread that has a loop, and never to another. A subscribe on a thread with no loop, before it is bound, throws an `InvalidOperationException` and subscribes nothing. Once it is bound, a subscribe or disposing a subscription on another thread is a fault. Its first subscribe starts watching its inputs, which binds each input as a subscribe to it would, and is refused as that subscribe would be: over a source bound to another thread's loop it is a fault, and nothing is subscribed or stays watched. Reading `Current` is not checked.
+
+A function that throws is handled by where it throws. On a read of `Current` the exception goes to the code that read it. During a subscribe it goes to the code that subscribed, and nothing is subscribed. In a delivery it is a fault, and no observer receives a value from that delivery.
 
 ### The keyed-list source
 

@@ -36,107 +36,63 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
     {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
-        context.RegisterCompilationStartAction(RegisterSymbolAnalysis);
+        context.RegisterCompilationAction(Analyze);
     }
 
-    private static void RegisterSymbolAnalysis(CompilationStartAnalysisContext context)
+    private static void Analyze(CompilationAnalysisContext context)
     {
-        var compilation = context.Compilation;
-        var values = ContractValues.Create(compilation);
+        var values = ContractValues.Create(context.Compilation);
         if (values is null)
             return;
 
-        var gate = new object();
-        HashSet<INamedTypeSymbol>? reachableSourceRecords = null;
-
-        context.RegisterSymbolAction(symbolContext =>
+        var checkedSource = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        // GetSymbolsWithName enumerates source declarations only, including generated declarations.
+        var types = context.Compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, context.CancellationToken);
+        foreach (var symbol in types)
         {
-            var type = (INamedTypeSymbol)symbolContext.Symbol;
-            var cancellationToken = symbolContext.CancellationToken;
-            if (type.IsRecord && !type.IsGenericType)
-            {
-                // Report from the record so document analysis can underline its own members.
-                bool? isReachable = null;
-                foreach (var (rule, member) in GetViolations(type, cancellationToken))
-                {
-                    isReachable ??= IsReachable(type, cancellationToken);
-                    if (!isReachable.Value)
-                        return;
+            if (symbol is not INamedTypeSymbol contract || !values.IsContract(contract))
+                continue;
 
-                    var location = member.Locations.First(candidate => candidate.IsInSource);
-                    symbolContext.ReportDiagnostic(Diagnostic.Create(rule, location, member.ToDisplayString()));
-                }
-            }
-            else if (values.IsContract(type))
+            foreach (var record in values.ReachableFrom(contract, context.CancellationToken))
             {
-                // Each consuming contract owns diagnostics for its referenced records.
-                var location = type.Locations.First(candidate => candidate.IsInSource);
-                foreach (var record in values.ReachableFrom(type, cancellationToken))
+                // Underline a shared source declaration once. For an external declaration,
+                // each consuming contract needs a diagnostic at a location in this compilation.
+                Location? externalLocation = null;
+                if (record.Locations.Any(location => location.SourceTree is { } tree && context.Compilation.ContainsSyntaxTree(tree)))
                 {
-                    if (IsDeclaredInCompilation(record, compilation))
+                    if (!checkedSource.Add(record))
                         continue;
-
-                    foreach (var (rule, member) in GetViolations(record, cancellationToken))
-                        symbolContext.ReportDiagnostic(Diagnostic.Create(rule, location, member.ToDisplayString()));
                 }
-            }
-        }, SymbolKind.NamedType);
+                else
+                {
+                    externalLocation = contract.Locations.First(location => location.IsInSource);
+                }
 
-        bool IsReachable(INamedTypeSymbol record, CancellationToken cancellationToken)
-        {
-            // Build the index only if a source record has a violation. A canceled walk
-            // leaves the cache empty so a subsequent analysis can retry.
-            lock (gate)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                reachableSourceRecords ??= FindReachableSourceRecords(compilation, values, cancellationToken);
-                return reachableSourceRecords.Contains(record);
+                CheckRecord(record, externalLocation, context);
             }
         }
     }
 
-    private static HashSet<INamedTypeSymbol> FindReachableSourceRecords(
-        Compilation compilation, ContractValues values, CancellationToken cancellationToken)
-    {
-        var records = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var contracts = compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
-            .OfType<INamedTypeSymbol>().Where(values.IsContract);
-        foreach (var contract in contracts)
-        {
-            foreach (var record in values.ReachableFrom(contract, cancellationToken))
-            {
-                if (IsDeclaredInCompilation(record, compilation))
-                    records.Add(record);
-            }
-        }
-
-        return records;
-    }
-
-    private static bool IsDeclaredInCompilation(INamedTypeSymbol record, Compilation compilation) =>
-        record.Locations.Any(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
-
-    private static IEnumerable<(DiagnosticDescriptor Rule, ISymbol Member)> GetViolations(
-        INamedTypeSymbol record, CancellationToken cancellationToken)
+    private static void CheckRecord(INamedTypeSymbol record, Location? externalLocation, CompilationAnalysisContext context)
     {
         bool positionalAccessorsAreInitOnly = record.TypeKind != TypeKind.Struct || record.IsReadOnly;
         if (!positionalAccessorsAreInitOnly)
-            yield return (ReadonlyRecordStruct, record);
+            Report(ReadonlyRecordStruct, record, externalLocation, context);
 
         ImmutableArray<IParameterSymbol> metadataParameters = default;
         foreach (var member in record.GetMembers())
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            context.CancellationToken.ThrowIfCancellationRequested();
             if (member is not IPropertySymbol { IsStatic: false, SetMethod: { } setter } property)
                 continue;
 
             // The compiler generates set on a mutable record struct and init on other records.
             // OAHU003 already covers a mutable struct's synthesized setters.
             if (setter.IsInitOnly == positionalAccessorsAreInitOnly &&
-                IsPositionalProperty(property, ref metadataParameters, cancellationToken))
+                IsPositionalProperty(property, ref metadataParameters, context.CancellationToken))
                 continue;
 
-            yield return (setter.IsInitOnly ? NoDeclaredInit : NoSetter, property);
+            Report(setter.IsInitOnly ? NoDeclaredInit : NoSetter, property, externalLocation, context);
         }
     }
 
@@ -167,5 +123,11 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
 
         return metadataParameters.Any(parameter => parameter.Name == property.Name &&
             SymbolEqualityComparer.IncludeNullability.Equals(parameter.Type, property.Type));
+    }
+
+    private static void Report(DiagnosticDescriptor rule, ISymbol member, Location? externalLocation, CompilationAnalysisContext context)
+    {
+        var location = externalLocation ?? member.Locations.First(candidate => candidate.IsInSource);
+        context.ReportDiagnostic(Diagnostic.Create(rule, location, member.ToDisplayString()));
     }
 }
