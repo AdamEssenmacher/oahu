@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   swift:
-    name: Compile Swift device names
+    name: Build Swift source filenames
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -40,9 +40,11 @@ jobs:
           global-json-file: global.json
       - name: Compile and run the Swift consumer
         run: |
-          dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$RUNNER_TEMP/sources"
-          swiftc "$RUNNER_TEMP"/sources/*.swift -o "$RUNNER_TEMP/probe"
-          "$RUNNER_TEMP/probe"
+          package="$RUNNER_TEMP/native-source-fixture"
+          mkdir "$package"
+          cp tests/conformance/native-device-names/Package.swift "$package/"
+          dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$package/sources"
+          swift run --package-path "$package" Probe
       - name: Preserve existing fixture consumers
         run: |
           check_existing_consumer() {

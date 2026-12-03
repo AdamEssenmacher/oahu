@@ -1,18 +1,18 @@
-# Compile and use the 22 Windows device names
+# Compile types with portable source filenames
 
-`Generate.cs` passes a minimal declaration for each [reserved device name](../../../docs/contracts.md#names) to the production source writer. It checks for each expected filename, such as `Aux_.swift` or `Aux_.kt`, and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 22 device names` on success.
+`Generate.cs` passes a minimal declaration for each [reserved device name](../../../docs/contracts.md#names) and a type with a 200-character filename stem to the production source writer. It checks each expected filename and writes a consumer that constructs every type and checks its value. Both consumers print `Loaded 22 device names` on success.
 
 Run the commands from the repository root with the .NET SDK specified in `global.json`. The generator creates the output directory if needed and requires it to be empty before writing any files.
 
 ## Swift on macOS
 
-With `swiftc` on the path, generate into a fresh directory, compile the declarations and run the consumer.
+With Swift on the path, generate into a fresh package and run the consumer. Building the package also exercises the compiler's intermediate and index filenames for the longest source filename.
 
 ```sh
 out=$(mktemp -d)
-dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$out/src" &&
-  swiftc "$out"/src/*.swift -o "$out/probe" &&
-  "$out/probe"
+cp tests/conformance/native-device-names/Package.swift "$out/" &&
+  dotnet run --file tests/conformance/native-device-names/Generate.cs -- swift "$out/sources" &&
+  swift run --package-path "$out" Probe
 ```
 
 ## Kotlin on Windows

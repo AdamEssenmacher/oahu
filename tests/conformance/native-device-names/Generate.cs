@@ -34,7 +34,8 @@ if (!swift)
     consumer.Add("fun main() {");
 }
 
-foreach (string name in typeNames)
+string longestName = new('A', 200);
+foreach (string name in typeNames.Append(longestName))
 {
     if (swift)
     {
@@ -51,10 +52,9 @@ foreach (string name in typeNames)
 var actualFileNames = Directory.EnumerateFiles(outputDirectory)
     .Select(Path.GetFileName)
     .ToHashSet(StringComparer.Ordinal);
-string suffix = swift ? "_.swift" : "_.kt";
-foreach (string name in typeNames)
+string extension = swift ? ".swift" : ".kt";
+foreach (string expectedFileName in typeNames.Select(name => name + "_" + extension).Append(longestName + extension))
 {
-    string expectedFileName = name + suffix;
     if (!actualFileNames.Contains(expectedFileName))
     {
         throw new InvalidOperationException($"Expected the source writer to produce {expectedFileName}.");

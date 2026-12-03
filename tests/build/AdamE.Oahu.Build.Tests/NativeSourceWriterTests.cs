@@ -70,6 +70,27 @@ public sealed class NativeSourceWriterTests : IDisposable
         AssertSingleFile(kotlin, stem + ".kt", kotlinSource);
     }
 
+    [Theory]
+    [InlineData(".swift", "struct")]
+    [InlineData(".kt", "class")]
+    public void Source_filename_stems_accept_200_characters_and_reject_201(string extension, string declaration)
+    {
+        var writer = new NativeSourceWriter(_directory.FullName);
+        Action<string, string> write = extension == ".swift" ? writer.WriteSwift : writer.WriteKotlin;
+        string tooLong = new('A', 201);
+
+        var error = Assert.Throws<ArgumentException>("typeName", () => write(tooLong, $"{declaration} {tooLong} {{}}"));
+        Assert.Contains(tooLong + extension, error.Message, StringComparison.Ordinal);
+        Assert.Contains("201 characters", error.Message, StringComparison.Ordinal);
+        Assert.Contains("The limit is 200.", error.Message, StringComparison.Ordinal);
+        Assert.Empty(_directory.EnumerateFileSystemInfos());
+
+        string longest = new('A', 200);
+        string source = $"{declaration} {longest} {{}}";
+        write(longest, source);
+        AssertSingleFile(_directory, longest + extension, source);
+    }
+
     [Fact]
     public void A_writer_preserves_case_aliases_already_in_the_staging_directory()
     {
