@@ -17,7 +17,7 @@ cp tests/conformance/native-device-names/Package.swift "$out/" &&
 
 ## Kotlin on Windows
 
-Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI clones the generated sources with `core.longpaths=true` into a nested Android project layout and verifies that the longest Kotlin filename is present at an absolute path of at least 260 characters. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
+Use PowerShell 7 with a JDK and the Kotlin command-line tools on the path. CI clones the generated sources into equally deep Android project layouts with `core.longpaths` explicitly disabled and enabled. It checks that Git reports a filename length error for the longest Kotlin source when the setting is disabled and checks out that source at an absolute path of at least 260 characters when enabled. To run the compiler and consumer locally, compile directly to a JAR, then use that JAR as the classpath.
 
 ```powershell
 $out = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())

@@ -84,10 +84,13 @@ jobs:
           $env:JAVA_HOME = $env:JAVA_HOME_17_X64
           $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
           $sources = Join-Path $env:RUNNER_TEMP sources
-          $checkout = Join-Path $env:RUNNER_TEMP 'Users\dev\source\repos\MyApp'
+          $checkoutRoot = Join-Path $env:RUNNER_TEMP 'Users\dev\source\repos'
+          $checkout = Join-Path $checkoutRoot MyApp
+          $checkoutWithoutLongPaths = Join-Path $checkoutRoot Probe
           $generated = 'MyApp.Android\Generated\Oahu'
           $checkoutSources = Join-Path $checkout $generated
-          $longestFile = Join-Path $checkoutSources ('A' * 200 + '.kt')
+          $longestFilename = 'A' * 200 + '.kt'
+          $longestFile = Join-Path $checkoutSources $longestFilename
           $jar = Join-Path $env:RUNNER_TEMP probe.jar
           if ($longestFile.Length -lt 260) {
             throw "The longest Kotlin fixture must reach the legacy Windows path limit."
@@ -96,6 +99,18 @@ jobs:
           git init --quiet $sources
           git -C $sources add -- .
           git -C $sources -c 'user.name=Oahu CI' -c 'user.email=oahu-ci@example.invalid' commit --quiet -m 'Track generated Kotlin sources'
+
+          # Override any runner Git setting so this checkout exercises the legacy limit.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $cloneOutput = git clone --quiet -c core.longpaths=false -- $sources $checkoutWithoutLongPaths 2>&1
+          $cloneExitCode = $LASTEXITCODE
+          $PSNativeCommandUseErrorActionPreference = $true
+          $cloneMessage = $cloneOutput -join "`n"
+          if ($cloneExitCode -eq 0 -or $cloneMessage -notlike "*${longestFilename}: Filename too long*") {
+            throw "Expected the longest Kotlin source to fail checkout with core.longpaths=false.`n$cloneMessage"
+          }
+          Write-Host "Git rejected the longest Kotlin source with core.longpaths=false."
+
           git clone --quiet -c core.longpaths=true -- $sources $checkout
           if (-not (Test-Path -LiteralPath $longestFile -PathType Leaf)) {
             throw "The checkout is missing the longest Kotlin fixture: $longestFile"
