@@ -506,8 +506,9 @@ public sealed class DerivedStateTests
         Assert.Equal(1, calls);
 
         input.SetAndDeliver(3);
-        host.Dispatcher.RunPosted();
 
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(1, calls);
         Assert.Equal([2, 4], observer.Values);
         Assert.Empty(host.Sink.Faults);
