@@ -156,6 +156,45 @@ public sealed class ContractRecordAnalyzerTests
             await AssertDiagnostic(consumer.AddReferences(assembly), null);
     }
 
+    [Theory]
+    [InlineData("AllowNull", "string Name", "get; [param: AllowNull] init;")]
+    [InlineData("DisallowNull", "string? Name", "get; [param: DisallowNull] init;")]
+    [InlineData("MaybeNull", "string Name", "[return: MaybeNull] get; init;")]
+    [InlineData("NotNull", "string Name", "[return: NotNull] get; init;")]
+    public async Task Distinguishes_nullability_annotations_on_redeclared_accessors_in_source(
+        string attribute, string parameter, string accessors)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IView { IOahuState<Item> Current { get; } }
+            """, cancellationToken: token);
+        var propertyTarget = CSharpSyntaxTree.ParseText($$"""
+            using System.Diagnostics.CodeAnalysis;
+            public sealed record Item([property: {{attribute}}] {{parameter}});
+            """, cancellationToken: token);
+        var accessorTarget = CSharpSyntaxTree.ParseText($$"""
+            using System.Diagnostics.CodeAnalysis;
+            public sealed record Item({{parameter}})
+            {
+                public {{parameter}} { {{accessors}} } = Name;
+            }
+            """, cancellationToken: token);
+
+        await AssertDiagnostic(Compile("Source", contract, propertyTarget), null);
+        await AssertDiagnostic(Compile("Source", contract, accessorTarget), "OAHU002", "Name");
+
+        // Both declarations emit the annotation on the same accessor parameter or return value.
+        var consumer = Compile("Consumer", contract);
+        foreach (var value in new[] { propertyTarget, accessorTarget })
+        {
+            var library = Compile("Library", value);
+            await AssertDiagnostic(consumer.AddReferences(EmitAssembly(library)), null);
+            await AssertDiagnostic(consumer.AddReferences(EmitAssembly(library, referenceOnly: false)), null);
+        }
+    }
+
     [Fact]
     public async Task Ignores_unrelated_values_returned_by_computed_getters()
     {
