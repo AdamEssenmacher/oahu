@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
@@ -1189,6 +1190,7 @@ public sealed class DerivedStateTests
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using var race = new Barrier(2);
         StateSource<int>? count = null;
+        Exception? setterFailure = null;
         var setter = new Thread(() =>
         {
             try
@@ -1196,8 +1198,18 @@ public sealed class DerivedStateTests
                 for (var i = 0; i < Iterations; i++)
                 {
                     race.SignalAndWait(stop.Token);
-                    count!.Set(4);
+                    try
+                    {
+                        count!.Set(4);
+                    }
+                    catch (Exception exception)
+                    {
+                        setterFailure = exception;
+                    }
+
                     race.SignalAndWait(stop.Token);
+                    if (setterFailure is not null)
+                        return;
                 }
             }
             catch (OperationCanceledException)
@@ -1220,6 +1232,9 @@ public sealed class DerivedStateTests
                 race.SignalAndWait(stop.Token);
                 _ = doubled.Current;
                 race.SignalAndWait(stop.Token);
+
+                if (setterFailure is not null)
+                    ExceptionDispatchInfo.Throw(setterFailure);
 
                 Assert.Equal(8, doubled.Current);
             }
