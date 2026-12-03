@@ -341,6 +341,33 @@ public sealed class ExporterTests
     }
 
     [Fact]
+    public void A_turn_pumped_inside_a_call_spends_the_calls_allowance_of_keyed_list_operations()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+
+        // The state's replay queues more than half of what the call may queue, pumps the run loop, which runs the
+        // turn posted for them, and queues as many again.
+        var many = new ListOp<Row>[600_000];
+        Array.Fill(many, new ListOp<Row>.Clear());
+        screen.Sink.OnReceive = stream =>
+        {
+            if (stream != Count)
+                return;
+
+            screen.ViewModel.Rows.Apply(many);
+            host.Dispatcher.RunPosted();
+            screen.ViewModel.Rows.Apply(many);
+        };
+        screen.Exporter.Subscribe(Count);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("keyed-list operations", fault.Message, StringComparison.Ordinal);
+        Assert.Equal(2, screen.Sink.Bytes(Rows).Count);
+    }
+
+    [Fact]
     public void Each_outermost_call_has_an_allowance_of_keyed_list_operations_of_its_own()
     {
         using var host = new LoopHarness();

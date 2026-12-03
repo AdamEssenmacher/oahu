@@ -569,9 +569,7 @@ public sealed class OahuLoop : IDisposable
     /// disposed, stopped or faulted it runs nothing. It never runs posted work.
     /// </remarks>
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>
-    internal void Drain() => Drain(keepQueuedOperations: false);
-
-    private void Drain(bool keepQueuedOperations)
+    internal void Drain()
     {
         CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
@@ -582,7 +580,7 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        RunTurn(keepQueuedOperations: keepQueuedOperations);
+        RunTurn();
     }
 
     /// <summary>
@@ -599,8 +597,9 @@ public sealed class OahuLoop : IDisposable
         if (++_nativeCalls != 1)
             return false;
 
-        // The call and the drain at its end share one allowance of keyed-list operations, as posted work and its
-        // drain do: what a replay callback queues during the call counts towards the drain's limit.
+        // The call owns one allowance of keyed-list operations, as posted work and its drain share one: what a replay
+        // callback queues during the call counts, and so does every turn that runs before the call ends, the drain
+        // at its end and any that a run loop pumped inside the call reaches.
         if (!_turnRunning)
             _queuedKeyedListOperations = 0;
         return true;
@@ -620,7 +619,7 @@ public sealed class OahuLoop : IDisposable
         try
         {
             if (drain)
-                Drain(keepQueuedOperations: true);
+                Drain();
         }
         finally
         {
@@ -1158,12 +1157,16 @@ public sealed class OahuLoop : IDisposable
     // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
     // run. A turn limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
     // the current entry.
-    private void RunTurn(Action? work = null, bool keepQueuedOperations = false)
+    private void RunTurn(Action? work = null)
     {
         using var teardown = DeferTeardown();
         _turnRunning = true;
         _observerDeliveries = 0;
-        if (!keepQueuedOperations)
+
+        // Inside a native call the call owns the allowance of keyed-list operations, and whether they are counted
+        // when the turn ends: a replay callback that pumped this turn may still be running.
+        var counted = _countKeyedListOperations;
+        if (_nativeCalls == 0)
             _queuedKeyedListOperations = 0;
         var terminating = false;
         try
@@ -1224,7 +1227,7 @@ public sealed class OahuLoop : IDisposable
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
             // faulted, and the queue goes.
             _turnRunning = false;
-            _countKeyedListOperations = false;
+            _countKeyedListOperations = counted;
             DeliveryLimitExceeded = false;
             if (terminating)
                 FinishEndingDuringTermination();
