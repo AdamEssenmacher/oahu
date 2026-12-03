@@ -1,0 +1,27 @@
+name: Verify COM0 source filenames
+
+on:
+  push:
+    branches: [codex/verify-com0-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify native source files (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Verify production writer filenames and bytes
+        run: dotnet test --project tests/build/AdamE.Oahu.Build.Tests -c Release

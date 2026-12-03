@@ -204,6 +204,6 @@ public sealed class NativeSourceWriterTests : IDisposable
     {
         var file = Assert.Single(directory.EnumerateFiles());
         Assert.Equal(name, file.Name);
-        Assert.Equal(source, File.ReadAllText(file.FullName));
+        Assert.Equal(Encoding.UTF8.GetBytes(source), File.ReadAllBytes(file.FullName));
     }
 }
