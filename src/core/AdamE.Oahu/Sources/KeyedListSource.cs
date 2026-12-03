@@ -415,6 +415,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 var to = _pendingEnd;
                 if (from >= to)
                     continue;
+                if (!loop.TryBeginObserverDelivery())
+                    return;
 
                 if (batch is null || from != batchFrom || to != batchTo)
                 {
@@ -425,7 +427,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 }
 
                 subscription.Seen = to;
-                SourceLoop.Deliver(loop, observer, batch);
+                loop.NotifyObserver(observer, batch);
                 if (loop.DeliveryLimitExceeded)
                     return;
             }

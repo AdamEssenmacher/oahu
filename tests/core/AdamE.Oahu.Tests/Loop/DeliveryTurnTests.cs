@@ -211,6 +211,51 @@ public sealed class DeliveryTurnTests
             Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_queued_keyed_list_batch_is_built_only_when_an_observer_can_receive_it(int deliveriesLeft)
+    {
+        using var host = new LoopHarness();
+        var eventObserver = new CountingObserver<int>();
+        QueueEventBurst(eventObserver);
+        if (deliveriesLeft == 0)
+        {
+            var boundary = new EventSource<int>();
+            boundary.Subscribe(eventObserver);
+            boundary.Publish(0);
+        }
+
+        var rows = new KeyedListSource<Row>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        using var subscription = rows.Subscribe(listObserver);
+        listObserver.Values.Clear(); // Exclude the subscription replay.
+        var row = new Row("a", "A");
+        var operations = Enumerable.Repeat<ListOp<Row>>(new ListOp<Row>.Clear(), 1_000_001).ToArray();
+        operations[^1] = new ListOp<Row>.Insert(0, row);
+        rows.Apply(operations);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        host.Dispatcher.RunNext();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(1_000_000 - deliveriesLeft, eventObserver.Count);
+        Assert.Equal([row], rows.Items);
+        if (deliveriesLeft == 0)
+        {
+            Assert.Empty(listObserver.Values);
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.Contains("1,000,000 observer deliveries", fault.Message);
+            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            // Leave room for fault reporting while catching an array with a reference for every operation.
+            Assert.True(allocated < 1_000_000, $"The turn allocated {allocated} bytes.");
+            return;
+        }
+
+        Assert.Equal(operations, Assert.Single(listObserver.Values));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void State_and_keyed_list_subscriptions_skip_replay_inside_an_exhausted_turn()
     {
