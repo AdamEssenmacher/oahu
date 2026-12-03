@@ -9,10 +9,11 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>When the function runs.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and derived
-/// states over those, a derived state keeps its last value and runs its function again only when an input's value
-/// has changed since: once for each change, however often <see cref="IOahuState{T}.Current"/> is read, with or
-/// without observers. A result equal to the one before, as <see cref="EqualityComparer{T}.Default"/> compares them,
-/// counts as no change for the states computed from it. So a function that reads anything but its inputs gives a
+/// states over those, a derived state keeps its last value. Its function runs again at the next read of
+/// <see cref="IOahuState{T}.Current"/>, subscription replay or delivery after an input's value has changed, with
+/// the inputs' values at that time, and not before. So several changes between two reads run it once, with the
+/// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
+/// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it. So a function that reads anything but its inputs gives a
 /// stale value, and a derived state holds its last value until it computes another. If the function throws, or the
 /// result's own Equals does, nothing is kept and the next read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that

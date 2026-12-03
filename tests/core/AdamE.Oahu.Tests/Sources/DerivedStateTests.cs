@@ -918,7 +918,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_function_runs_once_for_each_change_of_its_inputs_however_often_it_is_read()
+    public void A_function_runs_at_the_next_read_after_its_inputs_changed_and_not_again_until_they_change()
     {
         // An edit needs a loop; a set and a read do not.
         using var host = new LoopHarness();
@@ -957,6 +957,13 @@ public sealed class DerivedStateTests
         count.Set(2);
         Assert.Equal("c2", label.Current);
         Assert.Equal(4, calls);
+
+        // Several changes before the next read run it once, with the latest values.
+        count.Set(3);
+        count.Set(4);
+        name.Set("d");
+        Assert.Equal("d4", label.Current);
+        Assert.Equal(5, calls);
     }
 
     [Fact]
