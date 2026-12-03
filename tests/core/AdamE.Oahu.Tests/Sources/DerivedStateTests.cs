@@ -1652,6 +1652,7 @@ public sealed class DerivedStateTests
         Assert.Equal(8, doubled.Current);
     }
 
+    // Best-effort stress coverage. StateSourcePublicationTests checks how StateSource publishes and reads its version.
     [Fact]
     public void A_first_read_racing_an_unbound_set_does_not_keep_a_stale_value_after_the_set()
     {
