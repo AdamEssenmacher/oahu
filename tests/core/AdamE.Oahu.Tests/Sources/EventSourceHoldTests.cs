@@ -255,11 +255,13 @@ public sealed class EventSourceHoldTests
         Assert.Equal([1], observer.Values);
     }
 
+    private const int ShortBurst = 3;
+
     // A short burst can finish before the subscribe binds the source: then there is no fault, the loop is live when
-    // the subscribe takes what is held, and every occurrence must be delivered. A long one is still publishing when a
-    // subscribe that gave it no head start binds the source.
+    // the subscribe takes what is held, and every occurrence must be delivered. A long one is still publishing when
+    // the subscribe binds the source.
     [Theory]
-    [InlineData(3)]
+    [InlineData(ShortBurst)]
     [InlineData(100_000)]
     public void A_publish_that_races_the_first_subscribe_is_held_for_it_or_is_a_fault_and_is_never_lost(int burst)
     {
@@ -322,8 +324,8 @@ public sealed class EventSourceHoldTests
                 shared = source;
                 start.SignalAndWait(token);
 
-                // Every other time the worker gets a head start, so that a short burst often finishes first.
-                if (i % 2 == 1)
+                // Every other time a short burst gets a head start, so that it often finishes first.
+                if (burst == ShortBurst && i % 2 == 1)
                     Thread.Sleep(1);
 
                 using var subscription = source.Subscribe(observer);
@@ -361,7 +363,7 @@ public sealed class EventSourceHoldTests
         }
 
         // Without this the short burst would prove nothing about a live loop.
-        if (burst == 3)
+        if (burst == ShortBurst)
             Assert.True(withoutFault > 0, "No short burst finished before its subscribe.");
     }
 
