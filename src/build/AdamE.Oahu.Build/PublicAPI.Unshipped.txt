@@ -1,0 +1,5 @@
+#nullable enable
+AdamE.Oahu.Build.NativeSourceWriter
+AdamE.Oahu.Build.NativeSourceWriter.NativeSourceWriter(string! outputDirectory) -> void
+AdamE.Oahu.Build.NativeSourceWriter.WriteKotlin(string! typeName, string! source) -> void
+AdamE.Oahu.Build.NativeSourceWriter.WriteSwift(string! typeName, string! source) -> void

@@ -93,8 +93,8 @@ public sealed class OahuWriter
     /// list or batch is still running.
     /// </summary>
     /// <remarks>
-    /// Calling it from a list item writer, a batch row writer or a batch's count getter throws because the message
-    /// is still being written. It also throws after any write method, list, batch or message
+    /// Calling it from a list item writer, a batch row writer, or a batch's count getter, indexer or row key getter
+    /// throws because the message is still being written. It also throws after any write method, list, batch or message
     /// threw, until <see cref="Reset"/>, even when the caller caught the exception and the nesting is balanced.
     /// </remarks>
     /// <returns>The span of written bytes, valid until the next write or <see cref="Reset"/>.</returns>
@@ -563,9 +563,10 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// <see cref="IReadOnlyCollection{T}.Count"/> is read once, before the count is written, and the batch must not
-    /// change while it is written. The batch is already active while the count is read. Its getter cannot obtain a
-    /// completed span, and resetting the writer there makes the batch fail. The method reads each operation once,
-    /// just before it writes it, and checks it then:
+    /// change while it is written. The batch is already active while the count is read. The count getter, batch
+    /// indexer and row's key getter cannot obtain a completed span. If any of them writes bytes, resets the writer,
+    /// changes its nesting depth or faults it, the batch fails before it writes the count or the affected operation.
+    /// The method reads each operation once, just before it writes it, and checks it then:
     /// that it is not <see langword="null"/>, that its indexes are not negative, and that the row of an insert or a
     /// replace is not <see langword="null"/> and has a valid key. So a batch that fails this check at an operation after
     /// the first has already written the operations before it, and none of the failing operation's bytes. The method
@@ -599,10 +600,11 @@ public sealed class OahuWriter
     /// </para>
     /// <para>
     /// A <see langword="null"/> <paramref name="batch"/> or <paramref name="writeRow"/>, or an empty batch, throws before
-    /// anything is written. If an operation fails its check, its row's key included, <paramref name="writeRow"/>
-    /// throws, the writer was reset, or a row changed the depth, the exception propagates and the writer's contents are
-    /// unspecified: <see cref="GetCompletedSpan"/> refuses them, so call <see cref="Reset"/> before writing another
-    /// message.
+    /// the batch writes any bytes. An exception from the count getter, batch indexer, row's key getter or
+    /// <paramref name="writeRow"/> propagates. After any failure, the writer's contents are unspecified and
+    /// <see cref="GetCompletedSpan"/> refuses them. This includes a getter or indexer that changed the writer, an
+    /// invalid operation or key, and a row writer that reset the writer, changed the nesting depth or wrote no bytes.
+    /// Call <see cref="Reset"/> before writing another message.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The type of a row.</typeparam>
@@ -617,9 +619,8 @@ public sealed class OahuWriter
     /// <see langword="null"/> or has a key that is <see langword="null"/>, holds a lone surrogate or holds U+0000.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The message would exceed <see cref="Array.MaxLength"/>, the count getter or <paramref name="writeRow"/> reset the
-    /// writer, or a row left the nesting depth different from what it was before it.
-    /// A row writer that writes no bytes also throws this exception.
+    /// The message would exceed <see cref="Array.MaxLength"/>, the count getter, indexer or key getter changed
+    /// the writer, or <paramref name="writeRow"/> reset the writer, changed its nesting depth or wrote no bytes.
     /// </exception>
     public void WriteBatch<T>(IReadOnlyList<ListOp<T>> batch, Action<OahuWriter, T> writeRow)
         where T : IOahuKeyed
@@ -636,9 +637,9 @@ public sealed class OahuWriter
         try
         {
             var resets = _resets;
+            var beforeCount = BatchAccessorState;
             var count = batch.Count;
-            if (_resets != resets)
-                throw new InvalidOperationException("The batch's Count getter reset the writer.");
+            CheckBatchAccessor(beforeCount, "The batch's Count getter");
             if (count == 0)
             {
                 throw new ArgumentException(
@@ -651,7 +652,10 @@ public sealed class OahuWriter
             {
                 // Each operation is read once and checked just before it is written, as WriteList writes each item: a
                 // failure leaves the operations before it written, and the writer must then be reset.
-                var operation = BatchOperation<T>.Of(batch[i], i);
+                var beforeItem = BatchAccessorState;
+                var item = batch[i];
+                CheckBatchAccessor(beforeItem, "The batch indexer");
+                var operation = BatchOperation<T>.Of(item, i);
                 CheckOperation(operation, i);
                 WriteVarUInt(operation.Tag);
                 if (operation.IndexCount > 0)
@@ -693,7 +697,21 @@ public sealed class OahuWriter
         }
     }
 
-    private static void CheckOperation<T>(BatchOperation<T> operation, int position)
+    // A successful write can only append bytes. A reset can restore the byte count and depth, so track it separately.
+    private readonly record struct AccessorState(int Bytes, int Depth, int Resets, bool Faulted);
+
+    private AccessorState BatchAccessorState => new(_count, _depth, _resets, _faulted);
+
+    private void CheckBatchAccessor(AccessorState before, string accessor)
+    {
+        if (BatchAccessorState != before)
+        {
+            var change = _resets != before.Resets ? "reset" : "changed";
+            throw new InvalidOperationException($"{accessor} {change} the writer.");
+        }
+    }
+
+    private void CheckOperation<T>(BatchOperation<T> operation, int position)
         where T : IOahuKeyed
     {
         if ((operation.IndexCount > 0 && operation.First < 0) || (operation.IndexCount > 1 && operation.Second < 0))
@@ -708,7 +726,10 @@ public sealed class OahuWriter
         if (operation.Row is null)
             throw new ArgumentException($"The operation at position {position} of the batch has a null row.", "batch");
 
-        CheckKey(operation.Row.Key, position);
+        var beforeKey = BatchAccessorState;
+        var key = operation.Row.Key;
+        CheckBatchAccessor(beforeKey, "The row's Key getter");
+        CheckKey(key, position);
     }
 
     // A row key is not null, holds no lone surrogate and holds no U+0000, as IOahuKeyed says: the format writes a lone

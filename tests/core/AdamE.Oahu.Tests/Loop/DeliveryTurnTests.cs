@@ -1,5 +1,8 @@
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
+using Compared = AdamE.Oahu.Tests.Sources.StateSourceTests.Compared;
+using Row = AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row;
 
 namespace AdamE.Oahu.Tests.Loop;
 
@@ -110,6 +113,244 @@ public sealed class DeliveryTurnTests
             Assert.Contains(nameof(LoggingEntry), fault.Message);
             Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
         }
+    }
+
+    [Fact]
+    public void Two_observers_that_each_republish_fault_mid_delivery_and_drop_the_remaining_entries()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var pending = new CountingEntry();
+        var deliveries = 0;
+        var observer = new RecordingObserver<int>(then: generation =>
+        {
+            deliveries++;
+            // Bound the feedback even if the limit regresses. Eighteen doublings give 1,048,574 deliveries.
+            if (generation < 18)
+                source.Publish(generation + 1);
+            if (deliveries == 1_000_000)
+                host.Loop.Enqueue(pending);
+        });
+        source.Subscribe(observer);
+        source.Subscribe(observer);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, deliveries);
+        Assert.Equal(0, pending.Runs);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 observer deliveries", fault.Message);
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void A_burst_can_deliver_up_to_one_million_values_across_sources_in_one_turn(int stateObservers)
+    {
+        using var host = new LoopHarness();
+        var eventObserver = new CountingObserver<int>();
+        var events = QueueEventBurst(eventObserver);
+        var state = new StateSource<int>(0);
+        var stateObserver = new CountingObserver<int>();
+        for (var i = 0; i < stateObservers; i++)
+            state.Subscribe(stateObserver);
+
+        state.Set(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(999_999, eventObserver.Count);
+        // Each state subscriber also received one immediate replay before the turn.
+        Assert.Equal(stateObservers + Math.Min(stateObservers, 1), stateObserver.Count);
+        if (stateObservers == 2)
+        {
+            Assert.Single(host.Sink.Faults);
+            Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+            return;
+        }
+
+        // An immediate replay outside a turn costs nothing, and the next turn has a fresh allowance.
+        state.Subscribe(stateObserver);
+        Assert.Equal(2 * stateObservers + 1, stateObserver.Count);
+        events.Publish(0);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(999_999 + 999, eventObserver.Count);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false, 3, 3)]
+    [InlineData(true, 2, 1)]
+    public void A_state_source_stops_comparing_values_for_later_observers_at_the_delivery_limit(
+        bool oneDeliveryLeft, int expectedComparisons, int expectedCallbacks)
+    {
+        using var host = new LoopHarness();
+        if (oneDeliveryLeft)
+            QueueEventBurst(new CountingObserver<int>());
+
+        var comparisons = 0;
+        void OnComparison() => comparisons++;
+        var state = new StateSource<Compared>(new Compared(0, OnComparison));
+        var observer = new CountingObserver<Compared>();
+        for (var i = 0; i < 3; i++)
+            state.Subscribe(observer);
+        var replayCallbacks = observer.Count;
+        state.Set(new Compared(1, OnComparison));
+        comparisons = 0; // Exclude the comparison made by Set.
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(expectedComparisons, comparisons);
+        Assert.Equal(expectedCallbacks, observer.Count - replayCallbacks);
+        if (oneDeliveryLeft)
+            Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
+        else
+            Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_queued_keyed_list_batch_is_built_only_when_an_observer_can_receive_it(int deliveriesLeft)
+    {
+        using var host = new LoopHarness();
+        var eventObserver = new CountingObserver<int>();
+        QueueEventBurst(eventObserver);
+        if (deliveriesLeft == 0)
+        {
+            var boundary = new EventSource<int>();
+            boundary.Subscribe(eventObserver);
+            boundary.Publish(0);
+        }
+
+        var rows = new KeyedListSource<Row>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        using var subscription = rows.Subscribe(listObserver);
+        listObserver.Values.Clear(); // Exclude the subscription replay.
+        var row = new Row("a", "A");
+        var operations = Enumerable.Repeat<ListOp<Row>>(new ListOp<Row>.Clear(), 1_000_001).ToArray();
+        operations[^1] = new ListOp<Row>.Insert(0, row);
+        rows.Apply(operations);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        host.Dispatcher.RunNext();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(1_000_000 - deliveriesLeft, eventObserver.Count);
+        Assert.Equal([row], rows.Items);
+        if (deliveriesLeft == 0)
+        {
+            Assert.Empty(listObserver.Values);
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.Contains("1,000,000 observer deliveries", fault.Message);
+            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            // Leave room for fault reporting while catching an array with a reference for every operation.
+            Assert.True(allocated < 1_000_000, $"The turn allocated {allocated} bytes.");
+            return;
+        }
+
+        Assert.Equal(operations, Assert.Single(listObserver.Values));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void State_and_keyed_list_subscriptions_skip_replay_inside_an_exhausted_turn()
+    {
+        using var host = new LoopHarness();
+        var burstObserver = new CountingObserver<int>();
+        QueueEventBurst(burstObserver);
+        var state = new StateSource<int>(42);
+        var row = new Row("a", "A");
+        var rows = new KeyedListSource<Row>();
+        rows.Apply([new ListOp<Row>.Insert(0, row)]);
+        var stateObserver = new RecordingObserver<int>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var callbackNumber = 0;
+        var boundary = new EventSource<int>();
+        boundary.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            using var stateSubscription = state.Subscribe(stateObserver);
+            using var listSubscription = rows.Subscribe(listObserver);
+            callbackNumber = burstObserver.Count + 1;
+        }));
+        boundary.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(1_000_000, callbackNumber);
+        Assert.Empty(stateObserver.Values);
+        Assert.Empty(listObserver.Values);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 observer deliveries", fault.Message);
+
+        using var nextState = state.Subscribe(stateObserver);
+        using var nextList = rows.Subscribe(listObserver);
+        Assert.Equal([42], stateObserver.Values);
+        Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(listObserver.Values));
+    }
+
+    [Fact]
+    public void A_turn_reports_the_delivery_limit_even_if_an_earlier_observer_threw()
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var source = new EventSource<int>();
+        var first = new FormatException("Observer failed.");
+        source.Subscribe(new RecordingObserver<int>(then: _ => throw first));
+        var skipped = new CountingObserver<int>();
+        source.Subscribe(skipped);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(0, skipped.Count);
+        Assert.Collection(host.Sink.Faults,
+            fault => Assert.Same(first, fault),
+            fault => Assert.Contains("1,000,000 observer deliveries", fault.Message));
+        Assert.Same(first, host.Loop.GetFirstFault()!.InnerException);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_turn_that_reaches_the_delivery_limit_during_shutdown_stops_without_a_fault(bool dispose)
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var source = new EventSource<int>();
+        source.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            if (dispose)
+                host.Loop.Dispose();
+            else
+            {
+                host.Dispatcher.Mode = PostMode.Refuses;
+                host.Loop.Post(() => { });
+            }
+        }));
+        var skipped = new CountingObserver<int>();
+        source.Subscribe(skipped);
+        source.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(0, skipped.Count);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.LastResorts);
+    }
+
+    // Queue 999,999 deliveries with room for one more observer callback in this turn.
+    private static EventSource<int> QueueEventBurst(CountingObserver<int> observer)
+    {
+        var events = new EventSource<int>();
+        for (var i = 0; i < 999; i++)
+            events.Subscribe(observer);
+        for (var i = 0; i < 1_001; i++)
+            events.Publish(i);
+        return events;
     }
 
     [Fact]

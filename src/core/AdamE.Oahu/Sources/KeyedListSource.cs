@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.InteropServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Wire;
 
@@ -17,13 +16,14 @@ namespace AdamE.Oahu;
 /// list that <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
-/// <b>Delivery.</b> A new observer receives the rows at once, during <see cref="Subscribe"/>, as one batch: a
-/// <see cref="ListOp{T}.Clear"/>, then a <see cref="ListOp{T}.Insert"/> of each row. After that, in a delivery turn,
-/// it receives every operation applied since its last delivery, or since its subscribe, in order, as one batch: all
-/// of them up to its own callback. Operations applied after that, as when an observer applies a batch during its
-/// callback, arrive as another batch later in the same turn. While the source has no
-/// observers, a batch queues nothing: a later observer receives the rows during <see cref="Subscribe"/>. A keyed list
-/// never completes and never fails. When its loop drops a delivery, the source releases the pending operations.
+/// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the running turn has used all its
+/// observer deliveries. The replay is one batch with a <see cref="ListOp{T}.Clear"/> followed by a
+/// <see cref="ListOp{T}.Insert"/> for each row. After that, an observer receives every operation applied since its
+/// last delivery, or since its subscription, in order, as one batch up to its own callback in the delivery turn.
+/// Operations applied after that, as when an observer applies a batch during its
+/// callback, arrive as another batch later in the same turn. While the source has no observers, a batch queues
+/// nothing. A keyed list never completes and never fails. When its loop drops a delivery, the source releases the
+/// pending operations.
 /// </para>
 /// <para>
 /// <b>The loop and threads.</b> On a thread with a loop, the first subscription or the first valid batch
@@ -65,7 +65,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     private readonly List<Subscription> _subscriptions = [];
 
     // The operations some observer has yet to receive, applied while the source had observers. The loop's thread only.
-    private readonly List<ListOp<T>> _pending = [];
+    private readonly PendingListOperations<ListOp<T>> _pending = new();
 
     // Written once, under the binding lock; read on any thread, with Volatile.Read.
     private OahuLoop? _loop;
@@ -157,6 +157,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
     /// Nothing changes.
     /// </exception>
+    /// <exception cref="OverflowException">
+    /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the batch holds. The fault is reported
     /// too, and nothing changes.
@@ -197,6 +200,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// It was called by a row's own code, its Key or Equals, while this source was working out or checking a batch.
     /// Nothing changes.
     /// </exception>
+    /// <exception cref="OverflowException">
+    /// Queuing the batch would exceed <see cref="int.MaxValue"/> pending operations. Nothing changes.
+    /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread, whatever the rows are. The fault is reported
     /// too, and nothing changes.
@@ -227,7 +233,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 {
                     // No one has subscribed to an unbound source, so there is nothing to queue. A valid nonempty
                     // batch on a thread that has a loop binds the source to it.
-                    if (Commit(ref operations, rows) && OahuLoop.ForCurrentThread is { } here)
+                    if (Commit(operations, rows, loop: null) && OahuLoop.ForCurrentThread is { } here)
                         Volatile.Write(ref _loop, here);
                     return;
                 }
@@ -235,28 +241,12 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         }
 
         loop.CheckThread(AppliedOffThreadMessage);
-        if (!Commit(ref operations, rows))
-            return;
-
-        // With no observers there is no one to deliver to. A loop that has stopped, faulted or been disposed runs no
-        // further delivery, so what was added for it would only pile up.
-        if (loop.DropWorkIfEnded() || _live == 0)
-            return;
-
-        _pending.AddRange(operations);
-        _pendingEnd += operations.Length;
-        if (_queued)
-            return;
-
-        _queued = true;
-        loop.Enqueue(this);
+        Commit(operations, rows, loop);
     }
 
-    // Works out the batch, if rows is given, checks it against the rows, and changes them by it: says whether they
-    // changed. Until the rows change, this thread is busy with the batch, and the rows' own code cannot change or
-    // subscribe to this source; no other thread can either, as Change says. So the rows the batch is checked against
-    // are the rows it is applied to. If anything throws, nothing has changed.
-    private bool Commit(ref ImmutableArray<ListOp<T>> operations, List<T>? rows)
+    // Works out the batch if rows is given, validates it, and commits a nonempty batch. While validating, the rows'
+    // own code cannot change or subscribe to this source. Change excludes changes from other threads.
+    private bool Commit(ImmutableArray<ListOp<T>> operations, List<T>? rows, OahuLoop? loop)
     {
         ImmutableList<T> items;
         ImmutableHashSet<string> keys;
@@ -275,7 +265,22 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             _busyThread = 0;
         }
 
+        // An ended loop drops its pending work, and a source with no observers needs no delivery.
+        var deliveryLoop = loop is not null && !loop.DropWorkIfEnded() && _live > 0 ? loop : null;
+        if (deliveryLoop is not null)
+        {
+            // AddRange rejects overflow before changing the queue. Publish the rows only after it succeeds.
+            _pending.AddRange(operations);
+            _pendingEnd += operations.Length;
+        }
+
         (_items, _keys) = (items, keys);
+        if (deliveryLoop is not null && !_queued)
+        {
+            _queued = true;
+            deliveryLoop.Enqueue(this);
+        }
+
         return true;
     }
 
@@ -308,12 +313,14 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/>, which receives the rows at once, before this call returns, as a clear
-    /// and an insert of each row, and later operations in delivery turns.
+    /// Subscribes <paramref name="observer"/> to the current rows and later batches.
     /// </summary>
     /// <remarks>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch has bound it
-    /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
+    /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has
+    /// already used all 1,000,000 observer deliveries in its running turn, the call returns the subscription without
+    /// invoking the observer or scheduling a later replay. A new subscription after the turn replays the current rows.
+    /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
     /// not thrown here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and
     /// then nothing is subscribed.
@@ -405,17 +412,20 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 var to = _pendingEnd;
                 if (from >= to)
                     continue;
+                if (!loop.TryBeginObserverDelivery())
+                    return;
 
                 if (batch is null || from != batchFrom || to != batchTo)
                 {
-                    var pending = CollectionsMarshal.AsSpan(_pending);
-                    batch = ImmutableArray.Create(pending[(int)(from - _pendingStart)..(int)(to - _pendingStart)]);
+                    batch = _pending.GetBatch((int)(from - _pendingStart), (int)(to - from));
                     batchFrom = from;
                     batchTo = to;
                 }
 
                 subscription.Seen = to;
-                SourceLoop.Deliver(loop, observer, batch);
+                SourceLoop.NotifyObserver(loop, observer, batch);
+                if (loop.DeliveryLimitExceeded)
+                    return;
             }
         }
         finally
@@ -448,7 +458,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         if (seen <= _pendingStart)
             return;
 
-        _pending.RemoveRange(0, (int)(seen - _pendingStart));
+        _pending.RemoveFirst((int)(seen - _pendingStart));
         _pendingStart = seen;
     }
 

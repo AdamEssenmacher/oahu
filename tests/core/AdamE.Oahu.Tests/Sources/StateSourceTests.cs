@@ -466,7 +466,7 @@ public sealed class StateSourceTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    private sealed record Compared(int Value, Action Comparing)
+    internal sealed record Compared(int Value, Action Comparing)
     {
         public bool Equals(Compared? other)
         {
