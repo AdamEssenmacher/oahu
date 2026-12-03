@@ -128,8 +128,8 @@ internal sealed class DerivedState<T>
             return;
         _lastChange = change;
 
-        // A state follows its loop, as a source does: once its loop takes no more work it delivers nothing and passes
-        // nothing on, also to a derived state bound to a newer loop on this thread.
+        // A state follows its loop, as a source does: a change that reaches it once its loop takes no more work queues
+        // no delivery and is not passed on, also to a derived state bound to a newer loop on this thread.
         if (!_loop!.TakesWork)
             return;
 
