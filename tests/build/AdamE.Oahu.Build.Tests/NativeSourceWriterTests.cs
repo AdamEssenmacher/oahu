@@ -12,19 +12,19 @@ public sealed class NativeSourceWriterTests : IDisposable
     public static TheoryData<string, string> FileNames()
     {
         var cases = new TheoryData<string, string>();
-        string[] deviceNames =
+        string[] reservedNames =
         [
             "Aux", "Con", "Nul", "Prn",
             "Com1", "Com2", "Com3", "Com4", "Com5", "Com6", "Com7", "Com8", "Com9",
-            "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
-            "AUX", "CoN", "NUl", "PrN", "CoM1", "LpT9"
+            "Lpt0", "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
+            "AUX", "CoN", "NUl", "PrN", "CoM1", "LpT0", "LpT9"
         ];
-        foreach (var name in deviceNames)
+        foreach (var name in reservedNames)
             cases.Add(name, name + "_");
 
         string[] ordinaryNames =
         [
-            "A_ux", "Aux_", "Nul__", "Auxiliary", "Com0", "Com10", "Lpt0", "Lpt10", "Lpt09", "Order2"
+            "A_ux", "Aux_", "Nul__", "Auxiliary", "Com0", "Com10", "Lpt10", "Lpt09", "Order2"
         ];
         foreach (var name in ordinaryNames)
             cases.Add(name, name);

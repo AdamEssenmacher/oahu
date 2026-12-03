@@ -19,11 +19,11 @@ if (Directory.EnumerateFileSystemEntries(outputDirectory).Any())
 
 var writer = new NativeSourceWriter(outputDirectory);
 
-string[] typeNames =
+string[] reservedNames =
 [
     "Aux", "Con", "Nul", "Prn",
     "Com1", "Com2", "Com3", "Com4", "Com5", "Com6", "Com7", "Com8", "Com9",
-    "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
+    "Lpt0", "Lpt1", "Lpt2", "Lpt3", "Lpt4", "Lpt5", "Lpt6", "Lpt7", "Lpt8", "Lpt9",
 ];
 
 List<string> consumer = [];
@@ -35,7 +35,8 @@ if (!swift)
 }
 
 string longestName = new('A', 200);
-foreach (string name in typeNames.Append(longestName))
+string[] typeNames = [.. reservedNames, longestName];
+foreach (string name in typeNames)
 {
     if (swift)
     {
@@ -53,7 +54,7 @@ var actualFileNames = Directory.EnumerateFiles(outputDirectory)
     .Select(Path.GetFileName)
     .ToHashSet(StringComparer.Ordinal);
 string extension = swift ? ".swift" : ".kt";
-foreach (string expectedFileName in typeNames.Select(name => name + "_" + extension).Append(longestName + extension))
+foreach (string expectedFileName in reservedNames.Select(name => name + "_" + extension).Append(longestName + extension))
 {
     if (!actualFileNames.Contains(expectedFileName))
     {
@@ -63,11 +64,11 @@ foreach (string expectedFileName in typeNames.Select(name => name + "_" + extens
 
 if (swift)
 {
-    consumer.Add($"print(\"Loaded {typeNames.Length} device names\")");
+    consumer.Add($"print(\"Loaded {typeNames.Length} types\")");
 }
 else
 {
-    consumer.Add($"    println(\"Loaded {typeNames.Length} device names\")");
+    consumer.Add($"    println(\"Loaded {typeNames.Length} types\")");
     consumer.Add("}");
 }
 
