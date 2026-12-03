@@ -103,12 +103,9 @@ internal sealed class ContractValues
 
             if (value.IsAbstract)
             {
-                foreach (var nested in value.GetTypeMembers())
+                foreach (var nested in UnionCases(value))
                 {
-                    if (SymbolEqualityComparer.Default.Equals(nested.BaseType, value))
-                    {
-                        pending.Push(nested);
-                    }
+                    pending.Push(nested);
                 }
             }
         }
@@ -146,6 +143,18 @@ internal sealed class ContractValues
             // Select a signature that covers the fields of every property-backed match.
             var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
                 .ToArray();
+            if (record.IsAbstract && positional.Length > 1)
+            {
+                // Each union case repeats the base positional fields. A legacy overload
+                // can include a declared auto-property that a case does not repeat.
+                var caseFields = UnionCases(record).Select(type => PositionalParameters(type, cancellationToken))
+                    .Where(fields => !fields.IsEmpty).ToArray();
+                var supported = positional.Where(method => caseFields.All(fields => CoversFields(fields, method.Parameters)))
+                    .ToArray();
+                if (supported.Length > 0)
+                    positional = supported;
+            }
+
             var full = positional.FirstOrDefault(candidate => positional.All(other =>
                 CoversFields(candidate.Parameters, other.Parameters)));
             if (full is not null)
@@ -154,6 +163,9 @@ internal sealed class ContractValues
 
         return ImmutableArray<IParameterSymbol>.Empty;
     }
+
+    private static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
     private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
     {

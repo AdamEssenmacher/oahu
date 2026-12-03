@@ -70,6 +70,7 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("CSharp9", "LegacyUnion", null)]
     [InlineData("CSharp9", "LegacyMarkedUnion", null)]
     [InlineData("CSharp9", "LegacySubsetUnion", null)]
+    [InlineData("CSharp9", "LegacyNonPositionalInit", "OAHU002")]
     [InlineData("CSharp9", "LegacySubsetEnvelope", "OAHU001")]
     [InlineData("CSharp9", "LegacyReorderedUnion", null)]
     [InlineData("CSharp9", "LegacyReorderedEnvelope", "OAHU001")]

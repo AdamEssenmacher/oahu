@@ -28,6 +28,18 @@ public abstract record LegacySubsetUnion(string Name, int Count)
     protected LegacySubsetUnion(string Name) : this(Name, 0) { }
 
     public void Deconstruct(out string Name) => Name = this.Name;
+
+    public sealed record Case(string Name, int Count) : LegacySubsetUnion(Name, Count);
+}
+
+public abstract record LegacyNonPositionalInit(string Name)
+{
+    protected LegacyNonPositionalInit(string Name, int Count) : this(Name) => this.Count = Count;
+
+    public int Count { get; init; }
+    public void Deconstruct(out string Name, out int Count) => (Name, Count) = (this.Name, this.Count);
+
+    public sealed record Case(string Name) : LegacyNonPositionalInit(Name);
 }
 
 public abstract record LegacySubsetEnvelope(string Name, LegacyDetail Detail)
