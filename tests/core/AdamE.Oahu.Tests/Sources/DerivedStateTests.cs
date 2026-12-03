@@ -150,6 +150,84 @@ public sealed class DerivedStateTests
         Assert.Equal([5, 10], observer.Values);
     }
 
+    [Theory]
+    [InlineData(false, 4)]
+    [InlineData(true, 5)]
+    public void Reading_a_derived_graph_without_shared_derived_inputs_does_not_allocate(bool branches, int expected)
+    {
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        var result = branches
+            ? OahuState.Derive(doubled, OahuState.Derive(count, value => value * 3), (left, right) => left + right)
+            : OahuState.Derive(doubled, value => value * 2);
+
+        // Warm up the same code before measuring allocations on this thread.
+        Assert.Equal(expected, result.Current);
+        var sum = 0;
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var read = 0; read < 100; read++)
+            sum += result.Current;
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(expected * 100, sum);
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void Shared_derived_inputs_are_computed_once_per_read_replay_and_delivery()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var calls = 0;
+        var result = OahuState.Derive(count, value =>
+        {
+            calls++;
+            return value;
+        });
+
+        for (var layer = 0; layer < 8; layer++)
+        {
+            var left = OahuState.Derive(result, value => value + 1);
+            var right = OahuState.Derive(result, value => value - 1);
+            result = OahuState.Derive(left, right, Math.Max);
+        }
+
+        // A chain above the shared graph still needs to reuse its shared inputs.
+        result = OahuState.Derive(result, value => value);
+        Assert.Equal(9, result.Current);
+        Assert.Equal(1, calls);
+
+        var observer = new RecordingObserver<int>();
+        using var subscription = result.Subscribe(observer);
+        Assert.Equal([9], observer.Values);
+        Assert.Equal(2, calls);
+
+        count.Set(2);
+        Assert.Equal(10, result.Current);
+        Assert.Equal(3, calls);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal([9, 10], observer.Values);
+        Assert.Equal(4, calls);
+    }
+
+    [Fact]
+    public void A_shared_derived_input_reuses_null_through_a_covariant_reference()
+    {
+        var input = new StateSource<string?>(null);
+        var calls = 0;
+        var text = OahuState.Derive(input, value =>
+        {
+            calls++;
+            return value;
+        });
+        IOahuState<object?> widened = text;
+        var bothNull = OahuState.Derive(text, widened, (first, second) => first is null && second is null);
+
+        Assert.True(bothNull.Current);
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public void A_derived_state_delivers_behind_its_input_and_ahead_of_what_changed_after_it()
     {
@@ -458,6 +536,21 @@ public sealed class DerivedStateTests
         Assert.Throws<DivideByZeroException>(() => inverse.Current);
         count.Set(5);
         Assert.Equal(2, inverse.Current);
+    }
+
+    [Fact]
+    public void A_failed_evaluation_discards_derived_values_computed_before_the_failure()
+    {
+        var count = new StateSource<int>(0);
+        var shared = OahuState.Derive(count, value => value);
+        var doubled = OahuState.Derive(shared, value => value * 2);
+        var inverse = OahuState.Derive(shared, value => 10 / value);
+        var result = OahuState.Derive(doubled, inverse, (first, second) => first + second);
+
+        Assert.Throws<DivideByZeroException>(() => result.Current);
+
+        count.Set(5);
+        Assert.Equal(12, result.Current);
     }
 
     [Fact]
