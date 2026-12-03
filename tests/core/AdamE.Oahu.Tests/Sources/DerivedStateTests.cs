@@ -579,6 +579,47 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_custom_input_delivery_off_thread_after_loop_disposal_is_ignored()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+        host.Dispose();
+
+        OtherThread.Run(() => input.SetAndDeliver(2));
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(4, doubled.Current);
+    }
+
+    [Fact]
+    public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        input.SetAndDeliver(3);
+
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(6, doubled.Current);
+    }
+
+    [Fact]
     public void A_function_that_throws_on_a_read_throws_to_the_reader()
     {
         var count = new StateSource<int>(0);
@@ -1254,10 +1295,20 @@ public sealed class DerivedStateTests
         Assert.Equal(!faulted, host.Loop.IsStopped);
         Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
 
-        input.SetAndDeliver(3);
+        var postsBeforeDelivery = host.Dispatcher.PostedCount;
+        var faultsBeforeDelivery = host.Sink.Faults.Count;
+        Assert.Equal(faulted ? 1 : 0, faultsBeforeDelivery);
 
+        input.SetAndDeliver(3);
         Assert.Equal(6, derived.Current);
+
+        OtherThread.Run(() => input.SetAndDeliver(4));
+
+        Assert.Equal(8, derived.Current);
         Assert.Equal(1, watcher.Changes);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(postsBeforeDelivery, host.Dispatcher.PostedCount);
+        Assert.Equal(faultsBeforeDelivery, host.Sink.Faults.Count);
     }
 
     private sealed class ChangeRecorder : IOahuStateWatcher
