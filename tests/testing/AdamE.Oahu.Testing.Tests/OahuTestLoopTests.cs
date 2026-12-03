@@ -445,6 +445,24 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void A_posted_replay_fault_releases_custom_input_watches_before_it_reaches_the_test()
+    {
+        using var test = new OahuTestLoop();
+        var input = new CustomState(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("Replay failed.");
+        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        Assert.Equal(1, input.ActiveWatches);
+
+        var fault = Assert.Throws<OahuFaultException>(test.RunPosted);
+
+        Assert.Same(failure, fault.InnerException);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        Assert.Equal(0, input.ActiveWatches);
+        test.Finish();
+    }
+
+    [Fact]
     public void Only_the_first_fault_reaches_the_test()
     {
         var test = new OahuTestLoop();
@@ -821,6 +839,25 @@ public sealed class OahuTestLoopTests
         {
             await Task.Yield();
             Title.Set("Saved");
+        }
+    }
+
+    private sealed class CustomState(int value) : IOahuState<int>
+    {
+        public int Current => value;
+
+        public int ActiveWatches { get; private set; }
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            observer.OnNext(Current);
+            ActiveWatches++;
+            return new Subscription(this);
+        }
+
+        private sealed class Subscription(CustomState state) : IDisposable
+        {
+            public void Dispose() => state.ActiveWatches--;
         }
     }
 
