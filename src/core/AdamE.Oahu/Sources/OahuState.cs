@@ -43,7 +43,9 @@ namespace AdamE.Oahu;
 /// <b>Depth.</b> A derived state over sources has a depth of 1, and a derived state over other derived states is
 /// one deeper than its deepest input. A derived state may be at most 256 deep: making a deeper one throws an
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
-/// and a stack overflow ends the process. Compute a long fold, such as a total over the items of a list, in one
+/// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
+/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can overflow
+/// inside the limit. Compute a long fold, such as a total over the items of a list, in one
 /// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
 /// </para>
 /// <para>
