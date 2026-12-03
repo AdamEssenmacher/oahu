@@ -24,15 +24,18 @@ internal static class SourceLoop
         }
     }
 
-    // An observer that throws is a fault, and the delivery goes on with the next observer: the rule the loop's turn
-    // keeps for its entries. An OahuFaultException another loop threw to the observer is a fault here too; raising one
-    // this loop reported already reports nothing. Only this loop's end of the app goes on out, as it goes out of the
-    // turn: it is there to end the app.
     internal static void Deliver<T>(OahuLoop loop, IObserver<T> observer, T value)
     {
-        if (!loop.TryBeginObserverDelivery())
-            return;
+        if (loop.TryBeginObserverDelivery())
+            NotifyObserver(loop, observer, value);
+    }
 
+    // Called after TryBeginObserverDelivery succeeds. An observer that throws is a fault, and the delivery goes on
+    // with the next observer. An OahuFaultException another loop threw to the observer is a fault here too; raising one
+    // this loop reported already reports nothing. Only this loop's end of the app goes on out, as it goes out of the
+    // turn: it is there to end the app.
+    internal static void NotifyObserver<T>(OahuLoop loop, IObserver<T> observer, T value)
+    {
         try
         {
             observer.OnNext(value);
