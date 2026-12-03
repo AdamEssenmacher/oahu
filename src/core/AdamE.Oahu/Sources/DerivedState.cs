@@ -31,6 +31,11 @@ internal sealed class DerivedState<T>
         "A derived state was subscribed to while it was starting or stopping to watch its inputs. An input's own " +
         "Subscribe, and its subscription's Dispose, must not use a derived state computed from that input.";
 
+    private static readonly string TooDeepMessage =
+        $"A derived state can be at most {StateWatch.MaxDepth} derived states deep, and this one would be deeper. " +
+        "Each level of derived states takes stack when the state is read, subscribed to or changed. Compute a long " +
+        "fold, such as a total over the items of a list, in one derived state over the list.";
+
     private readonly DerivedComputation<T> _compute;
     private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
     private readonly int _depth;
@@ -89,6 +94,9 @@ internal sealed class DerivedState<T>
         int depth,
         params object[] inputs)
     {
+        if (depth > StateWatch.MaxDepth)
+            throw new InvalidOperationException(TooDeepMessage);
+
         _compute = compute;
         _attach = attach;
         _depth = depth;
