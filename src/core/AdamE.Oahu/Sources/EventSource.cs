@@ -185,8 +185,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// <para>
     /// A source made with a capacity, <see cref="EventSource{T}(int)"/>, differs until its holding has ended. Before
     /// its first observer it holds the occurrence, also on a thread with no loop before it is bound, where it is
-    /// not dropped. While it waits for its release, the occurrence waits too, and is not delivered in the turn that
-    /// is running or in the next, but once the release has run.
+    /// not dropped. While it waits for its release, the occurrence waits too: it is delivered once the release has
+    /// run, which can be in the release's own run, and not before, whatever turn is running or comes first.
     /// </para>
     /// </remarks>
     /// <param name="occurrence">The occurrence's value.</param>
@@ -353,6 +353,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         // The first subscription that succeeds ends the holding. An occurrence that was held has the number 0, and
         // only this subscription has a number below it to remember, so only it receives the held occurrences.
         var since = _published;
+        var waits = false;
         if (_held is { } held)
         {
             _held = null;
@@ -363,11 +364,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
                     _pending.Enqueue((0, occurrence));
 
                 // Nothing held is delivered before the release has run, in a later pass of the thread's run loop.
-                // A thread that refuses it has stopped taking work, and the loop stops: that is not a failure of
-                // this subscribe. Registered for the loop's end first, since a refusal ends the loop inside Post.
+                waits = true;
                 _waiting = true;
                 DropAtLoopEnd(loop);
-                loop.Post(Release);
             }
             else
             {
@@ -378,6 +377,13 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         var subscription = new Subscription(this, observer, since);
         _subscriptions.Add(subscription);
         _live++;
+
+        // Posted last, with the observer subscribed and the source registered for the loop's end. Posting calls the
+        // host's dispatcher, which may run other work before it returns: a publish made there is for this observer
+        // too. And a thread that refuses the release has stopped taking work, so the loop stops, inside this call:
+        // that is not a failure of this subscribe.
+        if (waits)
+            loop.Post(Release);
         return subscription;
     }
 

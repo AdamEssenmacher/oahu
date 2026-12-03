@@ -320,8 +320,13 @@ public sealed class EventSourceHoldTests
 
                 // Every publish that returned without a fault was held before the subscribe took what was held: none
                 // was lost between the two. The fault that ended the worker's publishing ends the loop too, so what
-                // was taken is counted here and not delivered.
-                Assert.Equal(published[i], source.PendingCount);
+                // was taken is counted here and not delivered. That fault can also come first: the worker's next
+                // publish finds the source bound before the subscribe has looked at what is held, and the subscribe
+                // then finds its loop ended and drops all of it, as the rule for a loop that has ended says.
+                var taken = source.PendingCount;
+                Assert.True(
+                    taken == published[i] || (taken == 0 && host.Sink.Faults.Count > 0),
+                    $"{published[i]} occurrences were held and {taken} were taken.");
                 Assert.Equal(0, source.HeldCount);
             }
         }
@@ -460,6 +465,30 @@ public sealed class EventSourceHoldTests
         Assert.Equal(1, source.PendingCount);
         host.Dispose();
         Assert.Equal(0, source.PendingCount);
+    }
+
+    [Fact]
+    public void An_occurrence_published_from_inside_the_posting_of_the_release_reaches_the_first_observer()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>(hold: 2);
+        source.Publish(1);
+        var observer = new RecordingObserver<int>();
+
+        // The host's dispatcher runs other work before it takes the release, and that work publishes.
+        var publishes = true;
+        host.Dispatcher.BeforePost = () =>
+        {
+            if (publishes)
+            {
+                publishes = false;
+                source.Publish(2);
+            }
+        };
+        using var subscription = source.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1, 2], observer.Values);
     }
 
     [Fact]
