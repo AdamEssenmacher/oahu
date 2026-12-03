@@ -1429,9 +1429,11 @@ public sealed class DerivedStateTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_replacement_loop_releases_a_watch_registered_after_owner_disposal(bool replaceDuringAttach)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_replacement_loop_releases_a_watch_registered_after_owner_disposal(
+        bool replaceDuringAttach, bool disposeReplacementDuringAttach)
     {
         using var host = new LoopHarness();
         LoopHarness? replacement = null;
@@ -1441,7 +1443,11 @@ public sealed class DerivedStateTests
             {
                 host.Dispose();
                 if (replaceDuringAttach)
+                {
                     replacement = new LoopHarness();
+                    if (disposeReplacementDuringAttach)
+                        OtherThread.Run(replacement.Dispose);
+                }
             },
         };
         var observer = new RecordingObserver<int>();

@@ -696,7 +696,8 @@ public sealed class OahuLoop : IDisposable
         if (ReferenceEquals(t_current, this) || !(t_pendingTeardown ??= new()).TryAdd(this, null))
             return;
 
-        if (t_current is { TakesWork: true } replacement)
+        // A worker may have disposed the replacement while its dispatcher can still run teardown.
+        if (t_current is { } replacement)
         {
             using var teardown = DeferTeardown();
             replacement.ScheduleReplacementTeardown();
