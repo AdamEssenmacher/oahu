@@ -1592,26 +1592,7 @@ public sealed class DerivedStateTests
         return last;
     }
 
-    private static void OnSmallStack(Action action)
-    {
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
-        var thread = new Thread(
-            () =>
-            {
-                try
-                {
-                    action();
-                }
-                catch (Exception exception)
-                {
-                    thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
-                }
-            },
-            512 * 1024);
-        thread.Start();
-        thread.Join();
-        thrown?.Throw();
-    }
+    private static void OnSmallStack(Action action) => OnThread(512, action);
 
     [Theory]
     [InlineData(false, 512)]
@@ -1682,6 +1663,67 @@ public sealed class DerivedStateTests
 
         // A struct of exactly 4 KiB is allowed, as an input's value and as the state's own.
         Assert.Equal(0.0, OahuState.Derive(largest, value => value).Current[0]);
+    }
+
+    [Theory]
+    [InlineData(false, 512)]
+    [InlineData(false, 1024)]
+    [InlineData(true, 512)]
+    [InlineData(true, 1024)]
+    public void A_deep_graph_with_four_inputs_of_the_largest_values_throws_and_does_not_overflow(
+        bool handWritten, int stackKb)
+    {
+        // The most a level can carry: four inputs and a result that are all structs of the largest size, with the
+        // deep input read last, so that the other three are on the stack as the read goes a level deeper.
+        OnThread(stackKb, () =>
+        {
+            IOahuState<Huge> Leaf() => handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
+
+            var last = Leaf();
+            for (var level = 0; level < StateWatch.MaxDepth; level++)
+                last = OahuState.Derive(Leaf(), Leaf(), Leaf(), last, static (a, b, c, deep) => deep);
+
+            Assert.Throws<InsufficientExecutionStackException>(() => last.Current);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shallow_graph_with_four_inputs_of_the_largest_values_works_with_little_stack_left(bool handWritten)
+    {
+        // Read from as deep in the stack as the runtime calls safe: one level's worth must fit in what is left.
+        OnThread(1024, () =>
+        {
+            IOahuState<Huge> Leaf() =>
+                handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
+
+            var last = OahuState.Derive(Leaf(), Leaf(), Leaf(), Leaf(), static (a, b, c, d) => d);
+            var outcome = "nothing";
+            ReadWhereStackRunsLow(0);
+            Assert.Contains(outcome, new[] { "read", nameof(InsufficientExecutionStackException) });
+
+            void ReadWhereStackRunsLow(int depth)
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[depth % padding.Length] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                {
+                    ReadWhereStackRunsLow(depth + 1);
+                    GC.KeepAlive(padding[0]);
+                    return;
+                }
+
+                try
+                {
+                    outcome = last.Current[0] == 1.0 ? "read" : "wrong";
+                }
+                catch (InsufficientExecutionStackException)
+                {
+                    outcome = nameof(InsufficientExecutionStackException);
+                }
+            }
+        });
     }
 
     [Theory]

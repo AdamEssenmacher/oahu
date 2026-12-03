@@ -181,7 +181,11 @@ internal static class StateWatch
 
     /// <summary>
     /// Throws if <typeparamref name="T"/> is a struct larger than <see cref="MaxValueSize"/>. At that size one level
-    /// of a read takes about 20 KiB, well inside the reserve <see cref="EnsureStack"/> can vouch for.
+    /// of a read takes about 20 KiB for a state that keeps its value, whatever the number of inputs: its inputs are
+    /// brought up to date before its function is called, so only its own value is on the stack while a read goes
+    /// deeper. For a state that keeps nothing, the function's arguments are on the stack as the last one is read:
+    /// with four inputs of this size a level takes about 36 KiB. Both are inside the reserve
+    /// <see cref="EnsureStack"/> can vouch for, which is about 118 KiB where it was measured.
     /// </summary>
     /// <exception cref="InvalidOperationException">The type is a struct that is too large.</exception>
     internal static void CheckValueSize<T>()
