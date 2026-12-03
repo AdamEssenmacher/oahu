@@ -1167,10 +1167,12 @@ public sealed class DerivedStateTests
         Assert.Equal([4], observer.Values);
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, newWatches);
-        Assert.Equal(0, input.Observers);
+        Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         // The fault posts termination, and the replay posts no delivery turn.
         Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
 
@@ -1682,6 +1684,72 @@ public sealed class DerivedStateTests
         Assert.Equal(0, firstInput.Observers);
         Assert.Equal(0, secondInput.Observers);
         Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_bound_source_change_inside_custom_delivery_defers_watch_release_after_worker_disposal()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var sourceSubscription = source.Subscribe(observer);
+        var input = new HandWrittenState<int>(0);
+        using var sibling = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            source.Set(value);
+            // Check before the derived watcher can drop the same queued work.
+            Assert.Equal(0, host.Loop.QueuedCount);
+        }));
+        var derived = OahuState.Derive(input, static value => value * 2);
+        using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
+
+        source.Set(1);
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        input.SetAndDeliver(2, snapshot: false);
+
+        Assert.Equal(2, source.Current);
+        Assert.Equal([0], observer.Values);
+        Assert.Equal(2, input.Observers);
+
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunNext();
+        Assert.Equal(1, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_nested_dispatcher_pass_during_custom_delivery_leaves_idle_loop_watches_attached()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var sourceSubscription = source.Subscribe(new RecordingObserver<int>());
+        var input = new HandWrittenState<int>(0);
+        using var setter = input.Subscribe(new RecordingObserver<int>(then: source.Set));
+        using var pump = input.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value != 0)
+                host.Dispatcher.RunPosted();
+        }));
+        var derived = OahuState.Derive(input, static value => value * 2);
+        using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
+
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        var ranNestedWork = false;
+        Assert.True(host.Dispatcher.TryPost(() => ranNestedWork = true));
+
+        input.SetAndDeliver(1, snapshot: false);
+
+        Assert.True(ranNestedWork);
+        Assert.Equal(1, source.Current);
+        Assert.Equal(3, input.Observers);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+
+        host.Dispose();
+        Assert.Equal(2, input.Observers);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -3147,32 +3215,28 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_release_made_by_a_watchs_thread_check_is_finished_in_place_and_not_left_for_later()
+    public void A_watchs_thread_check_leaves_unrelated_watches_for_owner_thread_shutdown()
     {
-        // While one state releases its inputs, the first of them ends the loop, from another thread. The second is a
-        // watch of a derived state, and its thread check, on the loop that has ended, releases the inputs of every
-        // state that has one that is not Oahu's own. That must happen there, before the watch releases its own state.
-        var host = new LoopHarness();
+        // The first input ends the loop from another thread during disposal. Releasing the second still detaches
+        // its own watch, while the owner disposes the loop separately to release unrelated custom inputs.
+        using var host = new LoopHarness();
         var source = new StateSource<int>(1);
         var inner = OahuState.Derive(source, static value => value + 1);
         var ending = new HandWrittenState<int>(0);
         var outer = OahuState.Derive(ending, inner, static (x, y) => x + y);
         var other = new HandWrittenState<int>(0);
         var elsewhere = OahuState.Derive(other, static value => value);
-        var subscription = outer.Subscribe(new RecordingObserver<int>());
-        var kept = elsewhere.Subscribe(new RecordingObserver<int>());
+        using var subscription = outer.Subscribe(new RecordingObserver<int>());
+        using var kept = elsewhere.Subscribe(new RecordingObserver<int>());
 
         ending.Disposing = () => OtherThread.Run(host.Dispose);
-        var watchersWhenOtherWasReleased = -1;
-        other.Disposing = () => watchersWhenOtherWasReleased = source.WatcherCount;
         subscription.Dispose();
 
-        // The inner state was still watching its source: its release is the watch's last step, and comes after.
-        Assert.Equal(1, watchersWhenOtherWasReleased);
         Assert.Equal(0, source.WatcherCount);
+        Assert.Equal(1, other.Observers);
+        host.Dispose();
         Assert.Equal(0, other.Observers);
         Assert.Empty(host.Sink.Faults);
-        kept.Dispose();
     }
 
     [Fact]
