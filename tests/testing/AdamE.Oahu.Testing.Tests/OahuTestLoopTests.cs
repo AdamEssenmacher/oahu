@@ -291,28 +291,6 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void A_worker_fault_releases_idle_input_subscriptions_when_the_run_reaches_its_deadline()
-    {
-        using var test = new OahuTestLoop();
-        var source = new StateSource<int>(0);
-        var input = new CustomInput(source);
-        using var subscription = OahuState.Derive(input, x => x + 1).Subscribe(new Observer<int>());
-        var ran = false;
-
-        var observed = Assert.Throws<OahuFaultException>(() => test.Run(() =>
-        {
-            SynchronizationContext.Current!.Post(_ => ran = true, null);
-            test.RunTimeout = TimeSpan.FromTicks(1);
-            Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
-        }));
-
-        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
-        Assert.False(ran);
-        Assert.Equal(0, input.Subscriptions);
-        test.Finish();
-    }
-
-    [Fact]
     public void What_a_task_throws_is_thrown_after_the_queue_has_emptied()
     {
         using var test = new OahuTestLoop();
@@ -467,23 +445,61 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void Running_a_worker_fault_releases_idle_input_subscriptions()
+    public void A_posted_replay_fault_releases_custom_input_watches_before_it_reaches_the_test()
     {
         using var test = new OahuTestLoop();
-        var source = new StateSource<int>(0);
-        var input = new CustomInput(source);
-        var derived = OahuState.Derive(input, x => x + 1);
-        using var subscription = derived.Subscribe(new Observer<int>());
-        Assert.Equal(1, input.Subscriptions);
+        var input = new CustomState(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("Replay failed.");
+        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        Assert.Equal(1, input.ActiveWatches);
 
-        Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(1)));
-        var first = test.Loop.GetFirstFault();
+        var fault = Assert.Throws<OahuFaultException>(test.RunPosted);
 
-        var observed = Assert.Throws<OahuFaultException>(test.RunPosted);
-
-        Assert.Same(first!.InnerException, observed.InnerException);
-        Assert.Equal(0, input.Subscriptions);
+        Assert.Same(failure, fault.InnerException);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        Assert.Equal(0, input.ActiveWatches);
         test.Finish();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_run_that_surfaces_a_replay_fault_before_the_post_releases_custom_input_watches(bool reachesDeadline)
+    {
+        using var test = new OahuTestLoop();
+        var input = new CustomState(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        var failure = new InvalidOperationException("Replay failed.");
+        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        Assert.Equal(1, input.ActiveWatches);
+
+        OahuFaultException? direct = null;
+        if (reachesDeadline)
+            test.RunTimeout = TimeSpan.FromMilliseconds(1);
+        var fault = Assert.Throws<OahuFaultException>(() => test.Run(() =>
+        {
+            if (!reachesDeadline)
+            {
+                direct = test.Loop.GetFirstFault()!;
+                throw direct;
+            }
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            SpinWait.SpinUntil(() => clock.Elapsed > test.RunTimeout);
+        }));
+
+        Assert.Same(failure, fault.InnerException);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        if (!reachesDeadline)
+            Assert.Same(direct, fault);
+        Assert.Equal(0, input.ActiveWatches);
+
+        // Finishing the faulted test loop leaves a replacement loop on this thread usable.
+        using var replacement = new OahuTestLoop();
+        test.Finish();
+        using var replay = new StateSource<int>(0).Subscribe(new Observer<int>());
+        replacement.Finish();
     }
 
     [Fact]
@@ -547,24 +563,18 @@ public sealed class OahuTestLoopTests
     {
         using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
-        var input = new CustomInput(source);
-        using var subscription = OahuState.Derive(input, x => x + 1).Subscribe(new Observer<int>());
-        Assert.Equal(1, input.Subscriptions);
+        source.Subscribe(new Observer<int>());
         var context = ContextOf(test);
-        OahuFaultException? first = null;
-        void ThrowDiagnostic() => throw first!;
+        void ThrowDiagnostic() => throw test.Loop.GetFirstFault()!;
         if (queued)
             context.Post(_ => ThrowDiagnostic(), null);
 
         var offThread = OnOtherThread(() => source.Set(1));
         Assert.IsType<OahuFaultException>(offThread);
-        first = test.Loop.GetFirstFault();
         var observed = Assert.Throws<OahuFaultException>(
             queued ? test.RunPosted : () => test.Run(ThrowDiagnostic));
 
-        Assert.Same(first, observed);
-        Assert.Equal(0, input.Subscriptions);
-        Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
+        Assert.Same(test.Loop.GetFirstFault()!.InnerException, observed.InnerException);
         var ended = Assert.Throws<ObjectDisposedException>(test.RunPosted);
         Assert.Contains("this loop's first-fault diagnostic", ended.Message);
         test.Finish();
@@ -872,32 +882,22 @@ public sealed class OahuTestLoopTests
         }
     }
 
-    private sealed class CustomInput(StateSource<int> source) : IOahuState<int>
+    private sealed class CustomState(int value) : IOahuState<int>
     {
-        public int Current => source.Current;
+        public int Current => value;
 
-        public int Subscriptions { get; private set; }
+        public int ActiveWatches { get; private set; }
 
         public IDisposable Subscribe(IObserver<int> observer)
         {
-            var subscription = source.Subscribe(observer);
-            Subscriptions++;
-            return new Subscription(this, subscription);
+            observer.OnNext(Current);
+            ActiveWatches++;
+            return new Subscription(this);
         }
 
-        private sealed class Subscription(CustomInput input, IDisposable inner) : IDisposable
+        private sealed class Subscription(CustomState state) : IDisposable
         {
-            private bool _disposed;
-
-            public void Dispose()
-            {
-                if (_disposed)
-                    return;
-
-                inner.Dispose();
-                _disposed = true;
-                input.Subscriptions--;
-            }
+            public void Dispose() => state.ActiveWatches--;
         }
     }
 

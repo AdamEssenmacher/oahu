@@ -104,4 +104,7 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     long IOahuWatchedState.CurrentVersion() => ((IOahuWatchedState)_state).CurrentVersion();
 
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher) => ((IOahuWatchedState)_state).Watch(watcher);
+
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
+        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs);
 }

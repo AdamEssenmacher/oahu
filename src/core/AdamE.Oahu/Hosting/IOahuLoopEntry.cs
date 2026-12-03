@@ -13,9 +13,3 @@ internal interface IOahuLoopEntry
     /// <summary>Releases work for a discarded entry, on the loop's thread. Must not run user code.</summary>
     void Drop() { }
 }
-
-/// <summary>A derived state with input subscriptions to release on the loop's thread at shutdown.</summary>
-internal interface IOahuInputWatch
-{
-    void ReleaseInputs();
-}

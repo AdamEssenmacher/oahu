@@ -15,9 +15,8 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <!-- Only the core's own test project may see its internals; no package gets this access. -->
         <InternalsVisibleTo Include="AdamE.Oahu.Tests" />
-        <!-- The test host shares the owner-thread shutdown path when it surfaces a loop fault. -->
-        <InternalsVisibleTo Include="AdamE.Oahu.Testing" />
     </ItemGroup>
 
     <ItemGroup>

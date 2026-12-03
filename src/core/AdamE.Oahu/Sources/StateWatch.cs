@@ -19,6 +19,12 @@ internal interface IOahuWatchedState
     IDisposable Watch(IOahuStateWatcher watcher);
 
     /// <summary>
+    /// Binds and checks the thread as a watch would, without adding a watcher. The set avoids checking shared inputs
+    /// repeatedly when a derived state checks its graph.
+    /// </summary>
+    void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs);
+
+    /// <summary>
     /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
     /// derived state whose inputs are all states of Oahu's own for which it is true. A derived state over such
     /// states keeps its value between reads.
@@ -109,6 +115,16 @@ internal static class StateWatch
             t_changed = changed;
         }
     }
+
+    /// <summary>
+    /// The greatest depth a derived state may have. Watching, collecting a change, releasing a watch and computing a
+    /// value each take stack for every level, and a stack overflow ends the process and cannot be caught. A graph
+    /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
+    /// frames: a Debug build, another processor, the functions' own locals. It does not make a graph safe whatever
+    /// its values are: a level's frames grow with the size of a struct value, and 256 levels of 1 KiB structs
+    /// overflow a 1 MiB stack.
+    /// </summary>
+    internal const int MaxDepth = 256;
 
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
     internal static int DepthOver<T>(IOahuState<T> input) => input is IOahuWatchedState watched ? watched.Depth + 1 : 1;

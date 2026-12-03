@@ -229,8 +229,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            // Cleanup can subscribe to this source, so run it before taking the lock and checking the binding.
-            OahuLoop.ObserveCurrentThreadShutdown();
             lock (_subscriptions)
             {
                 loop = _loop;
@@ -238,7 +236,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
                 {
                     // No one has subscribed to an unbound source, so there is nothing to queue. A valid nonempty
                     // batch on a thread that has a loop binds the source to it.
-                    if (Commit(operations, rows, loop: null) && OahuLoop.CurrentThreadBinding is { } here)
+                    if (Commit(operations, rows, loop: null) && OahuLoop.ForCurrentThread is { } here)
                         Volatile.Write(ref _loop, here);
                     return;
                 }
@@ -247,8 +245,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
         loop.CheckThread(AppliedOffThreadMessage);
         Commit(operations, rows, loop);
-        // A worker can end the loop during validation. Run its cleanup after the batch is committed.
-        loop.FinishShutdownIfEnded();
     }
 
     // Works out the batch if rows is given, validates it, and commits a nonempty batch. While validating, the rows'

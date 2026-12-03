@@ -241,10 +241,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
-            ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
 
         return _observers.Add(loop, observer, _current);
     }
@@ -253,36 +250,37 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     bool IOahuWatchedState.IsVersioned => true;
 
-    long IOahuWatchedState.CurrentVersion() => _version;
+    long IOahuWatchedState.CurrentVersion() => Volatile.Read(ref _version);
 
-    // Every write of the value after the constructor's. The version and the process's count move after the value, so
-    // that a derived state that sees either moved reads the new value.
+    // A derived state can read the new version before it sees the process-wide change count advance. Publish the
+    // value through the version too, so a derived state that reads the version before the value cannot cache an old
+    // value under the new version.
     private void Write(T value)
     {
         _current = value;
-        _version++;
+        Volatile.Write(ref _version, _version + 1);
         StateWatch.NoteChange();
     }
 
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
     {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
-            ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
 
         (_watchers ??= []).Add(watcher);
         return new Watching(this, loop, watcher);
     }
 
-    // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept
-    // function runs.
-    internal void BindAndCheckThread(string noLoopMessage, string offThreadMessage)
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
+        BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+
+    // An editable source's edit also binds as a subscribe does, before its accept function runs.
+    internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
     {
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_observers, ref _loop)
             ?? throw new InvalidOperationException(noLoopMessage);
         loop.CheckThread(offThreadMessage);
+        return loop;
     }
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>
@@ -298,8 +296,6 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
         boundHere = false;
-        // Cleanup can subscribe to this source, so run it before taking the lock and checking the binding.
-        OahuLoop.ObserveCurrentThreadShutdown();
         lock (_observers)
         {
             var loop = _loop;
@@ -308,7 +304,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
             if (EqualityComparer<T>.Default.Equals(_current, value))
                 return null;
 
-            var here = OahuLoop.CurrentThreadBinding;
+            var here = OahuLoop.ForCurrentThread;
             if (here is null)
             {
                 Write(value);
