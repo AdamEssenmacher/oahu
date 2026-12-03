@@ -14,7 +14,9 @@ namespace AdamE.Oahu.Testing;
 /// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
 /// context. A run throws what the work throws. The test loop ends if a run times out, queued work throws, or this
 /// loop's first-fault diagnostic escapes a run, including from the test's own call. It drops the rest of the queue
-/// and all later posts. Posting may happen on any thread. Call the other operations on this thread outside a run.
+/// and all later posts. When a run throws the first-fault diagnostic, it also disposes the underlying
+/// <see cref="OahuLoop"/> before returning control to the test. Posting may happen on any thread. Call the other
+/// operations on this thread outside a run.
 /// <see cref="Dispose"/> can also end the test loop from another thread.
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
@@ -212,6 +214,8 @@ public sealed class OahuTestLoop : IDisposable
             // The first fault reached the test, whether the host or the test itself threw the diagnostic.
             _faultThrown = true;
             Drop();
+            // The run has ended even if it never reached the posted fault. Release the loop on its own thread.
+            Loop.Dispose();
             throw;
         }
         finally
