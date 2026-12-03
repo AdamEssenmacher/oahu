@@ -1327,6 +1327,58 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Posted_cleanup_coalesces_requests_for_two_ended_loops_on_one_dispatcher()
+    {
+        using var host = new LoopHarness();
+        var firstInput = new HandWrittenState<int>(1);
+        using var firstSubscription = OahuState.Derive(firstInput, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        OtherThread.Run(host.Dispose);
+
+        OahuLoop? replacement = null;
+        var creating = new StateSource<Paused>(new Paused(1, () =>
+            replacement = new OahuLoop(host.Dispatcher, host.Sink)));
+        creating.Set(new Paused(1, () => { }));
+        using var next = Assert.IsType<OahuLoop>(replacement);
+        var secondInput = new HandWrittenState<int>(2);
+        using var secondSubscription = OahuState.Derive(secondInput, value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        OtherThread.Run(next.Dispose);
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+
+        var attempts = 0;
+        host.Dispatcher.BeforePost = () =>
+        {
+            // The earlier callback belongs to the other loop. Bound the pump so a regression
+            // fails the assertion instead of overflowing the test thread's stack.
+            if (++attempts < 12 && host.Dispatcher.PostedCount != 0)
+                host.Dispatcher.RunNext();
+        };
+        var pumping = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+        pumping.Set(new Paused(1, () => { }));
+        host.Dispatcher.BeforePost = null;
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(1, firstInput.Observers);
+        Assert.Equal(1, secondInput.Observers);
+
+        // The combined callback can itself be reached by another binding callback.
+        pumping.Set(new Paused(1, () => { }));
+        Assert.Equal(1, firstInput.Observers);
+        Assert.Equal(1, secondInput.Observers);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, firstInput.Observers);
+        Assert.Equal(0, secondInput.Observers);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
     {
         using var host = new LoopHarness();

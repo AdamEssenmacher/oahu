@@ -145,17 +145,13 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static int t_teardownDeferrals;
 
-    // More than one ended loop can have a callback in the same nested pump. Each retries on its own dispatcher.
+    // Requests from callbacks that a nested pump has already consumed, on this owner thread.
     [ThreadStatic]
-    private static HashSet<OahuLoop>? t_deferredPostedTeardown;
+    private static TeardownRequests? t_deferredTeardown;
 
+    // A replacement constructed in a protected operation needs its first cleanup callback.
     [ThreadStatic]
-    private static bool t_retryReplacementTeardown;
-
-    // If an accepted retry reached a protected source operation, its dispatcher can retry again even when there
-    // is no longer a current loop.
-    [ThreadStatic]
-    private static OahuLoop? t_replacementTeardownRetryLoop;
+    private static bool t_retryNewReplacementTeardown;
 
     private static readonly Action s_retryReplacementTeardown = static () => FinishPendingReplacementTeardown();
 
@@ -535,20 +531,15 @@ public sealed class OahuLoop : IDisposable
         using (DeferTeardown())
         {
             accepted = TryPostOrStop(work.Run);
-            work.Returned();
-
-            // TryPost can pump an older callback for this loop. The accepted retry already provides the
-            // checkpoint it requested, so don't post it again as the scope exits.
-            var replacementRetry = ReferenceEquals(action, s_retryReplacementTeardown);
-            if (accepted && (action is null || replacementRetry))
+            // A retry can pump an older cleanup callback. Carry its requests on the accepted post so callbacks
+            // for ended loops on this owner thread cannot keep synchronously reposting one another.
+            if (accepted && (action is null || ReferenceEquals(action, s_retryReplacementTeardown)))
             {
-                t_deferredPostedTeardown?.Remove(this);
-                if (replacementRetry && ReferenceEquals(t_replacementTeardownRetryLoop, this))
-                {
-                    t_retryReplacementTeardown = false;
-                    t_replacementTeardownRetryLoop = null;
-                }
+                work.DeferredTeardown = t_deferredTeardown;
+                t_deferredTeardown = null;
             }
+
+            work.Returned();
         }
 
         if (!accepted && action is not null && ReferenceEquals(t_current, this))
@@ -746,30 +737,34 @@ public sealed class OahuLoop : IDisposable
                 return;
 
             // Posting can reenter Oahu. Take this scope's requests before calling a dispatcher.
-            var deferred = t_deferredPostedTeardown;
-            var retryReplacement = t_retryReplacementTeardown;
-            var replacementRetryLoop = t_replacementTeardownRetryLoop;
-            t_deferredPostedTeardown = null;
-            t_retryReplacementTeardown = false;
-            t_replacementTeardownRetryLoop = null;
+            var deferred = t_deferredTeardown;
+            var retryNewReplacement = t_retryNewReplacementTeardown;
+            t_deferredTeardown = null;
+            t_retryNewReplacementTeardown = false;
 
             if (deferred is not null)
             {
-                foreach (var loop in deferred)
+                foreach (var loop in deferred.EndedLoops)
                 {
                     if (!loop.PostWork(action: null) && finishOnRefusal)
                         loop.FinishEnding();
                 }
+
+                foreach (var loop in deferred.ReplacementCallbacks)
+                    loop.PostWork(s_retryReplacementTeardown);
             }
 
-            if (retryReplacement)
-            {
-                if (replacementRetryLoop is not null)
-                    replacementRetryLoop.PostWork(s_retryReplacementTeardown);
-                else
-                    ForCurrentThread?.Post(s_retryReplacementTeardown);
-            }
+            if (retryNewReplacement && deferred?.ReplacementCallbacks.Count is not > 0)
+                ForCurrentThread?.Post(s_retryReplacementTeardown);
         }
+    }
+
+    private void RetryReplacementTeardown()
+    {
+        if (_turnRunning)
+            _retryReplacementTeardownAtTurnEnd = true;
+        else
+            FinishPendingReplacementTeardown(this);
     }
 
     private static void FinishPendingReplacementTeardown(OahuLoop? retryLoop = null)
@@ -779,8 +774,10 @@ public sealed class OahuLoop : IDisposable
             if ((t_pendingTeardown is { } pendingReleases && pendingReleases.Any()) ||
                 retryLoop is { TakesWork: false })
             {
-                t_retryReplacementTeardown = true;
-                t_replacementTeardownRetryLoop ??= retryLoop;
+                if (retryLoop is null)
+                    t_retryNewReplacementTeardown = true;
+                else
+                    (t_deferredTeardown ??= new()).ReplacementCallbacks.Add(retryLoop);
             }
 
             return;
@@ -813,7 +810,7 @@ public sealed class OahuLoop : IDisposable
 
         DropQueueUnlessFinishing();
         if (!_turnRunning && _releaseOnEnd is { } releases && releases.Any())
-            (t_deferredPostedTeardown ??= []).Add(this);
+            (t_deferredTeardown ??= new()).EndedLoops.Add(this);
     }
 
     private void ReleaseInputsUnlessFinishing()
@@ -995,7 +992,7 @@ public sealed class OahuLoop : IDisposable
         return accepted;
     }
 
-    private void RunPostedWork(Action? action, bool ranInsideTryPost)
+    private void RunPostedWork(Action? action, bool ranInsideTryPost, TeardownRequests? deferred)
     {
         if (!_dispatcher.IsOnThread)
         {
@@ -1009,18 +1006,20 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        // This post services teardown for the owner thread. It survives the replacement ending and stays
-        // outside the replacement's fault-handling frame, since disposal can surface an old loop's termination.
-        if (ReferenceEquals(action, s_retryReplacementTeardown))
+        // Cleanup posts survive the loop ending and run outside its fault-handling frame, since disposal can
+        // surface an old loop's termination.
+        if (action is null || ReferenceEquals(action, s_retryReplacementTeardown))
         {
-            if (_turnRunning)
-                _retryReplacementTeardownAtTurnEnd = true;
+            if (action is null)
+                FinishEndingFromPostedCallback();
             else
-                FinishPendingReplacementTeardown(this);
+                RetryReplacementTeardown();
+
+            deferred?.Finish();
             return;
         }
 
-        if (action is null || !TakesWork)
+        if (!TakesWork)
         {
             FinishEndingFromPostedCallback();
             return;
@@ -1133,6 +1132,21 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
+    private sealed class TeardownRequests
+    {
+        public HashSet<OahuLoop> EndedLoops { get; } = [];
+        public HashSet<OahuLoop> ReplacementCallbacks { get; } = [];
+
+        public void Finish()
+        {
+            foreach (var loop in EndedLoops)
+                loop.FinishEndingFromPostedCallback();
+
+            foreach (var loop in ReplacementCallbacks)
+                loop.RetryReplacementTeardown();
+        }
+    }
+
     // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a
     // dispatcher that runs it before TryPost returns to a caller on the loop's thread. Another thread may still be
     // inside TryPost when the loop's thread runs the action, and that is allowed.
@@ -1140,9 +1154,12 @@ public sealed class OahuLoop : IDisposable
     {
         private int _postingThread = Environment.CurrentManagedThreadId;
 
+        // Only owner-thread retry posts carry deferred work. Their dispatcher runs them after TryPost returns.
+        public TeardownRequests? DeferredTeardown { get; set; }
+
         public void Returned() => Volatile.Write(ref _postingThread, 0);
 
         public void Run() => loop.RunPostedWork(
-            action, Volatile.Read(ref _postingThread) == Environment.CurrentManagedThreadId);
+            action, Volatile.Read(ref _postingThread) == Environment.CurrentManagedThreadId, DeferredTeardown);
     }
 }
