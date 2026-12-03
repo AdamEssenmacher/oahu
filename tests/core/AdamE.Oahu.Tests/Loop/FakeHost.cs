@@ -31,6 +31,8 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public PostMode Mode { get; set; }
 
+    public Action? BeforePost { get; set; }
+
     /// <summary>How many posts were refused or threw.</summary>
     public int Refusals { get; private set; }
 
@@ -47,6 +49,7 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public bool TryPost(Action action)
     {
+        BeforePost?.Invoke();
         lock (_gate)
         {
             switch (Mode)

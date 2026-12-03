@@ -296,6 +296,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
         boundHere = false;
+        using var teardown = OahuLoop.DeferReplacementTeardown();
         lock (_observers)
         {
             var loop = _loop;

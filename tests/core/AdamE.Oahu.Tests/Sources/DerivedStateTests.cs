@@ -670,6 +670,78 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Replacement_during_source_binding_releases_inputs_in_a_later_post(bool keyedList)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringBinding = 0;
+        var postsDuringBinding = 0;
+        void ReplaceLoop()
+        {
+            if (replacement is not null)
+                return;
+
+            replacement = new LoopHarness();
+            observersDuringBinding = input.Observers;
+            postsDuringBinding = replacement.Dispatcher.PostedCount;
+        }
+
+        OtherThread.Run(host.Dispose);
+        if (keyedList)
+            new KeyedListSource<BindingValue>().Reconcile([new BindingValue(ReplaceLoop)]);
+        else
+            new StateSource<BindingValue>(new BindingValue(ReplaceLoop)).Set(new BindingValue());
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, observersDuringBinding);
+        Assert.Equal(0, postsDuringBinding);
+        Assert.Equal(1, input.Observers);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Fact]
+    public void Replacement_during_a_refused_post_retries_input_disposal_on_the_replacement_dispatcher()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value * 2);
+        using var subscription = derived.Subscribe(new RecordingObserver<int>());
+        LoopHarness? replacement = null;
+        var observersDuringPost = 0;
+        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Dispatcher.BeforePost = () =>
+        {
+            OtherThread.Run(host.Dispose);
+            replacement = new LoopHarness();
+            observersDuringPost = input.Observers;
+        };
+
+        input.SetAndDeliver(2, snapshot: false);
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(1, observersDuringPost);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, host.Dispatcher.Refusals);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
     [Fact]
     public void Input_disposal_during_replacement_cannot_register_a_second_loop()
     {
@@ -2327,6 +2399,28 @@ public sealed class DerivedStateTests
                 : other is not null && Number == other.Number;
 
         public override int GetHashCode() => Number;
+    }
+
+    private sealed class BindingValue(Action? onBinding = null) : IEquatable<BindingValue>, IOahuKeyed
+    {
+        public string Key
+        {
+            get
+            {
+                onBinding?.Invoke();
+                return "row";
+            }
+        }
+
+        public bool Equals(BindingValue? other)
+        {
+            onBinding?.Invoke();
+            return ReferenceEquals(this, other);
+        }
+
+        public override bool Equals(object? obj) => obj is BindingValue value && Equals(value);
+
+        public override int GetHashCode() => 0;
     }
 
     /// <summary>

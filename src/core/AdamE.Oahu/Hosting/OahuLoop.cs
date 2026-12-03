@@ -140,6 +140,16 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static ConditionalWeakTable<OahuLoop, object?>? t_pendingTeardown;
 
+    // A source's binding callbacks and a dispatcher's TryPost can create a replacement inside an operation that
+    // cannot run custom subscription disposal. The outermost operation posts a retry when it exits.
+    [ThreadStatic]
+    private static int t_replacementTeardownDeferrals;
+
+    [ThreadStatic]
+    private static bool t_retryReplacementTeardown;
+
+    private static readonly Action s_retryReplacementTeardown = FinishPendingReplacementTeardown;
+
     // The dispatcher and the old loop's input disposals can both call back into Oahu during construction.
     [ThreadStatic]
     private static bool t_creatingLoop;
@@ -197,7 +207,8 @@ public sealed class OahuLoop : IDisposable
     /// Call it on the thread <paramref name="dispatcher"/> serves. The loop belongs to that thread, and is the
     /// thread's loop until it is disposed. A loop on this thread that was disposed, even from another thread, no longer
     /// counts. Creating a replacement can invoke custom input subscription disposal on this thread, before the
-    /// replacement becomes the thread's loop.
+    /// replacement becomes the thread's loop. If creation occurs inside a source's binding operation or while
+    /// the old loop is posting a turn, the replacement dispatcher is asked to retry after that operation exits.
     /// </para>
     /// <para>
     /// The loop calls <paramref name="dispatcher"/> and <paramref name="faultSink"/> as their documentation says, and
@@ -233,11 +244,7 @@ public sealed class OahuLoop : IDisposable
                     "is false on this thread.");
             }
 
-            if (t_pendingTeardown is { } pending)
-            {
-                foreach (var (loop, _) in pending)
-                    loop.FinishEnding();
-            }
+            FinishPendingReplacementTeardown();
 
             _dispatcher = dispatcher;
             _faultSink = faultSink;
@@ -464,6 +471,7 @@ public sealed class OahuLoop : IDisposable
 
         // Set before posting, so that a dispatcher that runs the turn inside TryPost still finds it set. _posting is
         // how the posted turn knows it was run inside TryPost.
+        using var teardown = DeferReplacementTeardown();
         _turnPosted = true;
         _posting = true;
         var accepted = TryPostOrStop(_postedTurn);
@@ -681,6 +689,40 @@ public sealed class OahuLoop : IDisposable
             DropEntries();
     }
 
+    // Create this scope before taking a source lock that can call user code, or before posting a delivery turn.
+    internal static ReplacementTeardownDeferral DeferReplacementTeardown()
+    {
+        t_replacementTeardownDeferrals++;
+        return default;
+    }
+
+    internal readonly struct ReplacementTeardownDeferral : IDisposable
+    {
+        public void Dispose()
+        {
+            if (--t_replacementTeardownDeferrals != 0 || !t_retryReplacementTeardown)
+                return;
+
+            t_retryReplacementTeardown = false;
+            ForCurrentThread?.Post(s_retryReplacementTeardown);
+        }
+    }
+
+    private static void FinishPendingReplacementTeardown()
+    {
+        if (t_pendingTeardown is not { } pending)
+            return;
+
+        if (t_replacementTeardownDeferrals != 0)
+        {
+            t_retryReplacementTeardown |= pending.Any();
+            return;
+        }
+
+        foreach (var (loop, _) in pending)
+            loop.FinishEnding();
+    }
+
     // Owner-thread checkpoints that can run custom code, outside any source's binding lock or mutation.
     internal void FinishEnding()
     {
@@ -892,6 +934,14 @@ public sealed class OahuLoop : IDisposable
         if (_turnRunning)
         {
             _waiting.Enqueue(action);
+            return;
+        }
+
+        // Old-loop teardown can surface an end-of-app action that the old loop has already reported.
+        // Run it before entering the replacement's fault-handling frame.
+        if (ReferenceEquals(action, s_retryReplacementTeardown))
+        {
+            FinishPendingReplacementTeardown();
             return;
         }
 
