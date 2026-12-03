@@ -206,6 +206,10 @@ public sealed class OahuLoop : IDisposable
     private int _queuedKeyedListOperations;
     private bool _posting;
 
+    // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
+    // into an exporter, and a message an exporter is handing to the native side.
+    private int _nativeCalls;
+
     /// <summary>Creates the loop of the calling thread.</summary>
     /// <remarks>
     /// <para>
@@ -505,8 +509,9 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// The action runs as a run of its own, like a turn, so that entries it queues are delivered in that run. It never
     /// runs inside another run: if one is in progress when the dispatcher reaches it, as in a nested run loop an entry
-    /// pumps, the loop posts it again when that run ends, behind work posted in the meantime. An exception it throws is
-    /// a fault.
+    /// pumps, the loop posts it again when that run ends, behind work posted in the meantime. Nor does it run while a
+    /// native call is in progress, as <see cref="EnterNativeCall"/> counts them: the loop posts it again when the
+    /// outermost one has ended. An exception it throws is a fault.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="action"/> is null.</exception>
@@ -575,6 +580,49 @@ public sealed class OahuLoop : IDisposable
         }
 
         RunTurn();
+    }
+
+    /// <summary>
+    /// Marks the start of a native call: one the native side makes into an exporter, or a message an exporter hands
+    /// to the native side. The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
+    /// </summary>
+    /// <returns>
+    /// Whether no other native call is in progress, in either direction. Only a call the native side makes passes
+    /// this on to <see cref="ExitNativeCall"/>. Inside a run it changes nothing: a drain does nothing there.
+    /// </returns>
+    internal bool EnterNativeCall()
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread first.");
+        return ++_nativeCalls == 1;
+    }
+
+    /// <summary>
+    /// Marks the end of a native call. For an outermost call the native side made, runs a delivery turn first, so
+    /// that what the call changed has reached the native side when it returns.
+    /// </summary>
+    /// <remarks>
+    /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
+    /// pass: none of it ran inside the call.
+    /// </remarks>
+    /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
+    internal void ExitNativeCall(bool drain)
+    {
+        try
+        {
+            if (drain)
+                Drain();
+        }
+        finally
+        {
+            if (--_nativeCalls == 0 && !_turnRunning)
+                PostWaiting();
+        }
+    }
+
+    private void PostWaiting()
+    {
+        while (_waiting.TryDequeue(out var waiting))
+            Post(waiting);
     }
 
     /// <summary>
@@ -1077,8 +1125,10 @@ public sealed class OahuLoop : IDisposable
         }
 
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
-        // waits and is posted again when that run ends. Otherwise it starts a run of its own.
-        if (_turnRunning)
+        // waits and is posted again when that run ends. Nor does it run while a native call is in progress, as when
+        // the native side pumps a nested run loop inside its call: it waits for the outermost call to return.
+        // Otherwise it starts a run of its own.
+        if (_turnRunning || _nativeCalls > 0)
         {
             _waiting.Enqueue(action);
             return;
@@ -1171,9 +1221,10 @@ public sealed class OahuLoop : IDisposable
                 FinishEnding();
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
-            // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.
-            while (_waiting.TryDequeue(out var waiting))
-                Post(waiting);
+            // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
+            // call is in progress the work goes on waiting, for the outermost call's return.
+            if (_nativeCalls == 0)
+                PostWaiting();
 
             // The outermost turn can finish an accepted replacement retry even if no dispatcher accepts
             // further work. A turn nested in a source change leaves the request to that outer scope.
