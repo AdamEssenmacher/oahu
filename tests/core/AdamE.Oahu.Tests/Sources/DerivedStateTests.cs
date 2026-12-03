@@ -1768,7 +1768,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void Releasing_a_deep_graph_with_too_little_stack_left_throws_and_does_not_overflow()
+    public void Releasing_a_deep_graph_with_little_stack_left_releases_all_of_it()
     {
         OnThread(2048, () =>
         {
@@ -1776,11 +1776,19 @@ public sealed class DerivedStateTests
             var source = new StateSource<int>(1);
             var last = DeepThroughOtherStates(source, levels: 2000);
             var subscription = last.Subscribe(new RecordingObserver<int>());
+            Assert.Equal(1, source.WatcherCount);
 
-            // Disposed from as deep in the stack as the runtime calls safe, where 2,000 levels no longer fit.
+            // Disposed from as deep in the stack as the runtime calls safe, where 2,000 levels of calls would not fit.
             Exception? thrown = null;
             DisposeWhereStackRunsLow(0);
-            Assert.IsType<InsufficientExecutionStackException>(thrown);
+
+            Assert.Null(thrown);
+            Assert.Equal(0, source.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
+
+            // Nothing was left half released: the graph can be subscribed to and released again.
+            last.Subscribe(new RecordingObserver<int>()).Dispose();
+            Assert.Equal(0, source.WatcherCount);
 
             void DisposeWhereStackRunsLow(int depth)
             {
@@ -1802,6 +1810,27 @@ public sealed class DerivedStateTests
                     thrown = exception;
                 }
             }
+        });
+    }
+
+    [Fact]
+    public void A_watch_refused_for_want_of_stack_releases_what_was_watched_before_it()
+    {
+        // The second input is too deep to watch on this stack, after the first one, also deep, was watched.
+        OnThread(512, () =>
+        {
+            using var host = new LoopHarness();
+            var first = new StateSource<int>(1);
+            var second = new StateSource<int>(1);
+            var shallow = DeepThroughOtherStates(first, levels: 400);
+            var deep = DeepThroughOtherStates(second, levels: 2000);
+            var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
+
+            Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
+
+            Assert.Equal(0, first.WatcherCount);
+            Assert.Equal(0, second.WatcherCount);
+            Assert.Empty(host.Sink.Faults);
         });
     }
 

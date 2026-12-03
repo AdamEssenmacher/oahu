@@ -10,7 +10,7 @@ namespace AdamE.Oahu;
 /// does, so it has no lifetime of its own.
 /// </summary>
 internal sealed class DerivedState<T>
-    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
+    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher, IOahuReleasing
 {
     private const string NoLoopMessage =
         "A derived state was subscribed to on a thread that has no Oahu loop. A derived state binds to the loop of " +
@@ -367,10 +367,15 @@ internal sealed class DerivedState<T>
         if (_observers.Live > 0 || _watchers is { Count: > 0 } || _inputs is not { } inputs)
             return;
 
-        // Each derived input released below is one level deeper. Thrown before anything is released here.
-        StateWatch.EnsureStack();
+        // Busy from now until the inputs are released, which StateWatch.Release does without going a level deeper for
+        // each derived input: it needs no stack check, and cannot stop halfway for want of stack.
         _inputs = null;
         _switching = true;
+        StateWatch.Release(this, inputs);
+    }
+
+    void IOahuReleasing.ReleaseNow(IDisposable[] inputs)
+    {
         try
         {
             Release(_loop!, inputs);

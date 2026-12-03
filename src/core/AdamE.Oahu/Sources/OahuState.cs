@@ -13,8 +13,9 @@ namespace AdamE.Oahu;
 /// <see cref="IOahuState{T}.Current"/>, subscription replay or delivery after an input's value has changed, with
 /// the inputs' values at that time, and not before. So several changes between two reads run it once, with the
 /// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
-/// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it. So a function that reads anything but its inputs gives a
-/// stale value, and a derived state holds its last value until it computes another. If the function throws, or the
+/// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it.
+/// So a function that reads anything but its inputs gives a stale value, and a derived state holds its last value
+/// until it computes another. If the function throws, or the
 /// result's own Equals does, nothing is kept and the next read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
 /// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
@@ -45,10 +46,11 @@ namespace AdamE.Oahu;
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
 /// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
 /// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
-/// stack than its thread has inside the limit. Each step that goes a level deeper, in a read, a subscribe or a
-/// release, first asks the runtime whether enough stack is left, and throws an
-/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. Compute a long fold, such as a total over the items of a list, in one
-/// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
+/// stack than its thread has inside the limit. Each step that goes a level deeper, in a read or a subscribe, first
+/// asks the runtime whether enough stack is left, and throws an <see cref="InsufficientExecutionStackException"/>
+/// if not; in a delivery that is a fault. Disposing a subscription takes the same stack however deep the graph is.
+/// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
+/// that is not Oahu's own counts as a source, whatever it is computed from.
 /// </para>
 /// <para>
 /// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does,

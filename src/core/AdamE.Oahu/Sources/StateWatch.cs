@@ -38,6 +38,13 @@ internal interface IOahuWatchedState
     long CurrentVersion();
 }
 
+/// <summary>A derived state whose inputs <see cref="StateWatch.Release"/> stops watching.</summary>
+internal interface IOahuReleasing
+{
+    /// <summary>Disposes what watching each input returned. Called once for each call of the release.</summary>
+    void ReleaseNow(IDisposable[] inputs);
+}
+
 /// <summary>Has a watcher hear of one input's changes, as <see cref="StateWatch.Attach"/> does.</summary>
 internal delegate Exception? WatchInput(IOahuStateWatcher watcher, out IDisposable? watch);
 
@@ -77,6 +84,44 @@ internal static class StateWatch
     {
         if (OutOfStack() is { } failure)
             throw failure;
+    }
+
+    // The releases waiting on this thread, and whether one is being worked through.
+    [ThreadStatic]
+    private static Queue<(IOahuReleasing State, IDisposable[] Inputs)>? t_releases;
+
+    [ThreadStatic]
+    private static bool t_releasing;
+
+    /// <summary>
+    /// Has <paramref name="state"/> stop watching <paramref name="inputs"/>, now or, if a release is running on this
+    /// thread, when that release gets to it, before the outermost call returns.
+    /// </summary>
+    /// <remarks>
+    /// Releasing an input that is a derived state can leave that state unused, so that it releases its own inputs,
+    /// and so on down a graph. Done by recursion that takes stack for every level, and a release cannot be undone
+    /// halfway if the stack runs out. So the states to release wait in a queue, and a release takes the same stack
+    /// however deep the graph is.
+    /// </remarks>
+    internal static void Release(IOahuReleasing state, IDisposable[] inputs)
+    {
+        var releases = t_releases ??= new();
+        releases.Enqueue((state, inputs));
+        if (t_releasing)
+            return;
+
+        t_releasing = true;
+        try
+        {
+            while (releases.TryDequeue(out var next))
+                next.State.ReleaseNow(next.Inputs);
+        }
+        finally
+        {
+            // Only the loop's end of the app leaves by an exception. What is still waiting is released with the next
+            // release on this thread.
+            t_releasing = false;
+        }
     }
 
     /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
