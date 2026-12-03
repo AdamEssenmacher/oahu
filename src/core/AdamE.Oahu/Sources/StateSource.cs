@@ -198,10 +198,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         // After this source's own entry, so that a derived state delivers behind the state it is computed from. A
         // watcher only queues, so no user code runs here and the list cannot change.
         if (_watchers is { Count: > 0 } watchers)
-        {
-            for (var i = 0; i < watchers.Count; i++)
-                watchers[i].InputChanged();
-        }
+            StateWatch.Changed(watchers);
     }
 
     /// <summary>
@@ -245,6 +242,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
         return _observers.Add(loop, observer, _current);
     }
+
+    int IOahuWatchedState.Depth => 0;
 
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
     {

@@ -97,5 +97,7 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 
+    int IOahuWatchedState.Depth => 0;
+
     IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher) => ((IOahuWatchedState)_state).Watch(watcher);
 }

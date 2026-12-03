@@ -177,6 +177,71 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_derived_state_delivers_behind_every_derived_state_it_is_computed_from()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var count = new StateSource<int>(1);
+        var events = new EventSource<string>();
+        var left = OahuState.Derive(count, value => value * 2);
+        var right = OahuState.Derive(count, value => value * 3);
+        var sum = OahuState.Derive(left, right, (two, three) => two + three);
+        using var a = left.Subscribe(new RecordingObserver<int>("left", log));
+        using var b = sum.Subscribe(new RecordingObserver<int>("sum", log));
+        using var c = right.Subscribe(new RecordingObserver<int>("right", log));
+        using var d = events.Subscribe(new RecordingObserver<string>("event", log));
+        log.Clear();
+
+        count.Set(2);
+        events.Publish("saved");
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["left:4", "right:6", "sum:10", "event:saved"], log);
+    }
+
+    [Fact]
+    public void A_derived_state_reached_by_a_short_path_and_a_long_one_delivers_behind_the_long_one()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var count = new StateSource<int>(1);
+        var plusOne = OahuState.Derive(count, value => value + 1);
+        var plusTwo = OahuState.Derive(plusOne, value => value + 1);
+        var total = OahuState.Derive(count, plusTwo, (x, y) => x + y);
+
+        // Subscribed first, so the source tells it first.
+        using var a = total.Subscribe(new RecordingObserver<int>("total", log));
+        using var b = plusTwo.Subscribe(new RecordingObserver<int>("plusTwo", log));
+        using var c = plusOne.Subscribe(new RecordingObserver<int>("plusOne", log));
+        log.Clear();
+
+        count.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["plusOne:3", "plusTwo:4", "total:6"], log);
+    }
+
+    [Fact]
+    public void A_derived_state_that_is_queued_already_keeps_its_place_when_another_input_changes()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var first = new StateSource<int>(1);
+        var second = new StateSource<int>(10);
+        var doubled = OahuState.Derive(second, value => value * 2);
+        var sum = OahuState.Derive(first, doubled, (x, y) => x + y);
+        using var a = sum.Subscribe(new RecordingObserver<int>("sum", log));
+        using var b = doubled.Subscribe(new RecordingObserver<int>("doubled", log));
+        log.Clear();
+
+        first.Set(2);
+        second.Set(20);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["sum:42", "doubled:40"], log);
+    }
+
+    [Fact]
     public void A_derived_state_is_queued_where_its_input_changed_even_when_the_input_has_no_observers()
     {
         using var host = new LoopHarness();
@@ -416,6 +481,19 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_function_that_throws_during_a_subscribe_is_what_the_subscriber_is_thrown_even_if_the_cleanup_throws()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(0) { DisposeThrows = true };
+        var inverse = OahuState.Derive(input, value => 10 / value);
+
+        Assert.Throws<DivideByZeroException>(() => inverse.Subscribe(new RecordingObserver<int>()));
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_function_that_throws_during_a_subscribe_leaves_the_other_observers_watching()
     {
         using var host = new LoopHarness();
@@ -609,6 +687,8 @@ public sealed class DerivedStateTests
 
         public T Value { get; set; } = initial;
 
+        public bool DisposeThrows { get; set; }
+
         public T Current => Value;
 
         public int Observers => _observers.Count;
@@ -629,7 +709,12 @@ public sealed class DerivedStateTests
 
         private sealed class Subscription(HandWrittenState<T> state, IObserver<T> observer) : IDisposable
         {
-            public void Dispose() => state._observers.Remove(observer);
+            public void Dispose()
+            {
+                state._observers.Remove(observer);
+                if (state.DisposeThrows)
+                    throw new InvalidOperationException("The subscription could not be disposed.");
+            }
         }
     }
 }

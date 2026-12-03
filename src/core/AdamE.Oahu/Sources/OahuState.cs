@@ -18,10 +18,13 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>Order.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and other derived states, a
-/// derived state's delivery is queued when its input changes, behind that input's own delivery, at its inputs' first
-/// change since its last delivery. So it takes its place in the order the sources changed: a view model that sets a
-/// state and then publishes an event delivers the derived value before the event. A derived state over a derived
-/// state is queued at the same change, however long the chain. Over any other implementation of
+/// derived state's delivery is queued when a source it is computed from changes, at the first such change since its
+/// last delivery. So it takes its place in the order the sources changed: a view model that sets a state and then
+/// publishes an event delivers the derived value before the event. One change queues the source's own delivery
+/// first, and then every derived state it reaches, each behind the derived states it is computed from, however long
+/// the chain and whichever paths lead to it. A state that was queued already keeps its place, so a derived state
+/// queued by an earlier change of another source delivers ahead of them, with the value current then. Over any other
+/// implementation of
 /// <see cref="IOahuState{T}"/>, a derived state can only hear the input deliver, and delivers later in that same
 /// turn, after the entries already queued.
 /// </para>
@@ -58,7 +61,8 @@ public static class OahuState
 
         return new DerivedState<TResult>(
             () => compute(input.Current),
-            [watcher => StateWatch.Attach(input, watcher)]);
+            [watcher => StateWatch.Attach(input, watcher)],
+            StateWatch.DepthOver(input));
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of two states.</summary>
@@ -76,7 +80,8 @@ public static class OahuState
 
         return new DerivedState<TResult>(
             () => compute(first.Current, second.Current),
-            [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)]);
+            [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
+            Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)));
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of three states.</summary>
@@ -100,7 +105,8 @@ public static class OahuState
                 watcher => StateWatch.Attach(first, watcher),
                 watcher => StateWatch.Attach(second, watcher),
                 watcher => StateWatch.Attach(third, watcher),
-            ]);
+            ],
+            Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))));
     }
 
     /// <summary>A state whose value is <paramref name="compute"/> of the values of four states.</summary>
@@ -131,6 +137,9 @@ public static class OahuState
                 watcher => StateWatch.Attach(second, watcher),
                 watcher => StateWatch.Attach(third, watcher),
                 watcher => StateWatch.Attach(fourth, watcher),
-            ]);
+            ],
+            Math.Max(
+                Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
+                Math.Max(StateWatch.DepthOver(third), StateWatch.DepthOver(fourth))));
     }
 }

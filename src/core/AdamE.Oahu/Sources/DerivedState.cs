@@ -28,6 +28,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
 
     private readonly Func<T> _compute;
     private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
+    private readonly int _depth;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -39,13 +40,19 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
     private List<IOahuStateWatcher>? _watchers;
     private IDisposable[]? _inputs;
     private bool _queued;
+    private long _lastChange;
+
+    // Only while a state that cannot be watched tells this one that it delivered.
+    private List<IOahuStateWatcher>? _self;
 
     /// <param name="compute">Reads the inputs' current values and computes this state's value from them.</param>
     /// <param name="attach">For each input, in order: has a watcher hear of its changes.</param>
-    internal DerivedState(Func<T> compute, Func<IOahuStateWatcher, IDisposable>[] attach)
+    /// <param name="depth">One more than the greatest depth of the inputs, as <see cref="StateWatch.DepthOver"/>.</param>
+    internal DerivedState(Func<T> compute, Func<IOahuStateWatcher, IDisposable>[] attach, int depth)
     {
         _compute = compute;
         _attach = attach;
+        _depth = depth;
         _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
     }
 
@@ -64,7 +71,15 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         }
         catch
         {
-            StopWatchingIfUnused();
+            try
+            {
+                StopWatchingIfUnused();
+            }
+            catch
+            {
+                // The function's exception is the failure to report.
+            }
+
             throw;
         }
 
@@ -79,9 +94,28 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
         return new Watching(this, loop, watcher);
     }
 
-    // Queued here, inside the input's change, so that this state's delivery sits behind the input's and ahead of
-    // anything changed or published after it. Nothing is computed until the delivery runs.
-    void IOahuStateWatcher.InputChanged()
+    int IOahuWatchedState.Depth => _depth;
+
+    int IOahuStateWatcher.Depth => _depth;
+
+    void IOahuStateWatcher.Collect(List<IOahuStateWatcher> changed, long change)
+    {
+        // Several paths from one change reach this state; the first one is enough.
+        if (_lastChange == change)
+            return;
+        _lastChange = change;
+
+        changed.Add(this);
+        if (_watchers is { Count: > 0 } watchers)
+        {
+            for (var i = 0; i < watchers.Count; i++)
+                watchers[i].Collect(changed, change);
+        }
+    }
+
+    // Queued inside the input's change, so that this state's delivery sits behind the input's and ahead of anything
+    // changed or published after it. Nothing is computed until the delivery runs.
+    void IOahuStateWatcher.QueueDelivery()
     {
         // Once per change since the last delivery. A loop that takes no more work drops the entry, and stays that way,
         // so the flag staying set is right.
@@ -90,12 +124,6 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
             _queued = true;
             _loop!.Enqueue(this);
         }
-
-        if (_watchers is { Count: > 0 } watchers)
-        {
-            for (var i = 0; i < watchers.Count; i++)
-                watchers[i].InputChanged();
-        }
     }
 
     // A state that cannot be watched delivered. Its replay, as this state starts watching it, queues nothing: no
@@ -103,7 +131,7 @@ internal sealed class DerivedState<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatc
     void IOahuStateWatcher.InputDelivered()
     {
         _loop!.CheckThread(DeliveredOffThreadMessage);
-        ((IOahuStateWatcher)this).InputChanged();
+        StateWatch.Changed(_self ??= [this]);
     }
 
     /// <summary>Computes the value once and delivers it to each observer that last received a different one.</summary>
