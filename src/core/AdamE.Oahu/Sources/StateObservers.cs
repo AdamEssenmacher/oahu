@@ -8,7 +8,11 @@ namespace AdamE.Oahu;
 /// keep the same rules. The loop's thread only.
 /// </summary>
 /// <param name="disposedOffThreadMessage">The fault message for a subscription disposed off the loop's thread.</param>
-/// <param name="removed">Called after an observer is removed, if given. It must not run user code.</param>
+/// <param name="removed">
+/// If given, called synchronously on the loop's thread after the observer is detached and <see cref="Live"/> is
+/// updated. It may call user code, including during <see cref="Deliver"/>, when the detached subscription stays in
+/// the list until delivery ends.
+/// </param>
 internal sealed class StateObservers<T>(string disposedOffThreadMessage, Action? removed = null)
 {
     // In the order subscribed. A subscription disposed during a delivery stays here, marked, until the delivery ends,
