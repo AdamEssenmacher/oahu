@@ -24,6 +24,12 @@ internal interface IOahuWatchedState
     Exception? TryWatch(IOahuStateWatcher watcher, out IDisposable? watch);
 
     /// <summary>
+    /// Binds and checks the thread as a watch would, without adding a watcher. The set avoids checking shared inputs
+    /// repeatedly when a derived state checks its graph.
+    /// </summary>
+    void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs);
+
+    /// <summary>
     /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
     /// derived state whose inputs are all states of Oahu's own for which it is true. A derived state over such
     /// states keeps its value between reads.

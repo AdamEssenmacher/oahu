@@ -105,4 +105,7 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
 
     Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch) =>
         ((IOahuWatchedState)_state).TryWatch(watcher, out watch);
+
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
+        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs);
 }

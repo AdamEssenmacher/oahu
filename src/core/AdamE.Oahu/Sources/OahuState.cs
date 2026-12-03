@@ -73,8 +73,9 @@ namespace AdamE.Oahu;
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
 /// Once a derived state's own loop has ended, input changes no longer queue delivery through that state.
 /// Its <see cref="IOahuState{T}.Current"/> still computes from the inputs' current values.
-/// Nothing else changes for it: what its loop still runs once it has ended, and what a new subscription
-/// receives, are as <see cref="StateSource{T}"/> says for a source.
+/// A derived state with custom inputs releases its input watches on the loop's thread when the loop ends.
+/// A new subscription to such a state replays the computed value without starting new input watches.
+/// The loop still finishes any deliveries allowed by its usual rules.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
