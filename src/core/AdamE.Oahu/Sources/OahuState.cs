@@ -40,6 +40,15 @@ namespace AdamE.Oahu;
 /// turn, after the entries already queued.
 /// </para>
 /// <para>
+/// <b>Depth.</b> A derived state over sources has a depth of 1, and a derived state over other derived states is
+/// one deeper than its deepest input. A derived state may be at most 256 deep: making a deeper one throws an
+/// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
+/// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
+/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can overflow
+/// inside the limit. Compute a long fold, such as a total over the items of a list, in one
+/// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
+/// </para>
+/// <para>
 /// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does,
 /// and needs no disposing: once its last observer has disposed its subscription, its inputs no longer refer to it.
 /// It still refers to its inputs, and a derived state that keeps its last value goes on holding that value, and
@@ -81,6 +90,7 @@ public static class OahuState
     /// <param name="compute">A pure function from the input's value to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
     public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -99,6 +109,7 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
     public static IOahuState<TResult> Derive<T1, T2, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
     {
@@ -120,6 +131,7 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
     {
@@ -148,6 +160,7 @@ public static class OahuState
     /// <param name="compute">A pure function from the inputs' values to this state's value.</param>
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="InvalidOperationException">The derived state would be more than 256 deep.</exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
         IOahuState<T1> first,
         IOahuState<T2> second,
