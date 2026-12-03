@@ -98,11 +98,11 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
 
         foreach (var declaration in declarations)
         {
-            ReportFromMembers(members.Where(member => member.Locations.Any(location => IsInPart(location, declaration))),
-                declaration);
+            ReportFromMembers(members.Where(member => member.Locations.Any(location => IsInPart(location, declaration)))
+                .ToImmutableArray(), declaration);
         }
 
-        void ReportFromMembers(IEnumerable<ISymbol> partMembers, SyntaxReference? declaration = null)
+        void ReportFromMembers(ImmutableArray<ISymbol> partMembers, SyntaxReference? declaration = null)
         {
             foreach (var (record, consumer) in values.ReachableFrom(partMembers, context.CancellationToken))
             {
@@ -113,9 +113,39 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
                     ? contract.Locations.First(candidate => candidate.IsInSource)
                     : consumer.Locations.First(candidate => IsInPart(candidate, declaration));
                 foreach (var (rule, member) in GetViolations(record, context.CancellationToken))
-                    context.ReportDiagnostic(Diagnostic.Create(rule, location, member.ToDisplayString()));
+                {
+                    var messageArgument = member.ToDisplayString();
+                    var diagnostic = Diagnostic.Create(rule, location, messageArgument);
+                    if (declaration is not null && partMembers.Length > 1 && !IsEffective(diagnostic))
+                    {
+                        // The shared walk picks one consumer. A pragma at that location can
+                        // suppress this rule while another member in the same part still needs it.
+                        foreach (var candidate in partMembers)
+                        {
+                            context.CancellationToken.ThrowIfCancellationRequested();
+                            if (SymbolEqualityComparer.Default.Equals(candidate, consumer))
+                                continue;
+
+                            var candidateLocation = candidate.Locations.First(memberLocation => IsInPart(memberLocation, declaration));
+                            var alternative = Diagnostic.Create(rule, candidateLocation, messageArgument);
+                            if (IsEffective(alternative) &&
+                                values.ReachableFrom([candidate], context.CancellationToken).Any(item =>
+                                    SymbolEqualityComparer.Default.Equals(item.Record, record)))
+                            {
+                                diagnostic = alternative;
+                                break;
+                            }
+                        }
+                    }
+
+                    context.ReportDiagnostic(diagnostic);
+                }
             }
         }
+
+        bool IsEffective(Diagnostic diagnostic) =>
+            CompilationWithAnalyzers.GetEffectiveDiagnostics(ImmutableArray.Create(diagnostic), context.Compilation)
+                .Any(effective => !effective.IsSuppressed);
 
         static bool IsInPart(Location location, SyntaxReference declaration) =>
             location.SourceTree == declaration.SyntaxTree && declaration.Span.Contains(location.SourceSpan);
