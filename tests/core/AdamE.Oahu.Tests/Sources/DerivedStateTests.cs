@@ -737,6 +737,51 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Describing_another_fault_cannot_run_input_disposers_or_consume_the_first_termination()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value);
+        using var watch = derived.Subscribe(new RecordingObserver<int>());
+        var unrelated = new StateSource<int>(0);
+        using var unrelatedSubscription = unrelated.Subscribe(new RecordingObserver<int>());
+        var replaying = new StateSource<int>(0);
+        using var original = replaying.Subscribe(new RecordingObserver<int>());
+        var first = new InvalidOperationException("First.");
+        var describing = false;
+        var second = new CallbackMessageFault(() =>
+        {
+            describing = true;
+            try
+            {
+                unrelated.Set(1);
+            }
+            finally
+            {
+                describing = false;
+            }
+        });
+        input.Disposing = () =>
+        {
+            if (describing)
+                host.Dispatcher.RunNext();
+        };
+
+        using var replay = replaying.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            OtherThread.Run(() => host.Loop.RaiseFault(first));
+            throw second;
+        }));
+
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(1, unrelated.Current);
+        Assert.Same(first, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(0, input.Observers);
+        Assert.Same(second, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+    }
+
+    [Fact]
     public void A_worker_fault_releases_idle_watches_when_the_owner_runs_the_end_of_the_app()
     {
         using var host = new LoopHarness();
@@ -1548,6 +1593,18 @@ public sealed class DerivedStateTests
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(postsBeforeDelivery, host.Dispatcher.PostedCount);
         Assert.Equal(faultsBeforeDelivery, host.Sink.Faults.Count);
+    }
+
+    private sealed class CallbackMessageFault(Action callback) : Exception
+    {
+        public override string Message
+        {
+            get
+            {
+                callback();
+                return "Second.";
+            }
+        }
     }
 
     private sealed class ChangeRecorder : IOahuStateWatcher

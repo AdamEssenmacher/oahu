@@ -132,10 +132,15 @@ public sealed class OahuLoop : IDisposable
 
     private static readonly object s_watchingInputsMark = new();
 
-    // The loop of the calling thread, if it has one: the only state the loop keeps outside its instances. It may be a
-    // loop disposed from another thread, which ForCurrentThread and the constructor treat as none.
+    // The loop of the calling thread, if it has one. It may be disposed from another thread, which ForCurrentThread
+    // and the constructor treat as none.
     [ThreadStatic]
     private static OahuLoop? t_current;
+
+    // Fault reporting can reenter a source or another loop through exception formatting or the host.
+    // Keep shutdown callbacks off that thread's reporting stack, even when reporting a nested fault.
+    [ThreadStatic]
+    private static bool t_reportingFault;
 
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
@@ -545,6 +550,8 @@ public sealed class OahuLoop : IDisposable
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
 
+        var wasReporting = t_reportingFault;
+        t_reportingFault = true;
         try
         {
             Report(fault);
@@ -556,6 +563,10 @@ public sealed class OahuLoop : IDisposable
             FailFast(
                 "An Oahu fault could not be reported; the inner exceptions are the fault and what went wrong.",
                 new AggregateException(fault, unexpected));
+        }
+        finally
+        {
+            t_reportingFault = wasReporting;
         }
     }
 
@@ -628,7 +639,7 @@ public sealed class OahuLoop : IDisposable
 
     private void ReleaseInputWatchesIfIdle()
     {
-        if (_turnRunning || _releasingInputWatches || _inputWatches is not { } watches)
+        if (_turnRunning || t_reportingFault || _releasingInputWatches || _inputWatches is not { } watches)
             return;
 
         // Each completed release removes its own registration. If a disposer pumps an end-of-app action,
