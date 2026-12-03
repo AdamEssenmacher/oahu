@@ -1379,8 +1379,139 @@ public sealed class DerivedStateTests
         Assert.Equal(0, input.Observers);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Ending_during_attach_does_not_release_watches_inside_custom_delivery(bool refusePost)
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var sourceWatch = source.Subscribe(new RecordingObserver<int>());
+        var outer = new HandWrittenState<int>(0);
+        var attachingInput = new HandWrittenState<int>(1)
+        {
+            Subscribing = () =>
+            {
+                if (refusePost)
+                    source.Set(1);
+                else
+                    OtherThread.Run(host.Dispose);
+            },
+        };
+        var attaching = OahuState.Derive(attachingInput, static value => value * 2);
+        var replay = new RecordingObserver<int>();
+        IDisposable? attachingWatch = null;
+        using var sibling = outer.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value != 0)
+                attachingWatch = attaching.Subscribe(replay);
+        }));
+        using var existing = OahuState.Derive(outer, static value => value * 2)
+            .Subscribe(new RecordingObserver<int>());
+        if (refusePost)
+            host.Dispatcher.Mode = PostMode.Refuses;
+
+        outer.SetAndDeliver(2, snapshot: false);
+
+        using var attached = attachingWatch;
+        Assert.Equal([2], replay.Values);
+        Assert.Equal(2, outer.Observers);
+        Assert.Equal(1, attachingInput.Observers);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        if (refusePost)
+            Assert.Equal(1, host.Dispatcher.Refusals);
+
+        host.Loop.Drain();
+
+        Assert.Equal(1, outer.Observers);
+        Assert.Equal(0, attachingInput.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    public enum ReplacementTiming
+    {
+        AfterAttach,
+        DuringAttach,
+        DisposedDuringAttach,
+        UnregisteredDuringAttach,
+    }
+
+    [Theory]
+    [InlineData(ReplacementTiming.AfterAttach)]
+    [InlineData(ReplacementTiming.DuringAttach)]
+    [InlineData(ReplacementTiming.DisposedDuringAttach)]
+    [InlineData(ReplacementTiming.UnregisteredDuringAttach)]
+    public void A_replacement_loop_releases_a_watch_registered_after_owner_disposal(ReplacementTiming timing)
+    {
+        using var host = new LoopHarness();
+        LoopHarness? replacement = null;
+        var input = new HandWrittenState<int>(1)
+        {
+            Subscribing = () =>
+            {
+                host.Dispose();
+                if (timing == ReplacementTiming.AfterAttach)
+                    return;
+
+                replacement = new LoopHarness();
+                if (timing is ReplacementTiming.DisposedDuringAttach or ReplacementTiming.UnregisteredDuringAttach)
+                    OtherThread.Run(replacement.Dispose);
+
+                if (timing == ReplacementTiming.UnregisteredDuringAttach)
+                {
+                    // Looking up a loop to bind this source clears the disposed replacement's registration.
+                    new StateSource<int>(0).Set(1);
+                    Assert.Equal(0, replacement.Dispatcher.PostedCount);
+                }
+            },
+        };
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, static value => value * 2).Subscribe(observer);
+
+        using var next = replacement ?? new LoopHarness();
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(1, input.Observers);
+
+        next.Dispatcher.RunPosted();
+
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(next.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_replacement_loop_does_not_post_cleanup_when_attachment_leaves_no_watch(bool partialAttach)
+    {
+        using var host = new LoopHarness();
+        LoopHarness? replacement = null;
+        var failure = new InvalidOperationException("The input refused to subscribe.");
+        var input = new HandWrittenState<int>(1)
+        {
+            Subscribing = () =>
+            {
+                host.Dispose();
+                replacement = new LoopHarness();
+                throw failure;
+            },
+        };
+        var first = new HandWrittenState<int>(2);
+        var derived = partialAttach
+            ? OahuState.Derive(first, input, static (a, b) => a + b)
+            : OahuState.Derive(input, static value => value * 2);
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(
+            () => derived.Subscribe(new RecordingObserver<int>())));
+
+        using var next = Assert.IsType<LoopHarness>(replacement);
+        Assert.Equal(0, next.Dispatcher.PostedCount);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, first.Observers);
+    }
+
     [Fact]
-    public void A_custom_watch_that_ends_the_loop_during_attach_is_released()
+    public void Owner_disposal_releases_a_watch_registered_after_the_loop_ended_during_attach()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1) { Subscribing = host.Dispose };
@@ -1390,6 +1521,10 @@ public sealed class DerivedStateTests
         using var subscription = derived.Subscribe(observer);
 
         Assert.Equal([2], observer.Values);
+        Assert.Equal(1, input.Observers);
+
+        host.Dispose();
+
         Assert.Equal(0, input.Observers);
         Assert.Empty(host.Sink.Faults);
     }
