@@ -48,10 +48,17 @@ internal interface IOahuWatchedState
 internal interface IOahuReleasing
 {
     /// <summary>
-    /// Disposes what watching one input returned, if it is still there, and then clears it from
+    /// Releases what watching one input returned, if it is still there, and then clears it from
     /// <paramref name="inputs"/>. A failure of the input's own code is a fault.
     /// </summary>
-    void ReleaseInput(IDisposable?[] inputs, int index);
+    /// <param name="inputs">What watching each input returned.</param>
+    /// <param name="index">The one to release.</param>
+    /// <param name="next">
+    /// The derived state that this left with no observer and no watcher, if the input was a watch or subscription of
+    /// Oahu's own: the state to release next. Null otherwise.
+    /// </param>
+    /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
+    void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
 
     /// <summary>
     /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
@@ -60,11 +67,19 @@ internal interface IOahuReleasing
     void Released(bool completed);
 }
 
-/// <summary>
-/// What watching a state of Oahu's own, or subscribing to one, returned. Disposing it runs none of the app's code,
-/// and the last thing it does is have its state release its own inputs, if no one uses the state any more.
-/// </summary>
-internal interface IOahuWatching : IDisposable;
+/// <summary>What watching a state of Oahu's own, or subscribing to one, returned.</summary>
+/// <remarks>
+/// Its <see cref="IDisposable.Dispose"/> is for anyone: it detaches, and if that leaves its state with no observer and
+/// no watcher, it has the state release its own inputs before it returns. <see cref="Release"/> is for the loop in
+/// <see cref="StateWatch.Release"/>, which is releasing a graph: it detaches in the same way, and hands the state back
+/// to that loop to release, so that the loop does not go a level deeper for each state. Either one checks its thread
+/// first, and on a loop that has ended that check can release other states' inputs, which runs the app's code.
+/// </remarks>
+internal interface IOahuWatching : IDisposable
+{
+    /// <summary>Detaches, and gives the state this leaves unused, with its inputs, or null.</summary>
+    void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs);
+}
 
 /// <summary>Has a watcher hear of one input's changes, as <see cref="StateWatch.Attach"/> does.</summary>
 internal delegate Exception? WatchInput(IOahuStateWatcher watcher, out IDisposable? watch);
@@ -114,41 +129,34 @@ internal static class StateWatch
             throw failure;
     }
 
-    // The releases in progress on this thread, innermost last, and whether the loop in Release is disposing a watch
-    // of Oahu's own at this moment.
+    // The releases in progress on this thread, innermost last.
     [ThreadStatic]
     private static List<Releasing>? t_releasing;
 
-    [ThreadStatic]
-    private static bool t_disposingOwnWatch;
-
     /// <summary>
     /// Has <paramref name="state"/> stop watching <paramref name="inputs"/>, one after another, each with all that
-    /// its release leads to, before the next.
+    /// its release leads to, before the next. It is done when this returns.
     /// </summary>
     /// <remarks>
     /// <para>
     /// Releasing an input that is a derived state can leave that state unused, so that it releases its own inputs,
     /// and so on down a graph. Done by one call inside another, that takes stack for every level, and a release
-    /// cannot be undone halfway if the stack runs out. So the states that are releasing are kept in a list, and one
+    /// cannot be undone halfway if the stack runs out. So the states that are releasing are kept in a list, and this
     /// loop works through them, innermost first, which is the order the calls would have had.
     /// </para>
     /// <para>
-    /// A watch or a subscription of Oahu's own, as this loop disposes it, calls this for its state as the last thing
-    /// it does: then the call only adds to the list, and the loop goes on with it. That holds too for a subscription
-    /// of Oahu's own that a state that is not Oahu's own handed on as its own. From anywhere else, such as a
-    /// disposable of the app's that runs its own code and may go on to use the state, the release is finished before
-    /// this returns. That costs a level of stack for each such disposable in a row, as its own code does.
+    /// A watch or subscription of Oahu's own, released by this loop, does not release its state: it hands the state
+    /// back, and the loop adds it to the list. Nothing else tells the loop what comes next. An input's own
+    /// disposable is disposed by calling it. If its code releases a state of Oahu's, by disposing a subscription,
+    /// that is a call of this method from inside this one, and it is finished before that code goes on. That takes
+    /// a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
     {
         var releasing = t_releasing ??= [];
+        var outer = releasing.Count;
         releasing.Add(new Releasing(state, inputs));
-        if (t_disposingOwnWatch)
-            return;
-
-        var outer = releasing.Count - 1;
         try
         {
             while (releasing.Count > outer)
@@ -163,15 +171,9 @@ internal static class StateWatch
 
                 var index = innermost.Next;
                 releasing[^1] = innermost with { Next = index + 1 };
-                t_disposingOwnWatch = innermost.Inputs[index] is IOahuWatching;
-                try
-                {
-                    innermost.State.ReleaseInput(innermost.Inputs, index);
-                }
-                finally
-                {
-                    t_disposingOwnWatch = false;
-                }
+                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
+                if (next is not null)
+                    releasing.Add(new Releasing(next, nextInputs!));
             }
         }
         finally
@@ -205,29 +207,16 @@ internal static class StateWatch
     {
         if (typeof(T).IsValueType && System.Runtime.CompilerServices.Unsafe.SizeOf<T>() > MaxValueSize)
         {
-            throw new InvalidOperationException(
+            // The same text whatever the culture of the thread, as every message of Oahu's is.
+            var size = System.Runtime.CompilerServices.Unsafe.SizeOf<T>();
+            throw new InvalidOperationException(string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
                 $"A derived state's value, and the values of its inputs, may be structs of at most {MaxValueSize:N0} " +
-                $"bytes, and {typeof(T)} takes {System.Runtime.CompilerServices.Unsafe.SizeOf<T>():N0}. Reading a " +
-                "derived state takes stack in proportion to the size of a struct value, for each derived state it " +
-                "is computed through. Carry the value in a reference type, such as a record class.");
+                $"bytes, and {typeof(T)} takes {size:N0}. Reading a derived state takes stack in proportion to the " +
+                $"size of a struct value, for each derived state it is computed through. Carry the value in a " +
+                $"reference type, such as a record class."));
         }
     }
-
-    /// <summary>
-    /// For a watch or subscription of Oahu's own, at the start of its dispose: takes note of whether the loop in
-    /// <see cref="Release"/> is disposing it, and has the releases made before the last thing it does finish in
-    /// place. Its dispose checks the thread first, and on a loop that has ended that check can release other states'
-    /// inputs: those releases are not this watch's last step, and must not be left for the loop to do later.
-    /// </summary>
-    internal static bool SuspendOwnWatch()
-    {
-        var own = t_disposingOwnWatch;
-        t_disposingOwnWatch = false;
-        return own;
-    }
-
-    /// <summary>What <see cref="SuspendOwnWatch"/> returned, given back just before the watch's last step.</summary>
-    internal static void ResumeOwnWatch(bool own) => t_disposingOwnWatch = own;
 
     /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
     /// <remarks>It is given this call's stack trace, which names the state that ran out, since it may never be thrown

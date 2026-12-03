@@ -338,11 +338,13 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         private bool _disposed;
 
-        public void Dispose()
+        public void Dispose() => Release(out _, out _);
+
+        // A source has no inputs of its own, so there is never a state to release next.
+        public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
         {
-            // The check can release other states' inputs, on a loop that has ended, and this watch releases nothing
-            // of its own after it.
-            StateWatch.SuspendOwnWatch();
+            next = null;
+            nextInputs = null;
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;

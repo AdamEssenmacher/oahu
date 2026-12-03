@@ -107,7 +107,7 @@ internal sealed class DerivedState<T>
         _compute = compute;
         _attach = attach;
         _depth = depth;
-        _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
+        _observers = new StateObservers<T>(DisposedOffThreadMessage, this, TakeInputsIfUnused);
 
         if (Array.TrueForAll(inputs, static input => input is IOahuWatchedState { IsVersioned: true }))
         {
@@ -506,31 +506,51 @@ internal sealed class DerivedState<T>
 
     private void StopWatchingIfUnused()
     {
-        if (_observers.Live == 0 && _watchers is not { Count: > 0 })
-            StopWatchingInputs();
+        if (TakeInputsIfUnused() is { } inputs)
+            StateWatch.Release(this, inputs);
     }
 
+    // Whatever uses this state: when its loop ends, and to roll back a watch that was refused.
     private void StopWatchingInputs()
     {
+        if (TakeInputs() is { } inputs)
+            StateWatch.Release(this, inputs);
+    }
+
+    // The inputs to release, if no observer and no watcher is left, and null otherwise. Whoever is given them must
+    // have StateWatch.Release release them, or hand them to the loop there that asked.
+    private IDisposable?[]? TakeInputsIfUnused() =>
+        _observers.Live == 0 && _watchers is not { Count: > 0 } ? TakeInputs() : null;
+
+    private IDisposable?[]? TakeInputs()
+    {
         if (_switching || _inputs is not { } inputs)
-            return;
+            return null;
 
         // Busy from now until the inputs are released, which StateWatch.Release does without going a level deeper for
         // each derived input: it needs no stack check, and cannot stop halfway for want of stack. Each input is
         // released, with all that leads to, before the next.
         _switching = true;
-        StateWatch.Release(this, inputs);
+        return inputs;
     }
 
-    void IOahuReleasing.ReleaseInput(IDisposable?[] inputs, int index)
+    void IOahuReleasing.ReleaseInput(
+        IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs)
     {
+        next = null;
+        nextInputs = null;
         if (inputs[index] is not { } input)
             return;
 
         var loop = _loop!;
         try
         {
-            input.Dispose();
+            // A watch or subscription of Oahu's own hands back the state to release next. Anything else is the
+            // input's own, and is disposed by calling it.
+            if (input is IOahuWatching own)
+                own.Release(out next, out nextInputs);
+            else
+                input.Dispose();
         }
         catch (Exception fault) when (!loop.IsEndOfApp(fault))
         {
@@ -560,19 +580,28 @@ internal sealed class DerivedState<T>
     {
         private bool _disposed;
 
+        // Only a derived state holds a watch, and it releases it through the loop in StateWatch.Release, which calls
+        // Release below. This is here for what a dispose must mean, and nothing of Oahu's calls it.
         public void Dispose()
         {
-            // The check can release other states' inputs, on a loop that has ended. Only the release of this watch's
-            // own state is its last step.
-            var own = StateWatch.SuspendOwnWatch();
+            Release(out var next, out var nextInputs);
+            if (next is not null)
+                StateWatch.Release(next, nextInputs!);
+        }
+
+        public void Release(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
+        {
+            next = null;
+            nextInputs = null;
             loop.CheckThread(DisposedOffThreadMessage);
             if (_disposed)
                 return;
 
             _disposed = true;
             state._watchers!.Remove(watcher);
-            StateWatch.ResumeOwnWatch(own);
-            state.StopWatchingIfUnused();
+            nextInputs = state.TakeInputsIfUnused();
+            if (nextInputs is not null)
+                next = state;
         }
     }
 }

@@ -1927,7 +1927,8 @@ public sealed class DerivedStateTests
     public void A_graph_too_deep_for_its_values_throws_where_it_would_overflow_the_stack(bool handWritten, int stackKb)
     {
         // 256 levels that each hold a 4 KiB value, the largest allowed, need more than either stack, however a platform
-        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first thing checked.
+        // lays out its frames. A stack overflow here would end the test run, so reaching the assertions is the first
+        // thing checked.
         OnThread(stackKb, () =>
         {
             using var host = new LoopHarness();
@@ -2002,7 +2003,8 @@ public sealed class DerivedStateTests
         // deep input read last, so that the other three are on the stack as the read goes a level deeper.
         OnThread(stackKb, () =>
         {
-            IOahuState<Huge> Leaf() => handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
+            IOahuState<Huge> Leaf() =>
+                handWritten ? new HandWrittenState<Huge>(default) : new StateSource<Huge>(default);
 
             var last = Leaf();
             for (var level = 0; level < StateWatch.MaxDepth; level++)
@@ -2084,8 +2086,8 @@ public sealed class DerivedStateTests
     [Fact]
     public void Subscribing_changing_and_releasing_with_little_stack_left_throw_or_work_and_never_overflow()
     {
-        // A chain of small values, used from deeper and deeper in the stack until almost none is left. Every step
-        // either works or throws the stack exception; what matters is that the process is still here afterwards.
+        // A chain of small values, used from deeper and deeper in the stack until almost none is left. A subscribe
+        // works or throws the stack exception, a delivery arrives or is a fault, and the process is still here.
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
@@ -2097,7 +2099,12 @@ public sealed class DerivedStateTests
             var outcomes = new HashSet<string>();
             UseFromDeeper(0);
             Assert.Contains("worked", outcomes);
-            Assert.Contains(nameof(InsufficientExecutionStackException), outcomes);
+            Assert.True(
+                outcomes.Contains(nameof(InsufficientExecutionStackException)) || outcomes.Contains("fault"),
+                "The stack never ran low.");
+
+            static void AssertOutOfStack(IReadOnlyList<Exception> faults) =>
+                Assert.All(faults, static fault => Assert.IsType<InsufficientExecutionStackException>(fault));
 
             void UseFromDeeper(int depth)
             {
@@ -2107,21 +2114,40 @@ public sealed class DerivedStateTests
                 var value = source.Current + 1;
                 try
                 {
-                    var subscription = last.Subscribe(new RecordingObserver<int>());
+                    var observer = new RecordingObserver<int>();
+                    var subscription = last.Subscribe(observer);
                     try
                     {
+                        // The change is delivered here, from this depth, before the subscription is released.
                         source.Set(value);
+                        host.Dispatcher.RunPosted();
                     }
                     finally
                     {
                         subscription.Dispose();
                     }
 
+                    // The delivery arrived, or it ran out of stack, which is a fault and ends the loop.
+                    if (host.Sink.Faults.Count > 0)
+                    {
+                        AssertOutOfStack(host.Sink.Faults);
+                        outcomes.Add("fault");
+                        return;
+                    }
+
+                    Assert.Equal(value + 256, observer.Values[^1]);
                     outcomes.Add("worked");
                 }
                 catch (InsufficientExecutionStackException)
                 {
                     outcomes.Add(nameof(InsufficientExecutionStackException));
+                    return;
+                }
+                catch (OahuFaultException) when (host.Sink.Faults.Count > 0)
+                {
+                    // The loop's end of the app, after a delivery that ran out of stack.
+                    AssertOutOfStack(host.Sink.Faults);
+                    outcomes.Add("fault");
                     return;
                 }
 
@@ -2135,7 +2161,7 @@ public sealed class DerivedStateTests
     [Theory]
     [InlineData(512)]
     [InlineData(1024)]
-    public void An_input_that_refuses_at_the_bottom_of_a_deep_graph_throws_to_the_subscriber_on_a_small_stack(int stackKb)
+    public void An_input_that_refuses_at_the_bottom_of_a_deep_graph_throws_to_the_subscriber(int stackKb)
     {
         // The refusal passes back through every level, each of which releases what it had watched. A stack overflow
         // here would end the test run.

@@ -15,8 +15,8 @@ namespace AdamE.Oahu;
 /// latest values, and reading it again runs nothing, with or without observers. A result equal to the one before,
 /// as <see cref="EqualityComparer{T}.Default"/> compares them, counts as no change for the states computed from it.
 /// So a function that reads anything but its inputs gives a stale value, and a derived state holds its last value
-/// until it computes another. If the function throws, or the
-/// result's own Equals does, nothing is kept and the next read runs the function again. Over any other
+/// until it computes another. If the function throws, or the result's own Equals does, nothing is kept and the next
+/// read runs the function again. Over any other
 /// implementation of <see cref="IOahuState{T}"/>, which cannot say when it changes, nothing is kept, for that
 /// derived state or any computed from it: each read, subscription replay and delivery starts a fresh evaluation,
 /// within which each shared derived input is computed once. Keep such a function cheap.
@@ -48,9 +48,10 @@ namespace AdamE.Oahu;
 /// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
 /// stack than its thread has inside the limit. Each step that goes a level deeper to read a state or to start
 /// watching one first asks the runtime whether enough stack is left, and throws an
-/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. The check tells only whether a fixed reserve is left, and one level takes
-/// about five times the size of a struct value. So a derived state's value, and each of its inputs' values, may be
-/// a struct of at most 4 KiB: making one with a larger struct throws an <see cref="InvalidOperationException"/>.
+/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. The check tells only
+/// whether a fixed reserve is left, and one level takes about five times the size of a struct value. So a derived
+/// state's value, and each of its inputs' values, may be a struct of at most 4 KiB: making one with a larger
+/// struct throws an <see cref="InvalidOperationException"/>.
 /// Carry a larger value in a reference type, such as a record class. Disposing a subscription takes the same stack
 /// however deep the graph is.
 /// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
