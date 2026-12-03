@@ -1366,11 +1366,17 @@ public sealed class DerivedStateTests
         var thrown = Assert.Throws<InvalidOperationException>(() => OahuState.Derive(deepest, value => value));
         Assert.Contains("at most 256 derived states deep", thrown.Message, StringComparison.Ordinal);
 
-        // Any input at the limit is enough, wherever it stands among the inputs.
-        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, deepest, (x, y) => x + y));
-        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, source, deepest, (x, y, z) => x));
-        Assert.Throws<InvalidOperationException>(
-            () => OahuState.Derive(source, source, source, deepest, (x, y, z, w) => x));
+        // One input at the limit is enough, whichever of the inputs it is.
+        var a = source;
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(deepest, a, (x, y) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, deepest, (x, y) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(deepest, a, a, (x, y, z) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, deepest, a, (x, y, z) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, a, deepest, (x, y, z) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(deepest, a, a, a, (x, y, z, w) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, deepest, a, a, (x, y, z, w) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, a, deepest, a, (x, y, z, w) => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(a, a, a, deepest, (x, y, z, w) => x));
 
         // A refusal changes nothing: the states made before still work, and one more at the limit can be made.
         var below = Deep(source, StateWatch.MaxDepth - 1, fold);
