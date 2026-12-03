@@ -1417,6 +1417,121 @@ public sealed class DerivedStateTests
         Assert.Null(readerFailure);
     }
 
+    [Fact]
+    public void A_read_on_another_thread_that_waits_in_a_values_Equals_cannot_deadlock_with_a_read_under_that_lock()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(1);
+        var guarded = OahuState.Derive(source, value => new Guarded(value / 10));
+        Assert.Equal(0, guarded.Current.Number);
+        source.Set(2);
+
+        using var holding = new ManualResetEventSlim();
+        Guarded.Waiting.Reset();
+        var read = -1;
+
+        // One thread holds the lock the value's Equals takes, as code that guards the value would, and reads Current
+        // once the other thread is waiting for that lock inside Equals.
+        var holder = new Thread(() =>
+        {
+            lock (Guarded.Gate)
+            {
+                holding.Set();
+                Guarded.Waiting.Wait(token);
+                read = guarded.Current.Number;
+            }
+        })
+        {
+            IsBackground = true,
+        };
+
+        // The other thread reads after the change: the new value is compared with the kept one.
+        var reader = new Thread(() =>
+        {
+            holding.Wait(token);
+            GC.KeepAlive(guarded.Current);
+        })
+        {
+            IsBackground = true,
+        };
+        holder.Start();
+        reader.Start();
+
+        // If the reader held the state's lock while it waited in Equals, the holder would wait for the reader and the
+        // reader for the holder.
+        Assert.True(holder.Join(TimeSpan.FromSeconds(30)), "The two reads deadlocked.");
+        Assert.True(reader.Join(TimeSpan.FromSeconds(30)), "The reader never finished.");
+        Assert.Equal(0, read);
+        Assert.Equal(0, guarded.Current.Number);
+    }
+
+    [Fact]
+    public void A_value_stored_over_another_threads_counts_as_a_change_even_when_it_equals_the_one_it_was_compared_with()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var source = new StateSource<int>(0);
+        using var paused = new ManualResetEventSlim();
+        using var resume = new ManualResetEventSlim();
+        Thread? slow = null;
+
+        // The function reads the source itself, late, which stands for a thread that is held up between taking the
+        // kept value to compare with and reading its inputs.
+        var parity = OahuState.Derive(source, _ =>
+        {
+            if (ReferenceEquals(Thread.CurrentThread, slow))
+            {
+                paused.Set();
+                resume.Wait(token);
+            }
+
+            return source.Current % 2;
+        });
+        var above = OahuState.Derive(parity, value => value * 100);
+        Assert.Equal(0, above.Current);
+
+        // The slow thread starts to compute for a source of 1, having taken the kept 0 to compare with.
+        source.Set(1);
+        slow = new Thread(() => GC.KeepAlive(parity.Current))
+        {
+            IsBackground = true,
+        };
+        slow.Start();
+        paused.Wait(token);
+
+        // Meanwhile this thread stores 1, and the state above computes from it.
+        Assert.Equal(100, above.Current);
+
+        // The slow thread now computes 0 from a source of 2, equal to the 0 it compares with, and stores it over the 1.
+        source.Set(2);
+        resume.Set();
+        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
+
+        // That was a change from 1, though not from the value it was compared with, so the state above computes again.
+        Assert.Equal(0, parity.Current);
+        Assert.Equal(0, above.Current);
+    }
+
+    /// <summary>A value whose Equals takes a lock, as one that guards what it compares would.</summary>
+    private sealed class Guarded(int number) : IEquatable<Guarded>
+    {
+        public static readonly Lock Gate = new();
+
+        public static readonly ManualResetEventSlim Waiting = new();
+
+        public int Number { get; } = number;
+
+        public bool Equals(Guarded? other)
+        {
+            Waiting.Set();
+            lock (Gate)
+                return other is not null && Number == other.Number;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Guarded);
+
+        public override int GetHashCode() => Number;
+    }
+
     private sealed record Boxed(int Number);
 
     [Fact]
