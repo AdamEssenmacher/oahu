@@ -312,22 +312,19 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // Called once per committed batch, only when there are observers and the loop still takes work.
-    internal bool TryQueueKeyedListOperations(int count)
+    internal bool CanQueueKeyedListOperations(int count) =>
+        !_countKeyedListOperations || count <= MaxQueuedKeyedListOperations - _queuedKeyedListOperations;
+
+    // Called after the source successfully adds the operations to its pending queue.
+    internal void CountQueuedKeyedListOperations(int count)
     {
-        if (!_countKeyedListOperations)
-            return true;
-
-        if (count <= MaxQueuedKeyedListOperations - _queuedKeyedListOperations)
-        {
+        if (_countKeyedListOperations)
             _queuedKeyedListOperations += count;
-            return true;
-        }
+    }
 
+    internal void ReportKeyedListOperationLimit() =>
         StopForDeliveryLimit(FormattableString.Invariant(
             $"The delivery turn tried to queue more than {MaxQueuedKeyedListOperations:N0} keyed-list operations for observers."));
-        return false;
-    }
 
     private void StopForDeliveryLimit(string message)
     {

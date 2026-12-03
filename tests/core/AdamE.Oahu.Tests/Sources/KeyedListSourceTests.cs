@@ -1,3 +1,6 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
 using Batch = System.Collections.Generic.IReadOnlyList<AdamE.Oahu.ListOp<AdamE.Oahu.Tests.Sources.KeyedListSourceTests.Row>>;
@@ -121,6 +124,26 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
+    public void Apply_copies_an_immutable_array_backed_by_caller_owned_storage()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        Op[] operations = [new Op.Insert(0, A)];
+
+        source.Apply(ImmutableCollectionsMarshal.AsImmutableArray(operations));
+        operations[0] = new Op.Insert(0, B);
+        host.Dispatcher.RunPosted();
+
+        var delivered = observer.Values[1];
+        Assert.Equal([new Op.Insert(0, A)], delivered);
+        Assert.Equal(source.Items, Held(observer));
+        operations[0] = new Op.Clear();
+        Assert.Equal([new Op.Insert(0, A)], delivered);
+    }
+
+    [Fact]
     public void A_batch_with_no_operations_changes_and_queues_nothing()
     {
         using var host = new LoopHarness();
@@ -201,6 +224,91 @@ public sealed class KeyedListSourceTests
         Assert.Equal(-1, source.IndexOf("c"));
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Pending_operation_overflow_preserves_rows_and_previously_queued_operations(bool reconcile)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        source.Apply([new Op.Insert(0, A)]);
+        var before = source.Items;
+
+        // Simulate the full queue for its overflow guard without allocating billions of operations.
+        const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+        var pending = typeof(KeyedListSource<Row>).GetField("_pending", fields)!.GetValue(source);
+        var lastEnd = typeof(PendingListOperations<Op>).GetField("_lastEnd", fields)!;
+        lastEnd.SetValue(pending, int.MaxValue);
+        try
+        {
+            Assert.Throws<OverflowException>(() =>
+            {
+                if (reconcile)
+                    source.Reconcile([A, B]);
+                else
+                    source.Apply([new Op.Insert(1, B)]);
+            });
+            Assert.Equal(int.MaxValue, source.PendingCount);
+        }
+        finally
+        {
+            lastEnd.SetValue(pending, 1);
+        }
+
+        Assert.Same(before, source.Items);
+        Assert.Equal(-1, source.IndexOf("b"));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Insert(0, A)], observer.Values[1]);
+
+        source.Apply([new Op.Insert(1, B)]);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([new Op.Insert(1, B)], observer.Values[2]);
+        Assert.Equal([A, B], source.Items);
+    }
+
+    [Fact]
+    public void Pending_operation_overflow_does_not_spend_the_turn_allowance()
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var observer = new RecordingObserver<Batch>();
+        using var subscription = source.Subscribe(observer);
+        var operations = Enumerable.Repeat<Op>(new Op.Clear(), 1_000_000).ToArray();
+        operations[^1] = new Op.Insert(0, C);
+
+        host.Loop.Enqueue(new LoggingEntry("apply", [], () =>
+        {
+            // Simulate the full storage boundary, then restore the one operation pending before the turn.
+            const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+            var pending = typeof(KeyedListSource<Row>).GetField("_pending", fields)!.GetValue(source);
+            var lastEnd = typeof(PendingListOperations<Op>).GetField("_lastEnd", fields)!;
+            lastEnd.SetValue(pending, int.MaxValue);
+            try
+            {
+                Assert.Throws<OverflowException>(() => source.Apply([new Op.Insert(1, B)]));
+            }
+            finally
+            {
+                lastEnd.SetValue(pending, 1);
+            }
+
+            source.Apply(operations);
+        }));
+        source.Apply([new Op.Insert(0, A)]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal([C], source.Items);
+        Assert.Equal(2, observer.Values.Count);
+        var delivered = observer.Values[1];
+        Assert.Equal(operations.Length + 1, delivered.Count);
+        Assert.Equal(new Op.Insert(0, A), delivered[0]);
+        Assert.Same(operations[^1], delivered[^1]);
     }
 
     [Fact]
@@ -499,6 +607,74 @@ public sealed class KeyedListSourceTests
         host.Dispatcher.RunPosted();
 
         Assert.Same(first.Values[1], second.Values[1]);
+    }
+
+    [Theory]
+    [InlineData(255, 1)]   // The final slot in a full page.
+    [InlineData(3, 1)]     // One slot with earlier and later rows in the same page.
+    [InlineData(0, 260)]   // A full first page and a partial last page with a later row.
+    [InlineData(255, 261)] // Two partial boundary pages with a full page between them.
+    public void A_retained_batch_releases_rows_from_operations_outside_its_range(int replacedRows, int clears)
+    {
+        var (batch, rows) = RetainClearBatch(replacedRows, clears);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.DoesNotContain(rows, row => row.IsAlive);
+        Assert.Equal(Enumerable.Repeat<Op>(new Op.Clear(), clears), batch);
+    }
+
+    [Fact]
+    public void Overlapping_batches_keep_their_operations_without_copying_a_long_prefix_for_each_observer()
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var prefix = Enumerable.Repeat<Op>(new Op.Move(0, 0), 8_192).ToArray();
+        var edits = Enumerable.Range(0, 32).Select(i => (Op)new Op.Replace(0, A with { Text = $"Edit {i}" })).ToArray();
+        var observers = new List<RecordingObserver<Batch>>();
+        foreach (var edit in edits)
+        {
+            var observer = new RecordingObserver<Batch>(then: batch =>
+            {
+                if (batch[0] is Op.Move)
+                    source.Apply([edit]);
+            });
+            source.Subscribe(observer);
+            observers.Add(observer);
+        }
+
+        source.Apply(prefix);
+        var late = new RecordingObserver<Batch>();
+        using var lateSubscription = source.Subscribe(late);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        host.Dispatcher.RunPosted();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        // Allow room for queue growth, the callback edits and runtime bookkeeping. Copying the prefix for every
+        // editing observer alone would cost 32 times its size.
+        Assert.True(allocated < 8L * prefix.Length * IntPtr.Size, $"The delivery turn allocated {allocated} bytes.");
+        Assert.Equal(0, source.PendingCount);
+
+        // Check the retained batches only after a later turn has reused the source's queue.
+        source.Apply([new Op.Clear()]);
+        host.Dispatcher.RunPosted();
+        for (var i = 0; i < observers.Count; i++)
+        {
+            var batches = observers[i].Values;
+            Assert.Equal(4, batches.Count);
+            Assert.Equal(prefix.Concat(edits.Take(i)), batches[1]);
+            Assert.Equal(edits.Skip(i), batches[2]);
+            Assert.Equal(i == 0 ? prefix[^1] : edits[i - 1], batches[1][^1]);
+            Assert.Equal(edits[i], batches[2][0]);
+            Assert.Equal(edits[^1], batches[2][^1]);
+            Assert.Equal([new Op.Clear()], batches[3]);
+        }
+
+        Assert.Equal(3, late.Values.Count);
+        Assert.Equal(edits, late.Values[1]);
+        Assert.Equal([new Op.Clear()], late.Values[2]);
     }
 
     [Fact]
@@ -803,6 +979,110 @@ public sealed class KeyedListSourceTests
         Assert.Equal(0, source.PendingCount);
     }
 
+    [Theory]
+    [InlineData(200)]
+    [InlineData(456)]
+    public void Trimming_a_partial_page_releases_its_discarded_rows_before_delivery(int rowCount)
+    {
+        using var host = new LoopHarness();
+        var source = new KeyedListSource<Row>();
+        var early = source.Subscribe(new CountingObserver<Batch>());
+        var rows = InsertRows(source, rowCount);
+        var late = new CountingObserver<Batch>();
+        using var subscription = source.Subscribe(late);
+        source.Apply([new Op.Clear()]);
+        early.Dispose();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.DoesNotContain(rows, row => row.IsAlive);
+        Assert.Equal(1, source.PendingCount);
+        Assert.Equal(1, late.Count);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(2, late.Count);
+    }
+
+    [Theory]
+    [InlineData(213)] // Two boundary pages with no middle page.
+    [InlineData(613)] // Two boundary pages and one middle page.
+    public void Trimming_the_queue_and_appending_operations_preserve_both_observers_batches(int operationCount)
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var remaining = -1;
+        IDisposable? earlySubscription = null;
+        var early = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[0] is Op.Move)
+            {
+                earlySubscription!.Dispose();
+                remaining = source.PendingCount;
+            }
+        });
+        earlySubscription = source.Subscribe(early);
+        // The discarded prefix ends partway through a page, and the remaining batch spans a page boundary.
+        var prefix = Enumerable.Repeat<Op>(new Op.Move(0, 0), 301).ToArray();
+        source.Apply(prefix);
+        var expected = Enumerable.Range(0, operationCount)
+            .Select(i => (Op)new Op.Replace(0, A with { Text = $"Row {i}" })).ToArray();
+        var appended = Enumerable.Repeat<Op>(new Op.Move(0, 0), 400).ToArray();
+        var late = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[0] is Op.Replace)
+                source.Apply(appended);
+        });
+        using var lateSubscription = source.Subscribe(late);
+        source.Apply(expected);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(expected.Length, remaining);
+        Assert.Equal(prefix.Concat(expected), early.Values[1]);
+        Assert.Equal(3, late.Values.Count);
+        Assert.Equal(appended, late.Values[2]);
+        var retained = late.Values[1];
+        Assert.Equal(expected.Length, retained.Count);
+        Assert.Equal(expected, retained);
+        Assert.Equal(expected, retained.ToArray());
+        Assert.Equal(expected, retained.ToList());
+        Assert.Equal(expected[^1], retained.Last());
+        const int firstPageLength = 211;
+        Assert.Equal(expected[firstPageLength], retained.ElementAt(firstPageLength));
+        for (var i = 0; i < expected.Length; i++)
+            Assert.Equal(expected[i], retained[i]);
+        var negative = Assert.Throws<ArgumentOutOfRangeException>("index", () => retained[-1]);
+        Assert.Equal(-1, negative.ActualValue);
+        var pastEnd = Assert.Throws<ArgumentOutOfRangeException>("index", () => retained[retained.Count]);
+        Assert.Equal(retained.Count, pastEnd.ActualValue);
+
+        var list = Assert.IsAssignableFrom<IList<Op>>(retained);
+        Assert.Equal(expected[^1], list[^1]);
+        Assert.Equal(0, list.IndexOf(expected[0]));
+        Assert.Equal(firstPageLength, list.IndexOf(expected[firstPageLength]));
+        Assert.Equal(expected.Length - 1, list.IndexOf(expected[^1]));
+        Assert.Equal(-1, list.IndexOf(new Op.Clear()));
+        var earlyList = Assert.IsAssignableFrom<IList<Op>>(early.Values[1]);
+        Assert.Equal(0, earlyList.IndexOf(new Op.Move(0, 0)));
+        Assert.True(list.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => list[0] = new Op.Clear());
+        Assert.Throws<NotSupportedException>(() => list.Insert(0, new Op.Clear()));
+        Assert.Throws<NotSupportedException>(() => list.RemoveAt(0));
+        Assert.Throws<NotSupportedException>(() => list.Add(new Op.Clear()));
+        Assert.Throws<NotSupportedException>(() => list.Remove(expected[0]));
+        Assert.Throws<NotSupportedException>(list.Clear);
+
+        var sentinel = new Op.Clear();
+        var destination = Enumerable.Repeat<Op>(sentinel, expected.Length + 2).ToArray();
+        Assert.Throws<ArgumentNullException>(() => list.CopyTo(null!, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => list.CopyTo(destination, -1));
+        Assert.Throws<ArgumentException>(() => list.CopyTo(destination, 3));
+        Assert.All(destination, item => Assert.Same(sentinel, item));
+        list.CopyTo(destination, 1);
+        Assert.Equal(expected.Prepend(sentinel).Append(sentinel), destination);
+    }
+
     [Fact]
     public void A_bound_source_with_no_observers_queues_and_keeps_nothing()
     {
@@ -998,6 +1278,41 @@ public sealed class KeyedListSourceTests
         Assert.Equal([A, B], Held(late));
         subscription.Dispose();
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference[] InsertRows(KeyedListSource<Row> source, int count)
+    {
+        var inserts = Enumerable.Range(0, count).Select(i => new Op.Insert(i, new Row($"row {i}", "Value"))).ToArray();
+        source.Apply(inserts);
+        return inserts.Select(insert => new WeakReference(insert.Item)).ToArray();
+    }
+
+    // Only the delivered batch may keep any of these rows alive after this method returns.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (Batch Batch, WeakReference[] Rows) RetainClearBatch(int replacedRows, int clears)
+    {
+        using var host = new LoopHarness();
+        var source = Filled(A);
+        var early = source.Subscribe(new RecordingObserver<Batch>());
+        var replacements = Enumerable.Range(0, replacedRows).Select(i => A with { Text = $"Replacement {i}" }).ToArray();
+        source.Apply([.. replacements.Select(row => new Op.Replace(0, row))]);
+
+        var inserted = new Row("next", "After the clear batch");
+        var late = new RecordingObserver<Batch>(then: batch =>
+        {
+            if (batch[^1] is Op.Clear)
+                source.Apply([new Op.Insert(0, inserted)]);
+        });
+        using var subscription = source.Subscribe(late);
+        // Apply the last clear separately so growing the last page can leave capacity for the later insert.
+        source.Apply(Enumerable.Repeat<Op>(new Op.Clear(), clears - 1).ToArray());
+        source.Apply([new Op.Clear()]);
+        early.Dispose();
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([new Op.Insert(0, inserted)], late.Values[2]);
+        return (late.Values[1], replacements.Append(inserted).Select(row => new WeakReference(row)).ToArray());
     }
 
     private static KeyedListSource<Row> Filled(params Row[] rows)
