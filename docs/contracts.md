@@ -65,7 +65,7 @@ The [architecture](architecture.md#the-path-of-one-change) describes delivery tu
 
 ### Holding events for the first observer
 
-`EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The option, and the source's capacity, the most occurrences it holds, are specified with the sources.
+`EventSource<T>`, the event source Oahu provides for a view model to publish to, can hold the occurrences published before its first observer, and deliver them to that observer. Holding is a feature of that source, chosen by the view model when it makes it: by default the source holds nothing, and the contract, the stream's type and the wire do not change. For any other implementation of `IOahuEvents<T>`, such as an adapter, the rule is the default: nothing is replayed. The view model gives the source's capacity, the most occurrences it holds, when it makes it: `new EventSource<string>(hold: 8)` holds up to eight. There is no default capacity, because a source that drops its oldest occurrence without saying so should have a bound its author chose.
 
 The **first observer** is the first subscription to the source that succeeds, whoever makes it. A subscribe that fails takes nothing and ends nothing: the occurrences stay held for the next subscribe. A source binds to a loop at its first subscribe, or its first publish, on a thread that has a loop, as [the loop](loop.md#sources-and-their-loop) says. If a screen is closed and opened again, or something else subscribes first, the held occurrences go to whichever came first, and to no one after.
 
@@ -86,10 +86,13 @@ What is delivered, and when:
 - **Order is kept within the source only**, not against states or other sources: a state set after an occurrence was published can reach the screen before it.
 - **Hold only what can wait.** An occurrence meant for now, such as a sound to play, should not be held, because it would be delivered late. A message to show once, published while the view model is being set up, can be.
 
-These points are not decided yet. They are specified with the sources, and an implementation must not rely on any answer:
+Two points about threads with no loop:
 
-- What a publish made before the source is bound does on a thread with no loop, such as a worker thread that sets up the view model: whether it is held or is a fault.
-- Whether a subscribe on a thread with no loop is a fault or a failure that leaves the source holding.
+- **A publish made before the source is bound, on a thread with no loop, is held.** A view model can publish while it is set up on such a thread, as a worker's. A source that holds nothing drops such a publish. The publish and the binding never overlap: it either completes before the first subscribe binds the source, and is held for it, or finds the source bound and is a fault, as [the loop](loop.md#sources-and-their-loop) says for a state set before it is bound.
+- **A subscribe on a thread with no loop throws**, as for any source, and is not a fault. It is a subscribe that fails, so the source goes on holding.
+
+These points are not decided yet, and an implementation must not rely on any answer:
+
 - Whether the release may run in a nested run loop that is pumped during the subscribing native call but outside any run of the loop, before that call returns. The loop alone cannot tell; it is specified with the exporter.
 - Whether an implementation of `IOahuEvents<T>` that forwards a holding source may pass its held occurrences on.
 

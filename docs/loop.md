@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source cannot yet hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. What is left of milestone 3 of the [roadmap](roadmap.md) is the event source's hold. The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source can hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. That is all of milestone 3 of the [roadmap](roadmap.md). The exporter, which runs a delivery turn itself before a native call returns, is milestone 4.
 
 ## What the loop is
 
@@ -167,11 +167,18 @@ While it works out or checks a batch, a keyed-list source runs the rows' own `Ke
 
 ### The event source
 
-`EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. It cannot yet hold occurrences for its first observer: that arrives in a later change. What differs from the state source:
+`EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. What differs from the state source:
 
 - **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet.
 - **A subscribe delivers nothing**, at once or later, that was published before it. Once the loop has stopped, faulted or been disposed, a publish does nothing, and a subscribe succeeds and receives nothing.
 - **Its delivery is one entry of the loop's queue**, queued at its first publish since its last delivery, unless it has no observers; then a publish queues nothing. The delivery gives each pending occurrence, in the order published, to each observer still subscribed that was subscribed when it was published. A publish made while a delivery turn is running is delivered in that turn; any other publish is delivered in the next turn. The source has one place in the queue, set when its first pending occurrence is published; an occurrence published while the source is already queued is delivered at that place, after the source's earlier occurrences.
+
+A view model can make an event source that holds what is published before its first observer: `new EventSource<string>(hold: 8)` holds up to eight occurrences, the newest, and gives them to the first subscription that succeeds, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. What differs for such a source, until its holding has ended:
+
+- **Before it is bound, a publish on a thread with no loop is held**, where the source that holds nothing drops it. A publish on a thread that has a loop binds the source, as for any source, and is held too.
+- **The first subscription that succeeds takes what is held and posts the source's release** to the loop's thread, with [the loop's own posting](#posting-work): so it never runs inside a run of the loop, and is posted again if one is in progress. Nothing held is delivered before it has run, during the subscribe or in a drain. With nothing held, nothing is posted and holding ends at once.
+- **While the source waits for its release, a publish queues nothing.** It is kept behind the held occurrences, and the release queues the source's one delivery for all of it.
+- **If the loop stops, faults or is disposed first**, the source drops what it held or kept, and a later subscribe receives nothing.
 
 ## Faults
 
