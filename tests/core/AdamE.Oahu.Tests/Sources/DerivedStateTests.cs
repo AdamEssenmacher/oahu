@@ -7,7 +7,7 @@ namespace AdamE.Oahu.Tests.Sources;
 public sealed class DerivedStateTests
 {
     [Fact]
-    public void Current_is_computed_on_every_read_and_needs_no_loop_and_no_observer()
+    public void Current_follows_its_input_and_needs_no_loop_and_no_observer()
     {
         var count = new StateSource<int>(1);
         var calls = 0;
@@ -22,7 +22,9 @@ public sealed class DerivedStateTests
         count.Set(5);
         Assert.Equal(10, doubled.Current);
         Assert.Equal(10, doubled.Current);
-        Assert.Equal(3, calls);
+
+        // Once for each value of the input, however often it is read.
+        Assert.Equal(2, calls);
     }
 
     [Fact]
@@ -152,11 +154,14 @@ public sealed class DerivedStateTests
     }
 
     [Theory]
-    [InlineData(false, 4)]
-    [InlineData(true, 5)]
-    public void Reading_a_derived_graph_without_shared_derived_inputs_does_not_allocate(bool branches, int expected)
+    [InlineData(false, false, 4)]
+    [InlineData(false, true, 5)]
+    [InlineData(true, false, 4)]
+    [InlineData(true, true, 5)]
+    public void Reading_a_derived_graph_without_shared_derived_inputs_does_not_allocate(
+        bool handWritten, bool branches, int expected)
     {
-        var count = new StateSource<int>(1);
+        IOahuState<int> count = handWritten ? new HandWrittenState<int>(1) : new StateSource<int>(1);
         var doubled = OahuState.Derive(count, value => value * 2);
         var result = branches
             ? OahuState.Derive(doubled, OahuState.Derive(count, value => value * 3), (left, right) => left + right)
@@ -174,11 +179,13 @@ public sealed class DerivedStateTests
         Assert.Equal(0, allocated);
     }
 
-    [Fact]
-    public void Folding_derived_leaves_in_creation_order_avoids_allocating_a_walk_at_each_merge()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Folding_derived_leaves_in_creation_order_avoids_allocating_a_walk_at_each_merge(bool handWritten)
     {
         const int leafCount = 512;
-        var source = new StateSource<int>(1);
+        IOahuState<int> source = handWritten ? new HandWrittenState<int>(1) : new StateSource<int>(1);
         var leaves = new IOahuState<int>[leafCount];
         for (var i = 0; i < leaves.Length; i++)
             leaves[i] = OahuState.Derive(source, static value => value);
@@ -193,10 +200,12 @@ public sealed class DerivedStateTests
         Assert.Equal(leafCount, result.Current);
     }
 
-    [Fact]
-    public void Reading_disjoint_branches_with_interleaved_leaves_does_not_allocate()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Reading_disjoint_branches_with_interleaved_leaves_does_not_allocate(bool handWritten)
     {
-        var source = new StateSource<int>(1);
+        IOahuState<int> source = handWritten ? new HandWrittenState<int>(1) : new StateSource<int>(1);
         var first = OahuState.Derive(source, static value => value);
         var second = OahuState.Derive(source, static value => value * 2);
         var third = OahuState.Derive(source, static value => value * 3);
@@ -213,10 +222,10 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void Shared_derived_inputs_are_computed_once_per_read_replay_and_delivery()
+    public void Over_a_state_that_is_not_Oahus_own_shared_derived_inputs_are_computed_once_per_read_replay_and_delivery()
     {
         using var host = new LoopHarness();
-        var count = new StateSource<int>(1);
+        var count = new HandWrittenState<int>(1);
         var calls = 0;
         var result = OahuState.Derive(count, value =>
         {
@@ -241,19 +250,22 @@ public sealed class DerivedStateTests
         Assert.Equal([9], observer.Values);
         Assert.Equal(2, calls);
 
-        count.Set(2);
+        count.Value = 2;
         Assert.Equal(10, result.Current);
         Assert.Equal(3, calls);
 
+        count.SetAndDeliver(2);
         host.Dispatcher.RunPosted();
         Assert.Equal([9, 10], observer.Values);
         Assert.Equal(4, calls);
     }
 
-    [Fact]
-    public void A_shared_derived_input_reuses_null_through_a_covariant_reference()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_shared_derived_input_reuses_null_through_a_covariant_reference(bool handWritten)
     {
-        var input = new StateSource<string?>(null);
+        IOahuState<string?> input = handWritten ? new HandWrittenState<string?>(null) : new StateSource<string?>(null);
         var calls = 0;
         var text = OahuState.Derive(input, value =>
         {
@@ -577,10 +589,14 @@ public sealed class DerivedStateTests
         Assert.Equal(2, inverse.Current);
     }
 
-    [Fact]
-    public void A_failed_evaluation_discards_derived_values_computed_before_the_failure()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_failed_evaluation_discards_derived_values_computed_before_the_failure(bool handWritten)
     {
-        var count = new StateSource<int>(0);
+        var source = new StateSource<int>(0);
+        var written = new HandWrittenState<int>(0);
+        IOahuState<int> count = handWritten ? written : source;
         var shared = OahuState.Derive(count, value => value);
         var doubled = OahuState.Derive(shared, value => value * 2);
         var inverse = OahuState.Derive(shared, value => 10 / value);
@@ -588,7 +604,8 @@ public sealed class DerivedStateTests
 
         Assert.Throws<DivideByZeroException>(() => result.Current);
 
-        count.Set(5);
+        source.Set(5);
+        written.Value = 5;
         Assert.Equal(12, result.Current);
     }
 
@@ -901,6 +918,282 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_function_runs_at_the_next_read_after_its_inputs_changed_and_not_again_until_they_change()
+    {
+        // An edit needs a loop; a set and a read do not.
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var name = new EditableSource<string>("a");
+        var unrelated = new StateSource<int>(0);
+        var calls = 0;
+        var label = OahuState.Derive(count, name, (number, text) =>
+        {
+            calls++;
+            return $"{text}{number}";
+        });
+
+        Assert.Equal("a1", label.Current);
+        Assert.Equal("a1", label.Current);
+        Assert.Equal(1, calls);
+
+        // A change of a source it is not computed from runs nothing.
+        unrelated.Set(1);
+        Assert.Equal("a1", label.Current);
+        Assert.Equal(1, calls);
+
+        count.Set(2);
+        Assert.Equal("a2", label.Current);
+        Assert.Equal("a2", label.Current);
+        Assert.Equal(2, calls);
+
+        name.Edit("b");
+        Assert.Equal("b2", label.Current);
+        name.Set("c");
+        Assert.Equal("c2", label.Current);
+        Assert.Equal("c2", label.Current);
+        Assert.Equal(4, calls);
+
+        // A set to the value a source already has is no change.
+        count.Set(2);
+        Assert.Equal("c2", label.Current);
+        Assert.Equal(4, calls);
+
+        // Several changes before the next read run it once, with the latest values.
+        count.Set(3);
+        count.Set(4);
+        name.Set("d");
+        Assert.Equal("d4", label.Current);
+        Assert.Equal(5, calls);
+    }
+
+    [Fact]
+    public void A_graph_with_many_paths_computes_each_state_once_for_a_change_and_nothing_for_a_second_read()
+    {
+        var count = new StateSource<int>(1);
+        var calls = 0;
+        TResult Counted<TResult>(TResult value)
+        {
+            calls++;
+            return value;
+        }
+
+        // Forty layers of two paths each: about a million million paths lead to the first state, so this ends only
+        // if neither the functions nor the checks are repeated for each path.
+        var result = OahuState.Derive(count, value => Counted(value));
+        for (var layer = 0; layer < 40; layer++)
+        {
+            var left = OahuState.Derive(result, value => Counted(value + 1));
+            var right = OahuState.Derive(result, value => Counted(value - 1));
+            result = OahuState.Derive(left, right, (x, y) => Counted(Math.Max(x, y)));
+        }
+
+        Assert.Equal(41, result.Current);
+        Assert.Equal(121, calls);
+        Assert.Equal(41, result.Current);
+        Assert.Equal(121, calls);
+
+        count.Set(2);
+        Assert.Equal(42, result.Current);
+        Assert.Equal(242, calls);
+    }
+
+    [Fact]
+    public void A_chain_in_which_every_state_has_an_observer_computes_each_state_once_for_a_change()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(0);
+        var calls = 0;
+        var observers = new List<RecordingObserver<int>>();
+        IOahuState<int> last = count;
+        for (var i = 0; i < 100; i++)
+        {
+            last = OahuState.Derive(last, value =>
+            {
+                calls++;
+                return value + 1;
+            });
+            var observer = new RecordingObserver<int>();
+            observers.Add(observer);
+            last.Subscribe(observer);
+        }
+
+        calls = 0;
+        count.Set(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(100, calls);
+        Assert.Equal([100, 101], observers[^1].Values);
+        Assert.Equal([1, 2], observers[0].Values);
+    }
+
+    [Fact]
+    public void A_result_equal_to_the_one_before_runs_nothing_computed_from_it()
+    {
+        var account = new StateSource<string?>(null);
+        var innerCalls = 0;
+        var outerCalls = 0;
+        var isSignedOut = OahuState.Derive(account, value =>
+        {
+            innerCalls++;
+            return value is null;
+        });
+        var title = OahuState.Derive(isSignedOut, signedOut =>
+        {
+            outerCalls++;
+            return signedOut ? "Sign in" : "Account";
+        });
+        Assert.Equal("Sign in", title.Current);
+
+        account.Set("ada");
+        Assert.Equal("Account", title.Current);
+        account.Set("grace");
+        Assert.Equal("Account", title.Current);
+        account.Set("alan");
+        Assert.Equal("Account", title.Current);
+
+        Assert.Equal(4, innerCalls);
+        Assert.Equal(2, outerCalls);
+    }
+
+    [Fact]
+    public void A_function_that_throws_keeps_nothing_so_the_next_read_runs_it_again_and_never_gives_the_old_value()
+    {
+        var count = new StateSource<int>(5);
+        var calls = 0;
+        var inverse = OahuState.Derive(count, value =>
+        {
+            calls++;
+            return 10 / value;
+        });
+        var plusOne = OahuState.Derive(inverse, value => value + 1);
+        Assert.Equal(3, plusOne.Current);
+
+        count.Set(0);
+        Assert.Throws<DivideByZeroException>(() => plusOne.Current);
+        Assert.Throws<DivideByZeroException>(() => plusOne.Current);
+        Assert.Throws<DivideByZeroException>(() => inverse.Current);
+        Assert.Equal(4, calls);
+
+        count.Set(5);
+        Assert.Equal(3, plusOne.Current);
+        Assert.Equal(2, inverse.Current);
+        Assert.Equal(5, calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_input_that_throws_as_it_is_brought_up_to_date_does_not_leave_the_old_value_in_place(bool throwsFirst)
+    {
+        var number = new StateSource<int>(1);
+        var divisor = new StateSource<int>(1);
+        var inverse = OahuState.Derive(divisor, value => 10 / value);
+        var positive = OahuState.Derive(inverse, value => value > 0);
+
+        // The input that changes is checked before the one that throws, or after it.
+        var result = throwsFirst
+            ? OahuState.Derive(positive, number, (ok, x) => ok ? x : -x)
+            : OahuState.Derive(number, positive, (x, ok) => ok ? x : -x);
+        Assert.Equal(1, result.Current);
+
+        number.Set(2);
+        divisor.Set(0);
+        Assert.Throws<DivideByZeroException>(() => result.Current);
+
+        // The input that threw, two states up, computes again, and the state between gets the value it had before:
+        // its version does not move, so only the changed source can tell the result to compute again.
+        divisor.Set(1);
+        Assert.Equal(2, result.Current);
+    }
+
+    [Fact]
+    public void A_value_whose_Equals_throws_on_a_read_throws_to_the_reader_and_keeps_nothing()
+    {
+        var count = new StateSource<int>(1);
+        var calls = 0;
+        var touchy = OahuState.Derive(count, value =>
+        {
+            calls++;
+            return new Touchy(value, Throws: value == 2);
+        });
+        Assert.Equal(1, touchy.Current.Number);
+
+        // The new value is compared with the one before, and its Equals throws.
+        count.Set(2);
+        Assert.Throws<InvalidOperationException>(() => touchy.Current);
+        Assert.Equal(2, calls);
+
+        // Nothing was kept, so there is nothing to compare with now.
+        Assert.Equal(2, touchy.Current.Number);
+        Assert.Equal(2, touchy.Current.Number);
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public void A_set_made_on_a_thread_with_no_loop_before_the_source_is_bound_is_seen_by_the_next_read()
+    {
+        var count = new StateSource<int>(1);
+        var doubled = OahuState.Derive(count, value => value * 2);
+        Assert.Equal(2, doubled.Current);
+
+        OtherThread.Run(() => count.Set(4));
+
+        Assert.Equal(8, doubled.Current);
+    }
+
+    [Fact]
+    public void Over_a_state_that_is_not_Oahus_own_nothing_is_kept_between_reads_at_any_height()
+    {
+        var input = new HandWrittenState<int>(1);
+        var source = new StateSource<int>(10);
+        var keptCalls = 0;
+        var kept = OahuState.Derive(source, value =>
+        {
+            keptCalls++;
+            return value;
+        });
+        var freshCalls = 0;
+        var fresh = OahuState.Derive(input, kept, (x, y) =>
+        {
+            freshCalls++;
+            return x + y;
+        });
+        var above = OahuState.Derive(fresh, value => value * 2);
+
+        Assert.Equal(22, above.Current);
+
+        // The input changes without telling anyone, as only a state that is not Oahu's own can.
+        input.Value = 2;
+        Assert.Equal(24, above.Current);
+        Assert.Equal(12, fresh.Current);
+
+        Assert.Equal(3, freshCalls);
+        Assert.Equal(1, keptCalls);
+    }
+
+    [Fact]
+    public void A_delivery_and_a_read_after_it_compute_the_value_once_between_them()
+    {
+        using var host = new LoopHarness();
+        var count = new StateSource<int>(1);
+        var calls = 0;
+        var doubled = OahuState.Derive(count, value =>
+        {
+            calls++;
+            return value * 2;
+        });
+        var seen = new List<int>();
+        using var subscription = doubled.Subscribe(new RecordingObserver<int>(then: _ => seen.Add(doubled.Current)));
+        calls = 0;
+
+        count.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([2, 4], seen);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
     public void Custom_input_delivers_through_live_paths_only()
     {
         var original = new LoopHarness();
@@ -1004,6 +1297,17 @@ public sealed class DerivedStateTests
             "compute", () => OahuState.Derive<int, int, int, int, int>(state, state, state, state, null!));
         Assert.Throws<ArgumentNullException>(
             "observer", () => OahuState.Derive(state, x => x).Subscribe(null!));
+    }
+
+    /// <summary>A value whose <see cref="Equals(Touchy?)"/> throws when either side says so.</summary>
+    private sealed record Touchy(int Number, bool Throws)
+    {
+        public bool Equals(Touchy? other) =>
+            Throws || other is { Throws: true }
+                ? throw new InvalidOperationException("Equals threw.")
+                : other is not null && Number == other.Number;
+
+        public override int GetHashCode() => Number;
     }
 
     /// <summary>

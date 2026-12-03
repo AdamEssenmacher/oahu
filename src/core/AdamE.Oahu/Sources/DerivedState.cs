@@ -3,9 +3,10 @@ using AdamE.Oahu.Hosting;
 namespace AdamE.Oahu;
 
 /// <summary>
-/// A state computed from other states, as <see cref="OahuState"/> says. <see cref="Current"/> starts a fresh
-/// evaluation on every read. It watches its inputs only while it has observers, or a derived state over it does, so
-/// it has no lifetime of its own.
+/// A state computed from other states, as <see cref="OahuState"/> says. Over states of Oahu's own it keeps its
+/// last value and computes again only when an input changed; over any other state <see cref="Current"/> starts a
+/// fresh evaluation on every read. It watches its inputs only while it has observers, or a derived state over it
+/// does, so it has no lifetime of its own.
 /// </summary>
 internal sealed class DerivedState<T>
     : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher
@@ -37,6 +38,18 @@ internal sealed class DerivedState<T>
     private readonly bool _hasSharedInputs;
     private readonly DerivedLeafRange _leafRange;
 
+    // The inputs, when every one of them says when its value changes; null otherwise, and then nothing is kept.
+    private readonly IOahuWatchedState[]? _versioned;
+
+    // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
+    // when the inputs were last found unchanged, and _version moves when a computed value differs from the one
+    // before. Read and written wherever Current is read, which is not checked: the loop's thread, by the rules.
+    private readonly long[]? _seen;
+    private bool _kept;
+    private T _value = default!;
+    private long _checked;
+    private long _version;
+
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
 
@@ -60,26 +73,43 @@ internal sealed class DerivedState<T>
     /// <param name="compute">Reads the inputs' current values and computes this state's value from them.</param>
     /// <param name="attach">For each input, in order: has a watcher hear of its changes.</param>
     /// <param name="depth">One more than the greatest depth of the inputs, as <see cref="StateWatch.DepthOver"/>.</param>
-    /// <param name="inputs">The states read by <paramref name="compute"/>, used to detect shared derived inputs.</param>
+    /// <param name="inputs">The states read by <paramref name="compute"/>, in order.</param>
     internal DerivedState(
         DerivedComputation<T> compute,
         Func<IOahuStateWatcher, IDisposable>[] attach,
         int depth,
-        params IDerivedStateNode?[] inputs)
+        params object[] inputs)
     {
         _compute = compute;
         _attach = attach;
         _depth = depth;
-        _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
-        _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
-        _leafRange = DerivedLeafRange.ForInputs(_derivedInputs);
         _observers = new StateObservers<T>(DisposedOffThreadMessage, StopWatchingIfUnused);
+
+        if (Array.TrueForAll(inputs, static input => input is IOahuWatchedState { IsVersioned: true }))
+        {
+            // It keeps its value, so a read of it never evaluates its inputs twice: an evaluation need not look
+            // below it for shared inputs, and it has none to share itself.
+            _versioned = Array.ConvertAll(inputs, static input => (IOahuWatchedState)input);
+            _seen = new long[inputs.Length];
+            _derivedInputs = [];
+        }
+        else
+        {
+            _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
+            _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
+        }
+
+        // A state that keeps its value has no derived inputs here, so it is a leaf of its own.
+        _leafRange = DerivedLeafRange.ForInputs(_derivedInputs);
     }
 
     public T Current
     {
         get
         {
+            if (_versioned is not null)
+                return UpToDate();
+
             var evaluation = new DerivedEvaluation(_hasSharedInputs);
             return _compute(ref evaluation);
         }
@@ -91,7 +121,63 @@ internal sealed class DerivedState<T>
 
     DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
-    T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) => _compute(ref evaluation);
+    T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
+        _versioned is not null ? UpToDate() : _compute(ref evaluation);
+
+    bool IOahuWatchedState.IsVersioned => _versioned is not null;
+
+    long IOahuWatchedState.CurrentVersion()
+    {
+        UpToDate();
+        return _version;
+    }
+
+    // The kept value, computed again first if an input's version has moved since it was computed. Only for a state
+    // whose inputs are all versioned.
+    private T UpToDate()
+    {
+        // Read before the inputs, so that a change made while this runs is found by the next read.
+        var changes = StateWatch.Changes;
+        if (_kept && _checked == changes)
+            return _value;
+
+        // Each input is brought up to date here, which is what makes one read compute each state once. The versions
+        // are taken before the function reads the values: a version that is older than its value only costs another
+        // computation.
+        //
+        // The kept value is dropped the moment one version is found moved, before that version is recorded. From
+        // then on the recorded versions are those of new values, so the old value must never be given again: not if
+        // a later input throws as it is brought up to date, nor if the function or the comparison throws.
+        var inputs = _versioned!;
+        var seen = _seen!;
+        var had = _kept;
+        var previous = _value;
+        for (var i = 0; i < inputs.Length; i++)
+        {
+            var version = inputs[i].CurrentVersion();
+            if (seen[i] != version)
+            {
+                _kept = false;
+                _value = default!;
+                seen[i] = version;
+            }
+        }
+
+        if (!_kept)
+        {
+            var evaluation = new DerivedEvaluation(reuseInputs: false);
+            var value = _compute(ref evaluation);
+
+            // A value equal to the one before is no change: the states computed from this one keep theirs.
+            if (!had || !EqualityComparer<T>.Default.Equals(previous, value))
+                _version++;
+            _value = value;
+            _kept = true;
+        }
+
+        _checked = changes;
+        return _value;
+    }
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
