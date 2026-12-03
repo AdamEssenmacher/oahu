@@ -1240,6 +1240,56 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Replacement_during_a_posted_cleanup_retry_waits_for_input_enumeration(bool retryAccepted)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        LoopHarness? replacement = null;
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            OtherThread.Run(host.Dispose);
+            var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+            source.Set(new Paused(1, () => { }));
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Dispatcher.BeforePost = () =>
+            {
+                host.Dispatcher.BeforePost = null;
+                host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+                replacement = new LoopHarness();
+            };
+        };
+
+        try
+        {
+            input.SetAndDeliver(2, snapshot: false);
+
+            var next = Assert.IsType<LoopHarness>(replacement);
+            Assert.False(workRan);
+            Assert.Equal([2], observer.Values);
+            Assert.Equal(1, input.Observers);
+            Assert.Equal(1, next.Dispatcher.PostedCount);
+
+            next.Dispatcher.RunPosted();
+            host.Dispatcher.RunPosted();
+
+            Assert.Equal(0, input.Observers);
+            Assert.Empty(host.Sink.Faults);
+            Assert.Empty(next.Sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+        }
+    }
+
     [Fact]
     public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
     {

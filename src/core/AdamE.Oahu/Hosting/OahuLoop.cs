@@ -529,8 +529,15 @@ public sealed class OahuLoop : IDisposable
     private bool PostWork(Action? action)
     {
         var work = new PostedWork(this, action);
-        var accepted = TryPostOrStop(work.Run);
-        work.Returned();
+        bool accepted;
+        // A dispatcher can create a replacement while posting, including while we are retrying cleanup after
+        // enqueueing a delivery from a custom input's observer callback.
+        using (DeferTeardown())
+        {
+            accepted = TryPostOrStop(work.Run);
+            work.Returned();
+        }
+
         if (!accepted && action is not null && ReferenceEquals(t_current, this))
             FinishEnding();
         return accepted;
