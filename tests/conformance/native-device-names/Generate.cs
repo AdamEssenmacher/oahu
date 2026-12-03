@@ -46,9 +46,16 @@ foreach (string name in typeNames)
         writer.WriteKotlin(name, $"package devicecheck\n\ndata class {name}(val value: Int)\n");
         consumer.Add($"    check({name}(42).value == 42)");
     }
+}
 
-    string expectedFileName = name + (swift ? "_.swift" : "_.kt");
-    if (!File.Exists(Path.Combine(outputDirectory, expectedFileName)))
+var actualFileNames = Directory.EnumerateFiles(outputDirectory)
+    .Select(Path.GetFileName)
+    .ToHashSet(StringComparer.Ordinal);
+string suffix = swift ? "_.swift" : "_.kt";
+foreach (string name in typeNames)
+{
+    string expectedFileName = name + suffix;
+    if (!actualFileNames.Contains(expectedFileName))
     {
         throw new InvalidOperationException($"Expected the source writer to produce {expectedFileName}.");
     }

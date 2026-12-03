@@ -9,7 +9,8 @@ namespace AdamE.Oahu.Build;
 /// directory throughout generation. Writes can run concurrently. An existing or reserved filename
 /// that matches the requested filename ignoring case causes an <see cref="IOException"/> on every
 /// operating system. The writer preserves the supplied source text and encodes it as UTF-8 without
-/// a byte order mark.
+/// a byte order mark. Ill-formed UTF-16 causes an <see cref="System.Text.EncoderFallbackException"/>
+/// before the output file is published.
 /// </remarks>
 public sealed class NativeSourceWriter
 {

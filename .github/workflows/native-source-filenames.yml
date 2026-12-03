@@ -6,6 +6,10 @@ on:
       - '.github/workflows/native-source-filenames.yml'
       - 'src/build/AdamE.Oahu.Build/**'
       - 'tests/conformance/native-device-names/**'
+      - '.editorconfig'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'NuGet.config'
       - 'global.json'
   push:
     branches: [main]
@@ -13,6 +17,10 @@ on:
       - '.github/workflows/native-source-filenames.yml'
       - 'src/build/AdamE.Oahu.Build/**'
       - 'tests/conformance/native-device-names/**'
+      - '.editorconfig'
+      - 'Directory.Build.props'
+      - 'Directory.Packages.props'
+      - 'NuGet.config'
       - 'global.json'
 
 permissions:

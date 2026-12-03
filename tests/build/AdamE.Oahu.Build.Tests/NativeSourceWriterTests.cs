@@ -1,3 +1,4 @@
+using System.Text;
 using Xunit;
 
 namespace AdamE.Oahu.Build.Tests;
@@ -97,6 +98,19 @@ public sealed class NativeSourceWriterTests : IDisposable
         Directory.Move(moved, output.FullName);
         writer.WriteKotlin("Aux", "class Aux");
         AssertSingleFile(output, "Aux_.kt", "class Aux");
+    }
+
+    [Fact]
+    public void Ill_formed_source_is_rejected_without_leaving_a_file_or_reserving_its_name()
+    {
+        var writer = new NativeSourceWriter(_directory.FullName);
+
+        Assert.Throws<EncoderFallbackException>(() => writer.WriteSwift("Aux", "struct Aux {}\n// \uD800"));
+        Assert.Empty(_directory.EnumerateFileSystemInfos());
+
+        const string source = "struct Aux {}\n// \U0001F680";
+        writer.WriteSwift("Aux", source);
+        AssertSingleFile(_directory, "Aux_.swift", source);
     }
 
     [Theory]
