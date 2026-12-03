@@ -1149,8 +1149,50 @@ public sealed class DerivedStateTests
         Assert.Equal([0], observer.Values);
         Assert.Equal(2, input.Observers);
 
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         host.Dispatcher.RunNext();
         Assert.Equal(1, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_bound_source_change_schedules_idle_loop_cleanup_after_worker_disposal(bool refusesPost)
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var sourceSubscription = source.Subscribe(new RecordingObserver<int>());
+        var input = new HandWrittenState<int>(0);
+        using var sibling = input.Subscribe(new RecordingObserver<int>(then: source.Set));
+        var derived = OahuState.Derive(input, static value => value * 2);
+        using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
+
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        if (refusesPost)
+            host.Dispatcher.Mode = PostMode.Refuses;
+
+        input.SetAndDeliver(1, snapshot: false);
+        input.SetAndDeliver(2, snapshot: false);
+
+        Assert.Equal(2, source.Current);
+        Assert.Equal(2, input.Observers);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        if (refusesPost)
+        {
+            Assert.Equal(1, host.Dispatcher.Refusals);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            host.Dispose();
+        }
+        else
+        {
+            Assert.Equal(1, host.Dispatcher.PostedCount);
+            host.Dispatcher.RunNext();
+        }
+
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
 
