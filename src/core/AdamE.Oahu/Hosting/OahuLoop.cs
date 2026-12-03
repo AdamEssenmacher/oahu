@@ -231,19 +231,26 @@ public sealed class OahuLoop : IDisposable
     {
         get
         {
-            var loop = t_current;
-            if (loop is not null)
-            {
-                if (loop.Is(Disposed))
-                    loop.Unregister();
-                else
-                    loop.DropWorkIfEnded();
-            }
-
+            ObserveCurrentThreadShutdown();
             // Releasing a custom subscription can enter the host and install another loop.
-            return t_current;
+            return CurrentThreadBinding;
         }
     }
+
+    internal static void ObserveCurrentThreadShutdown()
+    {
+        if (t_current is not { } loop)
+            return;
+
+        if (loop.Is(Disposed))
+            loop.Unregister();
+        else
+            loop.FinishShutdownIfEnded();
+    }
+
+    // Source mutations use this inside their binding locks, after any shutdown callbacks have run.
+    internal static OahuLoop? CurrentThreadBinding =>
+        t_current is { } loop && !loop.Is(Disposed) ? loop : null;
 
     /// <summary>
     /// Returns a diagnostic for the first fault raised on this loop, or <see langword="null"/> while the loop has
@@ -419,7 +426,7 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
         {
             entry.Drop();
-            DropWorkIfEnded();
+            FinishShutdownIfEnded();
             return;
         }
 
@@ -438,7 +445,7 @@ public sealed class OahuLoop : IDisposable
 
         // A refusal stops the loop, and a turn run inside TryPost faults it: either way the queue goes. No turn is
         // running here, since the loop posts only between turns.
-        DropWorkIfEnded();
+        FinishShutdownIfEnded();
     }
 
     /// <summary>
@@ -469,7 +476,7 @@ public sealed class OahuLoop : IDisposable
         var accepted = TryPostOrStop(work.Run);
         work.Returned();
         if (!accepted && ReferenceEquals(t_current, this))
-            DropWorkIfEnded();
+            FinishShutdownIfEnded();
     }
 
     /// <summary>
@@ -486,7 +493,7 @@ public sealed class OahuLoop : IDisposable
         CheckThread(DrainedOffThreadMessage);
         if (_turnRunning)
             return;
-        if (DropWorkIfEnded())
+        if (FinishShutdownIfEnded())
             return;
 
         RunTurn();
@@ -506,7 +513,7 @@ public sealed class OahuLoop : IDisposable
         if (_dispatcher.IsOnThread)
         {
             // The owner may be using a bound source after a worker ended the loop, without ever running the posted turn.
-            DropWorkIfEnded();
+            FinishShutdownIfEnded();
             return;
         }
 
@@ -615,7 +622,7 @@ public sealed class OahuLoop : IDisposable
     {
         (_inputWatches ??= new()).Add(watch, s_watchingInputsMark);
         // An input's Subscribe, or a worker, can end the loop while the watch is being attached.
-        DropWorkIfEnded();
+        FinishShutdownIfEnded();
     }
 
     internal void UntrackInputWatch(IOahuInputWatch watch) => _inputWatches?.Remove(watch);
@@ -631,13 +638,22 @@ public sealed class OahuLoop : IDisposable
             watch.Key.ReleaseInputs();
     }
 
-    // The loop's thread only. A worker can end it at any time, including while a source is checking a batch.
+    // The loop's thread only. This drops queued work without running user code, including during a source's commit.
     internal bool DropWorkIfEnded()
     {
         if (TakesWork)
             return false;
 
         DropQueueUnlessFinishing();
+        return true;
+    }
+
+    // The loop's thread only, at a point where custom subscription disposal can run.
+    internal bool FinishShutdownIfEnded()
+    {
+        if (!DropWorkIfEnded())
+            return false;
+
         ReleaseInputWatchesIfIdle();
         return true;
     }
@@ -703,7 +719,7 @@ public sealed class OahuLoop : IDisposable
             {
                 // A fault reported by a worker may reach the owner's thread first through this action.
                 if (_dispatcher.IsOnThread && !_posting)
-                    DropWorkIfEnded();
+                    FinishShutdownIfEnded();
                 throw posting;
             });
         }
@@ -767,7 +783,7 @@ public sealed class OahuLoop : IDisposable
         _turnPosted = false;
         if (_turnRunning)
             return;
-        if (DropWorkIfEnded())
+        if (FinishShutdownIfEnded())
             return;
 
         RunTurn();
@@ -806,7 +822,7 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (DropWorkIfEnded())
+        if (FinishShutdownIfEnded())
             return;
 
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
@@ -891,7 +907,7 @@ public sealed class OahuLoop : IDisposable
             _turnRunning = false;
             _countKeyedListOperations = false;
             DeliveryLimitExceeded = false;
-            DropWorkIfEnded();
+            FinishShutdownIfEnded();
 
             // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop.

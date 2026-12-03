@@ -249,9 +249,9 @@ internal sealed class DerivedState<T>
         var loop = Volatile.Read(ref _loop)!;
         if (!loop.TakesWork)
         {
-            // A worker can end the loop, but only its own thread can drop the queue.
+            // A worker can end the loop, but only its own thread can finish cleanup.
             if (loop.IsOnThread)
-                loop.DropWorkIfEnded();
+                loop.FinishShutdownIfEnded();
             return;
         }
 

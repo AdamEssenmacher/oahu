@@ -655,6 +655,69 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_state_keeps_the_binding_made_by_a_custom_input_disposer()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value);
+        using var watch = derived.Subscribe(new RecordingObserver<int>());
+        var state = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        LoopHarness? replacement = null;
+        IDisposable? subscription = null;
+        input.Disposing = () =>
+        {
+            using (var first = new LoopHarness())
+                subscription = state.Subscribe(observer);
+            replacement = new LoopHarness();
+        };
+        OtherThread.Run(host.Dispose);
+
+        state.Set(1);
+        using var current = Assert.IsType<LoopHarness>(replacement);
+        using var cleanup = subscription;
+        current.Dispatcher.RunPosted();
+
+        Assert.Equal(1, state.Current);
+        Assert.Equal([0], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(current.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_keyed_list_keeps_the_binding_made_by_a_custom_input_disposer()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(input, value => value);
+        using var watch = derived.Subscribe(new RecordingObserver<int>());
+        var list = new KeyedListSource<KeyedListSourceTests.Row>();
+        var row = new KeyedListSourceTests.Row("a", "A");
+        var observer = new RecordingObserver<IReadOnlyList<ListOp<KeyedListSourceTests.Row>>>();
+        LoopHarness? replacement = null;
+        IDisposable? subscription = null;
+        input.Disposing = () =>
+        {
+            using (var first = new LoopHarness())
+                subscription = list.Subscribe(observer);
+            replacement = new LoopHarness();
+        };
+        OtherThread.Run(host.Dispose);
+
+        list.Reconcile([row]);
+        using var current = Assert.IsType<LoopHarness>(replacement);
+        using var cleanup = subscription;
+        var anotherRow = new KeyedListSourceTests.Row("b", "B");
+        list.Reconcile([row, anotherRow]);
+        current.Dispatcher.RunPosted();
+
+        Assert.Equal([row, anotherRow], list.Items);
+        Assert.IsType<ListOp<KeyedListSourceTests.Row>.Clear>(Assert.Single(Assert.Single(observer.Values)));
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(current.Sink.Faults);
+    }
+
+    [Fact]
     public void Shutdown_during_input_attachment_releases_the_obtained_watch_and_skips_the_rest()
     {
         using var host = new LoopHarness();

@@ -298,6 +298,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
         boundHere = false;
+        // Cleanup can subscribe to this source, so run it before taking the lock and checking the binding.
+        OahuLoop.ObserveCurrentThreadShutdown();
         lock (_observers)
         {
             var loop = _loop;
@@ -306,7 +308,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
             if (EqualityComparer<T>.Default.Equals(_current, value))
                 return null;
 
-            var here = OahuLoop.ForCurrentThread;
+            var here = OahuLoop.CurrentThreadBinding;
             if (here is null)
             {
                 Write(value);
