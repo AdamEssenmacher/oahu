@@ -167,6 +167,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
+            using var teardown = OahuLoop.DeferTeardown(finishOnRefusal: true);
             loop = SetUnbound(value, out var boundHere);
             if (loop is null)
                 return;
@@ -313,7 +314,6 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     private OahuLoop? SetUnbound(T value, out bool boundHere)
     {
         boundHere = false;
-        using var teardown = OahuLoop.DeferTeardown();
         lock (_observers)
         {
             var loop = _loop;

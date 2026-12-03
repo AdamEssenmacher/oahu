@@ -435,6 +435,7 @@ public sealed class OahuLoop : IDisposable
     /// a posted turn or posted work arrives, an operation on a bound source checks its thread, the owner disposes
     /// the old loop, or the owner creates a replacement. If a nested message pump reaches posted cleanup under a
     /// source's binding lock, the loop drops its queued work and posts a cleanup retry after binding exits.
+    /// If the dispatcher refuses it, a completed source change can release the inputs on the owner thread.
     /// Creating a replacement can run custom subscription disposal code from the old loop. If the owner never
     /// reaches a cleanup point, the watches can remain attached.
     /// </para>
@@ -525,13 +526,14 @@ public sealed class OahuLoop : IDisposable
     }
 
     // A null action posts only an owner-thread cleanup checkpoint for a loop that has ended.
-    private void PostWork(Action? action)
+    private bool PostWork(Action? action)
     {
         var work = new PostedWork(this, action);
         var accepted = TryPostOrStop(work.Run);
         work.Returned();
         if (!accepted && action is not null && ReferenceEquals(t_current, this))
             FinishEnding();
+        return accepted;
     }
 
     /// <summary>
@@ -708,14 +710,15 @@ public sealed class OahuLoop : IDisposable
             DropEntries();
     }
 
-    // Create this scope before taking a source lock that can call user code, or before posting a delivery turn.
-    internal static TeardownDeferral DeferTeardown()
+    // Protect source binding and delivery posting. Only a scope that ends after the source change can finish a
+    // refused cleanup retry there. A scope around TryPost can still be inside a mutation or a custom input callback.
+    internal static TeardownDeferral DeferTeardown(bool finishOnRefusal = false)
     {
         t_teardownDeferrals++;
-        return default;
+        return new TeardownDeferral(finishOnRefusal);
     }
 
-    internal readonly struct TeardownDeferral : IDisposable
+    internal readonly struct TeardownDeferral(bool finishOnRefusal) : IDisposable
     {
         public void Dispose()
         {
@@ -733,7 +736,10 @@ public sealed class OahuLoop : IDisposable
             if (deferred is not null)
             {
                 foreach (var loop in deferred)
-                    loop.PostWork(action: null);
+                {
+                    if (!loop.PostWork(action: null) && finishOnRefusal)
+                        loop.FinishEnding();
+                }
             }
 
             if (retryReplacement)

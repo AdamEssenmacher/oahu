@@ -1169,6 +1169,77 @@ public sealed class DerivedStateTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Refused_posted_cleanup_runs_after_the_source_change(bool replaceDuringBinding)
+    {
+        using var host = new LoopHarness();
+        LoopHarness? replacement = null;
+        var valuesSeenByDisposer = new List<int>();
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            host.Dispatcher.RunNext();
+            if (replaceDuringBinding)
+                replacement = new LoopHarness();
+        }));
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => valuesSeenByDisposer.Add(source.Current.Number),
+        };
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+        host.Dispatcher.Mode = PostMode.Refuses;
+
+        try
+        {
+            source.Set(new Paused(2, () => { }));
+
+            Assert.Equal(1, host.Dispatcher.Refusals);
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            Assert.Equal(0, input.Observers);
+            Assert.Equal([2], valuesSeenByDisposer);
+            Assert.Equal([2], observer.Values);
+            Assert.Empty(host.Sink.Faults);
+        }
+        finally
+        {
+            replacement?.Dispose();
+            replacement?.Dispatcher.RunPosted();
+        }
+    }
+
+    [Fact]
+    public void Refused_posted_cleanup_during_delivery_posting_leaves_the_input_enumeration_intact()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            OtherThread.Run(host.Dispose);
+            var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+            source.Set(new Paused(1, () => { }));
+            host.Dispatcher.Mode = PostMode.Refuses;
+        };
+
+        input.SetAndDeliver(2, snapshot: false);
+
+        Assert.False(workRan);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(2, host.Dispatcher.Refusals);
+        Assert.Equal(1, input.Observers);
+        host.Dispose();
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
     {
