@@ -536,6 +536,19 @@ public sealed class OahuLoop : IDisposable
         {
             accepted = TryPostOrStop(work.Run);
             work.Returned();
+
+            // TryPost can pump an older callback for this loop. The accepted retry already provides the
+            // checkpoint it requested, so don't post it again as the scope exits.
+            var replacementRetry = ReferenceEquals(action, s_retryReplacementTeardown);
+            if (accepted && (action is null || replacementRetry))
+            {
+                t_deferredPostedTeardown?.Remove(this);
+                if (replacementRetry && ReferenceEquals(t_replacementTeardownRetryLoop, this))
+                {
+                    t_retryReplacementTeardown = false;
+                    t_replacementTeardownRetryLoop = null;
+                }
+            }
         }
 
         if (!accepted && action is not null && ReferenceEquals(t_current, this))

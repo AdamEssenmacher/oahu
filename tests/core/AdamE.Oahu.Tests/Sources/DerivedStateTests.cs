@@ -1290,6 +1290,42 @@ public sealed class DerivedStateTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Posted_cleanup_coalesces_requests_pumped_during_a_retry(bool retryAccepted)
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        host.Loop.Post(() => workRan = true);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+
+        var attempts = 0;
+        host.Dispatcher.BeforePost = () =>
+        {
+            // A dispatcher may pump earlier work before accepting a new callback. Bound the pump so a
+            // regression fails the assertion instead of overflowing the test thread's stack.
+            if (++attempts < 8 && host.Dispatcher.PostedCount != 0)
+                host.Dispatcher.RunNext();
+        };
+        host.Dispatcher.Mode = retryAccepted ? PostMode.Queues : PostMode.Refuses;
+        var source = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunNext));
+        source.Set(new Paused(1, () => { }));
+        host.Dispatcher.BeforePost = null;
+
+        Assert.Equal(retryAccepted ? 1 : 2, attempts);
+        Assert.Equal(retryAccepted ? 1 : 0, input.Observers);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([2], observer.Values);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
     {
