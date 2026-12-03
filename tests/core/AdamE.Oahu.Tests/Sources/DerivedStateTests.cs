@@ -2491,26 +2491,31 @@ public sealed class DerivedStateTests
     {
         // Read from 128 KiB above the depth where the runtime stops calling the stack safe. One level of the largest
         // values must fit there, so the read works and does not throw.
-        OnThread(1024, () =>
+        const int StackKb = 4096;
+        const int MarginKb = 128;
+        OnThread(StackKb, () =>
         {
             IOahuState<Huge> Leaf() =>
                 handWritten ? new HandWrittenState<Huge>(Huge.Of(1)) : new StateSource<Huge>(Huge.Of(1));
 
             var last = OahuState.Derive(Leaf(), Leaf(), Leaf(), Leaf(), static (a, b, c, d) => d);
+
+            // How deep this recursion gets before the check fails says how much stack one of its frames takes, which
+            // differs between a Debug and a Release build. From that, how many frames make up the margin.
+            var deepest = Descend(0, readAt: -1);
+            var frames = (int)Math.Ceiling(MarginKb / ((double)StackKb / deepest));
+            Assert.InRange(frames, 1, deepest - 1);
+
             var outcome = "nothing";
-            Descend(0);
+            Descend(0, readAt: deepest - frames);
             Assert.Equal("read", outcome);
 
-            // Returns how many frames of 1 KiB lie between this one and the first where the check fails.
-            int Descend(int depth)
+            // Returns the depth at which the runtime's check first fails.
+            int Descend(int depth, int readAt)
             {
                 Span<byte> padding = stackalloc byte[1024];
                 padding[depth % padding.Length] = 1;
-                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
-                    return 0;
-
-                var above = Descend(depth + 1) + 1;
-                if (above == 128)
+                if (depth == readAt)
                 {
                     try
                     {
@@ -2520,10 +2525,16 @@ public sealed class DerivedStateTests
                     {
                         outcome = nameof(InsufficientExecutionStackException);
                     }
+
+                    return depth;
                 }
 
+                if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    return depth;
+
+                var deepestBelow = Descend(depth + 1, readAt);
                 GC.KeepAlive(padding[0]);
-                return above;
+                return deepestBelow;
             }
         });
     }
