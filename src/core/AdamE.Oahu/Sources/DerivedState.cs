@@ -561,7 +561,8 @@ internal sealed class DerivedState<T>
         }
 
         // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones are then
-        // kept, to be released when the loop's owner tries again.
+        // kept. The loop's owner releases them when it tries again, if this state has an input that is not Oahu's
+        // own.
         inputs[index] = null;
     }
 

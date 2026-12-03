@@ -44,19 +44,22 @@ namespace AdamE.Oahu;
 /// <b>Depth.</b> A derived state over sources has a depth of 1, and a derived state over other derived states is
 /// one deeper than its deepest input. A derived state may be at most 256 deep: making a deeper one throws an
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
-/// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
-/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
-/// stack than its thread has inside the limit. Each step that goes a level deeper to read a state or to start
-/// watching one first asks the runtime whether enough stack is left, and throws an
-/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. The check tells only
-/// whether a fixed reserve is left, and one level takes about five times the size of a struct value. So a derived
-/// state's value, and each of its inputs' values, may be a struct of at most 4 KiB: making one with a larger
-/// struct throws an <see cref="InvalidOperationException"/>.
-/// Carry a larger value in a reference type, such as a record class. Disposing a subscription takes the same stack
-/// however deep the graph is, through watches and subscriptions of Oahu's own. An input that is not Oahu's own,
-/// whose disposable runs code that disposes a subscription in its turn, takes stack for each such one in a row.
-/// Compute a long fold, such as a total over the items of a list, in one derived state over the list. An input
-/// that is not Oahu's own counts as a source, whatever it is computed from.
+/// and a stack overflow ends the process. Compute a long fold, such as a total over the items of a list, in one
+/// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
+/// </para>
+/// <para>
+/// <b>Stack.</b> The depth limit bounds the number of levels, not the stack each one takes: a level takes more
+/// stack the larger the struct values it carries, so a deep graph of large structs can need more stack than its
+/// thread has inside the limit. Reading a state, and starting to watch one, first ask the runtime at each level
+/// whether enough stack is left, and throw an <see cref="InsufficientExecutionStackException"/> if not; in a
+/// delivery that is a fault. Collecting a change, and checking the inputs' threads, do not ask: they carry no value,
+/// and the depth limit bounds the stack they take. The runtime tells only whether a fixed reserve is left, and one
+/// level takes several times the size of the struct values it carries, the most where several inputs are large
+/// structs and are not Oahu's own. So a derived state's value, and each of its inputs' values, may be a struct of
+/// at most 4 KiB: making one with a larger struct throws an <see cref="InvalidOperationException"/>. Carry a larger
+/// value in a reference type, such as a record class. Disposing a subscription takes the same stack however deep
+/// the graph is, through watches and subscriptions of Oahu's own. An input that is not Oahu's own, whose
+/// disposable runs code that disposes a subscription in its turn, takes stack for each such one in a row.
 /// </para>
 /// <para>
 /// <b>Lifetime.</b> A derived state watches its inputs only while it has observers, or a derived state over it does,
