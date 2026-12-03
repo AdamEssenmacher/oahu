@@ -17,7 +17,8 @@ public sealed class StateSourcePublicationTests
     public void Write_stores_the_value_before_publishing_its_version_with_release_semantics()
     {
         var source = typeof(StateSource<int>);
-        var write = source.GetMethod("Write", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var write = source.GetMethod("Write", BindingFlags.Instance | BindingFlags.NonPublic);
+        Assert.True(write is not null, "Expected to find the private StateSource.Write method.");
 
         Assert.Equal(
             [(OpCodes.Stfld, source, "_current"), (OpCodes.Ldflda, source, "_version"),
@@ -32,6 +33,7 @@ public sealed class StateSourcePublicationTests
         var watched = source.GetInterfaceMap(typeof(IOahuWatchedState));
         var currentVersion = Array.FindIndex(watched.InterfaceMethods,
             method => method.Name == nameof(IOahuWatchedState.CurrentVersion));
+        Assert.True(currentVersion >= 0, "Expected to find IOahuWatchedState.CurrentVersion in the interface map.");
 
         Assert.Equal(
             [(OpCodes.Ldflda, source, "_version"), (OpCodes.Call, typeof(Volatile), nameof(Volatile.Read))],
