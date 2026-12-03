@@ -646,6 +646,33 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_subscribe_after_the_loop_faults_replays_a_custom_inputs_current_computed_value()
+    {
+        using var host = new LoopHarness();
+        var input = new HandWrittenState<int>(1);
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var existing = new RecordingObserver<int>();
+        using var existingSubscription = doubled.Subscribe(existing);
+        var newWatches = 0;
+        input.Subscribing = () => newWatches++;
+
+        var failure = new InvalidOperationException("The loop faulted.");
+        host.Loop.RaiseFault(failure);
+        input.Value = 2;
+        var observer = new RecordingObserver<int>();
+        using var subscription = doubled.Subscribe(observer);
+
+        Assert.Equal([4], observer.Values);
+        Assert.Equal([2], existing.Values);
+        Assert.Equal(0, newWatches);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        // The fault posts termination, and the replay posts no delivery turn.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Same(failure, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
     public void Tracking_custom_input_watches_does_not_keep_an_abandoned_graph_alive()
     {
         using var host = new LoopHarness();
