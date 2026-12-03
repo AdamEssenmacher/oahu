@@ -265,15 +265,25 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         StateWatch.NoteChange();
     }
 
-    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
+    Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
-            ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        watch = null;
+        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop);
+        if (loop is null)
+            return new InvalidOperationException(NoLoopMessage);
+
+        try
+        {
+            loop.CheckThread(SubscribedOffThreadMessage);
+        }
+        catch (OahuFaultException fault)
+        {
+            return fault;
+        }
 
         (_watchers ??= []).Add(watcher);
-        return new Watching(this, loop, watcher);
+        watch = new Watching(this, loop, watcher);
+        return null;
     }
 
     // For the editable source's edit, which binds as a subscribe does, so that the thread is checked before its accept

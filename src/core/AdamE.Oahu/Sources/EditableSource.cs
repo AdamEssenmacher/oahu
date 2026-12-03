@@ -103,5 +103,6 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
 
     long IOahuWatchedState.CurrentVersion() => ((IOahuWatchedState)_state).CurrentVersion();
 
-    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher) => ((IOahuWatchedState)_state).Watch(watcher);
+    Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch) =>
+        ((IOahuWatchedState)_state).TryWatch(watcher, out watch);
 }

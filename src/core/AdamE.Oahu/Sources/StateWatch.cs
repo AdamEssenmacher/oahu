@@ -14,9 +14,14 @@ internal interface IOahuWatchedState
 
     /// <summary>
     /// Starts telling <paramref name="watcher"/> of each change. It binds the state and checks the thread as a
-    /// subscribe does, and replays nothing. Disposing the result stops it, on the loop's thread.
+    /// subscribe does, and replays nothing. Disposing <paramref name="watch"/> stops it, on the loop's thread.
     /// </summary>
-    IDisposable Watch(IOahuStateWatcher watcher);
+    /// <returns>
+    /// Null, or why the state refused the watch, and then <paramref name="watch"/> is null. The refusal is returned
+    /// and not thrown: a derived state watches its inputs level by level, and an exception handler at each level,
+    /// to release what that level had watched, would run on top of the stack the failure left, and overflow it.
+    /// </returns>
+    Exception? TryWatch(IOahuStateWatcher watcher, out IDisposable? watch);
 
     /// <summary>
     /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
@@ -32,6 +37,9 @@ internal interface IOahuWatchedState
     /// </summary>
     long CurrentVersion();
 }
+
+/// <summary>Has a watcher hear of one input's changes, as <see cref="StateWatch.Attach"/> does.</summary>
+internal delegate Exception? WatchInput(IOahuStateWatcher watcher, out IDisposable? watch);
 
 /// <summary>What a watched state, or the observer of any other state, tells a derived state.</summary>
 internal interface IOahuStateWatcher
@@ -54,6 +62,29 @@ internal interface IOahuStateWatcher
 
 internal static class StateWatch
 {
+    private const string OutOfStackMessage =
+        "A derived state ran out of stack. Reading, subscribing to and changing a derived state take stack for each " +
+        "derived state it is computed through, and more the larger a struct value is. Make the graph shallower, or " +
+        "carry large values in a reference type, such as a record class.";
+
+    /// <summary>
+    /// Throws if the thread is nearly out of stack. Called by each step that goes one derived state deeper, before
+    /// it changes anything, so that a graph too deep for its thread fails with an exception that can be caught. A
+    /// stack overflow ends the process.
+    /// </summary>
+    /// <exception cref="InsufficientExecutionStackException">The thread is nearly out of stack.</exception>
+    internal static void EnsureStack()
+    {
+        if (OutOfStack() is { } failure)
+            throw failure;
+    }
+
+    /// <summary>As <see cref="EnsureStack"/>, giving the exception to the caller to return and not throw.</summary>
+    internal static InsufficientExecutionStackException? OutOfStack() =>
+        System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            ? null
+            : new InsufficientExecutionStackException(OutOfStackMessage);
+
     // Moves on every change of every source, on any thread. A derived state that has checked its inputs since the
     // last move need not check them again, so one change costs each derived state one check, whatever the paths.
     private static long s_changes;
@@ -116,7 +147,7 @@ internal static class StateWatch
     /// overflows a 512 KB stack at about 1,900 levels in a Release build on arm64, so this leaves room for larger
     /// frames: a Debug build, another processor, the functions' own locals. It does not make a graph safe whatever
     /// its values are: a level's frames grow with the size of a struct value, and 256 levels of 1 KiB structs
-    /// overflow a 1 MiB stack.
+    /// need more than a 1 MiB stack. <see cref="EnsureStack"/> is what keeps that from ending the process.
     /// </summary>
     internal const int MaxDepth = 256;
 
@@ -127,8 +158,24 @@ internal static class StateWatch
     /// Has <paramref name="watcher"/> hear of the changes of <paramref name="input"/>: as it changes, if it is a state
     /// of Oahu's own, and otherwise as it delivers.
     /// </summary>
-    internal static IDisposable Attach<T>(IOahuState<T> input, IOahuStateWatcher watcher) =>
-        input is IOahuWatchedState watched ? watched.Watch(watcher) : input.Subscribe(new Delivered<T>(watcher));
+    /// <returns>Null, or why the input refused, as <see cref="IOahuWatchedState.TryWatch"/> says.</returns>
+    internal static Exception? Attach<T>(IOahuState<T> input, IOahuStateWatcher watcher, out IDisposable? watch)
+    {
+        if (input is IOahuWatchedState watched)
+            return watched.TryWatch(watcher, out watch);
+
+        // The one place an input's own code runs. Caught here, at the level it was thrown, and handed back.
+        try
+        {
+            watch = input.Subscribe(new Delivered<T>(watcher));
+            return null;
+        }
+        catch (Exception refusal)
+        {
+            watch = null;
+            return refusal;
+        }
+    }
 
     // The observer a derived state gives a state that cannot be watched. Such a state never completes or fails; one
     // that does anyway tells the derived state nothing.

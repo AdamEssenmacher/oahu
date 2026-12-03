@@ -44,8 +44,10 @@ namespace AdamE.Oahu;
 /// one deeper than its deepest input. A derived state may be at most 256 deep: making a deeper one throws an
 /// <see cref="InvalidOperationException"/>. Reading, subscribing to and changing a graph take stack for each level,
 /// and a stack overflow ends the process. The limit bounds the number of levels, not the stack each one takes: a
-/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can overflow
-/// inside the limit. Compute a long fold, such as a total over the items of a list, in one
+/// level takes more stack the larger a struct value it carries, so a deep graph of large structs can need more
+/// stack than its thread has inside the limit. Each step that goes a level deeper, in a read, a subscribe or a
+/// release, first asks the runtime whether enough stack is left, and throws an
+/// <see cref="InsufficientExecutionStackException"/> if not; in a delivery that is a fault. Compute a long fold, such as a total over the items of a list, in one
 /// derived state over the list. An input that is not Oahu's own counts as a source, whatever it is computed from.
 /// </para>
 /// <para>
@@ -98,7 +100,7 @@ public static class OahuState
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
-            [watcher => StateWatch.Attach(input, watcher)],
+            [(IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(input, watcher, out watch)],
             StateWatch.DepthOver(input),
             input);
     }
@@ -119,7 +121,10 @@ public static class OahuState
 
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
-            [watcher => StateWatch.Attach(first, watcher), watcher => StateWatch.Attach(second, watcher)],
+            [
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+            ],
             Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),
             first, second);
     }
@@ -144,9 +149,9 @@ public static class OahuState
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third)),
             [
-                watcher => StateWatch.Attach(first, watcher),
-                watcher => StateWatch.Attach(second, watcher),
-                watcher => StateWatch.Attach(third, watcher),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(third, watcher, out watch),
             ],
             Math.Max(StateWatch.DepthOver(first), Math.Max(StateWatch.DepthOver(second), StateWatch.DepthOver(third))),
             first, second, third);
@@ -178,10 +183,10 @@ public static class OahuState
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third), evaluation.Read(fourth)),
             [
-                watcher => StateWatch.Attach(first, watcher),
-                watcher => StateWatch.Attach(second, watcher),
-                watcher => StateWatch.Attach(third, watcher),
-                watcher => StateWatch.Attach(fourth, watcher),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(first, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(second, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(third, watcher, out watch),
+                (IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(fourth, watcher, out watch),
             ],
             Math.Max(
                 Math.Max(StateWatch.DepthOver(first), StateWatch.DepthOver(second)),

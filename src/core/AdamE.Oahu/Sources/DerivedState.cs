@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -37,7 +38,7 @@ internal sealed class DerivedState<T>
         "fold, such as a total over the items of a list, in one derived state over the list.";
 
     private readonly DerivedComputation<T> _compute;
-    private readonly Func<IOahuStateWatcher, IDisposable>[] _attach;
+    private readonly WatchInput[] _attach;
     private readonly int _depth;
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
@@ -81,7 +82,7 @@ internal sealed class DerivedState<T>
     /// <param name="inputs">The states read by <paramref name="compute"/>, in order.</param>
     internal DerivedState(
         DerivedComputation<T> compute,
-        Func<IOahuStateWatcher, IDisposable>[] attach,
+        WatchInput[] attach,
         int depth,
         params object[] inputs)
     {
@@ -119,7 +120,7 @@ internal sealed class DerivedState<T>
                 return UpToDate();
 
             var evaluation = new DerivedEvaluation(_hasSharedInputs);
-            return _compute(ref evaluation);
+            return Compute(ref evaluation);
         }
     }
 
@@ -130,7 +131,14 @@ internal sealed class DerivedState<T>
     DerivedLeafRange IDerivedStateNode.LeafRange => _leafRange;
 
     T IOahuDerivedState<T>.Evaluate(ref DerivedEvaluation evaluation) =>
-        _versioned is not null ? UpToDate() : _compute(ref evaluation);
+        _versioned is not null ? UpToDate() : Compute(ref evaluation);
+
+    // For a state that keeps nothing. Each derived input the function reads is one level deeper.
+    private T Compute(ref DerivedEvaluation evaluation)
+    {
+        StateWatch.EnsureStack();
+        return _compute(ref evaluation);
+    }
 
     bool IOahuWatchedState.IsVersioned => _versioned is not null;
 
@@ -148,6 +156,9 @@ internal sealed class DerivedState<T>
         var changes = StateWatch.Changes;
         if (_kept && _checked == changes)
             return _value;
+
+        // Each input brought up to date below is one level deeper, and so is each one the function reads.
+        StateWatch.EnsureStack();
 
         // Each input is brought up to date here, which is what makes one read compute each state once. The versions
         // are taken before the function reads the values: a version that is older than its value only costs another
@@ -192,27 +203,52 @@ internal sealed class DerivedState<T>
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread();
-        WatchInputs(loop);
+        if (WatchInputs(loop) is { } refusal)
+            ExceptionDispatchInfo.Throw(refusal);
+
+        // The inputs are released after the handler has ended, not inside it: a handler runs on top of the stack the
+        // failure left, and releasing a deep graph there could overflow it.
         T value;
+        ExceptionDispatchInfo? failed = null;
         try
         {
             value = Current;
         }
-        catch
+        catch (Exception failure)
+        {
+            failed = ExceptionDispatchInfo.Capture(failure);
+            value = default!;
+        }
+
+        if (failed is not null)
         {
             StopWatchingIfUnused();
-            throw;
+            failed.Throw();
         }
 
         return _observers.Add(loop, observer, value);
     }
 
-    IDisposable IOahuWatchedState.Watch(IOahuStateWatcher watcher)
+    Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
-        var loop = BindAndCheckThread();
-        WatchInputs(loop);
+        watch = null;
+        OahuLoop loop;
+        try
+        {
+            loop = BindAndCheckThread();
+        }
+        catch (Exception refusal) when (refusal is InvalidOperationException)
+        {
+            // No loop, another thread, or busy: thrown and caught at this level, and handed back.
+            return refusal;
+        }
+
+        if (WatchInputs(loop) is { } failure)
+            return failure;
+
         (_watchers ??= []).Add(watcher);
-        return new Watching(this, loop, watcher);
+        watch = new Watching(this, loop, watcher);
+        return null;
     }
 
     int IOahuWatchedState.Depth => _depth;
@@ -225,6 +261,9 @@ internal sealed class DerivedState<T>
         // Several paths from one change reach this state; the first one is enough.
         if (!_loop!.TakesWork || _lastChange == change)
             return;
+
+        // No stack check here, unlike the other steps that go a level deeper: this one carries no value and stops at
+        // an input that is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
         _lastChange = change;
 
         changed.Add(this);
@@ -287,24 +326,32 @@ internal sealed class DerivedState<T>
         return loop;
     }
 
-    private void WatchInputs(OahuLoop loop)
+    // Starts watching the inputs, unless it is watching them. Returns null, or why an input refused, and then no
+    // input stays watched. The refusal comes back as a value from every level, as TryWatch says.
+    private Exception? WatchInputs(OahuLoop loop)
     {
         if (_inputs is not null)
-            return;
+            return null;
+
+        // Each derived input watched below is one level deeper.
+        if (StateWatch.OutOfStack() is { } outOfStack)
+            return outOfStack;
 
         var inputs = new IDisposable[_attach.Length];
-        var attached = 0;
         _switching = true;
         try
         {
-            for (; attached < inputs.Length; attached++)
-                inputs[attached] = _attach[attached](this);
-        }
-        catch
-        {
-            // An input refused the watch, as one bound to another thread's loop does. None may stay watched.
-            Release(loop, inputs.AsSpan(0, attached));
-            throw;
+            for (var attached = 0; attached < inputs.Length; attached++)
+            {
+                if (_attach[attached](this, out var watch) is { } refusal)
+                {
+                    // As one bound to another thread's loop does. None may stay watched.
+                    Release(loop, inputs.AsSpan(0, attached));
+                    return refusal;
+                }
+
+                inputs[attached] = watch!;
+            }
         }
         finally
         {
@@ -312,6 +359,7 @@ internal sealed class DerivedState<T>
         }
 
         _inputs = inputs;
+        return null;
     }
 
     private void StopWatchingIfUnused()
@@ -319,6 +367,8 @@ internal sealed class DerivedState<T>
         if (_observers.Live > 0 || _watchers is { Count: > 0 } || _inputs is not { } inputs)
             return;
 
+        // Each derived input released below is one level deeper. Thrown before anything is released here.
+        StateWatch.EnsureStack();
         _inputs = null;
         _switching = true;
         try
