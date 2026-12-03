@@ -400,14 +400,16 @@ public sealed class ContractRecordAnalyzerTests
         await AssertDiagnostic(compilation, "OAHU001", "Count");
     }
 
-    [Fact]
-    public async Task Reports_a_referenced_setter_in_the_contract_document()
+    [Theory]
+    [InlineData("")]
+    [InlineData("partial ")]
+    public async Task Reports_a_referenced_setter_on_a_single_declaration_interface(string modifier)
     {
         var token = TestContext.Current.CancellationToken;
-        var contract = CSharpSyntaxTree.ParseText("""
+        var contract = CSharpSyntaxTree.ParseText($$"""
             using AdamE.Oahu;
             [OahuContract]
-            public interface IView { IOahuState<Item> Current { get; } }
+            public {{modifier}}interface IView { IOahuState<Item> Current { get; } }
             """, path: "Contract.cs", cancellationToken: token);
         var value = CSharpSyntaxTree.ParseText("""
             public record Item { public int Count { get; set; } }
@@ -417,6 +419,129 @@ public sealed class ContractRecordAnalyzerTests
         var diagnostic = Assert.Single(await GetDocumentDiagnostics(compilation, contract, new ContractRecordAnalyzer()));
         Assert.Equal("OAHU001", diagnostic.Id);
         Assert.Equal("IView", DiagnosticText(diagnostic));
+    }
+
+    [Theory]
+    [InlineData("public record Item { public int Count { get; set; } }", "OAHU001", false)]
+    [InlineData("public record Item { public int Count { get; set; } }", "OAHU001", true)]
+    [InlineData("public record Item { public int Count { get; init; } }", "OAHU002", false)]
+    [InlineData("public record Item { public int Count { get; init; } }", "OAHU002", true)]
+    [InlineData("public record struct Item(int Count);", "OAHU003", false)]
+    [InlineData("public record struct Item(int Count);", "OAHU003", true)]
+    public async Task Reports_a_referenced_violation_on_the_member_of_a_partial_contract(
+        string valueDeclaration, string id, bool membersFirst)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var declaration = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public partial interface IView { }
+            """, path: "Contract.cs", cancellationToken: token);
+        var members = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            public partial interface IView { IOahuState<Item> Current { get; } }
+            """, path: "Contract.Members.cs", cancellationToken: token);
+        var value = CSharpSyntaxTree.ParseText(valueDeclaration, path: "Item.cs", cancellationToken: token);
+        var compilation = (membersFirst ? Compile("Consumer", members, declaration) : Compile("Consumer", declaration, members))
+            .AddReferences(EmitAssembly(Compile("ItemAssembly", value)));
+        var analyzer = new ContractRecordAnalyzer();
+
+        var diagnostic = Assert.Single(await GetDocumentDiagnostics(compilation, members, analyzer));
+        Assert.Equal(id, diagnostic.Id);
+        Assert.Equal("Current", DiagnosticText(diagnostic));
+        Assert.Equal(id, Assert.Single(await GetDocumentDiagnostics(compilation, members, analyzer,
+            filterSpan: diagnostic.Location.SourceSpan)).Id);
+        Assert.Empty(await GetDocumentDiagnostics(compilation, declaration, analyzer));
+        await AssertDiagnostic(compilation, id, "Current");
+    }
+
+    [Fact]
+    public async Task Reports_each_referenced_violation_once_per_partial_declaration_that_reaches_it()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var streams = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public partial interface IView { }
+            public partial interface IView
+            {
+                IOahuState<Item> Current { get; }
+                IOahuEvents<Item> Changes { get; }
+            }
+            """, path: "Contract.cs", cancellationToken: token);
+        var methods = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            public partial interface IView { void Send(OahuList<Wrapper> values); }
+            public record Wrapper(Item Value);
+            """, path: "Contract.Methods.cs", cancellationToken: token);
+        var value = CSharpSyntaxTree.ParseText("public record Item { public int Count { get; set; } }",
+            path: "Item.cs", cancellationToken: token);
+        var compilation = Compile("Consumer", streams, methods).AddReferences(EmitAssembly(Compile("ItemAssembly", value)));
+        var analyzer = new ContractRecordAnalyzer();
+
+        var streamDiagnostic = Assert.Single(await GetDocumentDiagnostics(compilation, streams, analyzer));
+        Assert.Equal("OAHU001", streamDiagnostic.Id);
+        Assert.Contains(DiagnosticText(streamDiagnostic), new[] { "Current", "Changes" });
+
+        var methodDiagnostic = Assert.Single(await GetDocumentDiagnostics(compilation, methods, analyzer));
+        Assert.Equal("OAHU001", methodDiagnostic.Id);
+        Assert.Equal("Send", DiagnosticText(methodDiagnostic));
+
+        var diagnostics = await GetDiagnostics(compilation);
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU001", diagnostic.Id));
+    }
+
+    [Theory]
+    [InlineData(false, "Current")]
+    [InlineData(true, null)]
+    public async Task A_member_pragma_preserves_the_error_if_another_consumer_in_the_part_is_unsuppressed(
+        bool suppressCurrent, string? expectedLocation)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var declaration = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+            [OahuContract]
+            public partial interface IView { }
+            """, path: "Contract.cs", cancellationToken: token);
+        var current = suppressCurrent
+            ? """
+              #pragma warning disable OAHU001
+              IOahuState<Wrapper> Current { get; }
+              #pragma warning restore OAHU001
+              """
+            : "IOahuState<Wrapper> Current { get; }";
+        var members = CSharpSyntaxTree.ParseText($$"""
+            using AdamE.Oahu;
+            public partial interface IView
+            {
+                {{current}}
+                IOahuState<int> Other { get; }
+            #pragma warning disable OAHU001
+                IOahuEvents<Item> Changes { get; }
+            #pragma warning restore OAHU001
+            }
+            public record Wrapper(Item Value);
+            """, path: "Contract.Members.cs", cancellationToken: token);
+        var value = CSharpSyntaxTree.ParseText("public record Item { public int Count { get; set; } }",
+            path: "Item.cs", cancellationToken: token);
+        var compilation = Compile("Consumer", declaration, members).AddReferences(EmitAssembly(Compile("ItemAssembly", value)));
+
+        await AssertDiagnostic(compilation, expectedLocation is null ? null : "OAHU001", expectedLocation);
+
+        var analyzer = new ContractRecordAnalyzer();
+        var diagnostics = await GetDocumentDiagnostics(compilation, members, analyzer);
+        if (expectedLocation is null)
+        {
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU001", diagnostic.Id);
+        Assert.Equal(expectedLocation, DiagnosticText(diagnostic));
+        Assert.Equal("OAHU001", Assert.Single(await GetDocumentDiagnostics(compilation, members, analyzer,
+            filterSpan: diagnostic.Location.SourceSpan)).Id);
     }
 
     private static async Task<ImmutableArray<Diagnostic>> GetDocumentDiagnostics(

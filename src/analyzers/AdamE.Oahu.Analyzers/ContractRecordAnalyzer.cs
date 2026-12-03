@@ -69,16 +69,7 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
             }
             else if (values.IsContract(type))
             {
-                // Each consuming contract owns diagnostics for its referenced records.
-                var location = type.Locations.First(candidate => candidate.IsInSource);
-                foreach (var record in values.ReachableFrom(type, cancellationToken))
-                {
-                    if (IsDeclaredInCompilation(record, compilation))
-                        continue;
-
-                    foreach (var (rule, member) in GetViolations(record, cancellationToken))
-                        symbolContext.ReportDiagnostic(Diagnostic.Create(rule, location, member.ToDisplayString()));
-                }
+                ReportReferencedRecordViolations(symbolContext, type, values);
             }
         }, SymbolKind.NamedType);
 
@@ -95,6 +86,71 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    private static void ReportReferencedRecordViolations(SymbolAnalysisContext context, INamedTypeSymbol contract, ContractValues values)
+    {
+        var members = contract.GetMembers();
+        var declarations = contract.DeclaringSyntaxReferences;
+        if (declarations.Length == 1)
+        {
+            ReportFromMembers(members);
+            return;
+        }
+
+        foreach (var declaration in declarations)
+        {
+            ReportFromMembers(members.Where(member => member.Locations.Any(location => IsInPart(location, declaration)))
+                .ToImmutableArray(), declaration);
+        }
+
+        void ReportFromMembers(ImmutableArray<ISymbol> partMembers, SyntaxReference? declaration = null)
+        {
+            foreach (var (record, consumer) in values.ReachableFrom(partMembers, context.CancellationToken))
+            {
+                if (IsDeclaredInCompilation(record, context.Compilation))
+                    continue;
+
+                var location = declaration is null
+                    ? contract.Locations.First(candidate => candidate.IsInSource)
+                    : consumer.Locations.First(candidate => IsInPart(candidate, declaration));
+                foreach (var (rule, member) in GetViolations(record, context.CancellationToken))
+                {
+                    var messageArgument = member.ToDisplayString();
+                    var diagnostic = Diagnostic.Create(rule, location, messageArgument);
+                    if (declaration is not null && partMembers.Length > 1 && !IsEffective(diagnostic))
+                    {
+                        // The shared walk picks one consumer. A pragma at that location can
+                        // suppress this rule while another member in the same part still needs it.
+                        foreach (var candidate in partMembers)
+                        {
+                            context.CancellationToken.ThrowIfCancellationRequested();
+                            if (SymbolEqualityComparer.Default.Equals(candidate, consumer))
+                                continue;
+
+                            var candidateLocation = candidate.Locations.First(memberLocation => IsInPart(memberLocation, declaration));
+                            var alternative = Diagnostic.Create(rule, candidateLocation, messageArgument);
+                            if (IsEffective(alternative) &&
+                                values.ReachableFrom([candidate], context.CancellationToken).Any(item =>
+                                    SymbolEqualityComparer.Default.Equals(item.Record, record)))
+                            {
+                                diagnostic = alternative;
+                                break;
+                            }
+                        }
+                    }
+
+                    context.ReportDiagnostic(diagnostic);
+                }
+            }
+        }
+
+        bool IsEffective(Diagnostic diagnostic) =>
+            CompilationWithAnalyzers.GetEffectiveDiagnostics(ImmutableArray.Create(diagnostic), context.Compilation)
+                .Any(effective => !effective.IsSuppressed);
+
+        static bool IsInPart(Location location, SyntaxReference declaration) =>
+            location.SourceTree == declaration.SyntaxTree && declaration.Span.Contains(location.SourceSpan);
+    }
+
     private static HashSet<INamedTypeSymbol> FindReachableSourceRecords(
         Compilation compilation, ContractValues values, CancellationToken cancellationToken)
     {
@@ -103,7 +159,7 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
             .OfType<INamedTypeSymbol>().Where(values.IsContract);
         foreach (var contract in contracts)
         {
-            foreach (var record in values.ReachableFrom(contract, cancellationToken))
+            foreach (var (record, _) in values.ReachableFrom(contract.GetMembers(), cancellationToken))
             {
                 if (IsDeclaredInCompilation(record, compilation))
                     records.Add(record);

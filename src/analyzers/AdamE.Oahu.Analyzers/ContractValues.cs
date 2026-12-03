@@ -49,22 +49,23 @@ internal sealed class ContractValues
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
 
-    internal IEnumerable<INamedTypeSymbol> ReachableFrom(INamedTypeSymbol contract, CancellationToken cancellationToken)
+    internal IEnumerable<(INamedTypeSymbol Record, ISymbol Member)> ReachableFrom(
+        IEnumerable<ISymbol> members, CancellationToken cancellationToken)
     {
-        var pending = new Stack<ITypeSymbol>();
-        foreach (var member in contract.GetMembers())
+        var pending = new Stack<(ITypeSymbol Value, ISymbol Member)>();
+        foreach (var member in members)
         {
             if (member is IPropertySymbol { IsStatic: false, Type: INamedTypeSymbol stream } &&
                 _streams.Contains(stream.OriginalDefinition))
             {
-                pending.Push(stream.TypeArguments[0]);
+                pending.Push((stream.TypeArguments[0], member));
             }
             else if (member is IMethodSymbol { IsStatic: false, MethodKind: MethodKind.Ordinary } method)
             {
                 // Contract methods accept values, and return only void or Task.
                 foreach (var parameter in method.Parameters)
                 {
-                    pending.Push(parameter.Type);
+                    pending.Push((parameter.Type, method));
                 }
             }
         }
@@ -73,7 +74,8 @@ internal sealed class ContractValues
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (pending.Pop() is not INamedTypeSymbol value || !visited.Add(value))
+            var (pendingValue, member) = pending.Pop();
+            if (pendingValue is not INamedTypeSymbol value || !visited.Add(value))
             {
                 continue;
             }
@@ -81,7 +83,7 @@ internal sealed class ContractValues
             if (value.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
                 SymbolEqualityComparer.Default.Equals(value.OriginalDefinition, _list))
             {
-                pending.Push(value.TypeArguments[0]);
+                pending.Push((value.TypeArguments[0], member));
                 continue;
             }
 
@@ -90,22 +92,22 @@ internal sealed class ContractValues
                 continue;
             }
 
-            yield return value;
+            yield return (value, member);
             foreach (var field in PositionalParameters(value, cancellationToken))
             {
-                pending.Push(field.Type);
+                pending.Push((field.Type, member));
             }
 
             if (value.BaseType is { IsRecord: true } parent)
             {
-                pending.Push(parent);
+                pending.Push((parent, member));
             }
 
             if (value.IsAbstract)
             {
                 foreach (var nested in UnionCases(value))
                 {
-                    pending.Push(nested);
+                    pending.Push((nested, member));
                 }
             }
         }
