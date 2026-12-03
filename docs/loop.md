@@ -169,8 +169,8 @@ While it works out or checks a batch, a keyed-list source runs the rows' own `Ke
 
 `EventSource<T>` delivers as [State and events](contracts.md#state-and-events) says. It binds, keeps to its loop's thread, follows its loop and treats an observer that throws by the rules [above](#sources-and-their-loop), with a publish in place of a change. What differs from the state source:
 
-- **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet.
-- **A subscribe delivers nothing**, at once or later, that was published before it. Once the loop has stopped, faulted or been disposed, a publish does nothing, and a subscribe succeeds and receives nothing.
+- **Before it is bound, a publish on a thread with no loop is dropped**, and the source stays unbound: no one can have subscribed yet. A source made to hold occurrences holds it, as below.
+- **A subscribe delivers nothing**, at once or later, that was published before it, unless the source was made to hold occurrences and this is its first subscribe that succeeds, as below. Once the loop has stopped, faulted or been disposed, a publish does nothing, and a subscribe succeeds and receives nothing.
 - **Its delivery is one entry of the loop's queue**, queued at its first publish since its last delivery, unless it has no observers; then a publish queues nothing. The delivery gives each pending occurrence, in the order published, to each observer still subscribed that was subscribed when it was published. A publish made while a delivery turn is running is delivered in that turn; any other publish is delivered in the next turn. The source has one place in the queue, set when its first pending occurrence is published; an occurrence published while the source is already queued is delivered at that place, after the source's earlier occurrences.
 
 A view model can make an event source that holds what is published before its first observer: `new EventSource<string>(hold: 8)` holds up to eight occurrences, the newest, and gives them to the first subscription that succeeds, as [Holding events for the first observer](contracts.md#holding-events-for-the-first-observer) says. What differs for such a source, until its holding has ended:
@@ -178,7 +178,7 @@ A view model can make an event source that holds what is published before its fi
 - **Before it is bound, a publish on a thread with no loop is held**, where the source that holds nothing drops it. A publish on a thread that has a loop binds the source, as for any source, and is held too.
 - **The first subscription that succeeds takes what is held and posts the source's release** to the loop's thread, with [the loop's own posting](#posting-work): so it never runs inside a run of the loop, and is posted again if one is in progress. Nothing held is delivered before it has run, during the subscribe or in a drain. With nothing held, nothing is posted and holding ends at once.
 - **While the source waits for its release, a publish queues nothing.** It is kept behind the held occurrences, and the release queues the source's one delivery for all of it.
-- **If the loop stops, faults or is disposed first**, the source drops what it held or kept, and a later subscribe receives nothing.
+- **If the loop stops, faults or is disposed first**, the source drops what it held or kept, and a later subscribe receives nothing. It drops them when the loop's owner next reaches one of the points where it finishes ending the loop, such as its dispose of the loop, so a source that outlives its loop does not go on holding values that no one can receive.
 
 ## Faults
 

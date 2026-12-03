@@ -337,7 +337,7 @@ public sealed class EventSourceHoldTests
     [InlineData(true)]
     public void If_the_loop_ends_before_the_release_the_source_drops_what_it_held(bool publishAfter)
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var source = new EventSource<int>(hold: 2);
         source.Publish(1);
         var observer = new RecordingObserver<int>();
@@ -372,7 +372,7 @@ public sealed class EventSourceHoldTests
     [Fact]
     public void If_the_loop_ends_while_the_source_holds_a_later_subscribe_receives_nothing()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var source = new EventSource<int>(hold: 2);
         source.Publish(1);
         host.Dispatcher.Mode = PostMode.Refuses;
@@ -390,10 +390,82 @@ public sealed class EventSourceHoldTests
         host.Dispose();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void When_the_loop_ends_a_source_that_outlives_it_lets_go_of_what_it_holds_without_being_used_again(
+        bool publishedWithNoLoop)
+    {
+        using var host = new LoopHarness();
+
+        // Bound by a publish and still holding.
+        var holding = new EventSource<object>(hold: 2);
+        holding.Publish(new object());
+
+        // Waiting for its release, with one occurrence taken from what was held and one published since. What was held
+        // was published on this thread, which bound the source, or on a thread with no loop, before it was bound.
+        var waiting = new EventSource<object>(hold: 2);
+        if (publishedWithNoLoop)
+            OtherThread.Run(() => waiting.Publish(new object()));
+        else
+            waiting.Publish(new object());
+        using var subscription = waiting.Subscribe(new RecordingObserver<object>());
+        waiting.Publish(new object());
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(2, waiting.PendingCount);
+
+        // The loop's owner ends the loop. Nothing uses either source afterwards.
+        host.Dispose();
+
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, waiting.PendingCount);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_source_whose_release_is_refused_lets_go_of_what_it_took_for_its_first_observer(
+        bool publishedWithNoLoop)
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<object>(hold: 2);
+        if (publishedWithNoLoop)
+            OtherThread.Run(() => source.Publish(new object()));
+        else
+            source.Publish(new object());
+        host.Dispatcher.Mode = PostMode.Refuses;
+
+        using var subscription = source.Subscribe(new RecordingObserver<object>());
+
+        // The refusal stopped the loop inside the subscribe, and the loop's owner finished ending it there.
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Equal(0, source.HeldCount);
+        host.Dispose();
+    }
+
+    [Fact]
+    public void A_source_whose_holding_ended_is_no_longer_dropped_at_the_loops_end()
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>(hold: 2);
+        source.Publish(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1], observer.Values);
+
+        // Queued for a turn that never runs, as any source's pending delivery is. The loop drops that entry itself.
+        source.Publish(2);
+        Assert.Equal(1, source.PendingCount);
+        host.Dispose();
+        Assert.Equal(0, source.PendingCount);
+    }
+
     [Fact]
     public void A_thread_that_refuses_the_release_stops_the_loop_and_the_subscribe_does_not_fail()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var source = new EventSource<int>(hold: 2);
         source.Publish(1);
         host.Dispatcher.Mode = PostMode.Refuses;
