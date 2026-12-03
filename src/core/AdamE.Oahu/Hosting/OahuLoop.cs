@@ -33,9 +33,10 @@ namespace AdamE.Oahu.Hosting;
 /// </para>
 /// <para>
 /// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop share an allowance of 1,000,000 new
-/// operations queued for observers during the drain or from a subscription replay callback in that turn.
-/// Each operation counts once when queued. Operations queued before the turn or directly by posted work before
-/// the drain use none of this allowance. A valid batch that would exceed the limit still changes the rows.
+/// operations queued for observers. It applies throughout the drain and while a built-in source's synchronous
+/// replay callback is running before the drain. Each operation counts once when queued. Operations queued before
+/// the turn or directly by posted work before the drain use none of this allowance. A valid batch that would exceed
+/// the limit still changes the rows.
 /// The source skips queuing that batch, and the loop reports a fault and drops its remaining deliveries.
 /// </para>
 /// <para>

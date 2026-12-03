@@ -45,11 +45,12 @@ namespace AdamE.Oahu;
 /// another batch later in the same turn.
 /// </para>
 /// <para>
-/// <see cref="KeyedListSource{T}"/> instances on a loop share an allowance of 1,000,000 new operations per turn
-/// for batches queued during the drain or from a subscription replay callback in that turn. An adapter can share
-/// this allowance by delegating its changes and subscriptions to a <see cref="KeyedListSource{T}"/>. If a valid
-/// batch would exceed the limit, it still takes effect in <see cref="Items"/> in full. The source does not queue
-/// that batch for observers. The loop reports a fault and drops the remaining deliveries.
+/// <see cref="KeyedListSource{T}"/> instances on a loop share an allowance of 1,000,000 new operations per turn.
+/// It applies throughout the drain and while a built-in source's synchronous replay callback is running before
+/// the drain. An adapter can share this allowance by delegating its changes and subscriptions to a
+/// <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, it still takes effect in
+/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop reports a fault and
+/// drops the remaining deliveries.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list
