@@ -140,10 +140,14 @@ public sealed class OahuLoop : IDisposable
     [ThreadStatic]
     private static ConditionalWeakTable<OahuLoop, object?>? t_pendingTeardown;
 
-    // A source's binding callbacks and a dispatcher's TryPost can create a replacement inside an operation that
-    // cannot run custom subscription disposal. The outermost operation posts a retry when it exits.
+    // Binding callbacks and a dispatcher's TryPost can reenter the loop or create a replacement. The outermost
+    // protected operation posts any needed cleanup retries when it exits.
     [ThreadStatic]
-    private static int t_replacementTeardownDeferrals;
+    private static int t_teardownDeferrals;
+
+    // More than one ended loop can have a callback in the same nested pump. Each retries on its own dispatcher.
+    [ThreadStatic]
+    private static HashSet<OahuLoop>? t_deferredPostedTeardown;
 
     [ThreadStatic]
     private static bool t_retryReplacementTeardown;
@@ -429,8 +433,10 @@ public sealed class OahuLoop : IDisposable
     /// Derived states release watches of custom state inputs on the loop's thread. If a turn is running, the
     /// release waits for that turn to exit. After disposal from another thread, owner-thread cleanup can run when
     /// a posted turn or posted work arrives, an operation on a bound source checks its thread, the owner disposes
-    /// the old loop, or the owner creates a replacement. Creating a replacement can run custom subscription
-    /// disposal code from the old loop. If the owner never reaches a cleanup point, the watches can remain attached.
+    /// the old loop, or the owner creates a replacement. If a nested message pump reaches posted cleanup under a
+    /// source's binding lock, the loop drops its queued work and posts a cleanup retry after binding exits.
+    /// Creating a replacement can run custom subscription disposal code from the old loop. If the owner never
+    /// reaches a cleanup point, the watches can remain attached.
     /// </para>
     /// <para>Disposing a loop again does nothing once the owner has completed teardown.</para>
     /// </remarks>
@@ -478,7 +484,7 @@ public sealed class OahuLoop : IDisposable
 
         // Set before posting, so that a dispatcher that runs the turn inside TryPost still finds it set. _posting is
         // how the posted turn knows it was run inside TryPost.
-        using var teardown = DeferReplacementTeardown();
+        using var teardown = DeferTeardown();
         _turnPosted = true;
         _posting = true;
         var accepted = TryPostOrStop(_postedTurn);
@@ -518,12 +524,13 @@ public sealed class OahuLoop : IDisposable
         PostWork(action);
     }
 
-    private void PostWork(Action action)
+    // A null action posts only an owner-thread cleanup checkpoint for a loop that has ended.
+    private void PostWork(Action? action)
     {
         var work = new PostedWork(this, action);
         var accepted = TryPostOrStop(work.Run);
         work.Returned();
-        if (!accepted && ReferenceEquals(t_current, this))
+        if (!accepted && action is not null && ReferenceEquals(t_current, this))
             FinishEnding();
     }
 
@@ -702,32 +709,46 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Create this scope before taking a source lock that can call user code, or before posting a delivery turn.
-    internal static ReplacementTeardownDeferral DeferReplacementTeardown()
+    internal static TeardownDeferral DeferTeardown()
     {
-        t_replacementTeardownDeferrals++;
+        t_teardownDeferrals++;
         return default;
     }
 
-    internal readonly struct ReplacementTeardownDeferral : IDisposable
+    internal readonly struct TeardownDeferral : IDisposable
     {
         public void Dispose()
         {
-            if (--t_replacementTeardownDeferrals != 0 || !t_retryReplacementTeardown)
+            if (--t_teardownDeferrals != 0)
                 return;
 
+            // Posting can reenter Oahu. Take this scope's requests before calling a dispatcher.
+            var deferred = t_deferredPostedTeardown;
+            var retryReplacement = t_retryReplacementTeardown;
+            var replacementRetryLoop = t_replacementTeardownRetryLoop;
+            t_deferredPostedTeardown = null;
             t_retryReplacementTeardown = false;
-            var retryLoop = t_replacementTeardownRetryLoop;
             t_replacementTeardownRetryLoop = null;
-            if (retryLoop is not null)
-                retryLoop.PostWork(s_retryReplacementTeardown);
-            else
-                ForCurrentThread?.Post(s_retryReplacementTeardown);
+
+            if (deferred is not null)
+            {
+                foreach (var loop in deferred)
+                    loop.PostWork(action: null);
+            }
+
+            if (retryReplacement)
+            {
+                if (replacementRetryLoop is not null)
+                    replacementRetryLoop.PostWork(s_retryReplacementTeardown);
+                else
+                    ForCurrentThread?.Post(s_retryReplacementTeardown);
+            }
         }
     }
 
     private static void FinishPendingReplacementTeardown(OahuLoop? retryLoop = null)
     {
-        if (t_replacementTeardownDeferrals != 0)
+        if (t_teardownDeferrals != 0)
         {
             if ((t_pendingTeardown is { } pendingReleases && pendingReleases.Any()) ||
                 retryLoop is { TakesWork: false })
@@ -754,6 +775,19 @@ public sealed class OahuLoop : IDisposable
     {
         DropQueueUnlessFinishing();
         ReleaseInputsUnlessFinishing();
+    }
+
+    private void FinishEndingFromPostedCallback()
+    {
+        if (t_teardownDeferrals == 0)
+        {
+            FinishEnding();
+            return;
+        }
+
+        DropQueueUnlessFinishing();
+        if (!_turnRunning && _releaseOnEnd is { } releases && releases.Any())
+            (t_deferredPostedTeardown ??= []).Add(this);
     }
 
     private void ReleaseInputsUnlessFinishing()
@@ -909,7 +943,7 @@ public sealed class OahuLoop : IDisposable
             return;
         if (!TakesWork)
         {
-            FinishEnding();
+            FinishEndingFromPostedCallback();
             return;
         }
 
@@ -935,7 +969,7 @@ public sealed class OahuLoop : IDisposable
         return accepted;
     }
 
-    private void RunPostedWork(Action action, bool ranInsideTryPost)
+    private void RunPostedWork(Action? action, bool ranInsideTryPost)
     {
         if (!_dispatcher.IsOnThread)
         {
@@ -960,9 +994,9 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (!TakesWork)
+        if (action is null || !TakesWork)
         {
-            FinishEnding();
+            FinishEndingFromPostedCallback();
             return;
         }
 
@@ -1076,7 +1110,7 @@ public sealed class OahuLoop : IDisposable
     // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a
     // dispatcher that runs it before TryPost returns to a caller on the loop's thread. Another thread may still be
     // inside TryPost when the loop's thread runs the action, and that is allowed.
-    private sealed class PostedWork(OahuLoop loop, Action action)
+    private sealed class PostedWork(OahuLoop loop, Action? action)
     {
         private int _postingThread = Environment.CurrentManagedThreadId;
 

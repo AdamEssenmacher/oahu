@@ -1120,6 +1120,55 @@ public sealed class DerivedStateTests
         Assert.Equal(0, input.Observers);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Posted_cleanup_waits_for_source_binding_after_worker_disposal(bool postWorkFirst)
+    {
+        using var host = new LoopHarness();
+        var releaseThreads = new List<int>();
+        var input = new HandWrittenState<int>(1)
+        {
+            Disposing = () => releaseThreads.Add(Environment.CurrentManagedThreadId),
+        };
+        var observer = new RecordingObserver<int>();
+        using var subscription = OahuState.Derive(input, value => value * 2).Subscribe(observer);
+        var workRan = false;
+        if (postWorkFirst)
+            host.Loop.Post(() => workRan = true);
+        input.SetAndDeliver(2);
+        OtherThread.Run(host.Dispose);
+
+        var source = new StateSource<Paused>(new Paused(1, () =>
+        {
+            var nested = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunPosted));
+            nested.Set(new Paused(1, () => { }));
+
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            Assert.Equal(0, host.Loop.QueuedCount);
+            Assert.Equal(1, input.Observers);
+        }));
+        source.Set(new Paused(1, () => { }));
+
+        Assert.Empty(releaseThreads);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        // A nested pump can reach the retry during another comparison. It must wait again.
+        var other = new StateSource<Paused>(new Paused(1, host.Dispatcher.RunPosted));
+        other.Set(new Paused(1, () => { }));
+        Assert.Empty(releaseThreads);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Null(OahuLoop.ForCurrentThread);
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([2], observer.Values);
+        Assert.False(workRan);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
     {

@@ -229,7 +229,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            using var teardown = OahuLoop.DeferReplacementTeardown();
+            using var teardown = OahuLoop.DeferTeardown();
             lock (_subscriptions)
             {
                 loop = _loop;
