@@ -3996,15 +3996,15 @@ public sealed class DerivedStateTests
         public override int GetHashCode() => 0;
     }
 
-    /// <summary>
-    /// A state that is not one of Oahu's own: it replays during a subscribe, and delivers to its observers at once
-    /// when the test tells it to, on whatever thread that is.
-    /// </summary>
     private sealed class ExporterWithNoStreams : OahuExporter
     {
         protected override IDisposable OpenStream(int stream) => throw UnknownStream(stream);
     }
 
+    /// <summary>
+    /// A state that is not one of Oahu's own: it replays during a subscribe, and delivers to its observers at once
+    /// when the test tells it to, on whatever thread that is.
+    /// </summary>
     private sealed class HandWrittenState<T>(T initial) : IOahuState<T>
     {
         private readonly List<IObserver<T>> _observers = [];
