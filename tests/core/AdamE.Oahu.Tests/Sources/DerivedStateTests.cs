@@ -669,7 +669,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_refused_post_releases_custom_inputs()
+    public void A_refused_post_during_custom_delivery_defers_disposal_until_the_owner_drains()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
@@ -677,11 +677,125 @@ public sealed class DerivedStateTests
         using var subscription = derived.Subscribe(new RecordingObserver<int>());
 
         host.Dispatcher.Mode = PostMode.Refuses;
-        input.SetAndDeliver(2);
+        input.SetAndDeliver(2, snapshot: false);
 
         Assert.True(host.Loop.IsStopped);
+        Assert.Equal(1, input.Observers);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        host.Loop.Drain();
         Assert.Equal(0, input.Observers);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refused_post_during_a_source_change_defers_custom_disposal(bool derivedDelivery)
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var input = new HandWrittenState<int>(1);
+        var derived = OahuState.Derive(source, input, (x, y) => x + y);
+        using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
+        using var sourceSubscription = derivedDelivery ? null : source.Subscribe(new RecordingObserver<int>());
+
+        host.Dispatcher.Mode = PostMode.Refuses;
+        source.Set(2);
+
+        Assert.Equal(2, source.Current);
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(1, host.Dispatcher.Refusals);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(1, input.Observers);
+
+        host.Loop.Drain();
+        Assert.Equal(0, input.Observers);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Nested_termination_preserves_the_first_fault_and_pending_input_cleanup(
+        bool sameDerivedState, bool duringTurn)
+    {
+        using var host = new LoopHarness();
+        var firstInput = new HandWrittenState<int>(1);
+        var secondInput = new HandWrittenState<int>(2);
+        var derived = sameDerivedState
+            ? OahuState.Derive(firstInput, secondInput, (x, y) => x + y)
+            : OahuState.Derive(firstInput, x => x);
+        using var firstWatch = derived.Subscribe(new RecordingObserver<int>());
+        using var secondWatch = sameDerivedState
+            ? null
+            : OahuState.Derive(secondInput, x => x).Subscribe(new RecordingObserver<int>());
+        var firstFault = new InvalidOperationException("First.");
+        var secondFault = new InvalidOperationException("Second.");
+        void RaiseFaults()
+        {
+            OtherThread.Run(() => host.Loop.RaiseFault(firstFault));
+            OtherThread.Run(() => host.Loop.RaiseFault(secondFault));
+        }
+
+        if (duringTurn)
+        {
+            host.Loop.Enqueue(new LoggingEntry("nested run loop", [], () =>
+            {
+                RaiseFaults();
+                host.Dispatcher.RunNext();
+            }));
+        }
+        else
+        {
+            RaiseFaults();
+        }
+
+        var pumped = false;
+        void PumpTerminationOnce()
+        {
+            if (pumped)
+                return;
+            pumped = true;
+            host.Dispatcher.RunNext();
+        }
+
+        firstInput.Disposing = PumpTerminationOnce;
+        secondInput.Disposing = PumpTerminationOnce;
+        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+
+        Assert.Same(firstFault, end.InnerException);
+        Assert.Equal(1, firstInput.Observers + secondInput.Observers);
+        host.Dispose();
+        Assert.Equal(0, firstInput.Observers);
+        Assert.Equal(0, secondInput.Observers);
+        Assert.Equal([firstFault, secondFault], host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Another_owner_disposal_resumes_input_cleanup_after_unregistration()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1);
+        var second = new HandWrittenState<int>(2);
+        var derived = OahuState.Derive(first, second, (x, y) => x + y);
+        using var watch = derived.Subscribe(new RecordingObserver<int>());
+        var fault = new InvalidOperationException("Fault.");
+        OtherThread.Run(() => host.Loop.RaiseFault(fault));
+
+        // The interrupted disposer has not returned. Disposing again must reach it and the next input.
+        first.Disposing = () =>
+        {
+            first.Disposing = null;
+            host.Dispatcher.RunNext();
+        };
+        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispose).InnerException);
+        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.Equal(1, second.Observers);
+
+        host.Dispose();
+        Assert.Equal(0, first.Observers);
+        Assert.Equal(0, second.Observers);
     }
 
     [Fact]
@@ -787,14 +901,18 @@ public sealed class DerivedStateTests
         Assert.Equal(1, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
 
-        input.SetAndDeliver(3);
+        input.SetAndDeliver(3, snapshot: false);
 
-        Assert.Equal(0, input.Observers);
+        Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal([2], observer.Values);
         Assert.Equal(6, doubled.Current);
+
+        host.Dispatcher.RunNext();
+        Assert.Equal(0, input.Observers);
+        Assert.Equal([2], observer.Values);
     }
 
     [Fact]
@@ -2306,10 +2424,11 @@ public sealed class DerivedStateTests
 
         public int Observers => _observers.Count;
 
-        public void SetAndDeliver(T value)
+        public void SetAndDeliver(T value, bool snapshot = true)
         {
             Value = value;
-            foreach (var observer in _observers.ToArray())
+            IEnumerable<IObserver<T>> observers = snapshot ? _observers.ToArray() : _observers;
+            foreach (var observer in observers)
                 observer.OnNext(value);
         }
 

@@ -47,11 +47,17 @@ internal interface IOahuWatchedState
 /// <summary>A derived state whose inputs <see cref="StateWatch.Release"/> stops watching.</summary>
 internal interface IOahuReleasing
 {
-    /// <summary>Disposes what watching one input returned. A failure of the input's own code is a fault.</summary>
-    void ReleaseInput(IDisposable input);
+    /// <summary>
+    /// Disposes what watching one input returned, if it is still there, and then clears it from
+    /// <paramref name="inputs"/>. A failure of the input's own code is a fault.
+    /// </summary>
+    void ReleaseInput(IDisposable?[] inputs, int index);
 
-    /// <summary>Every input has been released.</summary>
-    void Released();
+    /// <summary>
+    /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
+    /// of the app interrupted it and what was not released is kept for another try.
+    /// </summary>
+    void Released(bool completed);
 }
 
 /// <summary>
@@ -135,7 +141,7 @@ internal static class StateWatch
     /// this returns. That costs a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
-    internal static void Release(IOahuReleasing state, IDisposable[] inputs)
+    internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
     {
         var releasing = t_releasing ??= [];
         releasing.Add(new Releasing(state, inputs));
@@ -151,16 +157,16 @@ internal static class StateWatch
                 if (innermost.Next == innermost.Inputs.Length)
                 {
                     releasing.RemoveAt(releasing.Count - 1);
-                    innermost.State.Released();
+                    innermost.State.Released(completed: true);
                     continue;
                 }
 
-                var input = innermost.Inputs[innermost.Next];
-                releasing[^1] = innermost with { Next = innermost.Next + 1 };
-                t_disposingOwnWatch = input is IOahuWatching;
+                var index = innermost.Next;
+                releasing[^1] = innermost with { Next = index + 1 };
+                t_disposingOwnWatch = innermost.Inputs[index] is IOahuWatching;
                 try
                 {
-                    innermost.State.ReleaseInput(input);
+                    innermost.State.ReleaseInput(innermost.Inputs, index);
                 }
                 finally
                 {
@@ -170,17 +176,18 @@ internal static class StateWatch
         }
         finally
         {
-            // Only the loop's end of the app leaves by an exception. What it interrupted is given up.
+            // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
+            // released, for the loop's owner to release when it tries again.
             while (releasing.Count > outer)
             {
-                var abandoned = releasing[^1];
+                var interrupted = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
-                abandoned.State.Released();
+                interrupted.State.Released(completed: false);
             }
         }
     }
 
-    private readonly record struct Releasing(IOahuReleasing State, IDisposable[] Inputs, int Next = 0);
+    private readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
 
     /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
     internal const int MaxValueSize = 4096;
