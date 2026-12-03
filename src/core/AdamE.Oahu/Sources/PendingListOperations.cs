@@ -132,8 +132,15 @@ internal sealed class PendingListOperations<T>
 
         public IEnumerator<T> GetEnumerator()
         {
-            for (var i = 0; i < Count; i++)
-                yield return this[i];
+            foreach (var operation in first)
+                yield return operation;
+
+            foreach (var page in middle)
+                foreach (var operation in page)
+                    yield return operation;
+
+            foreach (var operation in last)
+                yield return operation;
         }
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
