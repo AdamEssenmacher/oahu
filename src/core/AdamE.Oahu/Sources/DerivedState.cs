@@ -64,7 +64,7 @@ internal sealed class DerivedState<T>
 
     // The loop's thread only. _inputs is what watching each input returned, while this state is watching them.
     private List<IOahuStateWatcher>? _watchers;
-    private IDisposable[]? _inputs;
+    private IDisposable?[]? _inputs;
     private bool _queued;
 
     // True while this state starts or stops watching its inputs, which runs the code of an input that is not Oahu's
@@ -274,15 +274,19 @@ internal sealed class DerivedState<T>
     void IOahuStateWatcher.InputDelivered()
     {
         var loop = Volatile.Read(ref _loop)!;
-        if (!loop.TakesWork)
+        if (loop.IsOnThread)
         {
-            // A worker can end the loop, but only its thread can drop the queue and release the input watches.
-            if (loop.IsOnThread)
-                loop.FinishEnding();
-            return;
+            // The input may still be enumerating its observers. Leave subscription disposal to an owner checkpoint.
+            if (loop.DropWorkIfEnded())
+                return;
+        }
+        else
+        {
+            if (!loop.TakesWork)
+                return;
+            loop.CheckThread(DeliveredOffThreadMessage);
         }
 
-        loop.CheckThread(DeliveredOffThreadMessage);
         StateWatch.Changed(_self ??= [this]);
     }
 
@@ -321,7 +325,7 @@ internal sealed class DerivedState<T>
             return;
         }
 
-        var inputs = new IDisposable[_attach.Length];
+        var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
         _switching = true;
         try
@@ -329,20 +333,24 @@ internal sealed class DerivedState<T>
             for (; attached < inputs.Length; attached++)
                 inputs[attached] = _attach[attached](this);
         }
-        catch
-        {
-            // An input refused the watch, as one bound to another thread's loop does. None may stay watched.
-            Release(loop, inputs.AsSpan(0, attached));
-            throw;
-        }
         finally
         {
             _switching = false;
+            if (attached > 0)
+            {
+                _inputs = inputs;
+                if (_releaseAtLoopEnd is not null)
+                    loop.ReleaseOnEnd(_releaseAtLoopEnd);
+            }
+
+            // A refused attachment rolls back the watches already obtained.
+            if (attached < inputs.Length)
+                StopWatchingInputs();
         }
 
-        _inputs = inputs;
-        if (_releaseAtLoopEnd is not null)
-            loop.ReleaseOnEnd(_releaseAtLoopEnd);
+        // An input's Subscribe may have ended the loop before its watch was registered.
+        if (_releaseAtLoopEnd is not null && !loop.TakesWork)
+            loop.FinishEnding();
     }
 
     private void StopWatchingIfUnused()
@@ -353,39 +361,39 @@ internal sealed class DerivedState<T>
 
     private void StopWatchingInputs()
     {
-        if (_inputs is not { } inputs)
+        if (_switching || _inputs is not { } inputs)
             return;
 
-        _inputs = null;
         var loop = _loop!;
-        if (_releaseAtLoopEnd is not null)
-            loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
         _switching = true;
         try
         {
-            Release(loop, inputs);
+            for (var i = 0; i < inputs.Length; i++)
+            {
+                if (inputs[i] is not { } input)
+                    continue;
+
+                try
+                {
+                    input.Dispose();
+                }
+                catch (Exception fault) when (!loop.IsEndOfApp(fault))
+                {
+                    // An input's Dispose must not throw. Report the fault and release the remaining subscriptions.
+                    loop.RaiseFault(fault);
+                }
+
+                // A nested end of the app can interrupt Dispose. Keep that input and all remaining ones pending.
+                inputs[i] = null;
+            }
+
+            _inputs = null;
+            if (_releaseAtLoopEnd is not null)
+                loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
         }
         finally
         {
             _switching = false;
-        }
-    }
-
-    // Disposes every one. A state of Oahu's own does not throw here. One that is not, and throws, has broken the
-    // state contract: that is a fault, and never thrown to the caller, so that what the caller is thrown is always the
-    // outcome of its own call. Only the loop's end of the app goes on out.
-    private static void Release(OahuLoop loop, ReadOnlySpan<IDisposable> inputs)
-    {
-        foreach (var input in inputs)
-        {
-            try
-            {
-                input.Dispose();
-            }
-            catch (Exception fault) when (!loop.IsEndOfApp(fault))
-            {
-                loop.RaiseFault(fault);
-            }
         }
     }
 
