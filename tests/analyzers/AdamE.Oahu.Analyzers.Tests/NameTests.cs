@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -87,9 +90,11 @@ public sealed class NameTests
         { "two contracts whose names differ but not their native names' first letter", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface Iscreen\n{\n    IOahuState<int> Count { get; }\n}"], [] },
     };
 
-    [Theory]
-    [MemberData(nameof(Broken))]
-    public async Task Each_rule_a_name_breaks_is_one_diagnostic_on_the_name(string what, string[] edits, string[] expected)
+    // Each broken contract, by what it breaks, for the tests that read it another way.
+    internal static IEnumerable<(string What, string Source)> BrokenSources =>
+        Broken.Select(row => (row.Data.Item1, Edited(row.Data.Item1, row.Data.Item2)));
+
+    private static string Edited(string what, string[] edits)
     {
         var source = Valid;
         for (var i = 0; i < edits.Length; i += 2)
@@ -98,12 +103,56 @@ public sealed class NameTests
             source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
         }
 
-        var diagnostics = await ValueDeclarationTests.Diagnostics(source);
+        return source;
+    }
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_a_name_breaks_is_one_diagnostic_on_the_name(string what, string[] edits, string[] expected)
+    {
+        var diagnostics = await ValueDeclarationTests.Diagnostics(Edited(what, edits));
 
         Assert.Equal(
             expected.Order(StringComparer.Ordinal),
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    // Two contracts with one native name are a problem of each: each is reported on its own interface, in a build and in
+    // the analysis of its own document, which an editor runs while the document is open.
+    [Fact]
+    public async Task Each_contract_with_a_native_name_another_has_is_reported_in_its_own_document()
+    {
+        SyntaxTree Contract(string name, string path) => CSharpSyntaxTree.ParseText($$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface {{name}}
+            {
+                IOahuState<int> Count { get; }
+            }
+            """, path: path, cancellationToken: TestContext.Current.CancellationToken);
+        var first = Contract("IScreen", "First.cs");
+        var second = Contract("Screen", "Second.cs");
+        var alone = Contract("IOther", "Other.cs");
+        var analyzed = CSharpCompilation.Create(
+            "Contracts", [first, second, alone], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable))
+            .WithAnalyzers([new ContractAnalyzer()]);
+
+        async Task<string[]> In(SyntaxTree? document) =>
+            [.. (document is null
+                    ? await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)
+                    : await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
+                        analyzed.Compilation.GetSemanticModel(document), null, TestContext.Current.CancellationToken))
+                .Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.FilePath} {diagnostic.Location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+                .Order(StringComparer.Ordinal)];
+
+        Assert.Equal(["OAHU043 First.cs IScreen", "OAHU043 Second.cs Screen"], await In(null));
+        Assert.Equal(["OAHU043 First.cs IScreen"], await In(first));
+        Assert.Equal(["OAHU043 Second.cs Screen"], await In(second));
+        Assert.Empty(await In(alone));
     }
 }

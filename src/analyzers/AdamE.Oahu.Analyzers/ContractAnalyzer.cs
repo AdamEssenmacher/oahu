@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -16,6 +15,15 @@ namespace AdamE.Oahu.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractAnalyzer : DiagnosticAnalyzer
 {
+    private static readonly DiagnosticDescriptor NoSettersRule = new(
+        ContractRules.NoSetters, "A contract record's property has no setter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoDeclaredInitRule = new(
+        ContractRules.NoDeclaredInit, "Only the positional property the compiler generates has an init accessor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ReadonlyRecordStructsRule = new(
+        ContractRules.ReadonlyRecordStructs, "A contract record struct is readonly", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor NotGenericRule = new(
         ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -116,7 +124,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ListItems, "A list's item is not a record that is no bytes", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor RowsRule = new(
-        ContractRules.Rows, "A keyed list's row is keyed by its positional Key", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -134,11 +142,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.CaseNames, "A case's name is not its union's, a field's of its union or another case's", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NativeNamesRule = new(
-        ContractRules.NativeNames, "No two contracts have one native name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true,
-        customTags: WellKnownDiagnosticTags.CompilationEnd);
+        ContractRules.NativeNames, "No two contracts have one native name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
+        NoSettersRule,
+        NoDeclaredInitRule,
+        ReadonlyRecordStructsRule,
         NotGenericRule,
         AccessibleRule,
         NoNestedTypesRule,
@@ -198,19 +208,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var compilation = start.Compilation;
             var gate = new object();
             Dictionary<ISymbol, List<Diagnostic>>? owned = null;
-            var contracts = new ConcurrentBag<INamedTypeSymbol>();
 
             // Each type reports the diagnostics it owns, so that the analysis of one document, which an editor runs
             // while the document is open, reports what is wrong in that document.
             start.RegisterSymbolAction(symbolContext =>
             {
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
-                var isContract = values.IsContract(type);
-                if (!type.IsRecord && type.TypeKind != TypeKind.Enum && !isContract)
+                if (!type.IsRecord && type.TypeKind != TypeKind.Enum && !values.IsContract(type))
                     return;
-
-                if (isContract)
-                    contracts.Add(type);
 
                 foreach (var diagnostic in Owned(type, symbolContext.CancellationToken))
                     symbolContext.ReportDiagnostic(diagnostic);
@@ -227,56 +232,59 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     return owned.TryGetValue(type, out var diagnostics) ? diagnostics : [];
                 }
             }
-
-            // Every contract's native model lands in one generated module. The analyzer compares the contracts of one
-            // assembly, and the native code generator those of an app's assemblies.
-            start.RegisterCompilationEndAction(end =>
-            {
-                foreach (var group in contracts
-                    .GroupBy(contract => ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)), System.StringComparer.Ordinal)
-                    .Where(group => group.Count() > 1))
-                {
-                    var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
-                    foreach (var contract in clashing)
-                    {
-                        var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
-                            .Select(other => other.ToDisplayString()));
-                        end.ReportDiagnostic(Diagnostic.Create(NativeNamesRule, contract.Locations.First(location => location.IsInSource),
-                            $"Contract {contract.ToDisplayString()} has the native name {ContractModelBuilder.NativeName(contract.Name)}, " +
-                            $"and so does {others}, compared ignoring letter case and underscores. Every contract's native model " +
-                            "is in one generated module: rename one of the interfaces."));
-                    }
-                }
-            });
         });
     }
 
     // Every problem of every contract in the compilation, as a diagnostic, by the type that owns it, each once. A
-    // problem of a record, a union or an enum is that type's, on what breaks the rule. A problem of something outside
-    // the compilation, in a referenced assembly or project, is each contract's that uses it, on the contract: a
-    // diagnostic can only be on the compilation's own source. Any other problem is its contract's.
+    // problem is on what breaks the rule, and is the record's, union's or enum's that is or has it, or else the
+    // contract's. A diagnostic can only be on the compilation's own source, so a problem of something outside it, in a
+    // referenced assembly or project, is on the nearest use of it in the compilation: the field of a record here, or
+    // the contract's stream or parameter.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, CancellationToken cancellationToken)
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
-            .OfType<INamedTypeSymbol>().Where(values.IsContract);
+            .OfType<INamedTypeSymbol>().Where(values.IsContract).ToArray();
+
+        // Every contract's native model lands in one generated module, so no two contracts of the compilation have one
+        // native name. The model reads one contract, so the clash is found here, and each contract of it owns its
+        // diagnostic. The native code generator compares the contracts of an app's assemblies.
+        foreach (var group in contracts
+            .GroupBy(contract => ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)), System.StringComparer.Ordinal)
+            .Where(group => group.Count() > 1))
+        {
+            var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
+            foreach (var contract in clashing)
+            {
+                var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
+                    .Select(other => other.ToDisplayString()));
+                if (!owned.TryGetValue(contract, out var diagnostics))
+                    owned.Add(contract, diagnostics = []);
+                diagnostics.Add(Diagnostic.Create(NativeNamesRule, contract.Locations.First(location => location.IsInSource),
+                    $"Contract {contract.ToDisplayString()} has the native name {ContractModelBuilder.NativeName(contract.Name)}, " +
+                    $"and so does {others}, compared ignoring letter case and underscores. Every contract's native model " +
+                    "is in one generated module: rename one of the interfaces."));
+            }
+        }
+
         foreach (var contract in contracts)
         {
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
             foreach (var problem in problems)
             {
-                var location = problem.Symbol.Locations.FirstOrDefault(candidate =>
-                    candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
-                var owner = location is null ? contract : Owner(problem.Symbol, contract);
-                location ??= contract.Locations.First(candidate => candidate.IsInSource);
-                if (!reported.Add((problem.Rule, location, problem.Message)))
+                var (on, location) = problem.Uses.Prepend(problem.Symbol).Append(contract)
+                    .Select(symbol => (symbol, Location: symbol.Locations.FirstOrDefault(candidate =>
+                        candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))))
+                    .First(candidate => candidate.Location is not null);
+                var owner = Owner(on, contract);
+                if (!reported.Add((problem.Rule, location!, problem.Message)))
                     continue;
 
                 if (!owned.TryGetValue(owner, out var diagnostics))
                     owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location!, problem.Message));
             }
         }
 
