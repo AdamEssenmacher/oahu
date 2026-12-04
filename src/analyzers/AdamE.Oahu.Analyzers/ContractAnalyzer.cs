@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Linq;
 using AdamE.Oahu.Analyzers.Model;
@@ -151,6 +152,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (ContractValues.Create(start.Compilation) is not { } values)
                 return;
 
+            // A type that several contracts use is checked for each, and its problems are reported once.
+            var reported = new ConcurrentDictionary<(string Rule, Location Location, string Message), byte>();
+
             start.RegisterSymbolAction(symbolContext =>
             {
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
@@ -163,7 +167,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     // On what breaks the rule; on the contract when that is in a referenced assembly.
                     var location = problem.Symbol.Locations.FirstOrDefault(candidate => candidate.IsInSource) ??
                         type.Locations.First(candidate => candidate.IsInSource);
-                    symbolContext.ReportDiagnostic(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+                    if (reported.TryAdd((problem.Rule, location, problem.Message), 0))
+                        symbolContext.ReportDiagnostic(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
                 }
             }, SymbolKind.NamedType);
         });

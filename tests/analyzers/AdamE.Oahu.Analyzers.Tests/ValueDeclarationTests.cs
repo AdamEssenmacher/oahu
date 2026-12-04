@@ -133,6 +133,34 @@ public sealed class ValueDeclarationTests
     }
 
     [Fact]
+    public async Task A_record_that_two_contracts_use_is_reported_once()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Stored> Stored { get; }
+            }
+
+            [OahuContract]
+            public interface ISecond
+            {
+                IOahuState<Stored> Stored { get; }
+            }
+
+            public sealed record Stored(int Count)
+            {
+                public int Twice { get; } = 2;
+            }
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU025", diagnostic.Id);
+    }
+
+    [Fact]
     public async Task A_record_of_a_referenced_assembly_that_breaks_a_rule_is_reported_on_the_contract()
     {
         var values = CSharpCompilation.Create(
