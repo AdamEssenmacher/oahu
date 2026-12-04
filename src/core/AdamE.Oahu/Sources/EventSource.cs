@@ -46,8 +46,9 @@ namespace AdamE.Oahu;
 /// thread they are still faults. When the loop drops a delivery, the source releases its pending occurrences.
 /// </para>
 /// <para>
-/// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, and the other observers still
-/// receive the occurrence, as for <see cref="StateSource{T}"/>; it is not thrown to the code that published.
+/// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, as for
+/// <see cref="StateSource{T}"/>; it is not thrown to the code that published. Where the fault does not end the process,
+/// as in a test, the other observers still receive the occurrence.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
