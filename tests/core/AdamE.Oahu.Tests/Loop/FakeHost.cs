@@ -33,10 +33,20 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public Action? BeforePost { get; set; }
 
+    /// <summary>Runs inside <see cref="IsOnThread"/>, before it answers.</summary>
+    public Action? CheckingThread { get; set; }
+
     /// <summary>How many posts were refused or threw.</summary>
     public int Refusals { get; private set; }
 
-    public bool IsOnThread => Environment.CurrentManagedThreadId == _threadId;
+    public bool IsOnThread
+    {
+        get
+        {
+            CheckingThread?.Invoke();
+            return Environment.CurrentManagedThreadId == _threadId;
+        }
+    }
 
     public int PostedCount
     {
@@ -111,6 +121,9 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     /// <summary>When set, <see cref="EndApp"/> records the end of the app, then throws.</summary>
     public bool EndThrows { get; set; }
 
+    /// <summary>Runs inside <see cref="ReportFault"/>, after the fault is recorded.</summary>
+    public Action? Reporting { get; set; }
+
     /// <summary>Runs inside <see cref="EndApp"/>, after the end of the app is recorded.</summary>
     public Action? Ending { get; set; }
 
@@ -176,6 +189,7 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     {
         lock (_gate)
             _reports.Add((exception, Environment.CurrentManagedThreadId, exception.StackTrace));
+        Reporting?.Invoke();
         if (Throws)
             throw new InvalidOperationException("The crash reporter is gone.");
     }
