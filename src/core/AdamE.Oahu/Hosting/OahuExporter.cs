@@ -304,7 +304,16 @@ public abstract class OahuExporter : IDisposable
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// <para>Called from <see cref="OpenStream"/> only.</para>
+    /// <para>
+    /// For a list that is not Oahu's own, the exporter keeps the rows it has sent, starting from none, and checks each
+    /// batch against them before writing it, as <see cref="KeyedListSource{T}"/> checks a batch it applies. A batch
+    /// that would not apply on the native side is a fault, and nothing of it is sent. The batch is read once, and what
+    /// is read is what is checked and written. A <see cref="KeyedListSource{T}"/>'s batches are not checked again: the
+    /// source's own, and those of a list that passes this observer on to one.
+    /// </para>
+    /// </remarks>
     /// <typeparam name="T">The list's row type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="list">The view model's keyed list.</param>
