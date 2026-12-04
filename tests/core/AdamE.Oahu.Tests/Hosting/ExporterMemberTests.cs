@@ -21,6 +21,7 @@ public sealed class ExporterMemberTests
     private const int CallsNothing = 6;
     private const int CallsTwice = 7;
     private const int FindClosing = 8;
+    private const int AddAfterACall = 9;
 
     private static readonly byte[] NoValue = [];
 
@@ -92,6 +93,20 @@ public sealed class ExporterMemberTests
         Assert.Equal(1, screen.ViewModel.Count.Current);
         Assert.Empty(host.Failures.Failures);
         Assert.NotNull(what);
+    }
+
+    [Fact]
+    public void An_argument_that_does_not_read_names_its_own_member_also_after_its_reader_let_the_screen_call_another()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // The reader runs member Increment, then finds no bytes for its own value.
+        screen.Exporter.Run(AddAfterACall, NoValue);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith($"Member {AddAfterACall}'s argument is not its value in the wire format: ", fault.Message);
+        Assert.Equal([nameof(ViewModel.Increment)], screen.ViewModel.Calls);
     }
 
     [Fact]
@@ -1011,6 +1026,17 @@ public sealed class ExporterMemberTests
                 case CallsTwice:
                     Call(argument, viewModel.Increment);
                     Call(argument, viewModel.Increment);
+                    break;
+                case AddAfterACall:
+                    // A reader that has the screen call another member before it reads its own value.
+                    Call(
+                        argument,
+                        (ref OahuReader reader) =>
+                        {
+                            Run(Increment, NoValue);
+                            return reader.ReadInt();
+                        },
+                        viewModel.Add);
                     break;
                 case FindClosing:
                     // A reader that closes the screen as it reads, on the first call that takes the token.
