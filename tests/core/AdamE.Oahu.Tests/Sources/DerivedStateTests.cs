@@ -2891,12 +2891,13 @@ public sealed class DerivedStateTests
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
         var ending = new HandWrittenState<int>(0);
-        var second = new HandWrittenState<int>(0);
-        var inner = OahuState.Derive(ending, second, static (x, y) => x + y);
+        var remaining = new HandWrittenState<int>(0);
+        var inner = OahuState.Derive(ending, remaining, static (x, y) => x + y);
 
         // The outer state has only inputs of Oahu's own: the inner state, released first, and a source.
         var outer = OahuState.Derive(inner, source, static (x, y) => x + y);
         var subscription = outer.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(1, remaining.Observers);
 
         // The inner state's first input raises a fault as it is disposed, and pumps the run loop.
         ending.Disposing = () =>
@@ -2910,7 +2911,7 @@ public sealed class DerivedStateTests
         subscription.Dispose();
 
         Assert.Equal(0, ending.Observers);
-        Assert.Equal(0, second.Observers);
+        Assert.Equal(0, remaining.Observers);
         Assert.Equal(0, source.WatcherCount);
         Assert.Single(host.Sink.Faults);
         host.Sink.TakeEnd();

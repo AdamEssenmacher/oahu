@@ -531,6 +531,32 @@ public sealed class EventSourceHoldTests
         }
     }
 
+    [Fact]
+    public void A_nested_drain_drops_held_and_queued_work_when_a_worker_has_disposed_the_loop()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var entry = new CountingEntry();
+        var heldAfterDrain = -1;
+        var queuedAfterDrain = -1;
+
+        host.Loop.Post(() =>
+        {
+            host.Loop.Enqueue(entry);
+            OtherThread.Run(host.Dispose);
+            host.Loop.Drain();
+            heldAfterDrain = holding.HeldCount;
+            queuedAfterDrain = host.Loop.QueuedCount;
+        });
+        host.Dispatcher.RunNext();
+
+        Assert.Equal(0, heldAfterDrain);
+        Assert.Equal(0, queuedAfterDrain);
+        Assert.Equal(0, entry.Runs);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
