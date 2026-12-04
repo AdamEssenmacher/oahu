@@ -104,8 +104,10 @@ public sealed class ExporterEditTests
         Assert.Equal(0, screen.ViewModel.Custom.Edits);
     }
 
+    // Delivering during Edit breaks the timing rule of IOahuEditable<T>.Edit. The check cannot see that: it sees only that
+    // the value last sent to the screen is Current, once the call has delivered.
     [Fact]
-    public void An_editable_of_its_own_that_delivers_during_the_edit_has_settled()
+    public void An_editable_of_its_own_that_delivers_during_the_edit_passes_the_check_though_it_breaks_the_timing_rule()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -213,6 +215,44 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
     }
 
+    [Theory]
+    [InlineData(EditTitle)]
+    [InlineData(EditTouchies)]
+    public void An_edit_the_screen_makes_while_it_receives_a_message_sent_outside_any_turn_is_checked_after_the_turn_that_delivers_it(
+        int member)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (stream == Custom && new OahuReader(bytes).ReadInt() == 9)
+                screen.Exporter.Run(member, member == EditTitle ? StringBytes("Plan") : IntBytes(3));
+        };
+
+        // The editable of its own delivers at once, so the screen receives 9 outside any turn, which breaks the rule of
+        // delivery turns. No drain follows that message, so nothing is checked when it has been handed out.
+        screen.ViewModel.Custom.Edit(9);
+        Assert.Empty(host.Sink.Faults);
+
+        host.Dispatcher.RunPosted();
+
+        if (member == EditTitle)
+        {
+            // Delivered by the turn the loop posted, and checked once it had been.
+            Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+            AssertNothingWentWrong(host);
+        }
+        else
+        {
+            // Never delivered: the turn's end still checks it.
+            Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void An_edit_the_screen_makes_while_it_receives_that_editables_own_value_has_settled()
     {
@@ -259,7 +299,11 @@ public sealed class ExporterEditTests
         "a loop a worker disposes during the edit",
         "a loop the edit faults",
         "a stream the editable's Current unsubscribes as it is checked",
+        "a stream the editable's Current subscribes again as it is checked",
         "an exporter the editable's Current disposes as it is checked",
+        "a loop the editable's Current disposes as it is checked",
+        "a loop a worker disposes as it is checked",
+        "a loop the editable's Current faults as it is checked",
     ];
 
     [Theory]
@@ -282,35 +326,262 @@ public sealed class ExporterEditTests
             _ => () => checking = true,
         };
 
-        // Only the check reads Current.
+        // Only the check reads Current here, and it throws for a check that should have stopped before reading it.
+        var reads = 0;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            reads++;
+            if (!checking)
+                throw new InvalidOperationException("Current was read where nothing could be delivered.");
+
+            checking = false;
+            switch (where)
+            {
+                case "a stream the editable's Current unsubscribes as it is checked":
+                    screen.Exporter.Unsubscribe(Custom);
+                    break;
+                case "a stream the editable's Current subscribes again as it is checked":
+                    // The new subscription has been sent nothing yet.
+                    screen.Exporter.Unsubscribe(Custom);
+                    screen.ViewModel.Custom.ReplaysNothing = true;
+                    screen.Exporter.Subscribe(Custom);
+                    break;
+                case "an exporter the editable's Current disposes as it is checked":
+                    screen.Exporter.Dispose();
+                    break;
+                case "a loop the editable's Current disposes as it is checked":
+                    host.Loop.Dispose();
+                    break;
+                case "a loop a worker disposes as it is checked":
+                    OtherThread.Run(host.Loop.Dispose);
+                    break;
+                case "a loop the editable's Current faults as it is checked":
+                    host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                    break;
+            }
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        // Current is read only where the check could still see something, and once.
+        Assert.Equal(where.EndsWith("as it is checked", StringComparison.Ordinal) ? 1 : 0, reads);
+        Assert.Equal(where.Contains("faults", StringComparison.Ordinal) ? 1 : 0, host.Sink.Faults.Count);
+        Assert.All(host.Sink.Faults, fault => Assert.Equal("A fault.", fault.Message));
+    }
+
+    [Theory]
+    [InlineData("disposes the loop")]
+    [InlineData("faults the loop")]
+    [InlineData("disposes the exporter")]
+    [InlineData("unsubscribes the stream")]
+    public void A_comparison_that_ends_what_it_compares_for_reports_no_mismatch(string what)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Touchies);
+
+        // Delivered at once, so that the value last sent is one whose comparison runs the test's code.
+        screen.Exporter.Run(EditTouchies, IntBytes(5));
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        var checking = false;
+        screen.ViewModel.Touchies.Edited = () => checking = true;
+        screen.ViewModel.Comparing = () =>
+        {
+            if (!checking)
+                return;
+
+            checking = false;
+            switch (what)
+            {
+                case "disposes the loop":
+                    host.Loop.Dispose();
+                    break;
+                case "faults the loop":
+                    host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                    break;
+                case "disposes the exporter":
+                    screen.Exporter.Dispose();
+                    break;
+                case "unsubscribes the stream":
+                    screen.Exporter.Unsubscribe(Touchies);
+                    break;
+            }
+        };
+
+        // 6 is not the value last sent, but the comparison ended what the check would report on.
+        screen.Exporter.Run(EditTouchies, IntBytes(6));
+
+        Assert.False(checking);
+        Assert.Equal(what == "faults the loop" ? 1 : 0, host.Sink.Faults.Count);
+        Assert.All(host.Sink.Faults, fault => Assert.Equal("A fault.", fault.Message));
+    }
+
+    public static TheoryData<string, Delivery> PumpedDeliveries => new()
+    {
+        { "the outermost call", Delivery.Posted },
+        { "the outermost call", Delivery.Relayed },
+        { "the turn", Delivery.Posted },
+        { "the turn", Delivery.Relayed },
+    };
+
+    [Theory]
+    [MemberData(nameof(PumpedDeliveries))]
+    public void A_late_delivery_that_the_run_loop_reaches_during_the_check_waits_until_it_has_ended(
+        string exit, Delivery delivery)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var custom = screen.ViewModel.Custom;
+        custom.Delivers = delivery;
+        if (delivery == Delivery.Relayed)
+        {
+            custom.Relay = new StateSource<int>(0);
+            custom.PostToApp = action => host.Dispatcher.TryPost(action);
+        }
+
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        var checking = false;
+        List<int>? sentAfterPumping = null;
+        custom.Edited = () => checking = true;
+        custom.Reading = () =>
+        {
+            if (!checking)
+                return;
+
+            // The editable's code runs a nested run loop, as a modal dialog does, which reaches what is posted.
+            checking = false;
+            host.Dispatcher.RunPosted();
+            sentAfterPumping = screen.Sink.Ints(Custom);
+        };
+
+        EditAt(exit, host, screen, EditCustom, IntBytes(5));
+
+        // The late value had not reached the screen when the check compared, so the check saw that it had not settled.
+        Assert.Equal([0], sentAfterPumping);
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+
+        // The fault ended the loop, so what waited is dropped, and nothing is posted for it.
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([0], screen.Sink.Ints(Custom));
+    }
+
+    [Theory]
+    [InlineData("the outermost call")]
+    [InlineData("the turn")]
+    public void Work_the_run_loop_reaches_during_the_check_runs_after_it(string exit)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        var order = new List<string>();
+        var checking = false;
+        screen.ViewModel.Custom.Edited = () =>
+        {
+            checking = true;
+            host.Loop.Post(() => order.Add("posted work"));
+        };
         screen.ViewModel.Custom.Reading = () =>
         {
             if (!checking)
                 return;
 
             checking = false;
-            if (where == "a stream the editable's Current unsubscribes as it is checked")
-                screen.Exporter.Unsubscribe(Custom);
-            else if (where == "an exporter the editable's Current disposes as it is checked")
-                screen.Exporter.Dispose();
+            host.Dispatcher.RunPosted();
+            order.Add("checked");
         };
 
-        var reads = 0;
-        var reading = screen.ViewModel.Custom.Reading;
+        EditAt(exit, host, screen, EditCustom, IntBytes(5));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["checked", "posted work"], order);
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_dispatcher_that_refuses_the_turn_for_what_the_check_queued_stops_the_loop()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Plain);
+        var checking = false;
+        screen.ViewModel.Custom.Edited = () => checking = true;
         screen.ViewModel.Custom.Reading = () =>
         {
-            reads++;
-            reading();
+            if (!checking)
+                return;
+
+            checking = false;
+            screen.ViewModel.Plain.Set(1);
+            host.Dispatcher.Mode = PostMode.Refuses;
         };
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.Equal(5, screen.ViewModel.Custom.Current);
-        Assert.Equal(where == "a loop the edit faults" ? 1 : 0, host.Sink.Faults.Count);
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(1, host.Dispatcher.Refusals);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal([0], screen.Sink.Ints(Plain));
+    }
 
-        // Nothing of the view model's is read for a check that cannot see anything.
-        if (where is "an exporter the edit disposes" or "a loop the edit disposes" or "a loop the edit faults")
-            Assert.Equal(1, reads);
+    [Theory]
+    [InlineData("the outermost call")]
+    [InlineData("the turn")]
+    public void A_change_the_editables_code_makes_during_the_check_is_delivered_in_a_later_turn(string exit)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Plain);
+        var checking = false;
+        screen.ViewModel.Custom.Edited = () => checking = true;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            if (!checking)
+                return;
+
+            checking = false;
+            screen.ViewModel.Plain.Set(1);
+        };
+
+        EditAt(exit, host, screen, EditCustom, IntBytes(5));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([0, 1], screen.Sink.Ints(Plain));
+        AssertNothingWentWrong(host);
+    }
+
+    [Theory]
+    [InlineData("the outermost call")]
+    [InlineData("the turn")]
+    public void An_edit_made_during_the_check_is_checked_after_a_later_turn(string exit)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        var checking = false;
+        screen.ViewModel.Custom.Edited = () => checking = true;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            if (!checking)
+                return;
+
+            checking = false;
+            screen.Exporter.Run(EditTouchies, IntBytes(3));
+        };
+
+        EditAt(exit, host, screen, EditCustom, IntBytes(5));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(1, screen.ViewModel.Touchies.Edits);
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -363,6 +634,7 @@ public sealed class ExporterEditTests
         screen.ViewModel.Custom.Delivers = Delivery.Never;
         screen.ViewModel.Custom.ReplaysNothing = true;
         screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Reading = () => throw new InvalidOperationException("Current was read.");
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
@@ -446,6 +718,31 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
+    // Makes an edit whose check runs at the exit named: the end of the outermost native call, or the end of the delivery
+    // turn running, for an edit the screen makes as it receives the title "Draft".
+    private static void EditAt(string exit, LoopHarness host, Screen screen, int member, byte[] argument)
+    {
+        if (exit == "the outermost call")
+        {
+            screen.Exporter.Run(member, argument);
+            return;
+        }
+
+        var edited = false;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (edited || stream != Title || new OahuReader(bytes).ReadString() != "Draft")
+                return;
+
+            edited = true;
+            screen.Exporter.Run(member, argument);
+        };
+
+        screen.ViewModel.Title.Set("Draft");
+        host.Dispatcher.RunPosted();
+        Assert.True(edited);
+    }
+
     private static void AssertNothingWentWrong(LoopHarness host)
     {
         Assert.Empty(host.Failures.Failures);
@@ -464,11 +761,20 @@ public sealed class ExporterEditTests
     /// <summary>How an edit's result reaches the observers of a <see cref="CustomEditable{T}"/>.</summary>
     public enum Delivery
     {
-        /// <summary>During the edit, as a well-behaved editable of its own may.</summary>
+        /// <summary>
+        /// During the edit. That breaks the timing rule of <see cref="IOahuEditable{T}.Edit"/>, which allows no
+        /// observer call while it runs, but the value has reached the screen when the check compares it, so it passes.
+        /// </summary>
         AtOnce,
 
         /// <summary>From a callback posted to the loop's thread, as an ObserveOn would.</summary>
         Posted,
+
+        /// <summary>
+        /// Through a state source of Oahu's own, set from a callback posted to the app's run loop, as a view model that
+        /// wraps one and sets it later would.
+        /// </summary>
+        Relayed,
 
         /// <summary>The new value, then the one held before.</summary>
         OldValueLast,
@@ -486,6 +792,12 @@ public sealed class ExporterEditTests
         public Delivery Delivers { get; set; }
 
         public OahuLoop? Loop { get; set; }
+
+        /// <summary>The state source a <see cref="Delivery.Relayed"/> editable delivers through.</summary>
+        public StateSource<T>? Relay { get; set; }
+
+        /// <summary>Posts to the app's run loop, as a synchronization context does.</summary>
+        public Action<Action>? PostToApp { get; set; }
 
         public Exception? ThrowsAfter { get; set; }
 
@@ -520,6 +832,9 @@ public sealed class ExporterEditTests
                 case Delivery.Posted:
                     Loop!.Post(() => Notify(value));
                     break;
+                case Delivery.Relayed:
+                    PostToApp!(() => Relay!.Set(value));
+                    break;
                 case Delivery.OldValueLast:
                     Notify(value);
                     Notify(before);
@@ -533,6 +848,9 @@ public sealed class ExporterEditTests
 
         public IDisposable Subscribe(IObserver<T> observer)
         {
+            if (Relay is { } relay)
+                return relay.Subscribe(observer);
+
             _observers.Add(observer);
             if (!ReplaysNothing)
                 observer.OnNext(_current);

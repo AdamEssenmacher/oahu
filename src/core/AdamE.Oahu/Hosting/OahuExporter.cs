@@ -452,8 +452,8 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask(ReadOnlySpan<byte> argument, Func<CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
+        var closing = Closing();
         StartCall(argument);
-        var closing = _closing ??= new CancellationTokenSource();
         Task? task;
         try
         {
@@ -485,8 +485,10 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
+
+        // Before the value is read: a reader that closes the screen cancels the token the method is given.
+        var closing = Closing();
         var value = StartCall(argument, read);
-        var closing = _closing ??= new CancellationTokenSource();
         Task? task;
         try
         {
@@ -511,11 +513,14 @@ public abstract class OahuExporter : IDisposable
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
     /// value, or the value it held. The exporter checks that, as far as it can see it, once what is being delivered
     /// has reached the screen: at the end of the outermost call from the native side, after its drain, or for an edit
-    /// the screen makes while it receives a message, at the end of the delivery turn running. The value last sent to
+    /// the screen makes while it receives a message, at the end of the delivery turn running. The check is the last
+    /// part of that delivery, so work the run loop reaches during it waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
-    /// fault. The check also runs after an edit that threw. It is skipped for a stream that is not subscribed or has
-    /// sent nothing yet, after <see cref="Dispose()"/>, and once the loop has ended, as nothing is delivered then.
+    /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
+    /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
+    /// ended, as nothing is delivered then. If reading <see cref="IOahuState{T}.Current"/> or comparing the values
+    /// unsubscribes the stream, disposes the exporter or ends the loop, nothing is reported.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The editable's value type.</typeparam>
@@ -576,24 +581,33 @@ public abstract class OahuExporter : IDisposable
 
     private void CheckSettled<T>(int stream, IOahuEditable<T> editable)
     {
-        // Read first: the editable's own code may subscribe, unsubscribe or dispose the exporter as it is read, and a
-        // disposed exporter has no subscriptions.
-        var current = editable.Current;
+        // Nothing of the view model's runs for a stream that has been sent nothing to compare with.
         if (!_subscriptions.TryGetValue(stream, out var subscription) || subscription.Sender is null)
             return;
 
         if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)
             throw new InvalidOperationException($"Stream {stream} is not an editable of {typeof(T)}, so it is not the one edited.");
 
-        if (sender.HasSent && !EqualityComparer<T>.Default.Equals(sender.Last, current))
-        {
-            throw new InvalidOperationException(
-                $"The edit of stream {stream} returned before its value settled: once what the call changed had " +
-                "reached the screen, the editable's Current was not the value last sent to the screen. Edit must " +
-                "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +
-                "order: not after an await, a timer or a posted callback, and not an older value after a newer one.");
-        }
+        if (!sender.HasSent)
+            return;
+
+        // Current and the comparison are the view model's code, which may end the subscription, the exporter or the
+        // loop. Then nothing is reported: the screen no longer shows what the check compares with.
+        var settled = EqualityComparer<T>.Default.Equals(sender.Last, editable.Current);
+        if (settled || !IsLive(subscription))
+            return;
+
+        throw new InvalidOperationException(
+            $"The edit of stream {stream} returned before its value settled: once what the call changed had " +
+            "reached the screen, the editable's Current was not the value last sent to the screen. Edit must " +
+            "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +
+            "order: not after an await, a timer or a posted callback, and not an older value after a newer one.");
     }
+
+    // Whether a settlement check on the subscription still has something to report on: the subscription and the loop
+    // are both still live. Unsubscribing stops the subscription, and so does disposing the exporter, so a stream
+    // subscribed again has a new one.
+    private bool IsLive(Subscription subscription) => !subscription.Stopped && _loop.TakesWork;
 
     // Checks that a method is called from CallMember, once, and that a method that takes no value was sent none.
     private void StartCall(ReadOnlySpan<byte> argument)
@@ -620,6 +634,9 @@ public abstract class OahuExporter : IDisposable
         _calling = false;
     }
 
+    // The source of the screen's token, made at the first call that takes it. The dispose cancels it.
+    private CancellationTokenSource Closing() => _closing ??= new CancellationTokenSource();
+
     // A cancellation is expected once the screen's token is cancelled, whatever token it carries.
     private void ReportUnlessClosed(Exception failure, CancellationTokenSource closing)
     {
@@ -630,6 +647,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     // Reports the outcome of a method's task: now if it has ended, or through the loop, on its thread, once it ends.
+    // A task still running holds only the loop and the screen's token source, not the exporter: a method can outlive its
+    // screen, and the screen, its sink and its view model are not kept for it.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -637,17 +656,17 @@ public abstract class OahuExporter : IDisposable
 
         if (task.IsCompleted)
         {
-            ReportOutcome(task, closing);
+            ReportOutcome(_loop, task, closing);
             return;
         }
 
         task.ContinueWith(
             static (ended, state) =>
             {
-                var (exporter, closing) = ((OahuExporter, CancellationTokenSource?))state!;
-                exporter._loop.Post(() => exporter.ReportOutcome(ended, closing));
+                var (loop, closing) = ((OahuLoop, CancellationTokenSource?))state!;
+                loop.Post(() => ReportOutcome(loop, ended, closing));
             },
-            (this, closing),
+            (_loop, closing),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -656,7 +675,7 @@ public abstract class OahuExporter : IDisposable
     // On the loop's thread. What awaiting the task throws is the failure. Once the screen's token is cancelled, for a
     // method that takes it, a cancellation is not, and neither is a task that failed with cancellations only: the
     // first exception that is not one is reported instead, so that a real failure is not hidden behind them.
-    private void ReportOutcome(Task task, CancellationTokenSource? closing)
+    private static void ReportOutcome(OahuLoop loop, Task task, CancellationTokenSource? closing)
     {
         if (task.IsCompletedSuccessfully)
             return;
@@ -689,7 +708,7 @@ public abstract class OahuExporter : IDisposable
         }
 
         if (failure is not null)
-            _loop.ReportFailure(failure);
+            loop.ReportFailure(failure);
     }
 
     private Subscription Opening() =>

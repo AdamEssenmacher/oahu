@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
@@ -57,8 +58,9 @@ namespace AdamE.Oahu.Hosting;
 /// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
 /// of the fault's own. In an app that call ends the process there and then, and does not return. Nothing is posted
 /// and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code that
-/// called in. If the sink throws, the loop ends the process itself, with <see cref="EndProcess"/>. So a fault on a
-/// loop that has stopped, as it does while an app shuts down, still ends the process.
+/// called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type and
+/// what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
+/// process.
 /// </para>
 /// <para>
 /// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. A turn
@@ -265,7 +267,7 @@ public sealed class OahuLoop : IDisposable
 
         // Set before the Faulted bit.
         var cause = Volatile.Read(ref _firstCause)!;
-        return new OahuFaultException(ProcessEnding.EndMessage(cause), cause)
+        return new OahuFaultException(EndMessage(cause), cause)
         {
             DiagnosticOrigin = _diagnosticOrigin,
         };
@@ -362,14 +364,9 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
-    /// How the loop ends the process itself when the sink threw as it handled a fault: <see cref="EndProcess"/>. Only
-    /// the core's tests replace it, to see that it was called.
-    /// </summary>
-    internal Action<Exception> EndProcessItself { get; set; } = EndProcess;
-
-    /// <summary>
-    /// How the loop ends the process when handling a fault went wrong in a way it does not expect:
-    /// <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it was called.
+    /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
+    /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
+    /// was called.
     /// </summary>
     internal Action<string> FailFast { get; set; } = Environment.FailFast;
 
@@ -431,6 +428,12 @@ public sealed class OahuLoop : IDisposable
         }
 
         _queue.Enqueue(entry);
+        PostTurn();
+    }
+
+    // Posts a delivery turn, unless one is posted or running already.
+    private void PostTurn()
+    {
         if (_turnPosted || _turnRunning)
             return;
 
@@ -530,8 +533,10 @@ public sealed class OahuLoop : IDisposable
     /// that what the call changed has reached the native side when it returns.
     /// </summary>
     /// <remarks>
-    /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
-    /// pass: none of it ran inside the call.
+    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
+    /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
+    /// ran inside the call.
     /// </remarks>
     /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
@@ -543,22 +548,40 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            if (--_nativeCalls == 0 && !_turnRunning)
+            // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop posts
+            // when the message's call ends, and the actions wait for that turn's end.
+            if (drain && !_turnRunning && _whenDelivered is not null)
             {
+                // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn. They
+                // throw nothing, as WhenDelivered requires.
+                _turnRunning = true;
                 RunWhenDelivered();
-                PostWaiting();
+                _turnRunning = false;
             }
+
+            if (--_nativeCalls == 0 && !_turnRunning)
+                ReleaseDeferred();
         }
     }
 
     /// <summary>
     /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
-    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain.
-    /// The loop's thread only, inside a turn or a native call.
+    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain. A
+    /// message handed out outside a run has no drain, so inside one the action waits for the end of the turn the loop
+    /// posts when the message's call ends. The loop's thread only, inside a turn or a native call.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The actions are the last phase of the delivery, and run before it has ended: before the turn has, or before the
+    /// outermost native call has, as a run of their own. So what the dispatcher reaches while they run, as in a nested
+    /// run loop their code pumps, waits as it does inside any run. Posted work is posted again once they have run, and
+    /// entries they queue are delivered in a turn the loop then posts. Nothing that the dispatcher reaches while they run
+    /// is delivered before they have seen what the delivery left.
+    /// </para>
+    /// <para>
     /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
-    /// itself. One given while they run waits for the next such point.
+    /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// </para>
     /// </remarks>
     internal void WhenDelivered(Action action)
     {
@@ -567,14 +590,29 @@ public sealed class OahuLoop : IDisposable
         (_whenDelivered ??= []).Add(action);
     }
 
+    // Runs the actions given to WhenDelivered. The caller has a run in progress.
     private void RunWhenDelivered()
     {
+        Debug.Assert(_turnRunning, "The actions run before the delivery has ended.");
         if (_whenDelivered is not { } actions)
             return;
 
         _whenDelivered = null;
         foreach (var action in actions)
             action();
+    }
+
+    // Once a run or the last native call has ended: posts a turn for entries still queued and for actions given to
+    // WhenDelivered that have not run, as those given while the last phase ran or during a message handed out outside
+    // a run, then posts again the work the dispatcher reached during it. On a loop that has ended, drops them all.
+    private void ReleaseDeferred()
+    {
+        if (DropWorkIfEnded())
+            return;
+
+        if (_queue.Count > 0 || _whenDelivered is not null)
+            PostTurn();
+        PostWaiting();
     }
 
     private void PostWaiting()
@@ -639,8 +677,7 @@ public sealed class OahuLoop : IDisposable
             // must still end the app, and the caller must not be thrown something it did not do. Neither exception is
             // formatted: that would run the app's code.
             FailFast(
-                ProcessEnding.EndMessage(fault) + " The loop could not hand it to the fault sink: " +
-                ProcessEnding.TypeName(unexpected) + ".");
+                EndMessage(fault) + " The loop could not hand it to the fault sink: " + TypeName(unexpected) + ".");
         }
     }
 
@@ -670,33 +707,49 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Ends the process after a fault, the way a fault ends an app unless its host has another: it raises
-    /// <see cref="AppDomain.UnhandledException"/>, so that the app's crash reporting sees the fault, then calls
-    /// <see cref="Environment.FailFast(string)"/>. It does not return. Any thread.
+    /// Ends the process after a fault, the way a fault ends an app unless its host has another: it calls
+    /// <see cref="Environment.FailFast(string)"/> with a message that names the type of <paramref name="cause"/>. It
+    /// does not return. Any thread.
     /// </summary>
     /// <remarks>
     /// <para>
     /// It is what <see cref="IOahuFaultSink.HandleFatalFault"/> does unless a sink implements it. A sink that does
-    /// something of its own first, such as writing to the platform's log, calls this last. The event's exception is an
-    /// <see cref="OahuFaultException"/> whose message names the type of <paramref name="cause"/> and whose
-    /// <see cref="Exception.InnerException"/> is <paramref name="cause"/>. Nothing the app's handlers do keeps the
-    /// process running: not throwing, and not an <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> of its own.
+    /// something of its own first, such as writing to the platform's log, calls this last.
     /// </para>
     /// <para>
-    /// The first caller records its cause, becomes a foreground thread and starts a five-second deadline before it runs
-    /// any code of the app's. Then it writes the fault out, which runs the fault's own text, raises the event, and fails
-    /// fast with what it wrote. If the fault's text or the handlers are still running at the deadline, the deadline's
-    /// thread fails fast, and the abort stack is that thread's. A call on the first caller's thread, from the fault's
-    /// text or a handler, fails fast at once. A call on another thread waits for the process to end. Each ends it with
-    /// the first cause.
+    /// It reads nothing of the fault but the name of its type, which runs none of the app's code, and for an
+    /// <see cref="OahuFaultException"/>, the message Oahu wrote. The message is "An Oahu fault ended the app: ", then
+    /// the type's full name, then that message if there is one. It runs no handlers: it does not raise
+    /// <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see the fault, and
+    /// nothing the app does keeps the process running. So the fault's own <see cref="Exception.Message"/> and
+    /// <see cref="Exception.ToString"/> cannot keep it from ending, whatever they would do. A host that wants the
+    /// platform's crash reporting to see the fault implements <see cref="IOahuFaultSink.HandleFatalFault"/>, which has
+    /// it.
+    /// </para>
+    /// <para>
+    /// The runtime still decides when a fail-fast ends the process. On NativeAOT, a fail-fast waits for another thread
+    /// that is already writing crash information.
     /// </para>
     /// </remarks>
     /// <param name="cause">The fault, as <see cref="IOahuFaultSink.HandleFatalFault"/> received it.</param>
     /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null.</exception>
+    [DoesNotReturn]
     public static void EndProcess(Exception cause)
     {
         ArgumentNullException.ThrowIfNull(cause);
-        ProcessEnding.OfTheProcess.End(cause);
+        Environment.FailFast(EndMessage(cause));
+    }
+
+    // The message of the end of the app for the cause. It names the cause's type, and runs no code of the app's: it reads
+    // the message only of an OahuFaultException, a sealed type whose message Oahu wrote.
+    private static string EndMessage(Exception cause) =>
+        "An Oahu fault ended the app: " + TypeName(cause) + (cause is OahuFaultException ours ? ": " + ours.Message : ".");
+
+    // The full name of the exception's type. It runs no code of the app's.
+    private static string TypeName(Exception exception)
+    {
+        var type = exception.GetType();
+        return type.FullName ?? type.Name;
     }
 
     /// <summary>Whether the loop still takes work: it has not stopped, faulted or been disposed. Any thread.</summary>
@@ -770,12 +823,9 @@ public sealed class OahuLoop : IDisposable
         catch (Exception sinkFailure)
         {
             // A sink ends the app or returns. One that throws has done neither, and what it threw must not go on
-            // through whatever raised the fault, so the loop ends the process itself.
-            EndProcessItself(new AggregateException(
-                "The fault sink threw when it handled an Oahu fault; the inner exceptions are the fault and what the " +
-                "sink threw.",
-                fault,
-                sinkFailure));
+            // through whatever raised the fault, so the loop ends the process itself. Neither exception is formatted:
+            // that would run the app's code.
+            FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
     }
 
@@ -930,6 +980,11 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
+            // The last phase of the delivery, while the run is still in progress. Inside a native call it waits for
+            // the outermost call's return.
+            if (_nativeCalls == 0)
+                RunWhenDelivered();
+
             _turnRunning = false;
             _countKeyedListOperations = counted;
             DeliveryLimitExceeded = false;
@@ -939,10 +994,7 @@ public sealed class OahuLoop : IDisposable
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
             // call is in progress the work goes on waiting, for the outermost call's return.
             if (_nativeCalls == 0)
-            {
-                RunWhenDelivered();
-                PostWaiting();
-            }
+                ReleaseDeferred();
         }
     }
 

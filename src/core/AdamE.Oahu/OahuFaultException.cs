@@ -12,10 +12,8 @@ namespace AdamE.Oahu;
 /// more.
 /// </para>
 /// <para>
-/// When <see cref="Hosting.OahuLoop.EndProcess"/> ends the process, the app's crash reporting sees an
-/// <see cref="OahuFaultException"/> whose message names the type of the fault and whose
-/// <see cref="Exception.InnerException"/> is the fault, with the stack trace from where it was raised. Nothing throws
-/// it.
+/// When <see cref="Hosting.OahuLoop.EndProcess"/> ends the process with an <see cref="OahuFaultException"/>, its
+/// fail-fast message names the type and gives the message, which Oahu wrote.
 /// </para>
 /// <para>
 /// <see cref="Hosting.OahuLoop.GetFirstFault"/> returns a fresh diagnostic exception for the first fault. An observer
