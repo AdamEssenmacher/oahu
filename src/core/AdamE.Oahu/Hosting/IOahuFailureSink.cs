@@ -1,8 +1,8 @@
 namespace AdamE.Oahu.Hosting;
 
 /// <summary>
-/// Where an <see cref="OahuLoop"/> reports a failure: a method the screen called that threw, or whose
-/// <see cref="Task"/> failed or was cancelled. A failure does not end the app.
+/// Where an <see cref="OahuLoop"/> reports a failure: a method or an edit the screen called that threw, or a method
+/// whose <see cref="Task"/> failed or was cancelled. A failure does not end the app.
 /// </summary>
 /// <remarks>
 /// <para>

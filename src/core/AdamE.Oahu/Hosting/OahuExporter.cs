@@ -566,9 +566,10 @@ public abstract class OahuExporter : IDisposable
 
     private void CheckSettled<T>(int stream, IOahuEditable<T> editable)
     {
-        // Read first: the editable's own code may subscribe or unsubscribe as it is read.
+        // Read first: the editable's own code may subscribe, unsubscribe or dispose the exporter as it is read, and a
+        // disposed exporter has no subscriptions.
         var current = editable.Current;
-        if (_disposed || !_subscriptions.TryGetValue(stream, out var subscription) || subscription.Sender is null)
+        if (!_subscriptions.TryGetValue(stream, out var subscription) || subscription.Sender is null)
             return;
 
         if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)

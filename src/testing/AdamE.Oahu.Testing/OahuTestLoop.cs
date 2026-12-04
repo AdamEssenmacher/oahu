@@ -19,7 +19,8 @@ namespace AdamE.Oahu.Testing;
 /// operations on this thread outside a run.
 /// <see cref="Dispose"/> can also end the test loop from another thread.
 /// <para>
-/// A failure, a method called through an exporter that threw or whose <see cref="Task"/> failed, does not end a run:
+/// A failure, a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/> failed,
+/// does not end a run:
 /// the test loop records it, and the test takes it with <see cref="TakeFailures"/> to assert on it.
 /// <see cref="Finish"/> throws if a failure was never taken.
 /// </para>
@@ -154,8 +155,8 @@ public sealed class OahuTestLoop : IDisposable
     /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
     /// </summary>
     /// <remarks>
-    /// A failure is a method called through an exporter that threw, or whose <see cref="Task"/> failed or was
-    /// cancelled, as <see cref="IOahuFailureSink"/> describes. Each is what the method threw, or what awaiting its
+    /// A failure is a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/>
+    /// failed or was cancelled, as <see cref="IOahuFailureSink"/> describes. Each is what the method threw, or what awaiting its
     /// <see cref="Task"/> throws. Any thread, at any time.
     /// </remarks>
     /// <returns>The failures, oldest first. Empty if there are none.</returns>
@@ -197,9 +198,9 @@ public sealed class OahuTestLoop : IDisposable
         if (failures.Count > 0)
         {
             throw new InvalidOperationException(
-                $"The test loop finished with {failures.Count} failure(s) the test never took: a method called " +
-                "through an exporter threw, or its task failed or was cancelled. The inner exception is what it threw. " +
-                "Fix the method, or call TakeFailures and assert on the failure the test expects.",
+                $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
+                "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
+                "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
                 failures.Count == 1 ? failures[0] : new AggregateException(failures));
         }
 

@@ -295,10 +295,64 @@ public sealed class ExporterEditTests
                 screen.Exporter.Dispose();
         };
 
+        var reads = 0;
+        var reading = screen.ViewModel.Custom.Reading;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            reads++;
+            reading();
+        };
+
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
         Assert.Equal(5, screen.ViewModel.Custom.Current);
         Assert.Equal(where == "a loop the edit faults" ? 1 : 0, host.Sink.Faults.Count);
+
+        // Nothing of the view model's is read for a check that cannot see anything.
+        if (where is "an exporter the edit disposes" or "a loop the edit disposes" or "a loop the edit faults")
+            Assert.Equal(1, reads);
+    }
+
+    [Fact]
+    public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        var checking = false;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            if (checking)
+                throw new InvalidOperationException("Broke during the check.");
+        };
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        screen.ViewModel.Custom.Edited = () =>
+        {
+            checking = true;
+            screen.Exporter.Run(EditTouchies, IntBytes(3));
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(2, host.Sink.Faults.Count);
+        Assert.Contains(host.Sink.Faults, fault => fault.Message == "Broke during the check.");
+        Assert.Contains(host.Sink.Faults, fault => fault.Message.StartsWith("The edit of stream 4 returned", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Each_calls_edits_are_checked_after_that_call()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+        Assert.Empty(host.Sink.Faults);
+
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.Exporter.Run(EditCustom, IntBytes(6));
+
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]
