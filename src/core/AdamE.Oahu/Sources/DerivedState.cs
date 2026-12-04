@@ -43,12 +43,9 @@ internal sealed class DerivedState<T>
     private readonly IDerivedStateNode[] _derivedInputs;
     private readonly bool _hasSharedInputs;
     private readonly DerivedLeafRange _leafRange;
-    private readonly Action? _releaseAtLoopEnd;
 
-    // Registered with the loop while a release of this state's inputs stands interrupted, for a state that has no
-    // _releaseAtLoopEnd: the loop's owner then finishes the release when it tries again. A state that has one is
-    // registered through it already, and is never registered twice. The loop's thread only.
-    private Action? _finishRelease;
+    // Whether an input is a state that is not Oahu's own, which this state subscribes to, as it cannot watch it.
+    private readonly bool _hasCustomInputs;
 
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
     private readonly IOahuWatchedState[] _builtInInputs;
@@ -125,8 +122,7 @@ internal sealed class DerivedState<T>
         else
         {
             _builtInInputs = inputs.OfType<IOahuWatchedState>().ToArray();
-            if (_builtInInputs.Length != inputs.Length)
-                _releaseAtLoopEnd = StopWatchingInputs;
+            _hasCustomInputs = _builtInInputs.Length != inputs.Length;
 
             _derivedInputs = inputs.OfType<IDerivedStateNode>().ToArray();
             _hasSharedInputs = DerivedEvaluation.HasSharedInputs(_derivedInputs);
@@ -404,7 +400,7 @@ internal sealed class DerivedState<T>
         var loop = Volatile.Read(ref _loop)!;
         if (loop.IsOnThread)
         {
-            // The input may still be enumerating its observers. Leave subscription disposal to an owner checkpoint.
+            // A loop that has ended delivers nothing more, and drops what it had queued.
             if (loop.DropWorkIfEnded())
                 return;
         }
@@ -451,7 +447,7 @@ internal sealed class DerivedState<T>
         if (StateWatch.OutOfStack() is { } outOfStack)
             return outOfStack;
 
-        if (_releaseAtLoopEnd is not null && !loop.TakesWork)
+        if (_hasCustomInputs && !loop.TakesWork)
         {
             // Replay still observes the built-in inputs' affinity, even though it does not keep them watched. A
             // refusal is thrown from wherever in the graph it is found, with no handler on the way, and is caught
@@ -469,8 +465,6 @@ internal sealed class DerivedState<T>
             return null;
         }
 
-        // Custom Subscribe can create and unregister a replacement before its watch is registered.
-        using OahuLoop.TeardownDeferral? teardown = _releaseAtLoopEnd is not null ? OahuLoop.DeferTeardown() : null;
         var inputs = new IDisposable?[_attach.Length];
         var attached = 0;
         Exception? refusal = null;
@@ -491,11 +485,7 @@ internal sealed class DerivedState<T>
         {
             _switching = false;
             if (attached > 0)
-            {
                 _inputs = inputs;
-                if (_releaseAtLoopEnd is not null)
-                    loop.ReleaseOnEnd(_releaseAtLoopEnd);
-            }
 
             // A refused attachment rolls back the watches already obtained. None may stay watched.
             if (attached < inputs.Length)
@@ -505,8 +495,8 @@ internal sealed class DerivedState<T>
         if (refusal is not null)
             return refusal;
 
-        // An input's Subscribe may have ended the loop. The caller can still be inside custom input delivery.
-        if (_releaseAtLoopEnd is not null)
+        // An input's Subscribe may have ended the loop.
+        if (_hasCustomInputs)
             loop.DropWorkIfEnded();
         return null;
     }
@@ -517,7 +507,7 @@ internal sealed class DerivedState<T>
             StateWatch.Release(this, inputs);
     }
 
-    // Whatever uses this state: when its loop ends, and to roll back a watch that was refused.
+    // Whatever uses this state: to roll back a watch that was refused.
     private void StopWatchingInputs()
     {
         if (TakeInputs() is { } inputs)
@@ -567,33 +557,19 @@ internal sealed class DerivedState<T>
             loop.RaiseFault(fault);
         }
 
-        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones are then
-        // kept, and the loop's owner releases them when it tries again.
+        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones then stay
+        // watched. The loop has faulted by then, and delivers nothing more.
         inputs[index] = null;
     }
 
     void IOahuReleasing.Released(bool completed)
     {
         _switching = false;
-        var loop = _loop!;
-        if (!completed)
-        {
-            // The loop's end of the app interrupted the release, and some inputs are still watched. A state with an
-            // input that is not Oahu's own is registered with the loop already. Any other is registered now, so that
-            // the loop's owner finishes every interrupted release when it tries again, whatever the state's inputs.
-            if (_releaseAtLoopEnd is null && _finishRelease is null)
-                loop.ReleaseOnEnd(_finishRelease = StopWatchingInputs);
-            return;
-        }
 
-        _inputs = null;
-        if (_releaseAtLoopEnd is not null)
-            loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
-        if (_finishRelease is { } finish)
-        {
-            _finishRelease = null;
-            loop.RemoveReleaseOnEnd(finish);
-        }
+        // The loop's end of the app can interrupt a release, in an input's own code. The inputs it had not released
+        // stay watched then: the loop has faulted, and nothing is delivered through it any more.
+        if (completed)
+            _inputs = null;
     }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching

@@ -456,6 +456,98 @@ public sealed class EventSourceHoldTests
         Assert.Equal(0, waiting.PendingCount);
     }
 
+    /// <summary>How the loop's thread comes to find that another thread ended its loop.</summary>
+    public enum Finding
+    {
+        AnotherSourceIsUsed,
+        TheLoopIsDrained,
+        ATurnPostedBeforeRuns,
+        WorkPostedBeforeRuns,
+        AnotherLoopIsCreated,
+        TheOwnerDisposesIt,
+    }
+
+    [Theory]
+    [InlineData(Finding.AnotherSourceIsUsed)]
+    [InlineData(Finding.TheLoopIsDrained)]
+    [InlineData(Finding.ATurnPostedBeforeRuns)]
+    [InlineData(Finding.WorkPostedBeforeRuns)]
+    [InlineData(Finding.AnotherLoopIsCreated)]
+    [InlineData(Finding.TheOwnerDisposesIt)]
+    public void After_another_thread_ends_the_loop_a_source_lets_go_of_what_it_holds_where_the_loops_thread_finds_out(
+        Finding finding)
+    {
+        using var host = new LoopHarness();
+        var other = new StateSource<int>(0);
+        using var otherSubscription = other.Subscribe(new RecordingObserver<int>());
+        var holding = new EventSource<object>(hold: 2);
+        holding.Publish(new object());
+        var waiting = new EventSource<object>(hold: 2);
+        waiting.Publish(new object());
+
+        // The first thing posted is a turn in one case, and the waiting source's release in the others.
+        if (finding == Finding.ATurnPostedBeforeRuns)
+            other.Set(1);
+        using var subscription = waiting.Subscribe(new RecordingObserver<object>());
+        waiting.Publish(new object());
+
+        // The other thread cannot touch what the loop's thread holds.
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(2, waiting.PendingCount);
+
+        LoopHarness? next = null;
+        try
+        {
+            switch (finding)
+            {
+                case Finding.AnotherSourceIsUsed:
+                    other.Set(1);
+                    break;
+                case Finding.TheLoopIsDrained:
+                    host.Loop.Drain();
+                    break;
+                case Finding.ATurnPostedBeforeRuns:
+                case Finding.WorkPostedBeforeRuns:
+                    host.Dispatcher.RunNext();
+                    break;
+                case Finding.AnotherLoopIsCreated:
+                    next = new LoopHarness();
+                    break;
+                case Finding.TheOwnerDisposesIt:
+                    host.Dispose();
+                    break;
+            }
+
+            // Neither source was used again.
+            Assert.Equal(0, holding.HeldCount);
+            Assert.Equal(0, waiting.PendingCount);
+            Assert.Equal(0, host.Loop.QueuedCount);
+            Assert.Empty(host.Sink.Faults);
+        }
+        finally
+        {
+            next?.Dispose();
+        }
+    }
+
+    [Fact]
+    public void The_end_of_the_app_has_a_source_let_go_of_what_it_holds()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<object>(hold: 2);
+        holding.Publish(new object());
+
+        // A fault raised on another thread posts the end of the app, and nothing else is posted or queued.
+        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Elsewhere.")));
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+
+        Assert.Equal(0, holding.HeldCount);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

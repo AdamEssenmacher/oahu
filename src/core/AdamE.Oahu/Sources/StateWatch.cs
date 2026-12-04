@@ -62,7 +62,7 @@ internal interface IOahuReleasing
 
     /// <summary>
     /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
-    /// of the app interrupted it and what was not released is kept for another try.
+    /// of the app interrupted it and what was not released stays watched.
     /// </summary>
     void Released(bool completed);
 }
@@ -179,7 +179,7 @@ internal static class StateWatch
         finally
         {
             // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
-            // released, and has the loop's owner release them when it tries again.
+            // released.
             while (releasing.Count > outer)
             {
                 var interrupted = releasing[^1];

@@ -214,7 +214,8 @@ public sealed class OahuTestLoop : IDisposable
             // The first fault reached the test, whether the host or the test itself threw the diagnostic.
             _faultThrown = true;
             Drop();
-            // The run has ended even if it never reached the posted fault. Release the loop on its own thread.
+            // The run has ended even if it never reached the posted fault. Dispose the loop on its own thread, which
+            // frees the thread for another loop.
             Loop.Dispose();
             throw;
         }
