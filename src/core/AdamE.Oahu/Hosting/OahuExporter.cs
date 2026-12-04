@@ -14,8 +14,7 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
 /// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/> or <see cref="Unsubscribe"/>
-/// is a fault, reported through the loop, and the call returns. One exception does pass through such a call: the end
-/// of the app that the loop posted after a fault, if a run loop pumped inside the call runs it there.
+/// is a fault, reported through the loop, and the call returns.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
