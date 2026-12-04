@@ -4,26 +4,22 @@ namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>
 /// A contract as the generators see it: its native name, its streams and members in their numbering, and the records,
-/// unions and enums it reaches, with its canonical signature and contract hash.
+/// unions and enums it reaches, with its canonical signature and contract hash. The native code generator and the C#
+/// generator read this one model. A fact that only the C# generator reads is marked <see cref="CSharpOnlyAttribute"/>
+/// and is not in the signature. The model holds no symbol, and two models read from the same contract are equal.
 /// </summary>
-internal sealed class ContractModel(
-    string nativeName,
-    ImmutableArray<StreamModel> streams,
-    ImmutableArray<MemberModel> members,
-    ImmutableArray<NamedTypeModel> types)
+/// <param name="NativeName">The interface's name without a leading <c>I</c> that an upper-case letter follows.</param>
+/// <param name="Streams">The streams, by number: in declaration order.</param>
+/// <param name="Members">The members, by number: methods and edits in declaration order, an edit at its editable's place.</param>
+/// <param name="Types">Every record, union and enum the contract reaches, in the order they are first reached.</param>
+/// <param name="QualifiedName">The interface as generated C# writes it, such as <c>global::App.IDownloadViewModel</c>.</param>
+internal sealed record ContractModel(
+    string NativeName,
+    EquatableArray<StreamModel> Streams,
+    EquatableArray<MemberModel> Members,
+    EquatableArray<NamedTypeModel> Types,
+    [property: CSharpOnly] string QualifiedName)
 {
-    /// <summary>The interface's name without a leading <c>I</c> that an upper-case letter follows.</summary>
-    public string NativeName { get; } = nativeName;
-
-    /// <summary>The streams, by number: in declaration order.</summary>
-    public ImmutableArray<StreamModel> Streams { get; } = streams;
-
-    /// <summary>The members, by number: methods and edits in declaration order, an edit at its editable's place.</summary>
-    public ImmutableArray<MemberModel> Members { get; } = members;
-
-    /// <summary>Every record, union and enum the contract reaches, in the order they are first reached.</summary>
-    public ImmutableArray<NamedTypeModel> Types { get; } = types;
-
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);
 
@@ -62,8 +58,8 @@ internal enum MemberKind
 
 /// <summary>
 /// A member the screen calls: a method, with its value parameter if it takes one, or an editable's edit, with its
-/// stream. Whether a method returns a <c>Task</c> and takes the screen's token matters to the C# generator only, and
-/// is not in the signature.
+/// stream. Whether a method returns a <c>Task</c> and whether it takes the screen's token matter to the C# generator
+/// only.
 /// </summary>
 internal sealed record MemberModel(
     int Number,
@@ -71,8 +67,8 @@ internal sealed record MemberModel(
     string Name,
     ParameterModel? Value,
     int? EditedStream,
-    bool ReturnsTask,
-    bool TakesToken);
+    [property: CSharpOnly] bool ReturnsTask,
+    [property: CSharpOnly] bool TakesToken);
 
 /// <summary>A method's value parameter.</summary>
 internal sealed record ParameterModel(string Name, ValueTypeModel Type);
@@ -107,18 +103,37 @@ internal enum NamedKind
 }
 
 /// <summary>
-/// A record, with its fields; a union, with its cases; or an enum, with its members' names. Whether a record is a
-/// class or a struct, and an enum member's numeric value, are not on the wire, and are not here.
+/// A record, with its fields; a union, with its cases; or an enum, with its members' names. An enum member's numeric
+/// value is not on the wire, and is not here.
 /// </summary>
+/// <param name="Kind">What the type is.</param>
+/// <param name="Name">The type's name alone, by which native code names it.</param>
+/// <param name="Fields">A record's fields.</param>
+/// <param name="Cases">A union's cases.</param>
+/// <param name="Members">An enum's members' names.</param>
+/// <param name="QualifiedName">
+/// The type as generated C# writes it: <c>global::</c>, its namespaces and the types it is nested in, and its name,
+/// with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global namespace
+/// is <c>global::Name</c>.
+/// </param>
+/// <param name="IsValueType">
+/// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a
+/// <c>Nullable&lt;T&gt;</c> in C#, and of a class it is a reference that may be null.
+/// </param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
-    ImmutableArray<FieldModel> Fields,
-    ImmutableArray<CaseModel> Cases,
-    ImmutableArray<string> Members);
+    EquatableArray<FieldModel> Fields,
+    EquatableArray<CaseModel> Cases,
+    EquatableArray<string> Members,
+    [property: CSharpOnly] string QualifiedName,
+    [property: CSharpOnly] bool IsValueType);
 
 /// <summary>A field of a record or of a union's case: one of its positional parameters.</summary>
 internal sealed record FieldModel(string Name, ValueTypeModel Type);
 
-/// <summary>A union's case, with its fields.</summary>
-internal sealed record CaseModel(string Name, ImmutableArray<FieldModel> Fields);
+/// <summary>
+/// A union's case, with its fields, and the case as generated C# writes it, as a named type's qualified name is. A
+/// case has its own, so that generated C# writes it as it is and escapes nothing itself.
+/// </summary>
+internal sealed record CaseModel(string Name, EquatableArray<FieldModel> Fields, [property: CSharpOnly] string QualifiedName);
