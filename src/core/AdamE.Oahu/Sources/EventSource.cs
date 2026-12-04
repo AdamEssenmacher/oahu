@@ -48,7 +48,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, and the other observers still
 /// receive the occurrence, as for <see cref="StateSource{T}"/>; it is not thrown to the code that published. The one
-/// exception is the loop's end of the app, run by an observer in a nested run loop: it leaves the turn at once.
+/// exception is an end of the app, run by an observer in a nested run loop: it leaves the turn at once.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>

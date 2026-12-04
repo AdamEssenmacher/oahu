@@ -45,11 +45,6 @@ internal sealed class DerivedState<T>
     private readonly DerivedLeafRange _leafRange;
     private readonly Action? _releaseAtLoopEnd;
 
-    // Registered with the loop while a release of this state's inputs stands interrupted, for a state that has no
-    // _releaseAtLoopEnd: the loop's owner then finishes the release when it tries again. A state that has one is
-    // registered through it already, and is never registered twice. The loop's thread only.
-    private Action? _finishRelease;
-
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
     private readonly IOahuWatchedState[] _builtInInputs;
 
@@ -559,41 +554,26 @@ internal sealed class DerivedState<T>
             else
                 input.Dispose();
         }
-        catch (Exception fault) when (!loop.IsEndOfApp(fault))
+        catch (Exception thrown)
         {
             // An input's Dispose must not throw. A state of Oahu's own does not. One that is not, and throws, has
-            // broken the state contract: that is a fault, and never thrown to the caller, so that what the caller is
-            // thrown is always the outcome of its own call. The remaining inputs are still released.
-            loop.RaiseFault(fault);
+            // broken the state contract: that is a fault. If its code pumped the run loop, what comes out can be a
+            // loop's end of the app instead: that goes back to its loop, which posts it again. Neither is thrown to
+            // the caller, so that what the caller is thrown is always the outcome of its own call, and the remaining
+            // inputs are still released.
+            if (!loop.HandBack(thrown))
+                loop.RaiseFault(thrown);
         }
 
-        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones are then
-        // kept, and the loop's owner releases them when it tries again.
         inputs[index] = null;
     }
 
-    void IOahuReleasing.Released(bool completed)
+    void IOahuReleasing.Released()
     {
         _switching = false;
-        var loop = _loop!;
-        if (!completed)
-        {
-            // The loop's end of the app interrupted the release, and some inputs are still watched. A state with an
-            // input that is not Oahu's own is registered with the loop already. Any other is registered now, so that
-            // the loop's owner finishes every interrupted release when it tries again, whatever the state's inputs.
-            if (_releaseAtLoopEnd is null && _finishRelease is null)
-                loop.ReleaseOnEnd(_finishRelease = StopWatchingInputs);
-            return;
-        }
-
         _inputs = null;
         if (_releaseAtLoopEnd is not null)
-            loop.RemoveReleaseOnEnd(_releaseAtLoopEnd);
-        if (_finishRelease is { } finish)
-        {
-            _finishRelease = null;
-            loop.RemoveReleaseOnEnd(finish);
-        }
+            _loop!.RemoveReleaseOnEnd(_releaseAtLoopEnd);
     }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching

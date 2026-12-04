@@ -125,14 +125,15 @@ public sealed class OahuLoop : IDisposable
     private const int MaxObserverDeliveries = 1_000_000;
     private const int MaxQueuedKeyedListOperations = 1_000_000;
 
-    // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
-    // too. Static objects, so that a reported exception does not keep a loop alive.
-    // Each end of the app a loop has made, with that loop, so that a release it comes out of can hand it back to
-    // its loop to be posted again. Weak keys.
-    private static readonly ConditionalWeakTable<Exception, OahuLoop> s_endsOfApp = new();
+    // Each end of the app that any loop has made, with that loop. So an end of the app is known for what it is
+    // wherever it comes out and whichever loop it passes through, and it can be handed back to the loop that made it
+    // to be posted again. Weak keys, and the loop is held weakly too: keeping the exception must not keep the loop,
+    // with its dispatcher and its fault sink.
+    private static readonly ConditionalWeakTable<Exception, WeakReference<OahuLoop>> s_endsOfApp = new();
 
+    // The value of each entry in _reported: a fault, or an end of the app this loop made, which counts as reported
+    // too. A static object, so that a reported exception does not keep a loop alive.
     private static readonly object s_reportedMark = new();
-    private static readonly object s_endOfAppMark = new();
 
     // The loop of the calling thread, if it has one. It may be a loop disposed from another thread, which
     // ForCurrentThread and the constructor treat as none.
@@ -341,7 +342,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop, and subsequent
-    // deliveries follow the turn's usual rules. Only this loop's end of the app goes out through the callback.
+    // deliveries follow the turn's usual rules. Only an end of the app goes out through the callback.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
         // A replay callback reached by posted work, or inside a native call, spends the same allowance as the drain
@@ -435,9 +436,9 @@ public sealed class OahuLoop : IDisposable
     /// thread next runs an operation of Oahu's, which includes creating its next loop. If it never does, they stay.
     /// </para>
     /// <para>
-    /// A release never throws. If an input's code lets a loop's end of the app out, the loop posts it again, and the
-    /// inputs of that state not yet released stay watched until the next operation on the loop's thread ends.
-    /// Disposing the loop again on its thread is such an operation. Otherwise disposing it again does nothing.
+    /// A release never throws. If an input's code lets an end of the app out, that goes back to its loop, which posts
+    /// it again, and the release carries on. Disposing a loop again does nothing, unless releases still wait for the
+    /// loop's thread: disposing it there runs them.
     /// </para>
     /// </remarks>
     public void Dispose()
@@ -462,8 +463,10 @@ public sealed class OahuLoop : IDisposable
             {
                 _dispatcher.TryPost(_releaseWhenDisposedElsewhere ??= ReleaseWhenDisposedElsewhere);
             }
-            catch (Exception)
+            catch (Exception thrown)
             {
+                // The dispatcher may have run an end of the app inside the post. That is not lost with the post.
+                HandBack(thrown);
             }
         }
     }
@@ -753,11 +756,30 @@ public sealed class OahuLoop : IDisposable
 
     private bool Is(int bit) => (Volatile.Read(ref _state) & bit) != 0;
 
-    // Whether the exception is an end of the app this loop posted, which a turn lets go rather than catch: it is there
-    // to end the app, and its fault was reported already. Any other exception, an OahuFaultException that another loop
-    // threw to a caller included, is caught. Sources catch what an observer throws by the same rule. Any thread.
-    internal bool IsEndOfApp(Exception exception) =>
-        _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
+    // Whether the exception is an end of the app that a loop posted, this one or any other. It is an exception only on
+    // its way from the dispatcher that runs it to the run loop, and it gets anywhere else only when code that Oahu
+    // called pumps the run loop. A turn lets it go rather than catch it: it is there to end the app, and its fault was
+    // reported already. Any other exception, an OahuFaultException that a loop threw to a caller included, is caught.
+    // Sources catch what an observer throws by the same rule. Any thread.
+    internal static bool IsEndOfApp(Exception exception) => s_endsOfApp.TryGetValue(exception, out _);
+
+    // Takes what came out of code that Oahu called in its own cleanup, where an end of the app must not go on out or
+    // be taken for something else: a post to a dispatcher, a fault report, the disposal of a subscription that Oahu
+    // holds on a state or stream that is not its own. If it is an end of the app, hands it back to the loop that made
+    // it, which posts it again, and returns true. That loop may be gone: then this one ends the process, as when an
+    // end of the app cannot be posted. Any thread.
+    internal bool HandBack(Exception thrown)
+    {
+        if (!s_endsOfApp.TryGetValue(thrown, out var made))
+            return false;
+
+        var end = (OahuFaultException)thrown;
+        if (made.TryGetTarget(out var owner))
+            owner.PostEndOfApp(end, ReferenceEquals(Volatile.Read(ref owner._firstEnd), end));
+        else
+            EndFromNewThread(end);
+        return true;
+    }
 
     // The loop's thread only. Register after the input Subscribe calls return, since they can end the loop.
     internal void ReleaseOnEnd(Action release)
@@ -850,10 +872,16 @@ public sealed class OahuLoop : IDisposable
         if (t_releasing is not { Count: > 0 } listed)
             return;
 
+        // Each loop once in a pass. A release that stays registered is run again at the end of the thread's next
+        // operation, not in this pass, so the pass ends whatever a release does.
+        List<OahuLoop>? released = null;
         bool again;
         do
         {
             again = false;
+
+            // Nothing is removed from the list while a release runs: no pass runs inside another. A loop that a
+            // release lists is added at the end, and seen when the pass goes round again.
             for (var index = listed.Count - 1; index >= 0; index--)
             {
                 if (!listed[index].TryGetTarget(out var loop) || loop._releases <= 0)
@@ -865,31 +893,22 @@ public sealed class OahuLoop : IDisposable
                     continue;
                 }
 
-                if (loop.TakesWork)
+                if (loop.TakesWork || (released is not null && released.Contains(loop)))
                     continue;
 
-                var before = loop._releases;
-                var loops = listed.Count;
+                (released ??= []).Add(loop);
                 loop.RunReleases();
-                again |= loop._releases < before || listed.Count != loops;
-
-                // The release may have listed or removed loops.
-                index = Math.Min(index, listed.Count);
+                again = true;
             }
         }
         while (again);
     }
 
     // A release runs code of an input that is not Oahu's own, which can use Oahu, so releasing is a region too. A
-    // completed release removes its own registration. One that was interrupted stays, and is run again later.
-    //
-    // It never throws. The input's code can pump the run loop while a loop's end of the app is posted, and that then
-    // comes out of the release. It must not go on out through whatever operation happened to end, so it is handed
-    // back to its loop and posted again: it reaches the run loop from the dispatcher, as it was meant to.
+    // release removes its own registration.
     private void RunReleases()
     {
         var releases = _releaseOnEnd!;
-        List<Exception>? ends = null;
         t_regions++;
         try
         {
@@ -899,10 +918,13 @@ public sealed class OahuLoop : IDisposable
                 {
                     release();
                 }
-                catch (Exception end) when (s_endsOfApp.TryGetValue(end, out _))
+                catch (Exception thrown)
                 {
-                    if (ends is null || !ends.Contains(end))
-                        (ends ??= []).Add(end);
+                    // A release is Oahu's own code. It hands a loop's end of the app back itself, and reports what
+                    // an input throws as a fault, so nothing comes out of it. If something does, the same is done
+                    // here, inside the region, and it never goes on out through the operation that happened to end.
+                    if (!HandBack(thrown))
+                        RaiseFault(thrown);
                 }
             }
         }
@@ -915,15 +937,6 @@ public sealed class OahuLoop : IDisposable
             foreach (var unused in releases)
                 left++;
             _releases = left;
-        }
-
-        if (ends is null)
-            return;
-
-        foreach (var end in ends)
-        {
-            if (s_endsOfApp.TryGetValue(end, out var owner))
-                owner.PostEndOfApp((OahuFaultException)end, isFirst: false);
         }
     }
 
@@ -941,9 +954,13 @@ public sealed class OahuLoop : IDisposable
         }
         catch (Exception sinkFailure)
         {
-            message += " The fault sink threw when the fault was reported; the inner exceptions are the fault and " +
-                "what the sink threw.";
-            inner = new AggregateException(fault, sinkFailure);
+            // A sink that pumps the run loop can run an end of the app posted earlier. That is not the sink failing.
+            if (!HandBack(sinkFailure))
+            {
+                message += " The fault sink threw when the fault was reported; the inner exceptions are the fault " +
+                    "and what the sink threw.";
+                inner = new AggregateException(fault, sinkFailure);
+            }
         }
 
         PostEndOfApp(message, inner, ReferenceEquals(Volatile.Read(ref _firstCause), fault));
@@ -967,8 +984,8 @@ public sealed class OahuLoop : IDisposable
     {
         // Made here and marked, so that a turn it is thrown through lets it go instead of reporting it as a new fault.
         var posting = new OahuFaultException(message, inner);
-        _reported.TryAdd(posting, s_endOfAppMark);
-        s_endsOfApp.Add(posting, this);
+        _reported.TryAdd(posting, s_reportedMark);
+        s_endsOfApp.Add(posting, new WeakReference<OahuLoop>(this));
         if (isFirst)
             Volatile.Write(ref _firstEnd, posting);
 
@@ -996,6 +1013,10 @@ public sealed class OahuLoop : IDisposable
         {
             posted = false;
             postFailure = thrown;
+
+            // Another end of the app that the dispatcher ran inside the post is not lost with this one.
+            if (!ReferenceEquals(thrown, posting))
+                HandBack(thrown);
         }
 
         if (posted)
@@ -1020,6 +1041,12 @@ public sealed class OahuLoop : IDisposable
         if (isFirst)
             Volatile.Write(ref _firstEnd, end);
 
+        EndFromNewThread(end);
+    }
+
+    // The last resort, when an end of the app cannot reach the run loop through a dispatcher.
+    private void EndFromNewThread(OahuFaultException end)
+    {
         try
         {
             EndOnNewThread(end);
@@ -1070,9 +1097,13 @@ public sealed class OahuLoop : IDisposable
         {
             accepted = _dispatcher.TryPost(action);
         }
-        catch (Exception)
+        catch (Exception thrown)
         {
             accepted = false;
+
+            // A dispatcher that pumps the run loop inside TryPost can run an end of the app posted earlier. That is
+            // not lost with the post.
+            HandBack(thrown);
         }
 
         if (!accepted)
@@ -1135,7 +1166,6 @@ public sealed class OahuLoop : IDisposable
         var counted = _countKeyedListOperations;
         if (_nativeCalls == 0)
             _queuedKeyedListOperations = 0;
-        var terminating = false;
         try
         {
             if (work is not null)
@@ -1184,11 +1214,6 @@ public sealed class OahuLoop : IDisposable
                 }
             }
         }
-        catch (Exception end) when (IsEndOfApp(end))
-        {
-            terminating = true;
-            throw;
-        }
         finally
         {
             // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
@@ -1200,7 +1225,7 @@ public sealed class OahuLoop : IDisposable
             // The run's region ends here. An enclosing one can still hold a source's binding lock, and then the
             // releases wait for it.
             t_regions--;
-            if (terminating || !TakesWork)
+            if (!TakesWork)
                 FinishEnding();
             else if (t_regions == 0)
                 ReleasePending();

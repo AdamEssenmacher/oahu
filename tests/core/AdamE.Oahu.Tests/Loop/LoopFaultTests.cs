@@ -24,13 +24,13 @@ public sealed class LoopFaultTests
 
         Assert.Same(first, early!.InnerException);
         Assert.True(host.Loop.IsFirstFaultDiagnostic(early));
-        Assert.False(host.Loop.IsEndOfApp(early));
+        Assert.False(OahuLoop.IsEndOfApp(early));
         var completed = Assert.IsType<OahuFaultException>(host.Loop.GetFirstFault());
         var failures = Assert.IsType<AggregateException>(completed.InnerException);
         Assert.Same(first, failures.InnerExceptions[0]);
         Assert.Equal(2, failures.InnerExceptions.Count);
         Assert.True(host.Loop.IsFirstFaultDiagnostic(completed));
-        Assert.False(host.Loop.IsEndOfApp(completed));
+        Assert.False(OahuLoop.IsEndOfApp(completed));
         Assert.NotSame(completed, host.Loop.GetFirstFault());
 
         var posted = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);

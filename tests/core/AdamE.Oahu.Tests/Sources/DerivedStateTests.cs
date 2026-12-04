@@ -1435,10 +1435,9 @@ public sealed class DerivedStateTests
         var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
 
         // The second end of the app came out of the first input's disposer. It did not replace the first, and was
-        // posted again. It interrupted the release of the state it was in, whose remaining input waits for the
-        // owner's next operation. The other state's release went ahead.
+        // posted again. The release carried on: both inputs are released.
         Assert.Same(firstFault, end.InnerException);
-        Assert.Equal(sameDerivedState ? 1 : 0, firstInput.Observers + secondInput.Observers);
+        Assert.Equal(0, firstInput.Observers + secondInput.Observers);
         host.Dispose();
         Assert.Equal(0, firstInput.Observers);
         Assert.Equal(0, secondInput.Observers);
@@ -1446,7 +1445,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_release_that_an_end_of_the_app_interrupts_is_finished_by_the_owners_next_operation()
+    public void A_release_for_an_ended_loop_carries_on_though_an_inputs_dispose_lets_the_end_of_the_app_out()
     {
         using var host = new LoopHarness();
         var first = new HandWrittenState<int>(1);
@@ -1456,8 +1455,8 @@ public sealed class DerivedStateTests
         var fault = new InvalidOperationException("Fault.");
         OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
-        // The first input's disposer pumps the end of the app, which interrupts the release of the state. It does
-        // not come out of the dispose: the loop posts it again. The state's next input waits.
+        // The first input's disposer pumps the end of the app. It does not come out of the dispose: the loop posts it
+        // again, and the release carries on with the state's next input.
         first.Disposing = () =>
         {
             first.Disposing = null;
@@ -1465,13 +1464,9 @@ public sealed class DerivedStateTests
         };
         host.Dispose();
         Assert.Null(OahuLoop.ForCurrentThread);
-        Assert.Equal(1, second.Observers);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-
-        // The owner's next operation, here another dispose, finishes the release.
-        host.Dispose();
         Assert.Equal(0, first.Observers);
         Assert.Equal(0, second.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
     }
 
@@ -3883,7 +3878,7 @@ public sealed class DerivedStateTests
     private sealed record Boxed(int Number);
 
     [Fact]
-    public void A_release_the_end_of_the_app_interrupts_is_finished_for_every_state_when_the_dispose_is_over()
+    public void An_unsubscribe_releases_every_state_though_an_inputs_dispose_lets_the_end_of_the_app_out()
     {
         var host = new LoopHarness();
         var source = new StateSource<int>(1);
@@ -3906,12 +3901,14 @@ public sealed class DerivedStateTests
             host.Dispatcher.RunPosted();
         };
 
-        // The end of the app comes out of the dispose. It interrupted the release with the outer state's watch of
-        // the source not yet released, and the loop, which has ended, finished the release as the dispose ended.
-        Assert.Throws<OahuFaultException>(subscription.Dispose);
+        // The end of the app comes out of the input's dispose, and does not come out of the unsubscribe: the loop
+        // posts it again. The release carries on, to the outer state's watch of the source.
+        subscription.Dispose();
         Assert.Equal(0, source.WatcherCount);
-        host.Dispose();
         Assert.Equal(0, ending.Observers);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispose();
     }
 
     [Fact]

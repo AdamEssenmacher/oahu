@@ -14,8 +14,10 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
 /// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/> or <see cref="Unsubscribe"/>
-/// is a fault, reported through the loop, and the call returns. One exception does pass through such a call: the end
-/// of the app that the loop posted after a fault, if a run loop pumped inside the call runs it there.
+/// is a fault, reported through the loop, and the call returns. One exception does pass through such a call: an end
+/// of the app, this loop's or another's, if the app's code that the call runs pumps a run loop and the dispatcher
+/// runs it there. A call that ends so runs no delivery turn. Ending a stream never lets one out: it is handed back to
+/// its loop, which posts it again.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
@@ -67,7 +69,7 @@ public abstract class OahuExporter : IDisposable
 
             _sink = sink;
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault) when (!OahuLoop.IsEndOfApp(fault))
         {
             _loop.RaiseFault(fault);
         }
@@ -106,7 +108,7 @@ public abstract class OahuExporter : IDisposable
                 throw new InvalidOperationException($"Stream {stream} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
-            var subscription = new Subscription();
+            var subscription = new Subscription(_loop);
             _subscriptions.Add(stream, subscription);
             var outer = _opening;
             _opening = subscription;
@@ -128,9 +130,16 @@ public abstract class OahuExporter : IDisposable
                 _opening = outer;
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault) when (!OahuLoop.IsEndOfApp(fault))
         {
             _loop.RaiseFault(fault);
+        }
+        catch
+        {
+            // An end of the app is on its way out of the call. No turn is run for a call that ends so: a turn runs
+            // the app's code, which could let a second one out in its place.
+            outermost = false;
+            throw;
         }
         finally
         {
@@ -153,7 +162,7 @@ public abstract class OahuExporter : IDisposable
             if (_subscriptions.Remove(stream, out var subscription))
                 subscription.Stop();
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault) when (!OahuLoop.IsEndOfApp(fault))
         {
             _loop.RaiseFault(fault);
         }
@@ -190,17 +199,7 @@ public abstract class OahuExporter : IDisposable
         var subscriptions = _subscriptions.Values.ToArray();
         _subscriptions.Clear();
         foreach (var subscription in subscriptions)
-        {
-            try
-            {
-                subscription.Stop();
-            }
-            catch (Exception fault) when (!_loop.IsEndOfApp(fault))
-            {
-                // The others are still ended.
-                _loop.RaiseFault(fault);
-            }
-        }
+            subscription.Stop();
     }
 
     /// <summary>Opens the stream a number names, with <see cref="Forward"/> or <see cref="ForwardList"/>.</summary>
@@ -304,7 +303,7 @@ public abstract class OahuExporter : IDisposable
                 _writers.Push(writer);
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault) when (!OahuLoop.IsEndOfApp(fault))
         {
             _loop.RaiseFault(fault);
         }
@@ -323,7 +322,7 @@ public abstract class OahuExporter : IDisposable
     }
 
     // One subscription of the screen to one stream, from before the stream is opened until it is unsubscribed.
-    private sealed class Subscription
+    private sealed class Subscription(OahuLoop loop)
     {
         private IDisposable? _opened;
 
@@ -333,17 +332,35 @@ public abstract class OahuExporter : IDisposable
         public void Opened(IDisposable opened)
         {
             if (Stopped)
-                opened.Dispose();
+                Close(opened);
             else
                 _opened = opened;
         }
 
+        // Nothing comes out of it, so that every stream of an exporter is ended whatever one of them does.
         public void Stop()
         {
             Stopped = true;
             var opened = _opened;
             _opened = null;
-            opened?.Dispose();
+            if (opened is not null)
+                Close(opened);
+        }
+
+        // Disposes what subscribing to the stream returned. A stream that is not Oahu's own can throw there, which is
+        // a fault. If its code pumped the run loop, what comes out can be a loop's end of the app instead: that goes
+        // back to its loop, which posts it again.
+        private void Close(IDisposable opened)
+        {
+            try
+            {
+                opened.Dispose();
+            }
+            catch (Exception thrown)
+            {
+                if (!loop.HandBack(thrown))
+                    loop.RaiseFault(thrown);
+            }
         }
     }
 

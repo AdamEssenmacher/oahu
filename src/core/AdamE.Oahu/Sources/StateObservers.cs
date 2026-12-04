@@ -11,7 +11,7 @@ namespace AdamE.Oahu;
 /// <param name="releasing">The derived state these are the observers of, or null for a source.</param>
 /// <param name="takeInputsIfUnused">
 /// For a derived state: called on the loop's thread after an observer is detached and <see cref="Live"/> is updated,
-/// also when <see cref="Add"/> rolls back a subscription because the loop's end of the app escaped the replay. It
+/// also when <see cref="Add"/> rolls back a subscription because an end of the app escaped the replay. It
 /// returns the state's inputs to release if nothing uses the state any more, and null otherwise. It runs none of the
 /// app's code. During <see cref="Deliver"/>, the detached subscription stays in the list until delivery ends.
 /// </param>
@@ -31,7 +31,7 @@ internal sealed class StateObservers<T>(
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> to it, if the turn running has a
-    /// delivery left. Only the loop's end of the app is thrown, and then nothing stays subscribed.
+    /// delivery left. Only an end of the app is thrown, and then nothing stays subscribed.
     /// </summary>
     public IDisposable Add(OahuLoop loop, IObserver<T> observer, T value)
     {
@@ -94,7 +94,7 @@ internal sealed class StateObservers<T>(
             if (EqualityComparer<T>.Default.Equals(subscription.Last, value))
                 return;
         }
-        catch (Exception fault) when (!loop.IsEndOfApp(fault))
+        catch (Exception fault) when (!OahuLoop.IsEndOfApp(fault))
         {
             loop.RaiseFault(fault);
             return;

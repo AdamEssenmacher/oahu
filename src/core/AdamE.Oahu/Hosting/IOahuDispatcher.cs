@@ -66,7 +66,8 @@ public interface IOahuDispatcher
     /// </para>
     /// <para>
     /// An exception thrown by <see cref="TryPost"/> itself is treated as <see langword="false"/>. A loop whose delivery
-    /// turn or other work is refused stops, as <see cref="OahuLoop"/> describes.
+    /// turn or other work is refused stops, as <see cref="OahuLoop"/> describes. If what it threw is an end of the
+    /// app, which it ran inside the call, that is not lost with the post: its loop posts it again.
     /// </para>
     /// </remarks>
     /// <param name="action">The work to run.</param>

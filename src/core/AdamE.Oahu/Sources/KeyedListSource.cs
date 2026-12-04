@@ -339,7 +339,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// after the turn replays the current rows.
     /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
-    /// not thrown here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and
+    /// not thrown here, except an end of the app, run in a nested run loop: that goes on out of this call, and
     /// then nothing is subscribed.
     /// </remarks>
     /// <param name="observer">The observer.</param>
@@ -350,7 +350,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// Equals, while this source was working out or checking a batch. Nothing is subscribed.
     /// </exception>
     /// <exception cref="OahuFaultException">
-    /// The source is bound and the caller is not on its loop's thread; or the observer ran the loop's end of the app
+    /// The source is bound and the caller is not on its loop's thread; or the observer ran an end of the app
     /// as it received the rows. Nothing is subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
