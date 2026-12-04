@@ -440,11 +440,12 @@ internal sealed partial class ContractModelBuilder
 
     private void CheckRow(IPropertySymbol stream, ITypeSymbol row)
     {
+        // A nullable row is reported on the stream, and the row's own declaration is still checked. Only a reference
+        // type can be one: a nullable struct does not satisfy the keyed list's constraint.
         if (row.NullableAnnotation == NullableAnnotation.Annotated)
         {
             Problem(ContractRules.Rows, stream,
                 $"Keyed list {stream.Name}'s row is nullable. A row is never null: remove the row instead.");
-            return;
         }
 
         if (row is not INamedTypeSymbol type || type.TypeKind == TypeKind.Enum || !_types.ContainsKey(type) ||
@@ -470,14 +471,17 @@ internal sealed partial class ContractModelBuilder
 
         if (_values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
+            // Cases that inherit one implementation from their union share it, and it is reported once.
+            var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
-                        Is(property.ContainingType, type)))
+                        Is(property.ContainingType, type)) &&
+                    implementations.Add(implementation))
                 {
                     Problem(ContractRules.Rows, implementation,
-                        $"{owner.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
+                        $"{implementation.ContainingType.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
                         $"screen sees is the property of {type.Name}'s positional Key parameter, so that it is the key C# " +
                         "compares.");
                 }

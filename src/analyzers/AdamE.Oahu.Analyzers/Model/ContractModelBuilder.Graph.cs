@@ -19,26 +19,35 @@ internal sealed partial class ContractModelBuilder
         var parts = _order.Where(type => type.TypeKind != TypeKind.Enum)
             .ToDictionary<INamedTypeSymbol, INamedTypeSymbol, ImmutableArray<Part>>(
                 type => type, Parts, SymbolEqualityComparer.Default);
-        var built = Built(parts);
+        // A record that holds itself through records alone is reported, and the rest is judged as if it were fixed: a
+        // union with a case that holds such a record has a case that ends it once the record is, so it is not reported
+        // too. A union is reported only when its cases need it again however the records are fixed.
+        var cycles = new Dictionary<INamedTypeSymbol, List<(Part Part, Holding Holding)>>(SymbolEqualityComparer.Default);
+        foreach (var type in parts.Keys.Where(type => !type.IsAbstract))
+        {
+            if (PathBack(type, parts, recordsOnly: true) is { } path)
+                cycles.Add(type, path);
+        }
+
+        var built = Built(parts, cycles.Keys);
 
         foreach (var type in parts.Keys)
         {
-            // A record that cannot be built holds, through what it holds, a record that holds itself through records
-            // alone, or a union that cannot be built: that one is reported, and fixing it fixes the others.
-            if (built.Contains(type))
+            if (cycles.TryGetValue(type, out var path))
+            {
+                Problem(ContractRules.Cycles, type,
+                    $"Record {type.Name} holds itself through record fields alone: {Describe(path)}. No value of it " +
+                    "could ever be built. Make a field on the way nullable or a list, or hold a union with a case " +
+                    "that ends it.");
+                continue;
+            }
+
+            // Any other record or union that cannot be built holds, through what it holds, a union that cannot be built:
+            // that one is reported, and fixing it fixes the others.
+            if (built.Contains(type) || !type.IsAbstract)
                 continue;
 
-            if (!type.IsAbstract)
-            {
-                if (PathBack(type, parts, recordsOnly: true) is { } path)
-                {
-                    Problem(ContractRules.Cycles, type,
-                        $"Record {type.Name} holds itself through record fields alone: {Describe(path)}. No value of it " +
-                        "could ever be built. Make a field on the way nullable or a list, or hold a union with a case " +
-                        "that ends it.");
-                }
-            }
-            else if (PathBack(type, parts, recordsOnly: false) is not null)
+            if (PathBack(type, parts, recordsOnly: false) is not null)
             {
                 var blocked = parts[type].Select(part =>
                     $"{part.Owner.Name}.{part.Fields.First(field => field.Type is { } held && !built.Contains(held)).Field.Name}");
@@ -81,10 +90,11 @@ internal sealed partial class ContractModelBuilder
             : null;
 
     // The records and unions that can be built: a record when everything it holds can, and a union when one of its
-    // cases can.
-    private static HashSet<INamedTypeSymbol> Built(Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts)
+    // cases can; and the records taken as built.
+    private static HashSet<INamedTypeSymbol> Built(
+        Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, IEnumerable<INamedTypeSymbol> taken)
     {
-        var built = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var built = new HashSet<INamedTypeSymbol>(taken, SymbolEqualityComparer.Default);
         for (var changed = true; changed;)
         {
             changed = false;

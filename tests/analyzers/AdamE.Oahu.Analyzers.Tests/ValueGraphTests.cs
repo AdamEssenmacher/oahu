@@ -69,18 +69,23 @@ public sealed class ValueGraphTests
         { "two records that hold each other", [Stream, Stream + "\n    IOahuState<Ping> Ping { get; }", Types, Types + "\n\npublic sealed record Ping(Pong Pong);\n\npublic sealed record Pong(Ping Ping);"], ["OAHU035 Ping", "OAHU035 Pong"] },
         { "a record that holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Outer> Outer { get; }", Types, Types + "\n\npublic sealed record Outer(Loop Loop);\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
         { "a union whose cases hold a record that holds itself", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record Looped(Loop Loop) : Choice;\n}\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
+        { "a union whose case that ends it holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Value> Value { get; }", Types, Types + "\n\npublic abstract record Value\n{\n    public sealed record End(Broken Data) : Value;\n    public sealed record Chain(Value Next) : Value;\n}\n\npublic sealed record Broken(int N, Broken Next);"], ["OAHU035 Broken"] },
+        { "a union whose case that would end it holds a record that needs the union again", [Stream, Stream + "\n    IOahuState<Value> Value { get; }", Types, Types + "\n\npublic abstract record Value\n{\n    public sealed record End(Holder Data) : Value;\n    public sealed record Chain(Value Next) : Value;\n}\n\npublic sealed record Holder(int N, Value Back);"], ["OAHU034 Value"] },
         { "a list of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<Empty>> Marks { get; }"], ["OAHU036 Marks"] },
         { "a list of a record whose fields are no bytes", [Stream, Stream + "\n    IOahuState<OahuList<Pair>> Pairs { get; }", Types, Types + "\n\npublic sealed record Pair(Empty First, Empty Second);"], ["OAHU036 Pairs"] },
         { "a list of lists of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<OahuList<Empty>>> Marks { get; }"], ["OAHU036 Marks"] },
         { "a field that is a list of a record with no fields", ["public sealed record Tagged(Empty Mark, int Count);", "public sealed record Tagged(Empty Mark, int Count, OahuList<Empty> Marks);"], ["OAHU036 Marks"] },
         { "a method that takes a list of a record with no fields", [Stream, Stream + "\n    void Mark(OahuList<Empty> marks);"], ["OAHU036 marks"] },
         { "a nullable row", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }"], ["OAHU037 Tasks"] },
+        { "a nullable row with a field named Id", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU037 Id", "OAHU037 Tasks"] },
         { "a row with no Key parameter", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Text, bool Done) : IOahuKeyed\n{\n    public string Key => Text;\n}"], ["OAHU037 TaskRow"] },
         { "a row whose Key is nullable", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string? Key, string Text, bool Done) : IOahuKeyed;"], ["OAHU037 Key"] },
         { "a row whose Key is an int", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(int Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key", "OAHU037 Key"] },
         { "a row that implements its key otherwise", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row whose case implements its key otherwise", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }"], ["OAHU037 Key"] },
         { "a union row whose case implements its key again", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        public new string Key => Text;\n    }"], ["OAHU025 Key", "OAHU037 Key"] },
+        { "a union row that implements its key otherwise for its cases", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{", "public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Key + \"!\";\n"], ["OAHU037 Key"] },
+        { "a union row whose two cases each implement their key otherwise", ["public sealed record Header(string Key, string Title) : BoardRow(Key);", "public sealed record Header(string Key, string Title) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Title;\n    }", "public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }"], ["OAHU037 Key", "OAHU037 Key"] },
         { "a union row with no Key parameter", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public string Key => Name;\n\n    public abstract string Name { get; }\n\n    public sealed record Card(string Text) : BoardRow\n    {\n        public override string Name => Text;\n    }\n}"], ["OAHU037 BoardRow"] },
         { "a row with a field named ID", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int ID) : IOahuKeyed;"], ["OAHU037 ID"] },
         { "a union row whose case has a field named i_d", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text, int i_d) : BoardRow(Key);"], ["OAHU037 i_d"] },
@@ -134,6 +139,64 @@ public sealed class ValueGraphTests
 
         Assert.Null(model);
         Assert.Equal(ContractRules.Rows, Assert.Single(problems).Rule);
+    }
+
+    // Cases that inherit their union's implementation of IOahuKeyed.Key share it, and the model has one problem for it,
+    // read from source or from a compiled assembly. Two cases with their own each have one.
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    [InlineData(true, 2)]
+    public void An_implementation_of_the_key_is_one_problem_however_many_cases_share_it(bool compiled, int implementations)
+    {
+        var rows = implementations == 1
+            ? """
+                public abstract record Row(string Key) : IOahuKeyed
+                {
+                    string IOahuKeyed.Key => Key + "!";
+
+                    public sealed record A(string Key, int N) : Row(Key);
+                    public sealed record B(string Key, int M) : Row(Key);
+                }
+                """
+            : """
+                public abstract record Row(string Key) : IOahuKeyed
+                {
+                    public sealed record A(string Key, int N) : Row(Key), IOahuKeyed
+                    {
+                        string IOahuKeyed.Key => Key + "!";
+                    }
+
+                    public sealed record B(string Key, int M) : Row(Key), IOahuKeyed
+                    {
+                        string IOahuKeyed.Key => Key + "?";
+                    }
+                }
+                """;
+        var source = "using AdamE.Oahu;\n\n[OahuContract]\npublic interface IBoard\n{\n    IOahuKeyedList<Row> Rows { get; }\n}\n\n" + rows;
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        if (compiled)
+        {
+            using var stream = new MemoryStream();
+            Assert.True(compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+            compilation = CSharpCompilation.Create(
+                "Referencing",
+                [],
+                [.. ValueDeclarationTests.References, MetadataReference.CreateFromImage(stream.ToArray())],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        }
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal(implementations, problems.Count(problem => problem.Rule == ContractRules.Rows));
+        Assert.Equal(implementations, problems.Length);
     }
 
     [Theory]
