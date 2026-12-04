@@ -237,6 +237,84 @@ public sealed class ContractModelTests
         Assert.Equal(source.Message, compiledProblem.Message);
     }
 
+    // One type for each link, numbered by {0}, whose field is of the next, numbered by {1}, and its line in the signature.
+    public static TheoryData<string, string, string> Chains => new()
+    {
+        { "records through a nullable field", "public sealed record T{0}(T{1}? Next);", "type T{0} = record {{Next: T{1}?}}" },
+        { "records through a list's items", "public sealed record T{0}(OahuList<T{1}> Items);", "type T{0} = record {{Items: list<T{1}>}}" },
+        {
+            "unions through a case's field",
+            "public abstract record T{0} {{ public sealed record Stop : T{0}; public sealed record More(T{1} Next) : T{0}; }}",
+            "type T{0} = union {{Stop {{}}, More {{Next: T{1}}}}}"
+        },
+    };
+
+    // The model walks the types with a stack of its own. One call inside another for each type would run the thread
+    // out of stack on a long chain, and that ends the compiler's process. The thread here has a stack of 128 KiB, so
+    // that the chain is too long for it whatever stack the platform gives a thread. A stack overflow cannot be caught:
+    // if the walk goes back to a call for each type, these tests do not fail by name. The test host dies with "Stack
+    // overflow" and the run ends with an exit code and fewer tests than it has, so look here when it does.
+    [Theory]
+    [MemberData(nameof(Chains))]
+    public void A_chain_of_types_too_long_for_the_stack_is_read_in_source_and_in_a_compiled_assembly(
+        string chain, string link, string line)
+    {
+        const int Length = 1_500;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+        var signature = new System.Text.StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+        for (var i = 0; i < Length; i++)
+        {
+            source.AppendFormat(culture, link, i, i + 1).Append('\n');
+            signature.AppendFormat(culture, line, i, i + 1).Append('\n');
+        }
+
+        source.Append(culture, $"public sealed record T{Length}(int End);\n");
+        signature.Append(culture, $"type T{Length} = record {{End: int}}");
+
+        var compiled = Compile(source.ToString());
+        using var stream = new MemoryStream();
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        Assert.NotEmpty(chain);
+        foreach (var compilation in new Compilation[] { compiled, referencing })
+        {
+            var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
+
+            Assert.Empty(problems);
+            Assert.Equal(signature.ToString(), model!.Signature);
+        }
+    }
+
+    private static T OnASmallStack<T>(Func<T> read)
+    {
+        T result = default!;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
+        var thread = new Thread(
+            () =>
+            {
+                try
+                {
+                    result = read();
+                }
+                catch (Exception exception)
+                {
+                    thrown = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(exception);
+                }
+            },
+            maxStackSize: 128 * 1024);
+        thread.Start();
+        thread.Join();
+        thrown?.Throw();
+        return result;
+    }
+
     [Fact]
     public void The_model_keeps_what_the_CSharp_generator_needs_that_the_signature_leaves_out()
     {
