@@ -205,6 +205,105 @@ public sealed class ContractModelTests
         Assert.Equal(1, title.EditedStream);
     }
 
+    // A type the contract's own assembly declares under a framework type's name is that assembly's record. The model
+    // looks the framework's types up in the framework, so source and a compiled assembly give one signature.
+    [Fact]
+    public void A_record_named_like_a_framework_type_is_a_record_in_source_and_in_a_compiled_assembly()
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            namespace Shadow
+            {
+                [OahuContract]
+                public interface IClock
+                {
+                    IOahuState<Lap> Lap { get; }
+                }
+
+                public sealed record Lap(System.TimeSpan Elapsed, System.DateTimeOffset At);
+            }
+
+            namespace System
+            {
+                public sealed record TimeSpan(string Label);
+            }
+            """;
+        const string signature = """
+            oahu 1 contract Clock
+            stream 0 state Lap: Lap
+            type Lap = record {Elapsed: TimeSpan, At: instant}
+            type TimeSpan = record {Label: string}
+            """;
+
+        Assert.Equal(signature, FromSource(source).Signature);
+        Assert.Equal(signature, FromMetadata(source).Signature);
+    }
+
+    // In source, a record struct with no fields is a record with no fields.
+    [Fact]
+    public void A_record_struct_with_no_fields_is_a_record_with_no_fields()
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<Marker> Current { get; }
+            }
+
+            public readonly record struct Marker;
+            """;
+        const string signature = """
+            oahu 1 contract View
+            stream 0 state Current: Marker
+            type Marker = record {}
+            """;
+
+        Assert.Equal(signature, FromSource(source).Signature);
+        Assert.Equal(signature, FromMetadata(source).Signature);
+    }
+
+    // Roslyn 4.0 and 4.1, the first C# 10 compilers, mark none of a record struct's own members, and a record struct
+    // with no fields has no Deconstruct to read fields from. In their compiled assembly it cannot be told from an
+    // ordinary struct: float shows the same members and no field in the framework's reference assembly. So it is not a
+    // value, and the contract is refused, rather than read as a record that might leave state out. Opaque has every
+    // member a record struct has and a field; Ordinary has a Deconstruct that no record gave it.
+    [Theory]
+    [InlineData("LegacyMarker")]
+    [InlineData("Opaque")]
+    [InlineData("Ordinary")]
+    public void A_struct_from_an_early_CSharp_10_compiler_that_shows_no_positional_fields_is_not_a_value(string value)
+    {
+        var (model, problems) = FromLegacy($$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<{{value}}> Current { get; }
+            }
+            """);
+
+        Assert.Null(model);
+        Assert.StartsWith($"{value} is not a type a contract value may have.", Assert.Single(problems).Message,
+            StringComparison.Ordinal);
+    }
+
+    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) FromLegacy(string contract)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Consumer",
+            [CSharpSyntaxTree.ParseText(contract, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. References, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp10.dll"))],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return Build(compilation, "IView");
+    }
+
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
 
     private static ContractModel FromSource(string source)
