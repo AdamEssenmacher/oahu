@@ -616,39 +616,25 @@ public sealed class OahuLoop : IDisposable
     /// it, then calls <see cref="Environment.FailFast(string, Exception)"/> with it. It does not return. Any thread.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// It is what <see cref="IOahuFaultSink.EndApp"/> does unless a sink implements it. A sink that does something of
     /// its own first, such as flushing a log, calls this last. Nothing is thrown and nothing is posted: the process
-    /// ends inside this call, on the calling thread, whatever is on its stack. An app's own
-    /// <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> cannot keep the process running.
+    /// ends inside this call, on the calling thread, whatever is on its stack, and even if raising the event threw.
+    /// An app's own <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> cannot keep the process running.
+    /// </para>
+    /// <para>
+    /// The first call is the one that ends the process, and the event is raised once. A call made inside it, by a
+    /// handler of the event that raised a fault of its own, fails fast at once with the end of the app the process
+    /// is already ending with. A call on another thread waits there for the process to end, so that the handlers
+    /// finish recording the first crash.
+    /// </para>
     /// </remarks>
     /// <param name="end">The end of the app, as <see cref="IOahuFaultSink.EndApp"/> received it.</param>
     /// <exception cref="ArgumentNullException"><paramref name="end"/> is null.</exception>
     public static void EndProcess(OahuFaultException end)
     {
         ArgumentNullException.ThrowIfNull(end);
-        EndTheProcess(end, ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent, Environment.FailFast);
-    }
-
-    /// <summary>
-    /// The body of <see cref="EndProcess"/>: raises <see cref="AppDomain.UnhandledException"/> with
-    /// <paramref name="end"/>, so that crash reporters see it, then fails fast with it, even if raising the event
-    /// threw. Only the core's tests pass anything but
-    /// <see cref="ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(object)"/> and
-    /// <see cref="Environment.FailFast(string, Exception)"/>.
-    /// </summary>
-    internal static void EndTheProcess(
-        OahuFaultException end, Action<object> raiseUnhandledException, Action<string, Exception> failFast)
-    {
-        try
-        {
-            raiseUnhandledException(end);
-        }
-        catch (Exception)
-        {
-            // The process ends below all the same.
-        }
-
-        failFast(end.Message, end);
+        ProcessEnding.OfTheProcess.End(end);
     }
 
     /// <summary>Whether the loop still takes work: it has not stopped, faulted or been disposed. Any thread.</summary>

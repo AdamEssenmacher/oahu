@@ -404,9 +404,7 @@ public sealed class LoopFaultTests
     {
         var end = new OahuFaultException("The end.");
         var calls = new List<string>();
-
-        OahuLoop.EndTheProcess(
-            end,
+        var ending = new ProcessEnding(
             exception =>
             {
                 Assert.Same(end, exception);
@@ -419,9 +417,80 @@ public sealed class LoopFaultTests
                 Assert.Equal(end.Message, message);
                 Assert.Same(end, exception);
                 calls.Add("fail fast");
-            });
+            },
+            () => calls.Add("wait"));
+
+        ending.End(end);
 
         Assert.Equal(["raise", "fail fast"], calls);
+    }
+
+    [Fact]
+    public void A_handler_of_the_event_that_raises_a_fault_ends_the_process_at_once_with_the_first_end()
+    {
+        var first = new OahuFaultException("The first end.");
+        var nested = new OahuFaultException("The handler's own.");
+        var calls = new List<string>();
+        ProcessEnding? ending = null;
+        ending = new ProcessEnding(
+            exception =>
+            {
+                calls.Add("raise " + ((Exception)exception).Message);
+
+                // The handler is the app's code. It breaks a rule of the seam, and the fault's end comes back here.
+                if (ReferenceEquals(exception, first))
+                    ending!.End(nested);
+            },
+            (message, exception) =>
+            {
+                Assert.Equal(exception.Message, message);
+                calls.Add("fail fast " + message);
+            },
+            () => calls.Add("wait"));
+
+        ending.End(first);
+
+        // The handlers ran once, for the first end, and the process ends with it. In a process the first fail-fast
+        // does not return; the stand-in does, so the outer call's is recorded too.
+        Assert.Equal(["raise The first end.", "fail fast The first end.", "fail fast The first end."], calls);
+    }
+
+    [Fact]
+    public void A_fault_on_another_thread_while_the_process_is_ending_waits_and_raises_nothing()
+    {
+        var first = new OahuFaultException("The first end.");
+        var second = new OahuFaultException("Another thread's.");
+        var calls = new List<string>();
+        ProcessEnding? ending = null;
+        var thread = Environment.CurrentManagedThreadId;
+        var waitedOn = 0;
+        ending = new ProcessEnding(
+            exception =>
+            {
+                lock (calls)
+                    calls.Add("raise " + ((Exception)exception).Message);
+
+                // While the handlers record the first crash, another thread faults.
+                OtherThread.Run(() => ending!.End(second));
+            },
+            (message, _) =>
+            {
+                lock (calls)
+                    calls.Add("fail fast " + message);
+            },
+            () =>
+            {
+                waitedOn = Environment.CurrentManagedThreadId;
+                lock (calls)
+                    calls.Add("wait");
+            });
+
+        ending.End(first);
+
+        // In a process the wait never ends: the first thread's fail-fast ends the process under it.
+        Assert.Equal(["raise The first end.", "wait", "fail fast The first end."], calls);
+        Assert.NotEqual(0, waitedOn);
+        Assert.NotEqual(thread, waitedOn);
     }
 
     [Fact]
