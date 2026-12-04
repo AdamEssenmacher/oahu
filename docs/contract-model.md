@@ -1,0 +1,75 @@
+# The contract model
+
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). The analyzer's diagnostics and the C# generator that read the model are milestone 6. The native code generator reads it on the build machine in milestone 10.
+
+The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
+
+The model reads a contract's shape only. What it cannot represent is a problem, and then there is no model: a member that is neither a stream nor a method, a method that returns a value or takes two, a type that is not a contract value, a union's case used on its own, or two types the contract uses with one name. The rules a contract follows beyond its shape, such as those of [Names](contracts.md#names) and [What is not allowed](contracts.md#what-is-not-allowed), are the analyzer's to check.
+
+## Native names
+
+A contract's **native name** is its interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, `IIOSSettings` is `IOSSettings`, and `Index` stays `Index`. The native name names the generated native model, starts the signature, and is the base of the class name by which a host finds the screen's provider.
+
+Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports the two within one assembly, and the native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
+
+## Numbering
+
+- **Streams** are numbered in the order they are declared, from 0.
+- **Members** are numbered in the order they are declared, from 0, apart from the streams. A member is a method, or an editable's edit. An editable is a stream, and its edit is a member at the editable's place: a contract that declares `Save()`, then an editable `Title`, then `Load()` has the members `Save` 0, `Title`'s edit 1 and `Load` 2.
+
+In a compiled assembly a type's properties and its methods are listed apart, and the methods in the order they were declared, a property's getter at the property's place. The model reads the order from the methods, in source too, so that both give one numbering.
+
+## Values
+
+A value's type is one of these, written in the signature as the second column shows. `T?` is a nullable value of any of them, and is never itself nullable.
+
+| In C# | In the signature |
+| --- | --- |
+| `bool` | `bool` |
+| `int`, `long` | `int`, `long` |
+| `double` | `double` |
+| `string` | `string` |
+| `DateTimeOffset` | `instant` |
+| `TimeSpan` | `duration` |
+| `OahuColor` | `color` |
+| `OahuUnit` | `unit` |
+| `OahuList<T>` | `list<T>` |
+| An enum, a record or a union | its name |
+
+A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same to the model. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
+
+The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once.
+
+## The canonical signature
+
+The signature covers everything the native code is generated from, and nothing else. A change to the generated native code changes the signature, and so the hash, and nothing else does. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
+
+It is UTF-8 text, one line for the contract and then one for each stream, each member and each named type, in that order, separated by a line feed, with none after the last:
+
+```text
+oahu 1 contract DownloadViewModel
+stream 0 state FileName: string
+stream 1 state Status: DownloadStatus
+stream 2 events Messages: string
+member 0 method Cancel()
+member 1 method SaveTo(destination: Destination)
+member 2 method Retry()
+type DownloadStatus = enum {Waiting, Running, Done, Failed}
+type Destination = record {Folder: string, Overwrite: bool}
+```
+
+- **The contract.** `oahu 1 contract ` and the native name. `1` is the format's version, which goes up when the wire format or this text changes.
+- **A stream.** `stream`, its number, its kind (`state`, `editable`, `events` or `list` for a keyed list), its name, `: ` and its value's type: a keyed list's is its row's.
+- **A method.** `member`, its number, `method`, its name, and in parentheses its value parameter, as its name, `: ` and its type, or nothing.
+- **An edit.** `member`, its number, `edit`, the editable's name, `: stream ` and the editable's stream number.
+- **A record.** `type`, its name, ` = record {`, its fields as name, `: ` and type, separated by `, `, and `}`.
+- **A union.** `type`, its name, ` = union {`, its cases, separated by `, `, each its name and its fields as a record's in braces, and `}`. A case with no fields is written `Name {}`.
+- **An enum.** `type`, its name, ` = enum {`, its members' names separated by `, `, and `}`.
+
+## The contract hash
+
+The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 bytes, read as a big-endian 64-bit unsigned integer. The test vectors write it as 16 lower-case hexadecimal digits. SHA-256 is in the standard library of every platform Oahu targets, with its own published test vectors, so anything that recomputes the hash uses it as it is. The hash detects that the two halves of an app were generated from different contracts. It is not meant to resist someone who makes two signatures collide on purpose: both halves come from the app's own build.
+
+## Test vectors
+
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, read from source and from a compiled assembly, the signature from the model, and the hash from the signature.

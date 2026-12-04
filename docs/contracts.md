@@ -24,7 +24,7 @@ A member is a [method](#methods) of the contract, or the edit of an [editable va
 - **One declaration.** A contract is not `partial` and extends no interface, as [What is not allowed](#what-is-not-allowed) says.
 - **Names.** The interface's name, and the names of its streams, its methods and their parameters, follow the rules of [Names](#names). So the interface's name, like every type's name, starts with an upper-case letter, `A` to `Z`.
 
-How a contract is named on the native side, and what happens when two contracts would get the same name, is defined with the contract model, in a later milestone of the [roadmap](roadmap.md).
+A contract's native name is its interface's name without a leading `I` that an upper-case letter follows: `IDownloadViewModel` is `DownloadViewModel`. Two contracts with one native name, compared ignoring letter case and underscores, are an error, as [Native names](contract-model.md#native-names) says.
 
 The vocabulary is in the `AdamE.Oahu` namespace, the one an app author imports. The `AdamE.Oahu.Wire` namespace is for generated code.
 
@@ -556,4 +556,4 @@ The analyzer will check the uses of `OahuUnit` in a later milestone.
 
 ## Order
 
-A contract's streams are numbered in the order they are declared. Its members are numbered separately. A member is a method or an editable's edit, so an editable is a stream and also contributes one member. Methods keep the order they are declared in, whatever they return and whether or not they take a token. Where each edit falls in the members' numbering is not decided here: it is defined with the contract model, and nothing should assume it until then. A contract is one declaration, as [What is not allowed](#what-is-not-allowed) says, so its declaration order is the order. The wire format writes record fields, enum values and union cases by their position too. So order matters: reordering changes what the bytes mean. Both sides of an app must be built from the same contract.
+A contract's streams are numbered in the order they are declared. Its members are numbered separately. A member is a method or an editable's edit, so an editable is a stream and also contributes one member. Methods keep the order they are declared in, whatever they return and whether or not they take a token. An edit is numbered at its editable's place: members are numbered in the order they are declared, and an editable counts there as well as among the streams, as [Numbering](contract-model.md#numbering) says. A contract is one declaration, as [What is not allowed](#what-is-not-allowed) says, so its declaration order is the order. The wire format writes record fields, enum values and union cases by their position too. So order matters: reordering changes what the bytes mean. Both sides of an app must be built from the same contract.
