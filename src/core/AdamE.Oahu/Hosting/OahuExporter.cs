@@ -65,7 +65,7 @@ public abstract class OahuExporter : IDisposable
 
             _sink = sink;
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -124,7 +124,7 @@ public abstract class OahuExporter : IDisposable
                 _opening = outer;
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -147,7 +147,7 @@ public abstract class OahuExporter : IDisposable
             if (_subscriptions.Remove(stream, out var subscription))
                 subscription.Stop();
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -187,7 +187,7 @@ public abstract class OahuExporter : IDisposable
             {
                 subscription.Stop();
             }
-            catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+            catch (Exception fault)
             {
                 // The others are still ended.
                 _loop.RaiseFault(fault);
@@ -293,7 +293,7 @@ public abstract class OahuExporter : IDisposable
                 _writers.Push(writer);
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }

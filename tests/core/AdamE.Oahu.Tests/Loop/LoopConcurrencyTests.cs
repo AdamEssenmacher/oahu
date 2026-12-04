@@ -23,7 +23,7 @@ public sealed class LoopConcurrencyTests
 
         Assert.Equal(["first", "second"], _log);
         Assert.Single(host.Sink.Faults);
-        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Sink.TakeEnd();
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
@@ -40,9 +40,9 @@ public sealed class LoopConcurrencyTests
         Assert.True(loop.IsFaulted);
         Assert.Single(sink.Faults);
 
-        // The end of the app, posted from the other thread, then the turn.
-        Assert.Equal(2, dispatcher.Inner.PostedCount);
-        Assert.Throws<OahuFaultException>(dispatcher.Inner.RunNext);
+        // The app was ended on the other thread. Only the turn is posted.
+        Assert.Single(sink.Ends);
+        Assert.Equal(1, dispatcher.Inner.PostedCount);
         dispatcher.Inner.RunNext();
         Assert.Empty(_log);
 
@@ -72,7 +72,8 @@ public sealed class LoopConcurrencyTests
         loop.RaiseFault(first);
 
         Assert.Equal([first, second], sink.Faults.ToArray());
-        Assert.Equal(2, dispatcher.PostedCount);
+        Assert.Equal([second, first], sink.Ends.Select(end => end.InnerException).ToArray());
+        Assert.Equal(0, dispatcher.PostedCount);
     }
 
     [Fact]
@@ -83,10 +84,10 @@ public sealed class LoopConcurrencyTests
     }
 
     private static OahuLoop CreateLoop(
-        IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<OahuFaultException>? lastResorts = null)
+        IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<OahuFaultException>? endedItself = null)
     {
         var loop = new OahuLoop(dispatcher, sink);
-        loop.EndOnNewThread = end => lastResorts?.Enqueue(end);
+        loop.EndProcessItself = end => endedItself?.Enqueue(end);
         loop.FailFast = (_, _) => { };
         return loop;
     }
@@ -97,8 +98,8 @@ public sealed class LoopConcurrencyTests
     {
         var dispatcher = new FakeDispatcher();
         var sink = new HookSink();
-        var lastResorts = new ConcurrentQueue<OahuFaultException>();
-        var loop = CreateLoop(dispatcher, sink, lastResorts);
+        var endedItself = new ConcurrentQueue<OahuFaultException>();
+        var loop = CreateLoop(dispatcher, sink, endedItself);
 
         var faultRaised = 0;
         var disposed = 0;
@@ -175,8 +176,11 @@ public sealed class LoopConcurrencyTests
         // Nine faults raised, and one more for each of the eight drains off the loop's thread.
         if (reported.Length != 9 + 8)
             violations.Enqueue($"{reported.Length} faults were reported.");
-        if (!lastResorts.IsEmpty)
-            violations.Enqueue($"{lastResorts.Count} ends of the app were not posted.");
+        // Each fault ended the app, through the sink.
+        if (sink.Ends.Count != reported.Length)
+            violations.Enqueue($"{sink.Ends.Count} ends of the app for {reported.Length} faults.");
+        if (!endedItself.IsEmpty)
+            violations.Enqueue($"The loop ended the process itself {endedItself.Count} times.");
         Assert.True(violations.IsEmpty, $"Iteration {iteration}: " + string.Join(" ", violations));
     }
 
@@ -228,6 +232,11 @@ public sealed class LoopConcurrencyTests
             Faults.Enqueue(exception);
             OnReport?.Invoke(exception);
         }
+
+        /// <summary>Each end of the app the sink was asked for, recorded instead of ending the process.</summary>
+        public ConcurrentQueue<OahuFaultException> Ends { get; } = new();
+
+        public void EndApp(OahuFaultException end) => Ends.Enqueue(end);
     }
 
     private sealed class ActionEntry(Action action) : IOahuLoopEntry

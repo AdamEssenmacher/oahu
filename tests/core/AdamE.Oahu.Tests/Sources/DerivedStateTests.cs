@@ -698,7 +698,7 @@ public sealed class DerivedStateTests
                 break;
             case LoopEnding.Faults:
                 host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
-                Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+                host.Sink.TakeEnd();
                 break;
         }
 
@@ -775,9 +775,9 @@ public sealed class DerivedStateTests
         Assert.Equal(0, newWatches);
         Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
-        // The fault posts termination, and the replay posts no delivery turn.
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        // The fault posts nothing, and the replay posts no delivery turn.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Same(failure, host.Sink.TakeEnd().InnerException);
         Assert.Equal(1, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
@@ -1058,23 +1058,25 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void The_end_of_the_app_during_the_replay_is_what_the_subscriber_is_thrown_even_if_the_cleanup_throws()
+    public void A_fault_raised_during_the_replay_is_not_thrown_to_the_subscriber_who_stays_subscribed()
     {
         using var host = new LoopHarness();
-        var input = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var input = new HandWrittenState<int>(1);
         var doubled = OahuState.Derive(input, value => value * 2);
         var broke = new InvalidOperationException("Something broke.");
 
-        // The observer pumps a nested run loop, as a modal dialog does, and the end of the app runs there.
-        var thrown = Assert.Throws<OahuFaultException>(() => doubled.Subscribe(new RecordingObserver<int>(then: _ =>
+        // The observer raises a fault and pumps a nested run loop, as a modal dialog does. Nothing is posted there.
+        var observer = new RecordingObserver<int>(then: _ =>
         {
             host.Loop.RaiseFault(broke);
             host.Dispatcher.RunPosted();
-        })));
+        });
+        using var subscription = doubled.Subscribe(observer);
 
-        Assert.Same(broke, thrown.InnerException);
-        Assert.Equal(0, input.Observers);
-        Assert.Equal(2, host.Sink.Faults.Count);
+        Assert.Same(broke, Assert.Single(host.Sink.Faults));
+        Assert.Same(broke, host.Sink.TakeEnd().InnerException);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(1, input.Observers);
     }
 
     [Fact]
@@ -1363,7 +1365,7 @@ public sealed class DerivedStateTests
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, host.Loop.QueuedCount);
         // Faulting posts the end of the app, and neither path posts a delivery turn.
-        Assert.Equal(faulted ? 1 : 0, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
     [Fact]
@@ -2884,43 +2886,34 @@ public sealed class DerivedStateTests
     private sealed record Boxed(int Number);
 
     [Fact]
-    public void A_release_the_end_of_the_app_interrupts_leaves_the_rest_watched()
+    public void A_fault_raised_inside_an_inputs_dispose_does_not_interrupt_the_release()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var source = new StateSource<int>(1);
         var ending = new HandWrittenState<int>(0);
-        var inner = OahuState.Derive(ending, static value => value);
+        var second = new HandWrittenState<int>(0);
+        var inner = OahuState.Derive(ending, second, static (x, y) => x + y);
 
         // The outer state has only inputs of Oahu's own: the inner state, released first, and a source.
         var outer = OahuState.Derive(inner, source, static (x, y) => x + y);
         var subscription = outer.Subscribe(new RecordingObserver<int>());
 
-        // The inner state's input runs the loop's end of the app as it is disposed, the first time only.
-        var ended = false;
+        // The inner state's first input raises a fault as it is disposed, and pumps the run loop.
         ending.Disposing = () =>
         {
-            if (ended)
-                return;
-
-            ended = true;
             host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
             host.Dispatcher.RunPosted();
         };
 
-        // The end of the app comes out of the dispose, with the outer state's watch of the source not yet released.
-        Assert.Throws<OahuFaultException>(subscription.Dispose);
-        Assert.Equal(1, source.WatcherCount);
+        // A fault unwinds nothing, so the release goes on to the end: the inner state's other input, and the outer
+        // state's watch of the source.
+        subscription.Dispose();
 
-        // Nothing releases what was left: the loop has faulted, and ending it releases nothing.
-        host.Dispose();
-        Assert.Equal(1, source.WatcherCount);
-
-        // The state still knows what it watches. A later observer takes no second watch, and releases what was left
-        // when it leaves.
-        var later = outer.Subscribe(new RecordingObserver<int>());
-        Assert.Equal(1, source.WatcherCount);
-        later.Dispose();
+        Assert.Equal(0, ending.Observers);
+        Assert.Equal(0, second.Observers);
         Assert.Equal(0, source.WatcherCount);
+        Assert.Single(host.Sink.Faults);
+        host.Sink.TakeEnd();
     }
 
     [Fact]

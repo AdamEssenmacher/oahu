@@ -386,7 +386,7 @@ public sealed class StateSourceTests
         Assert.Equal(["first:1", "second:1", "third:1"], _log);
         Assert.Equal([firstFault, thirdFault], host.Sink.Faults);
         Assert.True(host.Loop.IsFaulted);
-        Assert.Same(firstFault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(firstFault, host.Sink.TakeEnd().InnerException);
     }
 
     [Fact]
@@ -627,7 +627,7 @@ public sealed class StateSourceTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_observer_goes_out_of_the_turn()
+    public void A_fault_from_an_observer_followed_by_a_nested_run_loop_unwinds_nothing_and_the_others_receive_the_value()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -646,11 +646,12 @@ public sealed class StateSourceTests
         _log.Clear();
 
         source.Set(1);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispatcher.RunNext();
 
-        Assert.Same(fault, end.InnerException);
+        // Nothing is posted for the fault, so the observer that pumps the run loop meets nothing.
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Equal(["throws:1", "modal:1"], _log);
+        Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
     }
 
@@ -702,7 +703,7 @@ public sealed class StateSourceTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_during_Subscribe_goes_out_of_it_and_subscribes_nothing()
+    public void A_nested_run_loop_during_Subscribe_on_a_faulted_loop_meets_nothing_and_the_observer_is_subscribed()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -710,56 +711,17 @@ public sealed class StateSourceTests
         host.Loop.RaiseFault(fault);
         var modal = new RecordingObserver<int>(then: _ => host.Dispatcher.RunPosted());
 
-        var end = Assert.Throws<OahuFaultException>(() => source.Subscribe(modal));
+        using var subscription = source.Subscribe(modal);
 
-        Assert.Same(fault, end.InnerException);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-
-        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
-        // would, shows that the observer is not subscribed.
-        var watcher = new RecordingObserver<int>();
-        using var subscription = source.Subscribe(watcher);
-        source.Set(1);
-        ((IOahuLoopEntry)source).Run();
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
         Assert.Equal([0], modal.Values);
-        Assert.Equal([0, 1], watcher.Values);
-    }
-
-    [Fact]
-    public void When_the_end_of_the_app_leaves_a_delivery_the_observers_after_it_miss_the_value_and_the_source_stays_consistent()
-    {
-        using var host = new LoopHarness();
-        var source = new StateSource<int>(0);
-        var fault = new InvalidOperationException("The observer broke.");
-        using var first = source.Subscribe(new RecordingObserver<int>("throws", _log, value =>
-        {
-            if (value == 1)
-                throw fault;
-        }));
-        using var second = source.Subscribe(new RecordingObserver<int>("modal", _log, value =>
-        {
-            if (value == 1)
-                host.Dispatcher.RunPosted();
-        }));
-        using var third = source.Subscribe(new RecordingObserver<int>("after", _log));
-        _log.Clear();
-
-        source.Set(1);
-        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.Equal(["throws:1", "modal:1"], _log);
 
         // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
-        // would, shows the source was left consistent: the value "after" last received is 0, so a set back to 0
-        // reaches only the others, and the next change reaches everyone.
-        _log.Clear();
-        source.Set(0);
+        // would, shows that the observer is subscribed.
+        source.Set(1);
         ((IOahuLoopEntry)source).Run();
-        Assert.Equal(["throws:0", "modal:0"], _log);
-
-        _log.Clear();
-        source.Set(2);
-        ((IOahuLoopEntry)source).Run();
-        Assert.Equal(["throws:2", "modal:2", "after:2"], _log);
+        Assert.Equal([0, 1], modal.Values);
     }
 
     [Fact]

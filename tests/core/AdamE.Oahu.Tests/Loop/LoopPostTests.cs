@@ -95,7 +95,7 @@ public sealed class LoopPostTests
         Assert.True(host.Loop.IsStopped);
         Assert.False(host.Loop.IsFaulted);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
+        Assert.Empty(host.Sink.Ends);
         Assert.Empty(host.FailFasts);
         Assert.Equal(1, host.Dispatcher.Refusals);
 
@@ -171,15 +171,15 @@ public sealed class LoopPostTests
         Assert.Equal(Environment.CurrentManagedThreadId, host.Sink.ThreadOf(fault));
         Assert.True(host.Loop.IsFaulted);
 
-        // The faulted loop does not run the work posted after it; then the end of the app throws.
+        // The faulted loop does not run the work posted after it.
         host.Dispatcher.RunNext();
         Assert.Empty(_log);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        var end = host.Sink.TakeEnd();
         Assert.Same(fault, end.InnerException);
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_posted_work_goes_out_of_the_run()
+    public void A_fault_raised_in_posted_work_that_then_pumps_the_run_loop_unwinds_nothing()
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
@@ -187,12 +187,15 @@ public sealed class LoopPostTests
         {
             host.Loop.RaiseFault(fault);
             host.Dispatcher.RunPosted();
+            _log.Add("pump returned");
         });
 
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispatcher.RunNext();
 
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(["pump returned"], _log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
     [Fact]
@@ -223,7 +226,7 @@ public sealed class LoopPostTests
         Assert.Empty(_log);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("off the loop's thread", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
     }
 
     [Theory]
@@ -386,7 +389,7 @@ public sealed class LoopPostTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_entry_goes_out_of_the_run()
+    public void A_fault_raised_in_an_entry_that_then_pumps_the_run_loop_unwinds_nothing_and_waiting_work_is_dropped()
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
@@ -400,12 +403,13 @@ public sealed class LoopPostTests
         }));
         host.Loop.Enqueue(new LoggingEntry("b", _log));
 
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispatcher.RunNext();
 
-        Assert.Same(fault, end.InnerException);
-        Assert.Contains(nameof(FakeDispatcher.RunPosted), end.StackTrace);
+        // The entry goes on after the fault, and so does the turn, with the entries already queued. The work that
+        // waited for the run to end is dropped: the loop is faulted.
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Equal(["a"], _log);
+        Assert.Equal(["a", "pump returned", "b"], _log);
         Assert.False(host.Loop.IsTurnRunning);
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }

@@ -21,7 +21,7 @@ public sealed class LoopStopTests
         Assert.True(host.Loop.IsStopped);
         Assert.False(host.Loop.IsFaulted);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
+        Assert.Empty(host.Sink.Ends);
         Assert.Empty(host.FailFasts);
         Assert.Equal(1, host.Dispatcher.Refusals);
 
@@ -69,7 +69,7 @@ public sealed class LoopStopTests
     }
 
     [Fact]
-    public void A_fault_on_a_stopped_loop_is_still_reported_and_ends_the_app_on_a_new_thread()
+    public void A_fault_on_a_stopped_loop_is_still_reported_and_ends_the_app()
     {
         using var host = new LoopHarness();
         host.Dispatcher.Mode = PostMode.Refuses;
@@ -79,6 +79,7 @@ public sealed class LoopStopTests
         OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Same(fault, Assert.Single(host.LastResorts).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Empty(host.EndedItself);
     }
 }

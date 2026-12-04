@@ -94,14 +94,62 @@ internal sealed class FakeDispatcher : IOahuDispatcher
     }
 }
 
-/// <summary>A fault sink that records each fault, with the thread it was reported on and its stack trace then.</summary>
+/// <summary>
+/// A fault sink that records each fault, with the thread it was reported on and its stack trace then, and each end of
+/// the app it was asked for, instead of ending the process.
+/// </summary>
 internal sealed class RecordingFaultSink : IOahuFaultSink
 {
     private readonly Lock _gate = new();
     private readonly List<(Exception Fault, int ThreadId, string? Trace)> _reports = [];
+    private readonly List<(OahuFaultException End, int ThreadId)> _ends = [];
+    private int _taken;
 
     /// <summary>When set, <see cref="ReportFault"/> records the fault, then throws.</summary>
     public bool Throws { get; set; }
+
+    /// <summary>When set, <see cref="EndApp"/> records the end of the app, then throws.</summary>
+    public bool EndThrows { get; set; }
+
+    /// <summary>Runs inside <see cref="EndApp"/>, after the end of the app is recorded.</summary>
+    public Action? Ending { get; set; }
+
+    /// <summary>Each end of the app the sink was asked for, in order.</summary>
+    public IReadOnlyList<OahuFaultException> Ends
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _ends.Select(end => end.End)];
+        }
+    }
+
+    /// <summary>The thread the sink was asked to end the app on.</summary>
+    public int EndThreadOf(OahuFaultException end)
+    {
+        lock (_gate)
+            return _ends.Single(asked => ReferenceEquals(asked.End, end)).ThreadId;
+    }
+
+    /// <summary>The oldest end of the app no test has taken yet. An app would have ended inside that call.</summary>
+    public OahuFaultException TakeEnd()
+    {
+        lock (_gate)
+        {
+            Assert.True(_taken < _ends.Count, "The sink was not asked to end the app.");
+            return _ends[_taken++].End;
+        }
+    }
+
+    /// <summary>How many ends of the app no test has taken yet.</summary>
+    public int EndsLeft
+    {
+        get
+        {
+            lock (_gate)
+                return _ends.Count - _taken;
+        }
+    }
 
     public IReadOnlyList<Exception> Faults
     {
@@ -131,27 +179,34 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
         if (Throws)
             throw new InvalidOperationException("The crash reporter is gone.");
     }
+
+    public void EndApp(OahuFaultException end)
+    {
+        lock (_gate)
+            _ends.Add((end, Environment.CurrentManagedThreadId));
+        Ending?.Invoke();
+        if (EndThrows)
+            throw new InvalidOperationException("The app would not end.");
+    }
 }
 
 /// <summary>
-/// A loop for the calling thread over a <see cref="FakeDispatcher"/> and a <see cref="RecordingFaultSink"/>, whose
-/// last resorts are recorded instead of ending the process. Create it on the test's thread.
+/// A loop for the calling thread over a <see cref="FakeDispatcher"/> and a <see cref="RecordingFaultSink"/>, which
+/// records what would have ended the process. Create it on the test's thread.
 /// </summary>
 internal sealed class LoopHarness : IDisposable
 {
     private readonly Lock _gate = new();
-    private readonly List<OahuFaultException> _lastResorts = [];
+    private readonly List<OahuFaultException> _endedItself = [];
     private readonly List<(string Message, Exception Exception)> _failFasts = [];
 
     public LoopHarness()
     {
         Loop = new OahuLoop(Dispatcher, Sink);
-        Loop.EndOnNewThread = end =>
+        Loop.EndProcessItself = end =>
         {
             lock (_gate)
-                _lastResorts.Add(end);
-            if (ThreadStartThrows)
-                throw new OutOfMemoryException("No thread for you.");
+                _endedItself.Add(end);
         };
         Loop.FailFast = (message, exception) =>
         {
@@ -166,16 +221,13 @@ internal sealed class LoopHarness : IDisposable
 
     public OahuLoop Loop { get; }
 
-    /// <summary>When set, the recorded last resort throws, as starting a thread can.</summary>
-    public bool ThreadStartThrows { get; set; }
-
-    /// <summary>Each end of the app the loop would have ended the process with from a new thread.</summary>
-    public IReadOnlyList<OahuFaultException> LastResorts
+    /// <summary>Each end of the app the loop would have ended the process with itself, as its sink threw.</summary>
+    public IReadOnlyList<OahuFaultException> EndedItself
     {
         get
         {
             lock (_gate)
-                return [.. _lastResorts];
+                return [.. _endedItself];
         }
     }
 

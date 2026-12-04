@@ -339,22 +339,25 @@ public sealed class OahuTestLoop : IDisposable
         // An incomplete await can retain this context after Finish or Dispose.
         public void Detach() => _owner = null;
 
-        // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
-        // thread, right after the sink returns.
-        [ThreadStatic]
-        private static bool t_endOfAppIsNext;
-
-        // Always true, and never throws, so that the loop never ends the process: after the end, the work is dropped.
+        // Always true, and never throws: after the end, the work is dropped.
         public bool TryPost(Action action)
         {
-            var endOfApp = t_endOfAppIsNext;
-            t_endOfAppIsNext = false;
-            var testLoop = _owner;
-            testLoop?.Enqueue(endOfApp ? testLoop.ThrowFirstFault : action);
+            _owner?.Enqueue(action);
             return true;
         }
 
-        public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
+        public void ReportFault(Exception exception)
+        {
+        }
+
+        // A test's process goes on after a fault. The end of the app is queued instead, behind the work already
+        // queued, and the run that reaches it throws the loop's first fault to the test, from the run and never
+        // through the code that raised the fault.
+        public void EndApp(OahuFaultException end)
+        {
+            var testLoop = _owner;
+            testLoop?.Enqueue(testLoop.ThrowFirstFault);
+        }
 
         public override void Post(SendOrPostCallback d, object? state) => _owner?.Enqueue(() => d(state));
 

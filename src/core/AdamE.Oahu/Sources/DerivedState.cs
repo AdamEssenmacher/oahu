@@ -549,7 +549,7 @@ internal sealed class DerivedState<T>
             else
                 input.Dispose();
         }
-        catch (Exception fault) when (!loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             // An input's Dispose must not throw. A state of Oahu's own does not. One that is not, and throws, has
             // broken the state contract: that is a fault, and never thrown to the caller, so that what the caller is
@@ -557,19 +557,13 @@ internal sealed class DerivedState<T>
             loop.RaiseFault(fault);
         }
 
-        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones then stay
-        // watched. The loop has faulted by then, and delivers nothing more.
         inputs[index] = null;
     }
 
-    void IOahuReleasing.Released(bool completed)
+    void IOahuReleasing.Released()
     {
         _switching = false;
-
-        // The loop's end of the app can interrupt a release, in an input's own code. The inputs it had not released
-        // stay watched then: the loop has faulted, and nothing is delivered through it any more.
-        if (completed)
-            _inputs = null;
+        _inputs = null;
     }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching

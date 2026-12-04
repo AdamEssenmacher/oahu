@@ -24,17 +24,16 @@ public sealed class LoopFaultTests
 
         Assert.Same(first, early!.InnerException);
         Assert.True(host.Loop.IsFirstFaultDiagnostic(early));
-        Assert.False(host.Loop.IsEndOfApp(early));
         var completed = Assert.IsType<OahuFaultException>(host.Loop.GetFirstFault());
         var failures = Assert.IsType<AggregateException>(completed.InnerException);
         Assert.Same(first, failures.InnerExceptions[0]);
         Assert.Equal(2, failures.InnerExceptions.Count);
         Assert.True(host.Loop.IsFirstFaultDiagnostic(completed));
-        Assert.False(host.Loop.IsEndOfApp(completed));
         Assert.NotSame(completed, host.Loop.GetFirstFault());
 
-        var posted = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.False(host.Loop.IsFirstFaultDiagnostic(posted));
+        var end = host.Sink.TakeEnd();
+        Assert.Equal(end.Message, completed.Message);
+        Assert.False(host.Loop.IsFirstFaultDiagnostic(end));
     }
 
     private sealed class ReadingMessageException(Action reading) : Exception
@@ -50,30 +49,59 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_entry_goes_out_of_the_turn_and_is_not_a_second_fault()
+    public void A_fault_has_the_sink_end_the_app_inside_the_entry_that_raised_it_and_posts_nothing()
     {
         using var host = new LoopHarness();
+        var reportedByThen = 0;
+        var runningThen = new List<string>();
+        host.Sink.Ending = () =>
+        {
+            reportedByThen = host.Sink.Faults.Count;
+            runningThen.Add(_log[^1]);
+        };
         host.Loop.Enqueue(new LoggingEntry("throws", _log, ThrowFromAnObserver));
         host.Loop.Enqueue(new LoggingEntry("modal", _log, host.Dispatcher.RunPosted));
         host.Loop.Enqueue(new LoggingEntry("after", _log));
 
-        // The turn: the modal entry pumps the run loop, which runs the end of the app posted for the first entry.
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispatcher.RunNext();
 
-        var fault = Assert.Single(host.Sink.Faults);
-        Assert.Same(fault, end.InnerException);
-        Assert.Contains(nameof(FakeDispatcher.RunPosted), end.StackTrace);
-        Assert.Equal(["throws", "modal"], _log);
+        // The sink was asked on this thread, after the report, with the entry that threw still running. An app's
+        // process ends there.
+        Assert.Equal(1, reportedByThen);
+        Assert.Equal(["throws"], runningThen);
+        var end = host.Sink.TakeEnd();
+        Assert.Same(Assert.Single(host.Sink.Faults), end.InnerException);
+        Assert.Equal(Environment.CurrentManagedThreadId, host.Sink.EndThreadOf(end));
+
+        // This sink returned, as a test's does. Nothing was posted and nothing is thrown, so the entry that pumps the
+        // run loop meets nothing, and the turn goes on.
+        Assert.Equal(["throws", "modal", "after"], _log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.False(host.Loop.IsTurnRunning);
         Assert.True(host.Loop.IsFaulted);
-        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.EndedItself);
+        Assert.Empty(host.FailFasts);
+    }
 
-        // Raised again, it is not reported either.
-        host.Loop.RaiseFault(end);
-        host.Loop.Drain();
-        Assert.Single(host.Sink.Faults);
-        Assert.Equal(["throws", "modal"], _log);
-        Assert.Empty(host.LastResorts);
+    [Fact]
+    public void An_end_of_the_app_that_a_sink_throws_later_instead_of_ending_the_app_is_a_new_fault_where_Oahu_meets_it()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("throws", _log, ThrowFromAnObserver));
+
+        // A sink must end the app by a call. If one throws the end of the app later, and that reaches code Oahu
+        // called, here the next entry of the turn, it is what any exception from that code is: a fault, reported and
+        // ended again, and never swallowed.
+        host.Loop.Enqueue(new LoggingEntry("throws the end", _log, () => throw host.Sink.Ends[0]));
+        host.Loop.Enqueue(new LoggingEntry("after", _log));
+
+        host.Dispatcher.RunNext();
+
+        var first = host.Sink.TakeEnd();
+        Assert.Equal(2, host.Sink.Faults.Count);
+        Assert.Same(first, host.Sink.Faults[1]);
+        Assert.Same(first, host.Sink.TakeEnd().InnerException);
+        Assert.Equal(["throws", "throws the end", "after"], _log);
     }
 
     [Fact]
@@ -87,7 +115,7 @@ public sealed class LoopFaultTests
 
         Assert.Null(escaped);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        var end = host.Sink.TakeEnd();
         Assert.Equal("An Oahu fault ended the app: " + typeof(MessageThrowsException).FullName, end.Message);
         Assert.Same(fault, end.InnerException);
         Assert.Empty(host.FailFasts);
@@ -103,7 +131,7 @@ public sealed class LoopFaultTests
 
         Assert.Null(escaped);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        var end = host.Sink.TakeEnd();
         Assert.Equal(
             "An Oahu fault ended the app: " + typeof(ToStringThrowsException).FullName + ": No string for you.",
             end.Message);
@@ -126,15 +154,15 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void The_end_of_the_app_is_posted_and_throws_with_the_fault_and_its_own_stack_trace()
+    public void The_end_of_the_app_names_the_fault_and_carries_it_with_its_own_stack_trace()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("throws", _log, ThrowFromAnObserver));
         host.Dispatcher.RunNext();
         var fault = Assert.Single(host.Sink.Faults);
 
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        var end = host.Sink.TakeEnd();
 
         Assert.Same(fault, end.InnerException);
         Assert.Equal(
@@ -157,14 +185,14 @@ public sealed class LoopFaultTests
         Assert.Equal(["first", "again", "other"], _log);
         Assert.Equal(2, host.Sink.Faults.Count);
         Assert.Same(shared, host.Sink.Faults[0]);
-        Assert.Equal(2, host.Dispatcher.PostedCount);
-        Assert.Same(shared, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
-        Assert.Same(host.Sink.Faults[1], Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Equal(2, host.Sink.Ends.Count);
+        Assert.Same(shared, host.Sink.TakeEnd().InnerException);
+        Assert.Same(host.Sink.Faults[1], host.Sink.TakeEnd().InnerException);
         Assert.Same(shared, host.Loop.GetFirstFault()!.InnerException);
     }
 
     [Fact]
-    public void A_fault_raised_on_another_thread_is_reported_there_and_ends_the_app_on_the_loops_thread()
+    public void A_fault_raised_on_another_thread_is_reported_there_and_ends_the_app_there()
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("From a pool thread.");
@@ -179,7 +207,10 @@ public sealed class LoopFaultTests
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Equal(raisingThread, host.Sink.ThreadOf(fault));
         Assert.NotEqual(Environment.CurrentManagedThreadId, raisingThread);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        var end = host.Sink.TakeEnd();
+        Assert.Same(fault, end.InnerException);
+        Assert.Equal(raisingThread, host.Sink.EndThreadOf(end));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
     [Fact]
@@ -204,7 +235,7 @@ public sealed class LoopFaultTests
         // The thrown one has the trace of its own unwinding, from the check.
         Assert.Contains(nameof(OahuLoop.CheckThread), caught.StackTrace);
 
-        Assert.Same(reported, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(reported, host.Sink.TakeEnd().InnerException);
     }
 
     [Fact]
@@ -239,9 +270,10 @@ public sealed class LoopFaultTests
         Assert.NotSame(thrown, reported);
         Assert.Equal(reportedTrace, reported.StackTrace);
 
-        // The turn posted for the entry, which the drain ran first, then one end of the app.
+        // One end of the app, and only the turn posted for the entry, which the drain ran first.
+        Assert.Same(reported, host.Sink.TakeEnd().InnerException);
+        Assert.Equal(0, host.Sink.EndsLeft);
         host.Dispatcher.RunNext();
-        Assert.Same(reported, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
@@ -267,9 +299,9 @@ public sealed class LoopFaultTests
 
         host.Loop.RaiseFault(fault);
 
-        Assert.Empty(host.LastResorts);
+        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        var end = host.Sink.TakeEnd();
         Assert.StartsWith("An Oahu fault ended the app: System.InvalidOperationException: Broken.", end.Message);
         Assert.Contains("fault sink threw", end.Message);
         var both = Assert.IsType<AggregateException>(end.InnerException);
@@ -278,104 +310,82 @@ public sealed class LoopFaultTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void An_end_of_the_app_that_cannot_be_posted_is_thrown_on_a_new_thread(bool dispatcherThrows)
+    [InlineData(nameof(PostMode.Refuses))]
+    [InlineData(nameof(PostMode.Throws))]
+    [InlineData(nameof(PostMode.RunsInline))]
+    public void A_fault_ends_the_app_whatever_the_dispatcher_does(string mode)
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
-        host.Dispatcher.Mode = dispatcherThrows ? PostMode.Throws : PostMode.Refuses;
-        OahuFaultException? diagnostic = null;
-        var endOnNewThread = host.Loop.EndOnNewThread;
-        host.Loop.EndOnNewThread = end =>
-        {
-            diagnostic = host.Loop.GetFirstFault();
-            endOnNewThread(end);
-        };
+        host.Dispatcher.Mode = Enum.Parse<PostMode>(mode);
 
         host.Loop.RaiseFault(fault);
 
+        // Ending the app needs nothing from the dispatcher, which is not asked.
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        var end = host.Sink.TakeEnd();
+        Assert.Same(fault, end.InnerException);
+        Assert.Equal("An Oahu fault ended the app: System.InvalidOperationException: Broken.", end.Message);
+        Assert.Equal(0, host.Dispatcher.Refusals);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
-        var end = Assert.Single(host.LastResorts);
-        Assert.StartsWith("An Oahu fault ended the app: System.InvalidOperationException: Broken.", end.Message);
-        Assert.Contains("did not take the end of the app, so the loop ended the process from a new thread", end.Message);
-        Assert.Equal(end.Message, diagnostic!.Message);
-        Assert.Same(end.InnerException, diagnostic.InnerException);
-        Assert.NotSame(end, diagnostic);
-        if (!dispatcherThrows)
-        {
-            Assert.Same(fault, end.InnerException);
-        }
-        else
-        {
-            var both = Assert.IsType<AggregateException>(end.InnerException);
-            Assert.Same(fault, both.InnerExceptions[0]);
-            Assert.Equal("The run loop has stopped.", both.InnerExceptions[1].Message);
-        }
     }
 
     [Fact]
-    public void A_refused_post_for_a_later_fault_preserves_the_first_fault_diagnostic()
+    public void A_later_fault_leaves_the_first_fault_diagnostic_as_it_was()
     {
         using var host = new LoopHarness();
         var first = new InvalidOperationException("First.");
         var second = new InvalidOperationException("Second.");
         host.Loop.RaiseFault(first);
-
-        host.Dispatcher.Mode = PostMode.Refuses;
         host.Loop.RaiseFault(second);
 
-        Assert.Same(second, Assert.Single(host.LastResorts).InnerException);
-        var posted = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.Same(first, posted.InnerException);
+        var firstEnd = host.Sink.TakeEnd();
+        Assert.Same(first, firstEnd.InnerException);
+        Assert.Same(second, host.Sink.TakeEnd().InnerException);
         var diagnostic = host.Loop.GetFirstFault()!;
         Assert.Same(first, diagnostic.InnerException);
-        Assert.Equal(posted.Message, diagnostic.Message);
+        Assert.Equal(firstEnd.Message, diagnostic.Message);
     }
 
-    [Fact]
-    public void A_sink_that_throws_and_a_refused_end_of_the_app_still_end_the_app_on_a_new_thread()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_sink_that_throws_when_asked_to_end_the_app_has_the_loop_end_the_process_itself(bool reportThrowsToo)
     {
         using var host = new LoopHarness();
         var fault = new InvalidOperationException("Broken.");
-        host.Sink.Throws = true;
-        host.Dispatcher.Mode = PostMode.Refuses;
+        host.Sink.Throws = reportThrowsToo;
+        host.Sink.EndThrows = true;
 
-        host.Loop.RaiseFault(fault);
+        var escaped = Record.Exception(() => host.Loop.RaiseFault(fault));
 
-        var end = Assert.Single(host.LastResorts);
+        // What the sink threw does not go on through whatever raised the fault.
+        Assert.Null(escaped);
+        var asked = host.Sink.TakeEnd();
+        var end = Assert.Single(host.EndedItself);
+        Assert.StartsWith(asked.Message, end.Message);
+        Assert.Contains("threw when it was asked to end the app, so the loop ended the process itself", end.Message);
         var both = Assert.IsType<AggregateException>(end.InnerException);
-        Assert.Same(fault, both.InnerExceptions[0]);
+        Assert.Same(asked.InnerException, both.InnerExceptions[0]);
+        Assert.Equal("The app would not end.", both.InnerExceptions[1].Message);
+        if (!reportThrowsToo)
+            Assert.Same(fault, both.InnerExceptions[0]);
         Assert.Empty(host.FailFasts);
+
+        var diagnostic = host.Loop.GetFirstFault()!;
+        Assert.Equal(end.Message, diagnostic.Message);
+        Assert.Same(end.InnerException, diagnostic.InnerException);
     }
 
     [Fact]
-    public void The_process_fails_fast_only_when_the_thread_for_the_end_of_the_app_cannot_be_started()
-    {
-        using var host = new LoopHarness();
-        var fault = new InvalidOperationException("Broken.");
-        host.Dispatcher.Mode = PostMode.Refuses;
-        host.ThreadStartThrows = true;
-
-        host.Loop.RaiseFault(fault);
-
-        var end = Assert.Single(host.LastResorts);
-        var (message, exception) = Assert.Single(host.FailFasts);
-        Assert.StartsWith(end.Message, message);
-        Assert.Contains("could not be started", message);
-        var both = Assert.IsType<AggregateException>(exception);
-        Assert.Same(end, both.InnerExceptions[0]);
-        Assert.Equal("No thread for you.", both.InnerExceptions[1].Message);
-    }
-
-    [Fact]
-    public void By_default_the_last_resort_is_a_foreground_thread_and_only_then_fail_fast()
+    public void By_default_the_loop_ends_the_process_itself_with_EndProcess_and_fails_fast_when_a_report_goes_wrong()
     {
         var loop = new OahuLoop(new FakeDispatcher(), new RecordingFaultSink());
         try
         {
-            Assert.Equal(OahuLoop.EndOnNewThreadByDefault, loop.EndOnNewThread);
+            Assert.Equal(OahuLoop.EndProcess, loop.EndProcessItself);
             Assert.Equal(Environment.FailFast, loop.FailFast);
         }
         finally
@@ -383,17 +393,13 @@ public sealed class LoopFaultTests
             loop.Dispose();
         }
 
-        var end = new OahuFaultException("The end.");
-        var thread = OahuLoop.CreateLastResortThread(end);
-        Assert.False(thread.IsBackground);
-        Assert.Equal("Oahu fault", thread.Name);
-        Assert.Equal(ThreadState.Unstarted, thread.ThreadState);
+        Assert.Throws<ArgumentNullException>("end", () => OahuLoop.EndProcess(null!));
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void The_last_resort_raises_the_unhandled_exception_event_then_fails_fast_even_if_raising_throws(
+    public void Ending_the_process_raises_the_unhandled_exception_event_then_fails_fast_even_if_raising_throws(
         bool raisingThrows)
     {
         var end = new OahuFaultException("The end.");
@@ -433,12 +439,9 @@ public sealed class LoopFaultTests
         Assert.Contains(nameof(FakeDispatcher.TryPost), fault.StackTrace);
         Assert.True(host.Loop.IsFaulted);
 
-        // The same dispatcher runs the end of the app inline too; it throws there, so the loop says so, and ends the
-        // process from a new thread.
-        var end = Assert.Single(host.LastResorts);
-        Assert.Same(fault, end.InnerException);
-        Assert.Contains("ran the end of the app inside IOahuDispatcher.TryPost", end.Message);
-        Assert.DoesNotContain("did not take", end.Message);
+        // The app ends without the dispatcher.
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Empty(host.EndedItself);
 
         // The faulted loop dropped the entry, and takes no more.
         host.Dispatcher.Mode = PostMode.Queues;
@@ -468,9 +471,9 @@ public sealed class LoopFaultTests
         Assert.Equal(["throws", "queued before", "also before"], _log);
         Assert.Single(host.Sink.Faults);
 
-        // Only the end of the app is posted; no turn.
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        // Nothing is posted: no turn, and the end of the app is not a post.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        host.Sink.TakeEnd();
         Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
     }
 
@@ -484,7 +487,7 @@ public sealed class LoopFaultTests
         host.Dispatcher.RunNext();
 
         Assert.Empty(_log);
-        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Sink.TakeEnd();
     }
 
     [Fact]
@@ -498,7 +501,7 @@ public sealed class LoopFaultTests
         Assert.Empty(_log);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("off the loop's thread", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
     }
 
     private sealed class MessageThrowsException : Exception
