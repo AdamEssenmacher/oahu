@@ -16,9 +16,10 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <param name="Uses">
 /// How the contract reaches the type that the symbol is or is in: the field, stream or parameter each type on the way
 /// was first reached through, the nearest first and the contract's own stream or parameter last. Empty for a problem
-/// of the contract itself.
+/// of the contract itself. Each use is found when it is asked for, so a problem costs the same however deep in the
+/// contract's types it is.
 /// </param>
-internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, ImmutableArray<ISymbol> Uses);
+internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses);
 
 /// <summary>
 /// Reads the model of a contract from its symbols, in source or in a referenced assembly alike, and checks the rules
@@ -429,18 +430,33 @@ internal sealed partial class ContractModelBuilder
     // stream or parameter through which it reaches the second.
     private void CheckTypeNames()
     {
+        Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
         foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
             {
-                var uses = Uses(other);
-                Problem(ContractRules.TypeNames, uses[uses.Length - 1],
+                reachedFrom ??= ReachedFrom();
+                Problem(ContractRules.TypeNames, reachedFrom[other],
                     $"Contract {_contract.Name} uses the types {first.ToDisplayString()} and {other.ToDisplayString()}, " +
                     "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
                     "name alone: rename one.");
             }
         }
+    }
+
+    // The contract's own stream or parameter through which each type is reached. A type is listed after the type whose
+    // field first reached it, so one pass in that order finds them all.
+    private Dictionary<INamedTypeSymbol, ISymbol> ReachedFrom()
+    {
+        var reachedFrom = new Dictionary<INamedTypeSymbol, ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in _order)
+        {
+            var through = _reachedThrough[type];
+            reachedFrom.Add(type, Reached(through) is { } holder ? reachedFrom[holder] : through);
+        }
+
+        return reachedFrom;
     }
 
     // The type of a value, or null when it is not one, after reporting why.
@@ -590,12 +606,20 @@ internal sealed partial class ContractModelBuilder
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type that has that field was, and so on to the contract's own stream or parameter.
-    private ImmutableArray<ISymbol> Uses(ISymbol symbol)
+    private IEnumerable<ISymbol> Uses(ISymbol symbol)
     {
-        var uses = ImmutableArray.CreateBuilder<ISymbol>();
-        for (var at = symbol; Reached(at) is { } type; at = _reachedThrough[type])
-            uses.Add(_reachedThrough[type]);
-        return uses.ToImmutable();
+        // The type is found now, and the way to it when it is asked for: what reached a type never changes.
+        return Reached(symbol) is { } reached ? Way(reached) : [];
+
+        IEnumerable<ISymbol> Way(INamedTypeSymbol? type)
+        {
+            while (type is not null)
+            {
+                var through = _reachedThrough[type];
+                yield return through;
+                type = Reached(through);
+            }
+        }
     }
 
     // The type the contract reached that is the symbol or holds it, or null for the contract and its own members.

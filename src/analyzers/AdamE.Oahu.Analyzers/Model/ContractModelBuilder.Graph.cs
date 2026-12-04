@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -23,13 +24,22 @@ internal sealed partial class ContractModelBuilder
         // union with a case that holds such a record has a case that ends it once the record is, so it is not reported
         // too. A union is reported only when its cases need it again however the records are fixed.
         var cycles = new Dictionary<INamedTypeSymbol, List<(Part Part, Holding Holding)>>(SymbolEqualityComparer.Default);
-        foreach (var type in parts.Keys.Where(type => !type.IsAbstract))
+
+        // A record ends when every record it holds ends. A record that holds itself never ends, and neither does one
+        // that holds it, so the way back is looked for from the records that do not end: from none, when no rule is
+        // broken.
+        var records = parts.Where(pair => !pair.Key.IsAbstract).ToArray();
+        var ends = Closure(records, [], part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>()
+            .Where(held => !held.IsAbstract));
+        foreach (var type in records.Select(pair => pair.Key).Where(type => !ends.Contains(type)))
         {
             if (PathBack(type, parts, recordsOnly: true) is { } path)
                 cycles.Add(type, path);
         }
 
-        var built = Built(parts, cycles.Keys);
+        // The records and unions that can be built: a record when everything it holds can, and a union when one of its
+        // cases can; and the records that hold themselves, taken as built.
+        var built = Closure(parts, cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
 
         foreach (var type in parts.Keys)
         {
@@ -58,7 +68,11 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        var none = NoBytes(parts);
+        // The records that are no bytes: those whose fields are all records that are no bytes, such as one with no fields.
+        // A union is never one of them, so neither is a record that holds one.
+        var none = Closure(records, [], part => part.Fields.All(field => field.Type is not null)
+            ? part.Fields.Select(field => field.Type!)
+            : null);
         foreach (var (item, where) in _lists)
         {
             if (Held(item) is { IsAbstract: false } record && none.Contains(record))
@@ -89,46 +103,51 @@ internal sealed partial class ContractModelBuilder
             ? named
             : null;
 
-    // The records and unions that can be built: a record when everything it holds can, and a union when one of its
-    // cases can; and the records taken as built.
-    private static HashSet<INamedTypeSymbol> Built(
-        Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, IEnumerable<INamedTypeSymbol> taken)
+    // The types a rule holds for, when it holds for a type as soon as it holds for every type that one of the type's
+    // parts needs. It holds for the types taken as given, and for a type with a part that needs nothing. A part gives
+    // no needs when the rule can never hold through it. Each part counts the needs it still waits for, and each type
+    // the rule comes to hold for is taken off the count of the parts that wait for it, so every field is looked at once.
+    private static HashSet<INamedTypeSymbol> Closure(
+        IEnumerable<KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>> parts, IEnumerable<INamedTypeSymbol> taken,
+        Func<Part, IEnumerable<INamedTypeSymbol>?> needs)
     {
-        var built = new HashSet<INamedTypeSymbol>(taken, SymbolEqualityComparer.Default);
-        for (var changed = true; changed;)
+        var holds = new HashSet<INamedTypeSymbol>(taken, SymbolEqualityComparer.Default);
+        var found = new Queue<INamedTypeSymbol>(holds);
+        var waiting = new Dictionary<INamedTypeSymbol, List<Waiting>>(SymbolEqualityComparer.Default);
+        foreach (var pair in parts)
         {
-            changed = false;
-            foreach (var pair in parts.Where(pair => !built.Contains(pair.Key)))
+            foreach (var part in pair.Value)
             {
-                if (pair.Value.Any(part => part.Fields.All(field => field.Type is null || built.Contains(field.Type))))
+                if (needs(part) is not { } needed)
+                    continue;
+
+                var waits = new Waiting(pair.Key);
+                foreach (var need in needed)
                 {
-                    built.Add(pair.Key);
-                    changed = true;
+                    waits.For++;
+                    if (!waiting.TryGetValue(need, out var forIt))
+                        waiting.Add(need, forIt = []);
+                    forIt.Add(waits);
                 }
+
+                if (waits.For == 0 && holds.Add(pair.Key))
+                    found.Enqueue(pair.Key);
             }
         }
 
-        return built;
-    }
-
-    // The records that are no bytes: those whose fields are all records that are no bytes, such as one with no fields.
-    private static HashSet<INamedTypeSymbol> NoBytes(Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts)
-    {
-        var none = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        for (var changed = true; changed;)
+        while (found.Count > 0)
         {
-            changed = false;
-            foreach (var pair in parts.Where(pair => !pair.Key.IsAbstract && !none.Contains(pair.Key)))
+            if (!waiting.TryGetValue(found.Dequeue(), out var forIt))
+                continue;
+
+            foreach (var waits in forIt)
             {
-                if (pair.Value[0].Fields.All(field => field.Type is { IsAbstract: false } held && none.Contains(held)))
-                {
-                    none.Add(pair.Key);
-                    changed = true;
-                }
+                if (--waits.For == 0 && holds.Add(waits.Type))
+                    found.Enqueue(waits.Type);
             }
         }
 
-        return none;
+        return holds;
     }
 
     // The shortest way from a type back to itself through the fields that hold records and unions, or through records
@@ -177,6 +196,14 @@ internal sealed partial class ContractModelBuilder
 
     // A record's fields, or one case's.
     private sealed record Part(INamedTypeSymbol Owner, ImmutableArray<Holding> Fields);
+
+    // A part of a type, and how many of the types it needs the rule does not hold for yet.
+    private sealed class Waiting(INamedTypeSymbol type)
+    {
+        public INamedTypeSymbol Type { get; } = type;
+
+        public int For { get; set; }
+    }
 
     // A field, and the record or union it holds, if it holds one.
     private sealed record Holding(IParameterSymbol Field, INamedTypeSymbol? Type);

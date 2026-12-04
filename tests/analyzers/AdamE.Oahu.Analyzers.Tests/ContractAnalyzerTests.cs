@@ -103,6 +103,8 @@ public sealed class ContractAnalyzerTests
         { "OahuUnit inside an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuList<OahuUnit>> Pinged { get; }", ["OAHU021 Pinged"] },
         { "a contract nested in a record it uses", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(float Ratio) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }", ["OAHU019 Ratio"] },
         { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 query"] },
+        { "two types with one name, in a record the contract is nested in", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(Kind A, KIND B) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }\npublic enum Kind { One }\npublic enum KIND { Two }", ["OAHU022 Value"] },
+        { "two types with one name, reached through two members", "public sealed record Query(string Text);", "public sealed record Query(string Text, ROW Other);\npublic enum ROW { One }", ["OAHU022 query"] },
     };
 
     // Each broken contract, by what it breaks, for the tests that read it another way.
@@ -236,6 +238,47 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(["OAHU019 Holder.cs Held"], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
         Assert.Equal(["OAHU019 Holder.cs Held"], Described(await InDocument(analyzed, holder)));
         Assert.Empty(await InDocument(analyzed, consumers));
+    }
+
+    // The nearest use may be outside the compilation too: a record there holds the one with the problem. The problem is
+    // then on the nearest use that is in the compilation, which is the field of a record here, or else the stream.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_problem_of_a_record_held_outside_the_compilation_is_reported_on_the_nearest_use_inside_it(bool projectReference)
+    {
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(
+            Shared + "\npublic sealed record Crate(Widget Inside);\npublic sealed record Pallet(Crate Top);",
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var holder = CSharpSyntaxTree.ParseText("public sealed record Holder(int Count, Pallet Held);", path: "Holder.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var consumers = CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Pallet> Stacked { get; }
+            }
+
+            [OahuContract]
+            public interface ISecond
+            {
+                IOahuState<Holder> Holder { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [holder, consumers])
+            .AddReferences(projectReference ? library.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray()))
+            .WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Equal(
+            ["OAHU019 Contracts.cs Stacked", "OAHU019 Holder.cs Held"],
+            Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal(["OAHU019 Holder.cs Held"], Described(await InDocument(analyzed, holder)));
+        Assert.Equal(["OAHU019 Contracts.cs Stacked"], Described(await InDocument(analyzed, consumers)));
     }
 
     // The record with a problem, as a project of the same solution or as a compiled assembly.
