@@ -65,14 +65,20 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void RunPosted() => Run(() => { });
 
     /// <summary>Calls <paramref name="action"/> as the UI thread, then runs queued work until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -99,7 +105,10 @@ public sealed class OahuTestLoop : IDisposable
     /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
     /// the task itself running.
     /// </remarks>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>

@@ -701,6 +701,7 @@ public sealed class OahuLoop : IDisposable
 
         var message = "An Oahu fault ended the app: " + Describe(fault);
         Exception inner = fault;
+        Exception? reportFailure = null;
         try
         {
             _faultSink.ReportFault(fault);
@@ -710,9 +711,11 @@ public sealed class OahuLoop : IDisposable
             message += " The fault sink threw when the fault was reported; the inner exceptions are the fault and " +
                 "what the sink threw.";
             inner = new AggregateException(fault, sinkFailure);
+            reportFailure = sinkFailure;
         }
 
-        EndApp(new OahuFaultException(message, inner), ReferenceEquals(Volatile.Read(ref _firstCause), fault));
+        var isFirst = ReferenceEquals(Volatile.Read(ref _firstCause), fault);
+        EndApp(new OahuFaultException(message, inner), fault, reportFailure, isFirst);
     }
 
     // The fault's type and message. A fault whose Message throws is described by its type alone.
@@ -731,7 +734,7 @@ public sealed class OahuLoop : IDisposable
 
     // Has the sink end the app: in an app this does not return. The end of the app is never thrown and never posted,
     // so it cannot travel through a turn, a source's operation, the app's code or a native call.
-    private void EndApp(OahuFaultException end, bool isFirst)
+    private void EndApp(OahuFaultException end, Exception fault, Exception? reportFailure, bool isFirst)
     {
         if (isFirst)
             Volatile.Write(ref _firstEnd, end);
@@ -743,11 +746,14 @@ public sealed class OahuLoop : IDisposable
         catch (Exception sinkFailure)
         {
             // A sink ends the app or returns. One that throws has done neither, and what it threw must not go on
-            // through whatever raised the fault, so the loop ends the process itself.
+            // through whatever raised the fault, so the loop ends the process itself. One list holds the fault and
+            // everything the sink threw, in the order it happened.
             var failed = new OahuFaultException(
                 end.Message + " The fault sink threw when it was asked to end the app, so the loop ended the process " +
-                "itself; the inner exceptions are the end of the app's and what the sink threw.",
-                new AggregateException(end.InnerException!, sinkFailure));
+                "itself; what the sink threw then is the last inner exception.",
+                reportFailure is null
+                    ? new AggregateException(fault, sinkFailure)
+                    : new AggregateException(fault, reportFailure, sinkFailure));
             if (isFirst)
                 Volatile.Write(ref _firstEnd, failed);
 

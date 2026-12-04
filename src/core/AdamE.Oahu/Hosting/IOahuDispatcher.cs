@@ -1,5 +1,3 @@
-using System.Runtime.ExceptionServices;
-
 namespace AdamE.Oahu.Hosting;
 
 /// <summary>
@@ -22,8 +20,9 @@ namespace AdamE.Oahu.Hosting;
 /// fault.
 /// </para>
 /// <para>
-/// A fault on a loop whose dispatcher has stopped taking work still ends the process, from a new thread, as
-/// <see cref="OahuLoop"/> describes. So while an app shuts down, nothing may change a source off the UI thread.
+/// Ending the app after a fault needs nothing from the dispatcher: the loop asks its <see cref="IOahuFaultSink"/>,
+/// on the thread where the fault was raised. So a fault on a loop whose dispatcher has stopped taking work still
+/// ends the process, and while an app shuts down, nothing may change a source off the UI thread.
 /// </para>
 /// </remarks>
 public interface IOahuDispatcher
@@ -43,8 +42,7 @@ public interface IOahuDispatcher
     /// <remarks>
     /// <para>
     /// May be called on any thread; it must be thread-safe. Actions run in the order they were posted. The loop posts
-    /// its delivery turns with it, other work that must run on the dispatcher's thread, and the end of the app after a
-    /// fault.
+    /// its delivery turns with it, and other work that must run on the dispatcher's thread.
     /// </para>
     /// <para>
     /// Always enqueue the action. When called on the dispatcher's thread, return before running it. When called on
@@ -52,17 +50,12 @@ public interface IOahuDispatcher
     /// Some platform APIs that post to the UI thread run the action at once when they are called on that
     /// thread, such as MAUI's <c>MainThread.BeginInvokeOnMainThread</c> and Android's <c>Activity.RunOnUiThread</c>,
     /// so they cannot be used for it. The loop treats a delivery turn or other work run inside <see cref="TryPost"/> on
-    /// the dispatcher's thread as a fault, and when the end of the app runs inside it, the loop ends the process from a
-    /// new thread.
+    /// the dispatcher's thread as a fault.
     /// </para>
     /// <para>
-    /// An exception the action throws must end the process as an unhandled exception: the dispatcher must not catch it
-    /// and carry on. The end of the app throws one on purpose. Where posted actions run under native frames that a
-    /// managed exception must not cross, the host catches the exception at that boundary and ends the process there
-    /// itself. Either way the loop has reported the fault to its <see cref="IOahuFaultSink"/> before then. A host that
-    /// ends the process itself, because the platform will not, first raises <see cref="AppDomain.UnhandledException"/>
-    /// with the exception, through <see cref="ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(object)"/>, so
-    /// that the app's own crash reporting sees the fault.
+    /// The actions the loop posts throw nothing. What the code they run throws is a fault, and a fault ends the app
+    /// through the <see cref="IOahuFaultSink"/>, by a call made where it was raised, and never as an exception that
+    /// comes out of a posted action. So the dispatcher has no exception of the loop's to pass on or to catch.
     /// </para>
     /// <para>
     /// An exception thrown by <see cref="TryPost"/> itself is treated as <see langword="false"/>. A loop whose delivery

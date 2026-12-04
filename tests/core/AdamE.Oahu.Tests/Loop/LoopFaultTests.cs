@@ -367,11 +367,13 @@ public sealed class LoopFaultTests
         var end = Assert.Single(host.EndedItself);
         Assert.StartsWith(asked.Message, end.Message);
         Assert.Contains("threw when it was asked to end the app, so the loop ended the process itself", end.Message);
-        var both = Assert.IsType<AggregateException>(end.InnerException);
-        Assert.Same(asked.InnerException, both.InnerExceptions[0]);
-        Assert.Equal("The app would not end.", both.InnerExceptions[1].Message);
-        if (!reportThrowsToo)
-            Assert.Same(fault, both.InnerExceptions[0]);
+
+        // One list: the fault, then what the sink threw, in the order it threw it.
+        var all = Assert.IsType<AggregateException>(end.InnerException);
+        Assert.Same(fault, all.InnerExceptions[0]);
+        Assert.Equal(
+            reportThrowsToo ? ["The crash reporter is gone.", "The app would not end."] : ["The app would not end."],
+            all.InnerExceptions.Skip(1).Select(thrown => thrown.Message));
         Assert.Empty(host.FailFasts);
 
         var diagnostic = host.Loop.GetFirstFault()!;
