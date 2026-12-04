@@ -38,7 +38,9 @@ public abstract class OahuExporter : IDisposable
     private Subscription? _opening;
     private bool _disposed;
 
-    // True from the start of CallMember until it calls a method, so that a method is called from there, and once.
+    // True from the start of CallMember until it calls a method, so that a method is called from there, and once. It is
+    // cleared before the argument is read and the method runs, so a call the native side makes from inside those finds
+    // it clear, as the outer call leaves it.
     private bool _calling;
 
     // The screen's token, given to each method that takes one, and cancelled when the exporter is disposed. Made at
@@ -197,7 +199,6 @@ public abstract class OahuExporter : IDisposable
         if (!TryEnter(out var outermost))
             return;
 
-        var outer = _calling;
         try
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -212,7 +213,7 @@ public abstract class OahuExporter : IDisposable
         }
         finally
         {
-            _calling = outer;
+            _calling = false;
             _loop.ExitNativeCall(outermost);
         }
     }

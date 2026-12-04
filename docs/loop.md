@@ -2,7 +2,7 @@
 
 The loop is what makes a view model's changes reach its observers later, in order, on the UI thread. This page describes what the loop does and the rules it keeps. It is written for app authors first; the last section is for hosts.
 
-> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher` and `IOahuFaultSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source can hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. That is all of milestone 3 of the [roadmap](roadmap.md). Milestone 4, the exporter, has begun: `OahuExporter` and the sink it sends to, `IOahuSink`, exist, and an exporter subscribes a screen to streams, forwards their values and runs a delivery turn itself before an outermost native call returns. Members, edits and the reporting of failures do not exist yet.
+> **Status:** the loop exists: `OahuLoop`, the host interfaces `IOahuDispatcher`, `IOahuFaultSink` and `IOahuFailureSink`, and the exception for a fault, `OahuFaultException`. The loop can also post work other than a delivery turn to its thread, from any thread. Four sources exist too, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, which queue their deliveries on the loop; the event source can hold occurrences for its first observer. The test loop exists as well, in the `AdamE.Oahu.Testing` package: it runs a loop in a plain unit test, as [Testing a view model](#testing-a-view-model) says. Derived state exists as well: `OahuState.Derive` makes a state computed from other states. That is all of milestone 3 of the [roadmap](roadmap.md). Milestone 4, the exporter, has begun: `OahuExporter` and the sink it sends to, `IOahuSink`, exist, and an exporter subscribes a screen to streams, forwards their values, runs the methods the screen calls, reports their failures, cancels the screen's token when it is disposed, and runs a delivery turn itself before an outermost native call returns. Edits do not exist yet.
 
 ## What the loop is
 
@@ -239,10 +239,14 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 
    A delivery turn counts as one piece of work and has its own [limits on rounds, observer deliveries and new keyed-list operations](#delivery-turns).
 
-5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run.
+5. **`Finish()` checks.** It ends the test loop and runs no queued work. Then it throws the `OahuFaultException` of the loop's first fault, if no run threw it, such as one raised on another thread after the last run. Only the first fault reaches the test, as it ends the app; a later one is not thrown by a run or by `Finish()`. Otherwise, if a [failure](#failures-in-a-test) was never taken, it throws an `InvalidOperationException` with the failure inside, or an `AggregateException` of them if there were several. Otherwise, if work was still queued, it throws an `InvalidOperationException` that says work was queued and never run.
 6. **`Dispose()` ends without checking.** It drops what is queued and disposes the loop, on any thread, so a test that fails after it left the test's thread keeps its own exception. A run that is under way on the test's thread then throws an `ObjectDisposedException`. After `Finish()`, or a second time, it does nothing.
 7. **After the end, posts are dropped.** The test loop accepts them and never runs them. After `Finish()` or `Dispose()`, a run or another `Finish()` throws an `ObjectDisposedException`. If a run ends before its task completes, the test loop detaches its completion callback. At `Finish()` or `Dispose()`, the synchronization context also releases its reference to the test loop. An incomplete await that captured that context can then outlive the test loop, and its continuation is dropped if it posts later.
 8. **Threads.** Posting works on any thread. A run or `Finish()` on another thread, a run inside a run, and `Finish()` or `Dispose()` inside running work throw an `InvalidOperationException`.
+
+### Failures in a test
+
+A failure, a method called through an exporter that threw or whose `Task` failed or was cancelled, does not end the app, so it does not end a run either. The test loop is its loop's failure sink: it records each failure, in order. `TakeFailures()` returns the failures recorded since the last call and forgets them, so a test that expects one takes it and asserts on it. `Finish()` throws if a failure was never taken, as rule 5 says, so a test does not pass with a failure nobody looked at. `Dispose()` does not check. `TakeFailures()` may be called on any thread, at any time.
 
 The test loop is not a real host: a fault, or an exception from posted work, fails the test instead of ending the process, and a post after the end is accepted and dropped, where a host refuses work it will not run.
 
@@ -275,12 +279,13 @@ When faults overlap, the test observes the first cause raised, even if a later o
 
 ## For hosts
 
-A host is the Oahu package for one platform. It creates the loop of its UI thread with `new OahuLoop(dispatcher, faultSink)`, on that thread, and gives it two things from the [`AdamE.Oahu.Hosting`](../src/core/AdamE.Oahu/Hosting) namespace:
+A host is the Oahu package for one platform. It creates the loop of its UI thread with `new OahuLoop(dispatcher, faultSink, failureSink)`, on that thread, and gives it three things from the [`AdamE.Oahu.Hosting`](../src/core/AdamE.Oahu/Hosting) namespace:
 
 | Interface | Does | Threads |
 | --- | --- | --- |
 | `IOahuDispatcher` | `IsOnThread` says whether the caller is on the UI thread. `TryPost` queues an action to run on it in a later pass of its run loop, in the order posted, and says whether it took it. | Both members are called on any thread, so both must be thread-safe. |
 | `IOahuFaultSink` | `ReportFault` passes a fault on, for example to the platform's log. `EndApp` then ends the app: unless the host implements it, it calls `OahuLoop.EndProcess`. Neither may throw. | Both are called on the thread where the fault was raised, possibly several at once, so they must be thread-safe. |
+| `IOahuFailureSink` | `ReportFailure` passes a [failure](contracts.md#failures) on, for example to the platform's log or an event the app handles. The app goes on. It must not throw: what it throws is a fault. | Called on the UI thread only. |
 
 `IsOnThread` must be true exactly on the thread the loop was created on, and false on every other.
 
