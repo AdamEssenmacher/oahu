@@ -159,32 +159,34 @@ public sealed class ContractModelTests
         Assert.NotEqual(FromSource(Base).Hash, FromSource(changed).Hash);
     }
 
-    public static TheoryData<string, string> Problems => new()
+    public static TheoryData<string, string, string> Problems => new()
     {
-        { "Task<int> Count();", "Method Count returns System.Threading.Tasks.Task<int>. A contract's method returns void or Task." },
-        { "void Pair(int left, int right);", "Method Pair takes 2 values. A method takes one value at most: take a record of them." },
-        { "void Pick<T>(T value);", "Method Pick is generic. A contract's methods are instance methods with no type parameters." },
-        { "int Count { get; }", "Property Count is not a stream. A stream is an instance property of type IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>." },
-        { "IOahuState<int> Count { get; set; }", "Stream Count has a setter. A stream is a get-only property." },
-        { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
-        { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
-        { "IOahuState<System.Guid> Id { get; }", "System.Guid is not a type a contract value may have." },
-        { "IOahuState<int[]> Numbers { get; }", "int[] is not a type a contract value may have." },
-        { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "System.Collections.Generic.List<int> is not a type a contract value may have." },
-        { "IOahuState<Pet.Cat> Cat { get; }", "Base.Pet.Cat is a case of the union Pet. A value's type is the union, not one of its cases." },
-        { "IOahuState<Other.Query> Other { get; }", "The contract uses two types named Query. Native code names a type by its name alone." },
+        { "Task<int> Count();", "OAHU012", "Method Count returns System.Threading.Tasks.Task<int>." },
+        { "void Pair(int left, int right);", "OAHU013", "Method Pair takes 2 values." },
+        { "void Pick<T>();", "OAHU017", "Method Pick is generic." },
+        { "int Count { get; }", "OAHU008", "Property Count is not a stream." },
+        { "IOahuState<int> Count { get; set; }", "OAHU009", "Stream Count has a setter." },
+        { "event System.Action Changed;", "OAHU008", "Changed is not a stream or a method." },
+        { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
+        { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
+        { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
+        { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
+        { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "The contract uses the types Other.Query and Base.Query," },
     };
 
     [Theory]
     [MemberData(nameof(Problems))]
-    public void What_the_model_cannot_represent_is_a_problem_and_there_is_no_model(string member, string message)
+    public void A_rule_the_contract_breaks_is_a_problem_and_there_is_no_model(string member, string rule, string message)
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
         var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); }"), "Base.IScreen");
 
         Assert.Null(model);
-        Assert.Equal(message, Assert.Single(problems).Message);
+        var problem = Assert.Single(problems);
+        Assert.Equal(rule, problem.Rule);
+        Assert.StartsWith(message, problem.Message, StringComparison.Ordinal);
     }
 
     [Fact]

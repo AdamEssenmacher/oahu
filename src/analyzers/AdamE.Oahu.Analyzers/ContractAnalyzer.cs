@@ -1,0 +1,127 @@
+using System.Collections.Immutable;
+using System.Linq;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
+
+namespace AdamE.Oahu.Analyzers;
+
+/// <summary>
+/// Reports the rules a contract in this compilation breaks, as the contract model finds them when it reads the
+/// contract: one diagnostic for each problem, on what breaks the rule.
+/// </summary>
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ContractAnalyzer : DiagnosticAnalyzer
+{
+    private static readonly DiagnosticDescriptor NotGenericRule = new(
+        ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor AccessibleRule = new(
+        ContractRules.Accessible, "A contract is public or internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoNestedTypesRule = new(
+        ContractRules.NoNestedTypes, "A contract declares no nested type", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor OneDeclarationRule = new(
+        ContractRules.OneDeclaration, "A contract is one declaration", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor StreamsAndMethodsOnlyRule = new(
+        ContractRules.StreamsAndMethodsOnly, "A contract declares streams and methods only", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor StreamShapeRule = new(
+        ContractRules.StreamShape, "A stream is a get-only property that is never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoDefaultImplementationsRule = new(
+        ContractRules.NoDefaultImplementations, "A contract's members have no default implementations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor AccessibleMembersRule = new(
+        ContractRules.AccessibleMembers, "A contract's member is public, internal or protected internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor MethodReturnsRule = new(
+        ContractRules.MethodReturns, "A contract's method returns void or Task", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor OneValueRule = new(
+        ContractRules.OneValue, "A contract's method takes one value at most", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor TokenRule = new(
+        ContractRules.Token, "A method's cancellation token is its last parameter, on a Task method", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoParameterModifiersRule = new(
+        ContractRules.NoParameterModifiers, "A contract method's parameter has no modifier", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoOptionalParametersRule = new(
+        ContractRules.NoOptionalParameters, "A contract method's parameter is not optional", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoGenericMethodsRule = new(
+        ContractRules.NoGenericMethods, "A contract's method is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor MemberNamesRule = new(
+        ContractRules.MemberNames, "A contract's streams and methods have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NotAValueRule = new(
+        ContractRules.NotAValue, "A contract value has a type a contract value may have", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CaseAloneRule = new(
+        ContractRules.CaseAlone, "A union's case is never used on its own", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoValueOutsideEventsRule = new(
+        ContractRules.NoValueOutsideEvents, "OahuUnit is only the whole type of an events stream", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor TypeNamesRule = new(
+        ContractRules.TypeNames, "The types a contract uses have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
+    {
+        NotGenericRule,
+        AccessibleRule,
+        NoNestedTypesRule,
+        OneDeclarationRule,
+        StreamsAndMethodsOnlyRule,
+        StreamShapeRule,
+        NoDefaultImplementationsRule,
+        AccessibleMembersRule,
+        MethodReturnsRule,
+        OneValueRule,
+        TokenRule,
+        NoParameterModifiersRule,
+        NoOptionalParametersRule,
+        NoGenericMethodsRule,
+        MemberNamesRule,
+        NotAValueRule,
+        CaseAloneRule,
+        NoValueOutsideEventsRule,
+        TypeNamesRule,
+    }.ToImmutableDictionary(rule => rule.Id);
+
+    /// <inheritdoc />
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } =
+        Rules.Values.OrderBy(rule => rule.Id, System.StringComparer.Ordinal).ToImmutableArray();
+
+    /// <inheritdoc />
+    public override void Initialize(AnalysisContext context)
+    {
+        context.EnableConcurrentExecution();
+        context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
+        context.RegisterCompilationStartAction(start =>
+        {
+            if (ContractValues.Create(start.Compilation) is not { } values)
+                return;
+
+            start.RegisterSymbolAction(symbolContext =>
+            {
+                var type = (INamedTypeSymbol)symbolContext.Symbol;
+                if (!values.IsContract(type))
+                    return;
+
+                var (_, problems) = ContractModelBuilder.Build(type, values, symbolContext.CancellationToken);
+                foreach (var problem in problems)
+                {
+                    // On what breaks the rule; on the contract when that is in a referenced assembly.
+                    var location = problem.Symbol.Locations.FirstOrDefault(candidate => candidate.IsInSource) ??
+                        type.Locations.First(candidate => candidate.IsInSource);
+                    symbolContext.ReportDiagnostic(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+                }
+            }, SymbolKind.NamedType);
+        });
+    }
+}
