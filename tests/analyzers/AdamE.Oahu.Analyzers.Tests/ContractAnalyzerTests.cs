@@ -155,6 +155,10 @@ public sealed class ContractAnalyzerTests
     [Theory]
     [InlineData("public sealed record Widget(float Ratio);", "OAHU019 Widget.cs Ratio")]
     [InlineData("public sealed record Widget(Kind Kind, KIND Other);\npublic enum Kind { One }\npublic enum KIND { Two }", "OAHU022 Widget.cs KIND")]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039 Widget.cs Café")]
+    [InlineData("public sealed record Widget(int _Ratio);", "OAHU040 Widget.cs _Ratio")]
+    [InlineData("public sealed record Widget(kind Kind);\npublic enum kind { One }", "OAHU041 Widget.cs kind")]
+    [InlineData("public abstract record Widget\n{\n    public sealed record WIDGET() : Widget;\n}", "OAHU042 Widget.cs WIDGET")]
     public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there(string declarations, string expected)
     {
         var shared = CSharpSyntaxTree.ParseText(Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
@@ -172,11 +176,16 @@ public sealed class ContractAnalyzerTests
     // A problem of a record from another project or a compiled assembly is reported on each contract that uses it, and
     // the contract's own problems are still reported.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_contract(bool projectReference)
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", true)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", false)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", true)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", false)]
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_contract(
+        string declarations, string rule, bool projectReference)
     {
-        var library = Compile("Library", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(
+            Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
         MetadataReference reference;
         if (projectReference)
         {
@@ -195,7 +204,7 @@ public sealed class ContractAnalyzerTests
         var analyzed = Compile("Contracts", [consumers]).AddReferences(reference).WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(
-            ["OAHU012 Contracts.cs Save", "OAHU019 Contracts.cs IFirst", "OAHU019 Contracts.cs ISecond"],
+            ["OAHU012 Contracts.cs Save", $"{rule} Contracts.cs IFirst", $"{rule} Contracts.cs ISecond"],
             Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
     }
 
