@@ -1,0 +1,7 @@
+oahu 1 contract BoardViewModel
+stream 0 list Tasks: TaskRow
+stream 1 list Board: BoardRow
+stream 2 state Selection: Shape
+type TaskRow = record {Key: string, Text: string, Done: bool}
+type BoardRow = union {Header {Key: string, Title: string}, Card {Key: string, Text: string}}
+type Shape = union {Circle {Radius: double}, Square {Side: double}, Nothing {}}

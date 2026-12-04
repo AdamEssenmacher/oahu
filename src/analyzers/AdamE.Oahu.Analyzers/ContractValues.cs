@@ -15,13 +15,45 @@ internal sealed class ContractValues
     private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, INamedTypeSymbol? equatable,
-        ImmutableHashSet<INamedTypeSymbol> streams)
+        ImmutableHashSet<INamedTypeSymbol> streams, IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
         _equatable = equatable;
         _streams = streams;
+        State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
+        Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
+        Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
+        KeyedList = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyedList`1");
+        Unit = core.GetTypeByMetadataName("AdamE.Oahu.OahuUnit");
+        Color = core.GetTypeByMetadataName("AdamE.Oahu.OahuColor");
+        Task = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        CancellationToken = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
+        DateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
+        TimeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
     }
+
+    internal INamedTypeSymbol List => _list;
+
+    internal INamedTypeSymbol? State { get; }
+
+    internal INamedTypeSymbol? Editable { get; }
+
+    internal INamedTypeSymbol? Events { get; }
+
+    internal INamedTypeSymbol? KeyedList { get; }
+
+    internal INamedTypeSymbol? Unit { get; }
+
+    internal INamedTypeSymbol? Color { get; }
+
+    internal INamedTypeSymbol? Task { get; }
+
+    internal INamedTypeSymbol? CancellationToken { get; }
+
+    internal INamedTypeSymbol? DateTimeOffset { get; }
+
+    internal INamedTypeSymbol? TimeSpan { get; }
 
     internal static ContractValues? Create(Compilation compilation)
     {
@@ -42,7 +74,8 @@ internal sealed class ContractValues
             }
         }
 
-        return new ContractValues(attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable());
+        return new ContractValues(
+            attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable(), core, compilation);
     }
 
     internal bool IsContract(INamedTypeSymbol type) =>
@@ -169,7 +202,7 @@ internal sealed class ContractValues
         return ImmutableArray<IParameterSymbol>.Empty;
     }
 
-    private static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
+    internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
     private static bool IsFieldlessCase(INamedTypeSymbol type) =>
@@ -233,7 +266,7 @@ internal sealed class ContractValues
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.Parameters.All(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, type)));
 
-    private bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken)
+    internal bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken)
     {
         if (type.IsRecord)
             return true;

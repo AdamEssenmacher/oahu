@@ -1,0 +1,278 @@
+using System.Collections.Immutable;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The contract model, its canonical signature and its hash: the vectors in tests/conformance/contract-model, read
+/// from source and from a compiled assembly, and what the signature covers and leaves out.
+/// </summary>
+public sealed class ContractModelTests
+{
+    private static readonly string VectorsDirectory = Path.Combine(AppContext.BaseDirectory, "ContractModel");
+
+    private static readonly MetadataReference[] References =
+    [
+        MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
+        MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
+        MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
+    ];
+
+    public static TheoryData<string> Vectors =>
+        [.. Directory.GetDirectories(VectorsDirectory).Select(directory => Path.GetFileName(directory)!).Order(StringComparer.Ordinal)];
+
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_contract_has_its_signature_and_hash_in_source_and_in_a_compiled_assembly(string vector)
+    {
+        var directory = Path.Combine(VectorsDirectory, vector);
+        var source = File.ReadAllText(Path.Combine(directory, "Contract.cs"));
+
+        var signature = File.ReadAllText(Path.Combine(directory, "signature.txt")).TrimEnd('\n');
+        var hash = File.ReadAllText(Path.Combine(directory, "hash.txt")).Trim();
+
+        foreach (var model in new[] { FromSource(source), FromMetadata(source) })
+        {
+            Assert.Equal(signature, model.Signature);
+            Assert.Equal(hash, ContractSignature.HashText(model.Hash));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_signature_hashes_to_its_hash(string vector)
+    {
+        var directory = Path.Combine(VectorsDirectory, vector);
+        var signature = File.ReadAllText(Path.Combine(directory, "signature.txt")).TrimEnd('\n');
+
+        Assert.Equal(
+            File.ReadAllText(Path.Combine(directory, "hash.txt")).Trim(),
+            ContractSignature.HashText(ContractSignature.Hash(signature)));
+    }
+
+    [Theory]
+    [InlineData("", "e3b0c44298fc1c14")]
+    [InlineData("abc", "ba7816bf8f01cfea")]
+    public void The_hash_is_the_first_eight_bytes_of_SHA_256_read_big_endian(string text, string hash) =>
+        Assert.Equal(hash, ContractSignature.HashText(ContractSignature.Hash(text)));
+
+    [Theory]
+    [InlineData("IDownloadViewModel", "DownloadViewModel")]
+    [InlineData("IOSSettings", "OSSettings")]
+    [InlineData("IIOSSettings", "IOSSettings")]
+    [InlineData("Index", "Index")]
+    [InlineData("Iota", "Iota")]
+    [InlineData("I", "I")]
+    [InlineData("I_Settings", "I_Settings")]
+    [InlineData("Settings", "Settings")]
+    public void A_native_name_drops_a_leading_I_that_an_upper_case_letter_follows(string name, string native) =>
+        Assert.Equal(native, ContractModelBuilder.NativeName(name));
+
+    private const string Base = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using AdamE.Oahu;
+
+        namespace Base;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Person> Person { get; }
+            IOahuEditable<string> Title { get; }
+            void Save();
+            void Delete();
+            Task Find(Query query);
+        }
+
+        public sealed record Person(string First, string Last, Mood Mood, Pet? Pet);
+
+        public enum Mood { Calm, Busy }
+
+        public abstract record Pet
+        {
+            public sealed record Cat(string Name) : Pet;
+            public sealed record Dog(string Name) : Pet;
+        }
+
+        public sealed record Query(string Text);
+        """;
+
+    public static TheoryData<string, string, string> LeftOut => new()
+    {
+        { "a method that returns a Task instead of void", "void Save();", "Task Save();" },
+        { "a token", "Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);" },
+        { "a record struct instead of a record class", "public sealed record Query(string Text);", "public readonly record struct Query(string Text);" },
+        { "the namespace", "namespace Base;", "namespace Elsewhere.Entirely;" },
+        { "the contract's accessibility", "public interface IScreen", "internal interface IScreen" },
+        { "an enum's numeric values", "public enum Mood { Calm, Busy }", "public enum Mood { Calm = 5, Busy = 9 }" },
+        { "an enum's underlying type", "public enum Mood { Calm, Busy }", "public enum Mood : byte { Calm, Busy }" },
+    };
+
+    [Theory]
+    [MemberData(nameof(LeftOut))]
+    public void What_native_code_is_not_generated_from_leaves_the_signature_as_it_is(string what, string from, string to)
+    {
+        Assert.Contains(from, Base, StringComparison.Ordinal);
+        var changed = Base.Replace(from, to, StringComparison.Ordinal);
+
+        Assert.Equal(FromSource(Base).Signature, FromSource(changed).Signature);
+        Assert.NotNull(what);
+    }
+
+    public static TheoryData<string, string, string> Covered => new()
+    {
+        { "the contract's name", "public interface IScreen", "public interface IPage" },
+        { "a stream's name", "IOahuState<Person> Person", "IOahuState<Person> Owner" },
+        { "a stream's kind", "IOahuState<Person> Person", "IOahuEvents<Person> Person" },
+        { "a stream's order", "IOahuState<Person> Person { get; }\nIOahuEditable<string> Title { get; }", "IOahuEditable<string> Title { get; }\nIOahuState<Person> Person { get; }" },
+        { "a method's name", "void Delete();", "void Remove();" },
+        { "two methods' order", "void Save();\nvoid Delete();", "void Delete();\nvoid Save();" },
+        { "an editable's place among the methods", "IOahuEditable<string> Title { get; }\nvoid Save();", "void Save();\nIOahuEditable<string> Title { get; }" },
+        { "a parameter's name", "Task Find(Query query);", "Task Find(Query search);" },
+        { "a parameter's type", "Task Find(Query query);", "Task Find(string query);" },
+        { "a field's name", "Person(string First,", "Person(string Given," },
+        { "two fields' order", "Person(string First, string Last,", "Person(string Last, string First," },
+        { "a field's nullability", "Pet? Pet", "Pet Pet" },
+        { "a type's name, everywhere it is used", "Query", "Search" },
+        { "an enum member's name", "public enum Mood { Calm, Busy }", "public enum Mood { Calm, Hurried }" },
+        { "two enum members' order", "public enum Mood { Calm, Busy }", "public enum Mood { Busy, Calm }" },
+        { "a case's name", "public sealed record Dog(string Name) : Pet;", "public sealed record Hound(string Name) : Pet;" },
+        { "two cases' order", "public sealed record Cat(string Name) : Pet;\npublic sealed record Dog(string Name) : Pet;", "public sealed record Dog(string Name) : Pet;\npublic sealed record Cat(string Name) : Pet;" },
+        { "a list instead of a value", "public sealed record Query(string Text);", "public sealed record Query(OahuList<string> Text);" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Covered))]
+    public void What_native_code_is_generated_from_changes_the_signature(string what, string from, string to)
+    {
+        var normalizedFrom = Indented(from);
+        var normalizedTo = Indented(to);
+        Assert.True(Base.Contains(normalizedFrom, StringComparison.Ordinal), $"{what}: '{normalizedFrom}' is not in the base.");
+        var changed = Base.Replace(normalizedFrom, normalizedTo, StringComparison.Ordinal);
+
+        Assert.NotEqual(FromSource(Base).Signature, FromSource(changed).Signature);
+        Assert.NotEqual(FromSource(Base).Hash, FromSource(changed).Hash);
+    }
+
+    public static TheoryData<string, string> Problems => new()
+    {
+        { "Task<int> Count();", "Method Count returns System.Threading.Tasks.Task<int>. A contract's method returns void or Task." },
+        { "void Pair(int left, int right);", "Method Pair takes 2 values. A method takes one value at most: take a record of them." },
+        { "void Pick<T>(T value);", "Method Pick is generic. A contract's methods are instance methods with no type parameters." },
+        { "int Count { get; }", "Property Count is not a stream. A stream is an instance property of type IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>." },
+        { "IOahuState<int> Count { get; set; }", "Stream Count has a setter. A stream is a get-only property." },
+        { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
+        { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
+        { "IOahuState<System.Guid> Id { get; }", "System.Guid is not a type a contract value may have." },
+        { "IOahuState<int[]> Numbers { get; }", "int[] is not a type a contract value may have." },
+        { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "System.Collections.Generic.List<int> is not a type a contract value may have." },
+        { "IOahuState<Pet.Cat> Cat { get; }", "Base.Pet.Cat is a case of the union Pet. A value's type is the union, not one of its cases." },
+        { "IOahuState<Other.Query> Other { get; }", "The contract uses two types named Query. Native code names a type by its name alone." },
+    };
+
+    [Theory]
+    [MemberData(nameof(Problems))]
+    public void What_the_model_cannot_represent_is_a_problem_and_there_is_no_model(string member, string message)
+    {
+        var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
+
+        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); }"), "Base.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(message, Assert.Single(problems).Message);
+    }
+
+    [Fact]
+    public void The_model_keeps_what_the_CSharp_generator_needs_that_the_signature_leaves_out()
+    {
+        var model = FromSource(Base.Replace("Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);",
+            StringComparison.Ordinal));
+
+        var find = Assert.Single(model.Members, member => member.Name == "Find");
+        Assert.True(find.ReturnsTask);
+        Assert.True(find.TakesToken);
+        var save = Assert.Single(model.Members, member => member.Name == "Save");
+        Assert.False(save.ReturnsTask);
+        Assert.False(save.TakesToken);
+        var title = Assert.Single(model.Members, member => member.Kind == MemberKind.Edit);
+        Assert.Equal(1, title.EditedStream);
+    }
+
+    private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
+
+    private static ContractModel FromSource(string source)
+    {
+        var compilation = Compile(source);
+        var contract = compilation.SourceModule.GlobalNamespace.GetMembersRecursive()
+            .Single(type => type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
+                attribute.AttributeClass?.Name == nameof(OahuContractAttribute)));
+        var (model, problems) = Build(compilation, contract.ToDisplayString());
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+        return model!;
+    }
+
+    private static ContractModel FromMetadata(string source)
+    {
+        var compiled = Compile(source);
+        var contract = compiled.SourceModule.GlobalNamespace.GetMembersRecursive()
+            .Single(type => type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
+                attribute.AttributeClass?.Name == nameof(OahuContractAttribute)));
+        using var stream = new MemoryStream();
+        var emitted = compiled.Emit(stream);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var (model, problems) = Build(referencing, contract.ToDisplayString());
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+        return model!;
+    }
+
+    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(Compilation compilation, string contract)
+    {
+        var values = ContractValues.Create(compilation)!;
+        var type = compilation.GetTypeByMetadataName(contract)
+            ?? throw new InvalidOperationException($"No type {contract}.");
+        return ContractModelBuilder.Build(type, values, TestContext.Current.CancellationToken);
+    }
+
+    private static CSharpCompilation Compile(params string[] sources)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            sources.Select(source => CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)),
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return compilation;
+    }
+}
+
+internal static class NamespaceSymbols
+{
+    // Every type in a namespace and the namespaces in it, nested types included.
+    public static IEnumerable<INamedTypeSymbol> GetMembersRecursive(this INamespaceSymbol @namespace)
+    {
+        foreach (var type in @namespace.GetTypeMembers())
+        {
+            yield return type;
+            foreach (var nested in type.GetTypeMembers())
+                yield return nested;
+        }
+
+        foreach (var inner in @namespace.GetNamespaceMembers())
+        {
+            foreach (var type in inner.GetMembersRecursive())
+                yield return type;
+        }
+    }
+}
