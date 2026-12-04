@@ -25,7 +25,9 @@ using var subscription = source.Subscribe(new Observer(value =>
             new Observer(_ => throw new InvalidOperationException("Raised as the message was read."))));
     }
 }));
-using var handlerStarted = new ManualResetEventSlim();
+var handlerStarted = new ManualResetEventSlim();
+var mainReturning = new ManualResetEventSlim();
+var logLock = new object();
 
 var handlerRuns = 0;
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -51,10 +53,21 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
                 Output.Say("THE OTHER THREAD NEVER REPORTED");
             break;
         case "a background fault as the app exits":
-            // The app's main method returns while this handler runs.
+            Output.Say($"HANDLER FOREGROUND: {!Thread.CurrentThread.IsBackground}");
             handlerStarted.Set();
-            Thread.Sleep(300);
+            mainReturning.Wait();
             Output.Say("HANDLER DONE");
+            break;
+        case "a handler that needs a lock held by the faulting thread":
+            var logger = new Thread(() =>
+            {
+                Output.Say("LOGGER WAITING FOR LOCK");
+                lock (logLock)
+                    Output.Say("LOGGER FLUSHED");
+            });
+            logger.Start();
+            logger.Join();
+            Output.Say("THE HANDLER WENT ON");
             break;
         case "a handler that waits for a thread that faults":
             // A crash reporter that hands work to a thread and waits for it, and that thread faults too.
@@ -92,6 +105,15 @@ switch (scenario)
         source.Set(5);
         new Thread(() => source.Set(6)) { IsBackground = true }.Start();
         handlerStarted.Wait();
+        Output.Say("MAIN RETURNING");
+        mainReturning.Set();
+        return 0;
+    case "a handler that needs a lock held by the faulting thread":
+        OnThreads(1, _ =>
+        {
+            lock (logLock)
+                source.Set(2);
+        });
         break;
     case "a handler that waits for a thread that faults":
         source.Set(1);

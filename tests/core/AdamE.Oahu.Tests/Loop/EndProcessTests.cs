@@ -94,9 +94,30 @@ public sealed class EndProcessTests
     {
         var (exitCode, output, error) = RunProbe("a background fault as the app exits");
 
-        // The app's main method returned while the handler ran, and the process waited for it.
-        Assert.Contains("RETURNED", output);
-        Assert.Contains("HANDLER DONE", output);
+        Assert.Equal(
+            [
+                "REPORTED OahuFaultException",
+                "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False",
+                "HANDLER FOREGROUND: True",
+                "MAIN RETURNING",
+                "HANDLER DONE",
+            ],
+            output);
+        AssertEnded(exitCode, error, OffThread);
+    }
+
+    [Fact]
+    public void A_single_fault_ends_the_process_even_if_its_crash_handler_deadlocks()
+    {
+        var (exitCode, output, error) = RunProbe("a handler that needs a lock held by the faulting thread");
+
+        Assert.Equal(
+            [
+                "REPORTED OahuFaultException",
+                "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False",
+                "LOGGER WAITING FOR LOCK",
+            ],
+            output);
         AssertEnded(exitCode, error, OffThread);
     }
 

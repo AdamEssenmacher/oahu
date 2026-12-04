@@ -618,18 +618,16 @@ public sealed class OahuLoop : IDisposable
     /// <remarks>
     /// <para>
     /// It is what <see cref="IOahuFaultSink.EndApp"/> does unless a sink implements it. A sink that does something of
-    /// its own first, such as flushing a log, calls this last. Nothing is thrown and nothing is posted: the process
-    /// ends inside this call, on the calling thread, whatever is on its stack, and even if raising the event threw.
+    /// its own first, such as flushing a log, calls this last. The calling thread normally ends the process inside
+    /// this call, even if raising the event threw.
     /// An app's own <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> cannot keep the process running.
     /// </para>
     /// <para>
-    /// The first call is the one that ends the process, and the event is raised once. It makes the calling thread a
-    /// foreground thread first, so that the process cannot exit normally while the handlers run, as it could on a
-    /// background thread when the app's main method returns. A call made inside it, by a handler of the event that
-    /// raised a fault of its own, fails fast at once with the end of the app the process is already ending with. A
-    /// call on another thread waits there, so that the handlers can finish recording the first crash, but for five
-    /// seconds at most, and then fails fast itself with the first end of the app: a handler that waits for that
-    /// thread cannot keep the process from ending.
+    /// The first caller becomes a foreground thread and starts an independent five-second deadline before raising
+    /// the event. If the handlers are still running at the deadline, the deadline thread fails fast. A handler that
+    /// calls this method again on the first thread fails fast immediately. Another caller waits up to five seconds
+    /// and can fail fast on timeout or interruption. Each uses the first caller's exception. The abort stack belongs
+    /// to the thread that calls <see cref="Environment.FailFast(string, Exception)"/>, and reporting may be incomplete.
     /// </para>
     /// </remarks>
     /// <param name="end">The end of the app, as <see cref="IOahuFaultSink.EndApp"/> received it.</param>

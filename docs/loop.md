@@ -200,21 +200,18 @@ When the loop checks a rule, such as the thread, it reports one `OahuFaultExcept
 
 ### How the process ends
 
-Unless the host's sink implements `EndApp`, it calls `OahuLoop.EndProcess`, which does two things on the calling thread:
+Unless the host's sink implements `EndApp`, it calls `OahuLoop.EndProcess`. The first caller makes its thread a foreground thread so normal shutdown allows crash reporting to finish. It starts an independent five-second deadline, then raises `AppDomain.UnhandledException` with the end of the app. When the handlers return or throw, that thread calls [`Environment.FailFast`](https://learn.microsoft.com/dotnet/api/system.environment.failfast). In this path the abort stack shows the thread that raised the fault.
 
-1. It raises `AppDomain.UnhandledException` with the end of the app, through `ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent`, so that the app's crash reporting sees Oahu's message as it sees any unhandled exception.
-2. It calls [`Environment.FailFast`](https://learn.microsoft.com/dotnet/api/system.environment.failfast) with the end of the app, even if raising the event threw. The process ends there, and the stack it ends with is the one that raised the fault.
+If a handler hangs, the deadline thread calls `FailFast` with the first caller's exception, even if no other thread faults. A handler that reenters `EndProcess` on the first thread fails fast immediately. A second caller on another thread waits up to five seconds and can call `FailFast` itself if its wait expires or is interrupted. In each case the handlers run at most once. If a different thread aborts, its stack appears at the abort site, the exception still carries the original cause, and the crash report may be incomplete.
 
-Nothing the app does keeps the process running: not a handler that throws, not `ExceptionHandling.SetUnhandledExceptionHandler`, and not a platform's way of marking an exception handled.
-
-**The process ends once.** The first call to `EndProcess` is the one that ends it, and the event is raised once. A call made inside it, by a crash handler that broke a rule of the seam itself, fails fast at once with the end of the app the process is already ending with. A call on another thread waits there for the process to end, so that the handlers finish recording the first crash. The .NET runtime treats a fatal error that arrives while it handles another in the same way.
+Marking an exception handled through `ExceptionHandling.SetUnhandledExceptionHandler` or a platform hook still leads to process termination.
 
 If the sink throws, the app still ends:
 
 - **`ReportFault` throws.** The loop calls `EndApp` all the same. The `InnerException` of the end of the app is then an `AggregateException` of the fault and what the sink threw.
 - **`EndApp` throws.** The loop ends the process itself, with `OahuLoop.EndProcess`. What the sink threw then is the last inner exception of that `AggregateException`.
 
-The core's tests run the default ending in a real process, in a small app that a fault ends: on the loop's thread inside a turn, on another thread, with crash handlers that throw, that mark the exception handled or that fault themselves, and with two threads that fault at once. They run on CoreCLR on .NET 11, on Linux, Windows and macOS. The ending has not been checked on other runtimes, or on a device.
+The core's tests start a child process and check its reports and exit for each scenario, including a single fault whose handler deadlocks and a background fault during shutdown. CI runs the probes on .NET 11 CoreCLR on Linux, Windows and macOS. Both of those scenarios have also been checked on .NET 11 NativeAOT on macOS arm64. Device behavior remains unverified.
 
 ### After a fault
 

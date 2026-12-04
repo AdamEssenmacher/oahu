@@ -407,7 +407,11 @@ public sealed class LoopFaultTests
         var end = new OahuFaultException("The end.");
         var calls = new List<string>();
         var ending = new ProcessEnding(
-            () => calls.Add("keep alive"),
+            exception =>
+            {
+                Assert.Same(end, exception);
+                calls.Add("prepare");
+            },
             exception =>
             {
                 Assert.Same(end, exception);
@@ -425,7 +429,7 @@ public sealed class LoopFaultTests
 
         ending.End(end);
 
-        Assert.Equal(["keep alive", "raise", "fail fast"], calls);
+        Assert.Equal(["prepare", "raise", "fail fast"], calls);
     }
 
     [Fact]
@@ -436,7 +440,7 @@ public sealed class LoopFaultTests
         var calls = new List<string>();
         ProcessEnding? ending = null;
         ending = new ProcessEnding(
-            () => { },
+            _ => { },
             exception =>
             {
                 calls.Add("raise " + ((Exception)exception).Message);
@@ -473,7 +477,7 @@ public sealed class LoopFaultTests
         var waitedFor = TimeSpan.Zero;
         ProcessEnding? ending = null;
         ending = new ProcessEnding(
-            () => { },
+            _ => { },
             exception =>
             {
                 lock (calls)
