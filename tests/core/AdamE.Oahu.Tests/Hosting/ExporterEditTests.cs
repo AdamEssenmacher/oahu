@@ -1,0 +1,624 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
+using Xunit;
+
+namespace AdamE.Oahu.Tests.Hosting;
+
+/// <summary>The edits a screen makes: proposing a value, the failures of an edit, and the check of its settlement.</summary>
+public sealed class ExporterEditTests
+{
+    private const int Title = 0;
+    private const int Custom = 1;
+    private const int Ratio = 2;
+    private const int Plain = 3;
+    private const int Touchies = 4;
+
+    private const int EditTitle = 0;
+    private const int EditCustom = 1;
+    private const int EditRatio = 2;
+    private const int EditCustomAsPlain = 3;
+    private const int EditTouchies = 4;
+
+    private const string LateMessage = "The edit of stream 1 returned before its value settled";
+
+    [Fact]
+    public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+
+        screen.Exporter.Run(EditTitle, StringBytes("Plan"));
+
+        Assert.Equal("Plan", screen.ViewModel.Title.Current);
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Theory]
+    [InlineData("refused", "Plan")]
+    [InlineData("landing back on the value held", "Plan  ")]
+    public void An_edit_that_settles_on_the_value_held_sends_nothing(string what, string proposed)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Run(EditTitle, StringBytes("Plan"));
+        screen.ViewModel.Refuses = what == "refused";
+
+        screen.Exporter.Run(EditTitle, StringBytes(proposed));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal("Plan", screen.ViewModel.Title.Current);
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void An_edit_whose_accept_function_throws_is_a_failure_and_changes_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        var broken = new InvalidOperationException("The accept function broke.");
+        screen.ViewModel.AcceptThrows = broken;
+
+        screen.Exporter.Run(EditTitle, StringBytes("Plan"));
+
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal("", screen.ViewModel.Title.Current);
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_edit_that_changes_its_value_and_then_throws_is_a_failure_and_the_value_reaches_the_screen()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        var broken = new InvalidOperationException("Edit broke after settling.");
+        screen.ViewModel.Custom.ThrowsAfter = broken;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal([0, 5], screen.Sink.Ints(Custom));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { })]
+    [InlineData(new byte[] { 10, 0 })]
+    public void An_argument_that_is_not_the_editables_value_is_a_fault_and_proposes_nothing(byte[] argument)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+
+        screen.Exporter.Run(EditCustom, argument);
+
+        Assert.IsType<OahuFormatException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, screen.ViewModel.Custom.Edits);
+    }
+
+    [Fact]
+    public void An_editable_of_its_own_that_delivers_during_the_edit_has_settled()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal([0, 5], screen.Sink.Ints(Custom));
+        AssertNothingWentWrong(host);
+    }
+
+    public static TheoryData<Delivery> LateDeliveries =>
+    [
+        Delivery.Posted,
+        Delivery.OldValueLast,
+        Delivery.Never,
+    ];
+
+    [Theory]
+    [MemberData(nameof(LateDeliveries))]
+    public void An_editable_whose_value_has_not_reached_the_screen_once_the_call_delivered_is_a_fault(Delivery delivery)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = delivery;
+        var faultsWhenEditReturned = -1;
+        screen.ViewModel.Custom.Edited = () => faultsWhenEditReturned = host.Sink.Faults.Count;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        // Checked once the call had delivered, not inside the edit.
+        Assert.Equal(0, faultsWhenEditReturned);
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void The_settlement_is_checked_after_an_edit_that_threw_too()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.Custom.ThrowsAfter = new InvalidOperationException("Edit broke.");
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Single(host.Failures.Failures);
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void Two_edits_of_one_stream_in_one_call_are_checked_once()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        var again = true;
+        screen.ViewModel.Custom.Edited = () =>
+        {
+            if (!again)
+                return;
+
+            again = false;
+            screen.Exporter.Run(EditCustom, IntBytes(6));
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(2, screen.ViewModel.Custom.Edits);
+        Assert.Single(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_edit_the_screen_makes_while_it_receives_a_message_is_delivered_later_in_the_turn_and_checked_after_it()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        var faultsInside = -1;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (stream != Title || new OahuReader(bytes).ReadString() != "Draft")
+                return;
+
+            screen.Exporter.Run(EditTitle, StringBytes("Plan"));
+            screen.Exporter.Run(EditCustom, IntBytes(5));
+            faultsInside = host.Sink.Faults.Count;
+
+            // Not outermost: the title's new value comes later in the turn already running.
+            Assert.Equal(["", "Draft"], screen.Sink.Strings(Title));
+        };
+
+        screen.ViewModel.Title.Set("Draft");
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["", "Draft", "Plan"], screen.Sink.Strings(Title));
+        Assert.Equal(0, faultsInside);
+
+        // The title settled. The editable of its own did not, and that is found once the turn has ended.
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void An_edit_the_screen_makes_while_it_receives_that_editables_own_value_has_settled()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            // As the screen receives 5, it proposes 7, which the editable delivers at once, inside this receipt.
+            if (stream == Custom && new OahuReader(bytes).ReadInt() == 5)
+                screen.Exporter.Run(EditCustom, IntBytes(7));
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal([0, 5, 7], screen.Sink.Ints(Custom));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void An_observer_that_changes_the_edited_value_again_in_the_same_turn_leaves_it_settled()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        using var upper = screen.ViewModel.Title.Subscribe(new RecordingObserver<string>(then: value =>
+        {
+            if (value != value.ToUpperInvariant())
+                screen.ViewModel.Title.Set(value.ToUpperInvariant());
+        }));
+
+        screen.Exporter.Run(EditTitle, StringBytes("plan"));
+
+        Assert.Equal("PLAN", screen.Sink.Strings(Title)[^1]);
+        AssertNothingWentWrong(host);
+    }
+
+    public static TheoryData<string> Skipped =>
+    [
+        "a stream that is not subscribed",
+        "a stream the edit unsubscribes",
+        "an exporter the edit disposes",
+        "a loop the edit disposes",
+        "a loop a worker disposes during the edit",
+        "a loop the edit faults",
+        "a stream the editable's Current unsubscribes as it is checked",
+        "an exporter the editable's Current disposes as it is checked",
+    ];
+
+    [Theory]
+    [MemberData(nameof(Skipped))]
+    public void The_check_is_skipped_where_nothing_could_be_delivered(string where)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        if (where != "a stream that is not subscribed")
+            screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        var checking = false;
+        screen.ViewModel.Custom.Edited = where switch
+        {
+            "a stream the edit unsubscribes" => () => screen.Exporter.Unsubscribe(Custom),
+            "an exporter the edit disposes" => screen.Exporter.Dispose,
+            "a loop the edit disposes" => host.Loop.Dispose,
+            "a loop a worker disposes during the edit" => () => OtherThread.Run(host.Loop.Dispose),
+            "a loop the edit faults" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
+            _ => () => checking = true,
+        };
+
+        // Only the check reads Current.
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            if (!checking)
+                return;
+
+            checking = false;
+            if (where == "a stream the editable's Current unsubscribes as it is checked")
+                screen.Exporter.Unsubscribe(Custom);
+            else if (where == "an exporter the editable's Current disposes as it is checked")
+                screen.Exporter.Dispose();
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(5, screen.ViewModel.Custom.Current);
+        Assert.Equal(where == "a loop the edit faults" ? 1 : 0, host.Sink.Faults.Count);
+    }
+
+    [Fact]
+    public void The_check_is_skipped_for_a_stream_whose_replay_sent_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.Custom.ReplaysNothing = true;
+        screen.Exporter.Subscribe(Custom);
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Empty(screen.Sink.Messages);
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void Values_are_compared_as_a_state_compares_them()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Ratio);
+
+        screen.Exporter.Run(EditRatio, DoubleBytes(double.NaN));
+        screen.Exporter.Run(EditRatio, DoubleBytes(double.NaN));
+        screen.Exporter.Run(EditRatio, DoubleBytes(0.0));
+        screen.Exporter.Run(EditRatio, DoubleBytes(-0.0));
+
+        Assert.Equal(3, screen.Sink.Bytes(Ratio).Count);
+        AssertNothingWentWrong(host);
+    }
+
+    [Theory]
+    [InlineData("Current")]
+    [InlineData("Equals")]
+    public void What_the_editables_code_throws_during_the_check_is_a_fault(string what)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        var broken = new InvalidOperationException("Broke during the check.");
+        var checking = false;
+        screen.ViewModel.Custom.Edited = () => checking = true;
+        void BreakWhileChecking()
+        {
+            if (checking)
+                throw broken;
+        }
+
+        if (what == "Current")
+        {
+            screen.ViewModel.Custom.Reading = BreakWhileChecking;
+            screen.Exporter.Run(EditCustom, IntBytes(5));
+        }
+        else
+        {
+            screen.Exporter.Subscribe(Touchies);
+            screen.ViewModel.Touchies.Edited = () => checking = true;
+            screen.ViewModel.Comparing = BreakWhileChecking;
+            screen.Exporter.Run(EditTouchies, IntBytes(5));
+        }
+
+        Assert.Same(broken, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void An_edit_whose_stream_is_not_the_editable_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Plain);
+
+        screen.Exporter.Run(EditCustomAsPlain, IntBytes(5));
+
+        Assert.Equal(
+            "Stream 3 is not an editable of System.Int32, so it is not the one edited.",
+            Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void An_edit_before_the_screen_connects_is_proposed_and_checks_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(5, screen.ViewModel.Custom.Current);
+        AssertNothingWentWrong(host);
+    }
+
+    private static void AssertNothingWentWrong(LoopHarness host)
+    {
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private static byte[] IntBytes(int value) =>
+        new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteInt(value)).ToArray();
+
+    private static byte[] StringBytes(string value) =>
+        new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
+
+    private static byte[] DoubleBytes(double value) =>
+        new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteDouble(value)).ToArray();
+
+    /// <summary>How an edit's result reaches the observers of a <see cref="CustomEditable{T}"/>.</summary>
+    public enum Delivery
+    {
+        /// <summary>During the edit, as a well-behaved editable of its own may.</summary>
+        AtOnce,
+
+        /// <summary>From a callback posted to the loop's thread, as an ObserveOn would.</summary>
+        Posted,
+
+        /// <summary>The new value, then the one held before.</summary>
+        OldValueLast,
+
+        /// <summary>Not at all.</summary>
+        Never,
+    }
+
+    /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
+    private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
+    {
+        private readonly List<IObserver<T>> _observers = [];
+        private T _current = initial;
+
+        public Delivery Delivers { get; set; }
+
+        public OahuLoop? Loop { get; set; }
+
+        public Exception? ThrowsAfter { get; set; }
+
+        /// <summary>Runs at the end of each edit, before it throws, if it does.</summary>
+        public Action? Edited { get; set; }
+
+        public Action? Reading { get; set; }
+
+        public bool ReplaysNothing { get; set; }
+
+        public int Edits { get; private set; }
+
+        public T Current
+        {
+            get
+            {
+                Reading?.Invoke();
+                return _current;
+            }
+        }
+
+        public void Edit(T value)
+        {
+            Edits++;
+            var before = _current;
+            _current = value;
+            switch (Delivers)
+            {
+                case Delivery.AtOnce:
+                    Notify(value);
+                    break;
+                case Delivery.Posted:
+                    Loop!.Post(() => Notify(value));
+                    break;
+                case Delivery.OldValueLast:
+                    Notify(value);
+                    Notify(before);
+                    break;
+            }
+
+            Edited?.Invoke();
+            if (ThrowsAfter is { } thrown)
+                throw thrown;
+        }
+
+        public IDisposable Subscribe(IObserver<T> observer)
+        {
+            _observers.Add(observer);
+            if (!ReplaysNothing)
+                observer.OnNext(_current);
+            return new Subscription(this, observer);
+        }
+
+        private void Notify(T value)
+        {
+            foreach (var observer in _observers.ToArray())
+                observer.OnNext(value);
+        }
+
+        private sealed class Subscription(CustomEditable<T> editable, IObserver<T> observer) : IDisposable
+        {
+            public void Dispose() => editable._observers.Remove(observer);
+        }
+    }
+
+    // A value whose comparison runs what the test gives it.
+    private sealed class Touchy(int number, Action? comparing) : IEquatable<Touchy>
+    {
+        public int Number { get; } = number;
+
+        public bool Equals(Touchy? other)
+        {
+            comparing?.Invoke();
+            return other is not null && Number == other.Number;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Touchy);
+
+        public override int GetHashCode() => Number;
+    }
+
+    private sealed class Screen
+    {
+        public Screen(bool connect = true)
+        {
+            ViewModel.Custom.Loop = OahuLoop.ForCurrentThread;
+            Exporter = new EditsExporter(ViewModel);
+            if (connect)
+                Exporter.Connect(Sink);
+        }
+
+        public ViewModel ViewModel { get; } = new();
+
+        public RecordingSink Sink { get; } = new();
+
+        public EditsExporter Exporter { get; }
+    }
+
+    private sealed class ViewModel
+    {
+        public ViewModel()
+        {
+            Title = new EditableSource<string>("", (current, proposed) =>
+            {
+                if (AcceptThrows is { } thrown)
+                    throw thrown;
+                return Refuses ? current : proposed.TrimEnd();
+            });
+        }
+
+        public bool Refuses { get; set; }
+
+        public Exception? AcceptThrows { get; set; }
+
+        public EditableSource<string> Title { get; }
+
+        public CustomEditable<int> Custom { get; } = new(0);
+
+        public CustomEditable<Touchy> Touchies { get; } = new(new Touchy(0, null));
+
+        public Action? Comparing { get; set; }
+
+        public EditableSource<double> Ratio { get; } = new(1.0);
+
+        public StateSource<int> Plain { get; } = new(0);
+    }
+
+    private sealed class EditsExporter(ViewModel viewModel) : OahuExporter
+    {
+        protected override IDisposable OpenStream(int stream) => stream switch
+        {
+            Title => Forward(stream, viewModel.Title, static (writer, value) => writer.WriteString(value)),
+            Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
+            Ratio => Forward(stream, viewModel.Ratio, static (writer, value) => writer.WriteDouble(value)),
+            Plain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
+            Touchies => Forward(stream, viewModel.Touchies, static (writer, value) => writer.WriteInt(value.Number)),
+            _ => throw UnknownStream(stream),
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case EditTitle:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadString(), Title, viewModel.Title);
+                    break;
+                case EditCustom:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Custom, viewModel.Custom);
+                    break;
+                case EditRatio:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadDouble(), Ratio, viewModel.Ratio);
+                    break;
+                case EditCustomAsPlain:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Plain, viewModel.Custom);
+                    break;
+                case EditTouchies:
+                    CallEdit(
+                        argument,
+                        (ref OahuReader reader) => new Touchy(reader.ReadInt(), () => viewModel.Comparing?.Invoke()),
+                        Touchies,
+                        viewModel.Touchies);
+                    break;
+                default:
+                    throw UnknownMember(member);
+            }
+        }
+    }
+
+    private sealed class RecordingSink : IOahuSink
+    {
+        public List<(int Stream, byte[] Bytes)> Messages { get; } = [];
+
+        public Action<int, byte[]>? OnReceive { get; set; }
+
+        public void Receive(int stream, ReadOnlySpan<byte> message)
+        {
+            var bytes = message.ToArray();
+            Messages.Add((stream, bytes));
+            OnReceive?.Invoke(stream, bytes);
+        }
+
+        public List<byte[]> Bytes(int stream) =>
+            [.. Messages.Where(message => message.Stream == stream).Select(message => message.Bytes)];
+
+        public List<int> Ints(int stream) => [.. Bytes(stream).Select(bytes => new OahuReader(bytes).ReadInt())];
+
+        public List<string> Strings(int stream) =>
+            [.. Bytes(stream).Select(bytes => new OahuReader(bytes).ReadString())];
+    }
+}

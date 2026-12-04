@@ -170,6 +170,9 @@ public sealed class OahuLoop : IDisposable
     private int _queuedKeyedListOperations;
     private bool _posting;
 
+    // What runs once what is being delivered now has reached the screen, as WhenDelivered says. The loop's thread only.
+    private List<Action>? _whenDelivered;
+
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
@@ -549,8 +552,37 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             if (--_nativeCalls == 0 && !_turnRunning)
+            {
+                RunWhenDelivered();
                 PostWaiting();
+            }
         }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
+    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain.
+    /// The loop's thread only, inside a turn or a native call.
+    /// </summary>
+    /// <remarks>
+    /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
+    /// itself. One given while they run waits for the next such point.
+    /// </remarks>
+    internal void WhenDelivered(Action action)
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        (_whenDelivered ??= []).Add(action);
+    }
+
+    private void RunWhenDelivered()
+    {
+        if (_whenDelivered is not { } actions)
+            return;
+
+        _whenDelivered = null;
+        foreach (var action in actions)
+            action();
     }
 
     private void PostWaiting()
@@ -955,7 +987,10 @@ public sealed class OahuLoop : IDisposable
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
             // call is in progress the work goes on waiting, for the outermost call's return.
             if (_nativeCalls == 0)
+            {
+                RunWhenDelivered();
                 PostWaiting();
+            }
         }
     }
 

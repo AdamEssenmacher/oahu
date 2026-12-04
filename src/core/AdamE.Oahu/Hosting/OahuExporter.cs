@@ -9,7 +9,7 @@ namespace AdamE.Oahu.Hosting;
 /// <remarks>
 /// <para>
 /// An exporter for a contract derives from it and says only which stream a number names, in
-/// <see cref="OpenStream"/>, and which method a member's number names and how its argument is read, in
+/// <see cref="OpenStream"/>, and which method or edit a member's number names and how its argument is read, in
 /// <see cref="CallMember"/>. This class holds the rules.
 /// </para>
 /// <para>
@@ -46,6 +46,10 @@ public abstract class OahuExporter : IDisposable
     // The screen's token, given to each method that takes one, and cancelled when the exporter is disposed. Made at
     // the first such call, so a screen that never makes one allocates nothing.
     private CancellationTokenSource? _closing;
+
+    // The settlement checks of the edits made since the last delivery, by stream: a later edit of a stream replaces
+    // the check of an earlier one. The loop runs them once that delivery has reached the screen.
+    private Dictionary<int, Action>? _settling;
 
     /// <summary>Creates an exporter that belongs to the calling thread's loop.</summary>
     /// <exception cref="InvalidOperationException">The calling thread has no loop.</exception>
@@ -168,7 +172,7 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    /// <summary>Runs a member the screen calls: one of the view model's methods.</summary>
+    /// <summary>Runs a member the screen calls: one of the view model's methods, or an editable's edit.</summary>
     /// <remarks>
     /// <para>
     /// The argument is read completely before the method is called, so the native side may release its bytes when the
@@ -292,7 +296,10 @@ public abstract class OahuExporter : IDisposable
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(write);
-        return source.Subscribe(new ValueObserver<T>(this, Opening(), stream, write));
+        var subscription = Opening();
+        var observer = new ValueObserver<T>(this, subscription, stream, write, keepsLast: source is IOahuEditable<T>);
+        subscription.Sender = observer;
+        return source.Subscribe(observer);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
@@ -307,7 +314,10 @@ public abstract class OahuExporter : IDisposable
     {
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(writeRow);
-        return list.Subscribe(new BatchObserver<T>(this, Opening(), stream, writeRow));
+        var subscription = Opening();
+        var observer = new BatchObserver<T>(this, subscription, stream, writeRow);
+        subscription.Sender = observer;
+        return list.Subscribe(observer);
     }
 
     /// <summary>The exception <see cref="OpenStream"/> throws for a number that names no stream.</summary>
@@ -481,11 +491,98 @@ public abstract class OahuExporter : IDisposable
         Observe(task, closing);
     }
 
+    /// <summary>Proposes a value for an editable: the edit the screen makes.</summary>
+    /// <remarks>
+    /// <para>
+    /// Called from <see cref="CallMember"/> only. A value that does not read is a fault, and nothing is proposed. What
+    /// <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as for a method.
+    /// </para>
+    /// <para>
+    /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
+    /// value, or the value it held. The exporter checks that, as far as it can see it, once what is being delivered
+    /// has reached the screen: at the end of the outermost call from the native side, after its drain, or for an edit
+    /// the screen makes while it receives a message, at the end of the delivery turn running. The value last sent to
+    /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
+    /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
+    /// fault. The check also runs after an edit that threw. It is skipped for a stream that is not subscribed or has
+    /// sent nothing yet, after <see cref="Dispose()"/>, and once the loop has ended, as nothing is delivered then.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The editable's value type.</typeparam>
+    /// <param name="argument">The argument, as <see cref="CallMember"/> received it.</param>
+    /// <param name="read">Reads the proposed value. The whole argument must be the value.</param>
+    /// <param name="stream">The editable's number as a stream, which <see cref="OpenStream"/> forwards.</param>
+    /// <param name="editable">The view model's editable.</param>
+    protected void CallEdit<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, int stream, IOahuEditable<T> editable)
+    {
+        ArgumentNullException.ThrowIfNull(editable);
+        var value = StartCall(argument, read);
+        try
+        {
+            editable.Edit(value);
+        }
+        catch (Exception failure)
+        {
+            _loop.ReportFailure(failure);
+        }
+
+        var settling = _settling;
+        if (settling is null)
+        {
+            _settling = settling = [];
+            _loop.WhenDelivered(CheckSettlements);
+        }
+
+        settling[stream] = () => CheckSettled(stream, editable);
+    }
+
     /// <summary>The exception <see cref="CallMember"/> throws for a number that names no member.</summary>
     /// <param name="member">The number.</param>
     /// <returns>The exception to throw.</returns>
     protected static ArgumentOutOfRangeException UnknownMember(int member) =>
         new(nameof(member), member, "The contract has no member with this number.");
+
+    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
+    // throws is a fault, and the others still run.
+    private void CheckSettlements()
+    {
+        var checks = _settling!;
+        _settling = null;
+        if (_disposed || !_loop.TakesWork)
+            return;
+
+        foreach (var check in checks.Values)
+        {
+            try
+            {
+                check();
+            }
+            catch (Exception fault)
+            {
+                _loop.RaiseFault(fault);
+            }
+        }
+    }
+
+    private void CheckSettled<T>(int stream, IOahuEditable<T> editable)
+    {
+        // Read first: the editable's own code may subscribe or unsubscribe as it is read.
+        var current = editable.Current;
+        if (_disposed || !_subscriptions.TryGetValue(stream, out var subscription) || subscription.Sender is null)
+            return;
+
+        if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)
+            throw new InvalidOperationException($"Stream {stream} is not an editable of {typeof(T)}, so it is not the one edited.");
+
+        if (sender.HasSent && !EqualityComparer<T>.Default.Equals(sender.Last, current))
+        {
+            throw new InvalidOperationException(
+                $"The edit of stream {stream} returned before its value settled: once what the call changed had " +
+                "reached the screen, the editable's Current was not the value last sent to the screen. Edit must " +
+                "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +
+                "order: not after an await, a timer or a posted callback, and not an older value after a newer one.");
+        }
+    }
 
     // Checks that a method is called from CallMember, once, and that a method that takes no value was sent none.
     private void StartCall(ReadOnlySpan<byte> argument)
@@ -625,6 +722,7 @@ public abstract class OahuExporter : IDisposable
                 if (_disposed || subscription.Stopped)
                     return;
 
+                encoder.Sending(value);
                 _loop.EnterNativeCall();
                 try
                 {
@@ -657,6 +755,9 @@ public abstract class OahuExporter : IDisposable
     private interface IEncoder<T>
     {
         ReadOnlySpan<byte> Encode(OahuWriter writer, T value);
+
+        // The value is about to reach the screen.
+        void Sending(T value);
     }
 
     // One subscription of the screen to one stream, from before the stream is opened until it is unsubscribed.
@@ -665,6 +766,9 @@ public abstract class OahuExporter : IDisposable
         private IDisposable? _opened;
 
         public bool Stopped { get; private set; }
+
+        // What sends the stream's values, once Forward or ForwardList has made it.
+        public object? Sender { get; set; }
 
         // The stream is open. If the native side unsubscribed during the replay, it is closed again at once.
         public void Opened(IDisposable opened)
@@ -685,9 +789,16 @@ public abstract class OahuExporter : IDisposable
     }
 
     private sealed class ValueObserver<T>(
-        OahuExporter exporter, Subscription subscription, int stream, Action<OahuWriter, T> write)
+        OahuExporter exporter, Subscription subscription, int stream, Action<OahuWriter, T> write, bool keepsLast)
         : IObserver<T>, IEncoder<T>
     {
+        // Whether it keeps the value last sent: for an editable, whose edits are checked against it.
+        public bool KeepsLast => keepsLast;
+
+        public bool HasSent { get; private set; }
+
+        public T Last { get; private set; } = default!;
+
         public void OnNext(T value) => exporter.Send(subscription, stream, this, value);
 
         public void OnError(Exception error) => exporter.StreamEnded(stream, error);
@@ -695,6 +806,15 @@ public abstract class OahuExporter : IDisposable
         public void OnCompleted() => exporter.StreamEnded(stream, null);
 
         public ReadOnlySpan<byte> Encode(OahuWriter writer, T value) => writer.WriteMessage(value, write);
+
+        public void Sending(T value)
+        {
+            if (!keepsLast)
+                return;
+
+            Last = value;
+            HasSent = true;
+        }
     }
 
     private sealed class BatchObserver<T>(
@@ -707,6 +827,10 @@ public abstract class OahuExporter : IDisposable
         public void OnError(Exception error) => exporter.StreamEnded(stream, error);
 
         public void OnCompleted() => exporter.StreamEnded(stream, null);
+
+        public void Sending(IReadOnlyList<ListOp<T>> value)
+        {
+        }
 
         public ReadOnlySpan<byte> Encode(OahuWriter writer, IReadOnlyList<ListOp<T>> value)
         {
