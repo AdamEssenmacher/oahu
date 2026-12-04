@@ -31,7 +31,9 @@ public interface IOahuFailureSink
     /// </remarks>
     /// <param name="exception">
     /// What the method threw, or what awaiting its <see cref="Task"/> throws: for a <see cref="Task"/> that failed with
-    /// several exceptions, the first of them.
+    /// several exceptions, the first of them. Once the screen's token is cancelled, for a method that takes it, the
+    /// cancellations among them are not failures, and the first exception that is not an
+    /// <see cref="OperationCanceledException"/> is reported, if there is one.
     /// </param>
     void ReportFailure(Exception exception);
 }

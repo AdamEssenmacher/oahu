@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
@@ -57,8 +58,9 @@ namespace AdamE.Oahu.Hosting;
 /// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
 /// of the fault's own. In an app that call ends the process there and then, and does not return. Nothing is posted
 /// and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code that
-/// called in. If the sink throws, the loop ends the process itself, with <see cref="EndProcess"/>. So a fault on a
-/// loop that has stopped, as it does while an app shuts down, still ends the process.
+/// called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type and
+/// what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
+/// process.
 /// </para>
 /// <para>
 /// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. A turn
@@ -265,7 +267,7 @@ public sealed class OahuLoop : IDisposable
 
         // Set before the Faulted bit.
         var cause = Volatile.Read(ref _firstCause)!;
-        return new OahuFaultException(ProcessEnding.EndMessage(cause), cause)
+        return new OahuFaultException(EndMessage(cause), cause)
         {
             DiagnosticOrigin = _diagnosticOrigin,
         };
@@ -362,14 +364,9 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
-    /// How the loop ends the process itself when the sink threw as it handled a fault: <see cref="EndProcess"/>. Only
-    /// the core's tests replace it, to see that it was called.
-    /// </summary>
-    internal Action<Exception> EndProcessItself { get; set; } = EndProcess;
-
-    /// <summary>
-    /// How the loop ends the process when handling a fault went wrong in a way it does not expect:
-    /// <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it was called.
+    /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
+    /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
+    /// was called.
     /// </summary>
     internal Action<string> FailFast { get; set; } = Environment.FailFast;
 
@@ -639,8 +636,7 @@ public sealed class OahuLoop : IDisposable
             // must still end the app, and the caller must not be thrown something it did not do. Neither exception is
             // formatted: that would run the app's code.
             FailFast(
-                ProcessEnding.EndMessage(fault) + " The loop could not hand it to the fault sink: " +
-                ProcessEnding.TypeName(unexpected) + ".");
+                EndMessage(fault) + " The loop could not hand it to the fault sink: " + TypeName(unexpected) + ".");
         }
     }
 
@@ -670,33 +666,49 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Ends the process after a fault, the way a fault ends an app unless its host has another: it raises
-    /// <see cref="AppDomain.UnhandledException"/>, so that the app's crash reporting sees the fault, then calls
-    /// <see cref="Environment.FailFast(string)"/>. It does not return. Any thread.
+    /// Ends the process after a fault, the way a fault ends an app unless its host has another: it calls
+    /// <see cref="Environment.FailFast(string)"/> with a message that names the type of <paramref name="cause"/>. It
+    /// does not return. Any thread.
     /// </summary>
     /// <remarks>
     /// <para>
     /// It is what <see cref="IOahuFaultSink.HandleFatalFault"/> does unless a sink implements it. A sink that does
-    /// something of its own first, such as writing to the platform's log, calls this last. The event's exception is an
-    /// <see cref="OahuFaultException"/> whose message names the type of <paramref name="cause"/> and whose
-    /// <see cref="Exception.InnerException"/> is <paramref name="cause"/>. Nothing the app's handlers do keeps the
-    /// process running: not throwing, and not an <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> of its own.
+    /// something of its own first, such as writing to the platform's log, calls this last.
     /// </para>
     /// <para>
-    /// The first caller records its cause, becomes a foreground thread and starts a five-second deadline before it runs
-    /// any code of the app's. Then it writes the fault out, which runs the fault's own text, raises the event, and fails
-    /// fast with what it wrote. If the fault's text or the handlers are still running at the deadline, the deadline's
-    /// thread fails fast, and the abort stack is that thread's. A call on the first caller's thread, from the fault's
-    /// text or a handler, fails fast at once. A call on another thread waits for the process to end. Each ends it with
-    /// the first cause.
+    /// It reads nothing of the fault but the name of its type, which runs none of the app's code, and for an
+    /// <see cref="OahuFaultException"/>, the message Oahu wrote. The message is "An Oahu fault ended the app: ", then
+    /// the type's full name, then that message if there is one. It runs no handlers: it does not raise
+    /// <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see the fault, and
+    /// nothing the app does keeps the process running. So the fault's own <see cref="Exception.Message"/> and
+    /// <see cref="Exception.ToString"/> cannot keep it from ending, whatever they would do. A host that wants the
+    /// platform's crash reporting to see the fault implements <see cref="IOahuFaultSink.HandleFatalFault"/>, which has
+    /// it.
+    /// </para>
+    /// <para>
+    /// The runtime still decides when a fail-fast ends the process. On NativeAOT, a fail-fast waits for another thread
+    /// that is already writing crash information.
     /// </para>
     /// </remarks>
     /// <param name="cause">The fault, as <see cref="IOahuFaultSink.HandleFatalFault"/> received it.</param>
     /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null.</exception>
+    [DoesNotReturn]
     public static void EndProcess(Exception cause)
     {
         ArgumentNullException.ThrowIfNull(cause);
-        ProcessEnding.OfTheProcess.End(cause);
+        Environment.FailFast(EndMessage(cause));
+    }
+
+    // The message of the end of the app for the cause. It names the cause's type, and runs no code of the app's: it reads
+    // the message only of an OahuFaultException, a sealed type whose message Oahu wrote.
+    private static string EndMessage(Exception cause) =>
+        "An Oahu fault ended the app: " + TypeName(cause) + (cause is OahuFaultException ours ? ": " + ours.Message : ".");
+
+    // The full name of the exception's type. It runs no code of the app's.
+    private static string TypeName(Exception exception)
+    {
+        var type = exception.GetType();
+        return type.FullName ?? type.Name;
     }
 
     /// <summary>Whether the loop still takes work: it has not stopped, faulted or been disposed. Any thread.</summary>
@@ -770,12 +782,9 @@ public sealed class OahuLoop : IDisposable
         catch (Exception sinkFailure)
         {
             // A sink ends the app or returns. One that throws has done neither, and what it threw must not go on
-            // through whatever raised the fault, so the loop ends the process itself.
-            EndProcessItself(new AggregateException(
-                "The fault sink threw when it handled an Oahu fault; the inner exceptions are the fault and what the " +
-                "sink threw.",
-                fault,
-                sinkFailure));
+            // through whatever raised the fault, so the loop ends the process itself. Neither exception is formatted:
+            // that would run the app's code.
+            FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
     }
 

@@ -26,21 +26,22 @@ public interface IOahuFaultSink
     /// <summary>Ends the app after a fault. In an app it does not return.</summary>
     /// <remarks>
     /// <para>
-    /// Unless a sink implements it, it calls <see cref="OahuLoop.EndProcess"/>: the app's crash reporting sees
-    /// <see cref="AppDomain.UnhandledException"/> raised, and the process fails fast. A host that records the fault
-    /// first, for example in the platform's log, calls <see cref="OahuLoop.EndProcess"/> last, with the same cause.
-    /// Nothing bounds what it does before then, so it must not wait for other threads. A host whose platform has a better
-    /// way to end the process for its crash reporting implements it with that. It must be a call that ends the process
-    /// there, not an exception thrown or posted: an exception would travel through the code that happened to be running,
-    /// and that code is Oahu's and the app's.
+    /// Unless a sink implements it, it calls <see cref="OahuLoop.EndProcess"/>, which fails fast with a message that
+    /// names the fault's type, and runs no handlers: <see cref="AppDomain.UnhandledException"/> is not raised. A host
+    /// that records the fault first, for example in the platform's log, calls <see cref="OahuLoop.EndProcess"/> last,
+    /// with the same cause. Nothing bounds what it does before then, so it must not wait for other threads, and what it
+    /// reads of the fault, such as its <see cref="Exception.Message"/>, is the app's code, which can block or raise
+    /// another fault. A host whose platform has a better way to end the process for its crash reporting implements it
+    /// with that. It must be a call that ends the process there, not an exception thrown or posted: an exception would
+    /// travel through the code that happened to be running, and that code is Oahu's and the app's.
     /// </para>
     /// <para>
     /// The host of a unit test implements it to record the fault and return, so that the test can fail with it. The
     /// loop is faulted then, and delivers nothing more.
     /// </para>
     /// <para>
-    /// It must not throw. If it throws, the loop ends the process itself, with <see cref="OahuLoop.EndProcess"/> and an
-    /// <see cref="AggregateException"/> of the fault and what the sink threw.
+    /// It must not throw. If it throws, the loop ends the process itself, with a fail-fast whose message names the
+    /// fault's type and the type of what the sink threw.
     /// </para>
     /// </remarks>
     /// <param name="cause">

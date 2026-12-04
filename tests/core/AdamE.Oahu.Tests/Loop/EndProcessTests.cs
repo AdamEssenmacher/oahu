@@ -9,223 +9,174 @@ namespace AdamE.Oahu.Tests.Loop;
 /// the process they are called in, so no test can call them in the test run: each test here starts the probe app,
 /// <c>tests/core/AdamE.Oahu.EndProcessProbe</c>, with a scenario, and reads what it wrote and how it ended.
 /// </summary>
+/// <remarks>
+/// Each scenario runs on CoreCLR, and on NativeAOT when the environment variable <c>OAHU_END_PROCESS_PROBE_NATIVE</c>
+/// names a NativeAOT build of the probe, which <c>dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release</c>
+/// makes. Without it, the NativeAOT cases are skipped.
+/// </remarks>
 public sealed class EndProcessTests
 {
-    // What the probe exits with when its fault did not end the process.
-    private const int ReturnedExitCode = 0;
+    // The environment variable that names the probe's NativeAOT executable.
+    private const string NativeProbe = "OAHU_END_PROCESS_PROBE_NATIVE";
+
+    // How long a probe has to end. The fail-fast takes well under a second; the rest is the process starting.
+    private static readonly TimeSpan EndsWithin = TimeSpan.FromSeconds(20);
 
     private const string OffThreadMessage =
         "A state or editable source was set off its loop's thread. A source is changed only on the thread of the loop " +
         "it is bound to: the UI thread.";
 
     // How the end of the app names a fault of Oahu's own: by its type and its message, which Oahu wrote.
-    private const string NamedOffThread = "An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: " + OffThreadMessage;
+    private const string OffThread = "An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: " + OffThreadMessage;
 
-    // The last words of a process whose crash handlers returned: the end of the app, then the fault written out.
-    private static readonly string Fault =
-        Named("System.InvalidOperationException") + Environment.NewLine +
-        "System.InvalidOperationException: The observer broke.";
+    public static TheoryData<string> Runtimes => ["CoreCLR", "NativeAOT"];
 
-    private static readonly string OffThread =
-        NamedOffThread + Environment.NewLine + "AdamE.Oahu.OahuFaultException: " + OffThreadMessage;
-
-    [Fact]
-    public void A_fault_in_a_turn_ends_the_process_there_after_the_sinks_report_and_the_unhandled_exception_event()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_fault_in_a_turn_ends_the_process_there_once_the_sink_has_it(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("a turn");
+        var (exitCode, output, error) = RunProbe(runtime, "a turn");
 
-        // Reported, then the app's crash handlers, on the loop's thread with the turn still running, and no more.
-        Assert.Equal(
-            ["REPORTED InvalidOperationException", "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True"],
-            output);
-        AssertEnded(exitCode, error, Fault);
+        // The sink has it, and the process ends: the app's crash handler does not run, and the turn does not go on.
+        Assert.Equal(["REPORTED InvalidOperationException"], output);
+        AssertEnded(exitCode, error, Named("System.InvalidOperationException"));
     }
 
-    [Fact]
-    public void A_fault_on_another_thread_ends_the_process_on_that_thread()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_fault_on_another_thread_ends_the_process_on_that_thread(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("another thread");
+        var (exitCode, output, error) = RunProbe(runtime, "another thread");
 
-        Assert.Equal(
-            ["REPORTED OahuFaultException", "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False"],
-            output);
+        Assert.Equal(["REPORTED OahuFaultException"], output);
         AssertEnded(exitCode, error, OffThread);
     }
 
     [Theory]
-    [InlineData("a handler that throws")]
-    [InlineData("an app that marks exceptions handled")]
-    public void Nothing_the_apps_handlers_do_keeps_the_process_running(string scenario)
+    [MemberData(nameof(Runtimes))]
+    public void A_sink_that_implements_nothing_ends_the_process_the_same_way(string runtime)
     {
-        var (exitCode, output, error) = RunProbe(scenario);
+        var (exitCode, output, error) = RunProbe(runtime, "the default sink");
 
-        Assert.Equal(
-            ["REPORTED InvalidOperationException", "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True"],
-            output);
-        AssertEnded(exitCode, error, Fault);
+        Assert.Empty(output);
+        AssertEnded(exitCode, error, Named("System.InvalidOperationException"));
     }
 
-    [Fact]
-    public void A_handler_that_faults_runs_once_and_the_process_ends_with_the_first_fault()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void An_app_that_marks_exceptions_handled_does_not_keep_the_process_running(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("a handler that faults");
+        var (exitCode, output, error) = RunProbe(runtime, "an app that marks exceptions handled");
 
-        // The handler's own fault is reported, and ends the process at once: the handlers do not run for it, and the
-        // handler that raised it does not go on.
-        Assert.Equal(
-            [
-                "REPORTED InvalidOperationException",
-                "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True",
-                "REPORTED InvalidOperationException",
-            ],
-            output);
-        AssertEnded(exitCode, error, Another(Named("System.InvalidOperationException")));
+        Assert.Equal(["REPORTED InvalidOperationException"], output);
+        AssertEnded(exitCode, error, Named("System.InvalidOperationException"));
     }
 
-    [Fact]
-    public void Two_threads_that_fault_at_once_run_the_handlers_once()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void Two_threads_that_fault_at_once_end_the_process_once(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("two threads at once");
+        var (exitCode, output, error) = RunProbe(runtime, "two threads at once");
 
-        // Both faults are reported. One thread ends the process, and the other waits for it to.
-        Assert.Equal(
-            [
-                "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False",
-                "REPORTED OahuFaultException",
-                "REPORTED OahuFaultException",
-            ],
-            output.Order());
+        // Each fault reaches its sink, unless the other has ended the process first. Neither thread goes on.
+        Assert.InRange(output.Length, 1, 2);
+        Assert.All(output, line => Assert.Equal("REPORTED OahuFaultException", line));
         AssertEnded(exitCode, error, OffThread);
     }
 
-    [Fact]
-    public void A_background_fault_as_the_app_exits_keeps_the_process_alive_until_the_fault_ends_it()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_fault_whose_text_blocks_ends_the_process_without_reading_it(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("a background fault as the app exits");
+        var (exitCode, output, error) = RunProbe(runtime, "a fault whose text blocks");
 
-        Assert.Equal(
-            [
-                "REPORTED OahuFaultException",
-                "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False",
-                "HANDLER FOREGROUND: True",
-                "MAIN RETURNING",
-                "HANDLER DONE",
-            ],
-            output);
-        AssertEnded(exitCode, error, OffThread);
-    }
-
-    [Fact]
-    public void A_single_fault_ends_the_process_even_if_its_crash_handler_deadlocks()
-    {
-        var (exitCode, output, error) = RunProbe("a handler that needs a lock held by the faulting thread");
-
-        Assert.Equal(
-            [
-                "REPORTED OahuFaultException",
-                "HANDLER 1|OahuFaultException|OahuFaultException|another thread|in a turn: False",
-                "LOGGER WAITING FOR LOCK",
-            ],
-            output);
-        AssertEnded(exitCode, error, Deadline(NamedOffThread));
-    }
-
-    [Fact]
-    public void The_deadline_ends_the_process_without_the_faults_text_when_that_needs_the_lock_the_handler_waits_for()
-    {
-        var (exitCode, output, error) = RunProbe(
-            "a handler and the fault's text that need a lock held by the faulting thread");
-
-        Assert.Equal(
-            [
-                "REPORTED FaultNeedingLock",
-                "HANDLER 1|OahuFaultException|FaultNeedingLock|the loop's thread|in a turn: True",
-                "LOGGER WAITING FOR LOCK",
-            ],
-            output);
-        AssertEnded(exitCode, error, Deadline(Named("FaultNeedingLock")));
-    }
-
-    [Fact]
-    public void The_deadline_ends_the_process_when_the_faults_text_blocks()
-    {
-        var (exitCode, output, error) = RunProbe("a fault whose text blocks");
-
-        // The text is read before the handlers run, so they do not run.
         Assert.Equal(["TEXT LOCK TAKEN", "REPORTED FaultNeedingLock"], output);
-        AssertEnded(exitCode, error, Deadline(Named("FaultNeedingLock")));
+        AssertEnded(exitCode, error, Named("FaultNeedingLock"));
     }
 
-    [Fact]
-    public void A_handler_that_waits_for_a_thread_that_faults_cannot_keep_the_process_from_ending()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_fault_whose_text_raises_another_ends_the_process_without_reading_it(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("a handler that waits for a thread that faults");
+        var (exitCode, output, error) = RunProbe(runtime, "a fault whose text raises another");
 
-        // The other thread's fault is reported, and it waits for the first to end the process. The handlers do not run
-        // for it, and the deadline ends the process with the first fault.
-        Assert.Equal(
-            [
-                "REPORTED InvalidOperationException",
-                "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True",
-                "REPORTED OahuFaultException",
-            ],
-            output);
-        AssertEnded(exitCode, error, Deadline(Named("System.InvalidOperationException")));
+        Assert.Equal(["REPORTED FaultWithText"], output);
+        AssertEnded(exitCode, error, Named("FaultWithText"));
     }
 
-    [Fact]
-    public void A_fault_whose_text_raises_another_ends_the_process_with_the_first()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_fault_whose_text_blocks_on_its_second_read_ends_the_process_after_the_sink_read_it_once(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("a fault whose text raises another");
+        var (exitCode, output, error) = RunProbe(runtime, "a sink that reads the fault's text once");
 
-        // Its text is read before the crash handlers run. The fault that raises is reported and ends the process at
-        // once, with the first, and the handlers do not run.
-        Assert.Equal(["REPORTED FaultWithText", "REPORTED InvalidOperationException"], output);
-        AssertEnded(exitCode, error, Another(Named("FaultWithText")));
+        // The sink reads the message to log it. Nothing reads it again: not Oahu, and not the runtime.
+        Assert.Equal(["REPORTED FaultReadOnce: Read once."], output);
+        AssertEnded(exitCode, error, Named("FaultReadOnce"));
     }
 
-    [Fact]
-    public void A_sink_that_implements_nothing_ends_the_process_the_same_way()
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_culture_whose_formats_and_name_block_does_not_keep_the_process_from_ending(string runtime)
     {
-        var (exitCode, output, error) = RunProbe("the default sink");
+        var (exitCode, output, error) = RunProbe(runtime, "a culture that blocks");
 
-        Assert.Equal(["HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True"], output);
-        AssertEnded(exitCode, error, Fault);
+        Assert.Equal(["CULTURE SET", "REPORTED InvalidOperationException"], output);
+        AssertEnded(exitCode, error, Named("System.InvalidOperationException"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_sink_that_throws_has_the_loop_end_the_process_naming_the_fault_and_what_the_sink_threw(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a sink that throws");
+
+        Assert.Equal(["REPORTED InvalidOperationException"], output);
+        AssertEnded(
+            exitCode,
+            error,
+            "An Oahu fault ended the app: System.InvalidOperationException. The fault sink threw " +
+            "System.InvalidOperationException as it handled it.");
     }
 
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 
-    // The last words when the deadline ended the process. The fault is named, and not written out.
-    private static string Deadline(string named) => named + " The app's crash handlers did not return within 5 seconds.";
-
-    // The last words when the app's code raised another fault while the process was ending.
-    private static string Another(string named) => named + " Another fault was raised while the process was ending.";
-
-    // Starts the probe for the scenario with the host that runs these tests, and waits for it to end.
-    private static (int ExitCode, string[] Output, string Error) RunProbe(string scenario)
+    // Starts the probe for the scenario on the runtime, and waits for it to end.
+    private static (int ExitCode, string[] Output, string Error) RunProbe(string runtime, string scenario)
     {
-        var probe = typeof(EndProcessTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-            .Single(attribute => attribute.Key == "EndProcessProbe").Value!;
-        Assert.True(File.Exists(probe), "The probe app is not built: " + probe);
-
         var start = new ProcessStartInfo
         {
-            FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        start.ArgumentList.Add(probe);
+        if (runtime == "NativeAOT")
+        {
+            var native = Environment.GetEnvironmentVariable(NativeProbe);
+            if (string.IsNullOrEmpty(native))
+                Assert.Skip($"{NativeProbe} does not name a NativeAOT build of the probe.");
+            Assert.True(File.Exists(native), $"{NativeProbe} names no file: " + native);
+            start.FileName = native;
+        }
+        else
+        {
+            var probe = typeof(EndProcessTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                .Single(attribute => attribute.Key == "EndProcessProbe").Value!;
+            Assert.True(File.Exists(probe), "The probe app is not built: " + probe);
+            start.FileName = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") is { Length: > 0 } host ? host : "dotnet";
+            start.ArgumentList.Add(probe);
+        }
+
         start.ArgumentList.Add(scenario);
 
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync(TestContext.Current.CancellationToken);
         var error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
-        if (!process.WaitForExit(TimeSpan.FromMinutes(1)))
+        if (!process.WaitForExit(EndsWithin))
         {
             process.Kill(entireProcessTree: true);
-            Assert.Fail($"The probe for '{scenario}' did not end.");
+            Assert.Fail($"The probe for '{scenario}' on {runtime} did not end within {EndsWithin.TotalSeconds} seconds.");
         }
 
         process.WaitForExit();
@@ -235,10 +186,15 @@ public sealed class EndProcessTests
             error.Result);
     }
 
-    // The process did not exit of its own accord, and the fault its last words name first is the one expected.
+    // The process was ended by a fail-fast, not by returning, and its last words are the ones expected.
     private static void AssertEnded(int exitCode, string error, string message)
     {
-        Assert.NotEqual(ReturnedExitCode, exitCode);
+        Assert.NotEqual(0, exitCode);
+
+        // A fail-fast aborts the process: SIGABRT, which a parent sees as 128 + 6.
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(134, exitCode);
+
         var named = error.IndexOf("An Oahu fault ended the app:", StringComparison.Ordinal);
         Assert.True(named >= 0, "The process's error output names no fault: " + error);
         Assert.StartsWith(message, error[named..]);
