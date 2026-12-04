@@ -204,9 +204,47 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     }
 }
 
+/// <summary>A failure sink that records each failure, with the thread it was reported on.</summary>
+internal sealed class RecordingFailureSink : IOahuFailureSink
+{
+    private readonly Lock _gate = new();
+    private readonly List<(Exception Failure, int ThreadId)> _failures = [];
+
+    /// <summary>When set, <see cref="ReportFailure"/> records the failure, then throws.</summary>
+    public bool Throws { get; set; }
+
+    /// <summary>Runs inside <see cref="ReportFailure"/>, after the failure is recorded.</summary>
+    public Action<Exception>? Reporting { get; set; }
+
+    public IReadOnlyList<Exception> Failures
+    {
+        get
+        {
+            lock (_gate)
+                return [.. _failures.Select(failure => failure.Failure)];
+        }
+    }
+
+    public int ThreadOf(Exception failure)
+    {
+        lock (_gate)
+            return _failures.Single(reported => ReferenceEquals(reported.Failure, failure)).ThreadId;
+    }
+
+    public void ReportFailure(Exception exception)
+    {
+        lock (_gate)
+            _failures.Add((exception, Environment.CurrentManagedThreadId));
+        Reporting?.Invoke(exception);
+        if (Throws)
+            throw new InvalidOperationException("The failure log is gone.");
+    }
+}
+
 /// <summary>
-/// A loop for the calling thread over a <see cref="FakeDispatcher"/> and a <see cref="RecordingFaultSink"/>, which
-/// records what would have ended the process. Create it on the test's thread.
+/// A loop for the calling thread over a <see cref="FakeDispatcher"/>, a <see cref="RecordingFaultSink"/>, which
+/// records what would have ended the process, and a <see cref="RecordingFailureSink"/>. Create it on the test's
+/// thread.
 /// </summary>
 internal sealed class LoopHarness : IDisposable
 {
@@ -216,7 +254,7 @@ internal sealed class LoopHarness : IDisposable
 
     public LoopHarness()
     {
-        Loop = new OahuLoop(Dispatcher, Sink);
+        Loop = new OahuLoop(Dispatcher, Sink, Failures);
         Loop.EndProcessItself = end =>
         {
             lock (_gate)
@@ -232,6 +270,8 @@ internal sealed class LoopHarness : IDisposable
     public FakeDispatcher Dispatcher { get; } = new();
 
     public RecordingFaultSink Sink { get; } = new();
+
+    public RecordingFailureSink Failures { get; } = new();
 
     public OahuLoop Loop { get; }
 

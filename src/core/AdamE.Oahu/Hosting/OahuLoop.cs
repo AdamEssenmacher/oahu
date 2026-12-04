@@ -129,6 +129,7 @@ public sealed class OahuLoop : IDisposable
 
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
+    private readonly IOahuFailureSink _failureSink;
 
     // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that
     // reported exceptions other than the first are not kept alive. Safe to use from any thread.
@@ -181,21 +182,28 @@ public sealed class OahuLoop : IDisposable
     /// counts.
     /// </para>
     /// <para>
-    /// The loop calls <paramref name="dispatcher"/> and <paramref name="faultSink"/> as their documentation says, and
-    /// keeps them for its lifetime. One object may implement both.
+    /// The loop calls <paramref name="dispatcher"/>, <paramref name="faultSink"/> and <paramref name="failureSink"/>
+    /// as their documentation says, and keeps them for its lifetime. One object may implement all three.
     /// </para>
     /// </remarks>
     /// <param name="dispatcher">The thread the loop serves, and where it posts its turns.</param>
     /// <param name="faultSink">Where the loop reports faults, and what ends the app after one.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="dispatcher"/> or <paramref name="faultSink"/> is null.</exception>
+    /// <param name="failureSink">
+    /// Where the loop reports failures: methods the screen called that threw, or whose <see cref="Task"/> failed or was
+    /// cancelled.
+    /// </param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="dispatcher"/>, <paramref name="faultSink"/> or <paramref name="failureSink"/> is null.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The calling thread already has a loop that is not disposed, is already creating one, or is not the thread
     /// <paramref name="dispatcher"/> serves.
     /// </exception>
-    public OahuLoop(IOahuDispatcher dispatcher, IOahuFaultSink faultSink)
+    public OahuLoop(IOahuDispatcher dispatcher, IOahuFaultSink faultSink, IOahuFailureSink failureSink)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(faultSink);
+        ArgumentNullException.ThrowIfNull(failureSink);
 
         if (t_creatingLoop || ForCurrentThread is not null)
         {
@@ -216,6 +224,7 @@ public sealed class OahuLoop : IDisposable
 
             _dispatcher = dispatcher;
             _faultSink = faultSink;
+            _failureSink = failureSink;
             _postedTurn = RunPostedTurn;
             t_current = this;
         }
@@ -607,6 +616,31 @@ public sealed class OahuLoop : IDisposable
             FailFast(
                 "An Oahu fault could not be reported; the inner exceptions are the fault and what went wrong.",
                 new AggregateException(fault, unexpected));
+        }
+    }
+
+    /// <summary>
+    /// Reports a failure to the failure sink, on the loop's thread. What the sink throws is a fault. An exception this
+    /// loop has reported as a fault already, such as the one a thread check threw to a method that let it go, is not
+    /// a failure too.
+    /// </summary>
+    /// <remarks>
+    /// It reports whether or not the loop has ended: a failure is not work given to the loop, and the call that
+    /// observed it is on the loop's thread now.
+    /// </remarks>
+    internal void ReportFailure(Exception failure)
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "A failure is observed on the loop's thread.");
+        if (_reported.TryGetValue(failure, out _))
+            return;
+
+        try
+        {
+            _failureSink.ReportFailure(failure);
+        }
+        catch (Exception fault)
+        {
+            RaiseFault(fault);
         }
     }
 

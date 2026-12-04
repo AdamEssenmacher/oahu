@@ -1,0 +1,782 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
+using Xunit;
+
+namespace AdamE.Oahu.Tests.Hosting;
+
+/// <summary>The members a screen calls: running a method, its failures, and the screen's cancellation token.</summary>
+public sealed class ExporterMemberTests
+{
+    private const int Count = 0;
+
+    private const int Increment = 0;
+    private const int Add = 1;
+    private const int Save = 2;
+    private const int Search = 3;
+    private const int Refresh = 4;
+    private const int Find = 5;
+    private const int CallsNothing = 6;
+    private const int CallsTwice = 7;
+
+    private static readonly byte[] NoValue = [];
+
+    [Fact]
+    public void A_method_runs_inside_the_call_and_what_it_changed_reaches_the_screen_before_the_call_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
+
+        // The turn the change posted finds nothing left to deliver.
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_method_that_takes_a_value_is_called_with_the_value_read_from_the_argument()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        screen.Exporter.Run(Add, IntBytes(40));
+
+        Assert.Equal([1, 41], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_method_runs_before_the_screen_connects()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+
+        screen.Exporter.Run(Add, IntBytes(2));
+
+        Assert.Equal(3, screen.ViewModel.Count.Current);
+        AssertNothingWentWrong(host);
+    }
+
+    public static TheoryData<string, int, byte[]> BadArguments => new()
+    {
+        { "bytes for a method that takes no value", Increment, [0] },
+        { "bytes left over after the value", Add, [2, 0] },
+        { "a value cut short", Search, [5, (byte)'a'] },
+        { "no value for a method that takes one", Add, [] },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadArguments))]
+    public void An_argument_that_is_not_the_methods_value_is_a_fault_and_calls_nothing(string what, int member, byte[] argument)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        screen.Exporter.Run(member, argument);
+
+        Assert.IsType<OahuFormatException>(Assert.Single(host.Sink.Faults));
+        Assert.Empty(screen.ViewModel.Calls);
+        Assert.Equal(1, screen.ViewModel.Count.Current);
+        Assert.Empty(host.Failures.Failures);
+        Assert.NotNull(what);
+    }
+
+    [Fact]
+    public void A_number_that_names_no_member_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        screen.Exporter.Run(99, NoValue);
+
+        var fault = Assert.IsType<ArgumentOutOfRangeException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(99, fault.ActualValue);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_call_after_the_exporter_is_disposed_is_a_fault_and_calls_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Dispose();
+
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.IsType<ObjectDisposedException>(Assert.Single(host.Sink.Faults));
+        Assert.Empty(screen.ViewModel.Calls);
+    }
+
+    [Fact]
+    public void A_call_on_another_thread_is_a_fault_and_calls_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        OtherThread.Run(() => screen.Exporter.Run(Increment, NoValue));
+
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Empty(screen.ViewModel.Calls);
+    }
+
+    [Theory]
+    [InlineData(CallsNothing, "CallMember called no method for member 6.")]
+    [InlineData(CallsTwice, "Call and CallTask are called from CallMember only, and once for each member.")]
+    public void An_exporter_that_calls_no_method_or_two_for_a_member_is_a_fault(int member, string message)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        screen.Exporter.Run(member, NoValue);
+
+        Assert.Equal(message, Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void Call_outside_CallMember_throws()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        var thrown = Assert.Throws<InvalidOperationException>(screen.Exporter.CallOutside);
+
+        Assert.Equal("Call and CallTask are called from CallMember only, and once for each member.", thrown.Message);
+        Assert.Empty(screen.ViewModel.Calls);
+    }
+
+    [Fact]
+    public void A_method_that_throws_is_a_failure_reported_inside_the_call_and_what_it_changed_still_reaches_the_screen()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var broken = new InvalidOperationException("The method broke.");
+        var sentBeforeTheReport = 0;
+        screen.ViewModel.AfterIncrement = () => throw broken;
+        host.Failures.Reporting = _ => sentBeforeTheReport = screen.Sink.Messages.Count;
+
+        screen.Exporter.Run(Increment, NoValue);
+
+        // Reported on this thread, inside the call, before the drain. Not thrown, and not a fault.
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal(Environment.CurrentManagedThreadId, host.Failures.ThreadOf(broken));
+        Assert.Equal(1, sentBeforeTheReport);
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_task_that_has_failed_when_the_method_returns_is_reported_inside_the_call()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var broken = new InvalidOperationException("Broken at once.");
+        screen.ViewModel.SaveTask = () => Task.FromException(broken);
+
+        screen.Exporter.Run(Save, NoValue);
+
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_task_that_fails_later_on_another_thread_is_reported_on_the_loops_thread_in_a_later_pass()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        var broken = new InvalidOperationException("Broken later.");
+
+        OtherThread.Run(() => pending.SetException(broken));
+
+        Assert.Empty(host.Failures.Failures);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal(Environment.CurrentManagedThreadId, host.Failures.ThreadOf(broken));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_task_that_ends_well_reports_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+
+        pending.SetResult();
+        host.Dispatcher.RunPosted();
+
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_task_that_fails_with_several_exceptions_is_reported_as_awaiting_it_throws_the_first()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var first = new InvalidOperationException("First.");
+        var second = new InvalidOperationException("Second.");
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+
+        pending.SetException([first, second]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(first, Assert.Single(host.Failures.Failures));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_cancellation_from_a_method_that_takes_no_token_is_a_failure_before_and_after_the_close(bool closed)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        if (closed)
+            screen.Exporter.Dispose();
+
+        pending.SetCanceled(TestContext.Current.CancellationToken);
+        host.Dispatcher.RunPosted();
+
+        Assert.IsAssignableFrom<OperationCanceledException>(Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_method_that_takes_a_token_is_given_the_screens_which_the_dispose_cancels_after_ending_the_streams()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var tokens = new List<CancellationToken>();
+        screen.ViewModel.RefreshTask = token =>
+        {
+            tokens.Add(token);
+            return new TaskCompletionSource().Task;
+        };
+        screen.Exporter.Run(Refresh, NoValue);
+        screen.Exporter.Run(Find, StringBytes("a"));
+        var subscribedWhenCancelled = -1;
+        tokens[0].Register(() =>
+        {
+            subscribedWhenCancelled = screen.Exporter.SubscribedCount;
+
+            // What a method does as it stops does not reach the screen that closed.
+            screen.ViewModel.Count.Set(9);
+        });
+
+        Assert.Equal(2, tokens.Count);
+        Assert.Equal(tokens[0], tokens[1]);
+        Assert.False(tokens[0].IsCancellationRequested);
+        screen.Exporter.Dispose();
+
+        Assert.True(tokens[0].IsCancellationRequested);
+        Assert.Equal(0, subscribedWhenCancelled);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    public static TheoryData<string> CancellationsAfterTheClose =>
+    [
+        "thrown at once without a token",
+        "a task that ends cancelled",
+        "a task that ends cancelled by another token",
+        "a task that failed with cancellations only",
+        "thrown as the method closes its own screen",
+    ];
+
+    [Theory]
+    [MemberData(nameof(CancellationsAfterTheClose))]
+    public void A_cancellation_from_a_method_that_takes_the_token_is_not_reported_once_the_screen_has_closed(string how)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        using var other = new CancellationTokenSource();
+        other.Cancel();
+        screen.ViewModel.RefreshTask = token =>
+        {
+            switch (how)
+            {
+                case "thrown at once without a token":
+                    screen.Exporter.Dispose();
+                    throw new OperationCanceledException();
+                case "thrown as the method closes its own screen":
+                    screen.Exporter.Dispose();
+                    token.ThrowIfCancellationRequested();
+                    return Task.CompletedTask;
+                default:
+                    return pending.Task;
+            }
+        };
+
+        screen.Exporter.Run(Refresh, NoValue);
+        screen.Exporter.Dispose();
+        switch (how)
+        {
+            case "a task that ends cancelled":
+                pending.SetCanceled(TestContext.Current.CancellationToken);
+                break;
+            case "a task that ends cancelled by another token":
+                pending.SetCanceled(other.Token);
+                break;
+            case "a task that failed with cancellations only":
+                pending.SetException([new OperationCanceledException(), new TaskCanceledException()]);
+                break;
+        }
+
+        host.Dispatcher.RunPosted();
+
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_cancellation_from_a_method_that_takes_the_token_before_the_close_is_a_failure()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.RefreshTask = _ => pending.Task;
+        screen.Exporter.Run(Refresh, NoValue);
+
+        // Its own timeout, say, observed before the screen closed.
+        pending.SetCanceled(TestContext.Current.CancellationToken);
+        host.Dispatcher.RunPosted();
+        screen.Exporter.Dispose();
+
+        Assert.IsAssignableFrom<OperationCanceledException>(Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_cancellation_is_judged_when_it_is_observed_so_one_observed_after_the_close_is_not_reported()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.RefreshTask = _ => pending.Task;
+        screen.Exporter.Run(Refresh, NoValue);
+
+        // Cancelled by something of its own, then the screen closes before the loop's thread observes it.
+        pending.SetCanceled(TestContext.Current.CancellationToken);
+        screen.Exporter.Dispose();
+        host.Dispatcher.RunPosted();
+
+        AssertNothingWentWrong(host);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Any_other_failure_from_a_method_that_takes_the_token_is_reported_after_the_close_too(bool withCancellations)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.RefreshTask = _ => pending.Task;
+        screen.Exporter.Run(Refresh, NoValue);
+        screen.Exporter.Dispose();
+        var broken = new InvalidOperationException("Broken after the close.");
+
+        // A real failure is not hidden behind the cancellations that came before it.
+        pending.SetException(withCancellations ? [new OperationCanceledException(), broken] : [broken]);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_method_still_running_after_the_close_reports_its_failure_through_the_loop()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        screen.Exporter.Dispose();
+        var broken = new InvalidOperationException("Broken after the close.");
+
+        pending.SetException(broken);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    [Theory]
+    [InlineData("disposed")]
+    [InlineData("stopped")]
+    [InlineData("disposed from another thread")]
+    [InlineData("faulted")]
+    public void A_task_that_fails_after_the_loop_has_ended_is_not_reported(string how)
+    {
+        var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        switch (how)
+        {
+            case "disposed":
+                host.Dispose();
+                break;
+            case "stopped":
+                host.Dispatcher.Mode = PostMode.Refuses;
+                break;
+            case "faulted":
+                host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                break;
+            default:
+                OtherThread.Run(host.Loop.Dispose);
+                break;
+        }
+
+        pending.SetException(new InvalidOperationException("Broken after the loop."));
+        host.Dispatcher.Mode = PostMode.Queues;
+        host.Dispatcher.RunPosted();
+
+        Assert.Empty(host.Failures.Failures);
+        Assert.Equal(how == "faulted" ? 1 : 0, host.Sink.Faults.Count);
+        host.Dispose();
+    }
+
+    [Fact]
+    public void A_method_called_after_its_loop_faulted_runs_and_its_failure_is_reported()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var broken = new InvalidOperationException("The method broke.");
+        screen.ViewModel.AfterIncrement = () => throw broken;
+        host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+
+        // In an app the fault has ended the process. Where it has not, as in a test, the call is observed as before.
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.Equal(2, screen.ViewModel.Count.Current);
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_member_the_screen_calls_from_inside_a_method_runs_and_the_outer_call_goes_on()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var nested = false;
+        screen.ViewModel.AfterIncrement = () =>
+        {
+            if (nested)
+                return;
+
+            nested = true;
+            screen.Exporter.Run(Add, IntBytes(10));
+        };
+
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.Equal(["Increment", "Add"], screen.ViewModel.Calls);
+        Assert.Equal([1, 12], screen.Sink.Ints(Count));
+
+        // The outer call's state is as it was: the next call runs too.
+        screen.Exporter.Run(Add, IntBytes(1));
+        Assert.Equal([1, 12, 13], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_method_that_returns_a_null_task_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.ViewModel.SaveTask = () => null!;
+
+        screen.Exporter.Run(Save, NoValue);
+
+        Assert.Equal(
+            "A Task method returned null instead of a Task.",
+            Assert.IsType<InvalidOperationException>(Assert.Single(host.Sink.Faults)).Message);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Single(screen.ViewModel.Calls);
+    }
+
+    [Fact]
+    public void A_failure_sink_that_throws_is_a_fault()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var broken = new InvalidOperationException("The method broke.");
+        screen.ViewModel.AfterIncrement = () => throw broken;
+        host.Failures.Throws = true;
+
+        var escaped = Record.Exception(() => screen.Exporter.Run(Increment, NoValue));
+
+        Assert.Null(escaped);
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        Assert.Equal("The failure log is gone.", Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Fact]
+    public void A_fault_this_loop_reported_that_the_method_lets_go_is_not_a_failure_too()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // The method has a worker change the screen's source, which is a fault of this loop, and lets what the worker
+        // was thrown go, as awaiting Task.Run would.
+        screen.ViewModel.AfterIncrement = () => OtherThread.Run(() => screen.ViewModel.Count.Set(7));
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void Another_loops_fault_that_the_method_lets_go_is_a_failure_of_this_one()
+    {
+        using var host = new LoopHarness();
+        using var foreign = new ForeignLoop();
+        var screen = new Screen();
+
+        // The method changes a source of another thread's loop, and lets what that loop throws go.
+        screen.ViewModel.AfterIncrement = () => foreign.Source.Set(5);
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.IsType<OahuFaultException>(Assert.Single(foreign.Harness.Sink.Faults));
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Failures.Failures));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void The_screens_token_callbacks_that_throw_are_a_fault_and_the_others_still_run()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var tokens = new List<CancellationToken>();
+        screen.ViewModel.RefreshTask = token =>
+        {
+            tokens.Add(token);
+            return new TaskCompletionSource().Task;
+        };
+        screen.Exporter.Run(Refresh, NoValue);
+        var ran = new List<string>();
+        tokens[0].Register(() =>
+        {
+            ran.Add("first");
+            throw new InvalidOperationException("A callback broke.");
+        });
+        tokens[0].Register(() => ran.Add("second"));
+
+        screen.Exporter.Dispose();
+
+        Assert.Equal(["second", "first"], ran);
+        var fault = Assert.IsType<AggregateException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("A callback broke.", Assert.Single(fault.InnerExceptions).Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_call_the_screen_makes_while_it_receives_a_message_runs_and_is_delivered_later_in_the_same_turn()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var inside = false;
+        screen.Sink.OnReceive = _ =>
+        {
+            if (screen.ViewModel.Count.Current != 2 || inside)
+                return;
+
+            inside = true;
+            screen.Exporter.Run(Add, IntBytes(10));
+
+            // Not outermost: what it changed was not delivered inside this call.
+            Assert.Equal([1, 2], screen.Sink.Ints(Count));
+            inside = false;
+        };
+
+        screen.ViewModel.Count.Set(2);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal([1, 2, 12], screen.Sink.Ints(Count));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_failure_observed_while_a_native_call_pumps_the_run_loop_waits_for_the_call_to_end()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        var broken = new InvalidOperationException("Broken later.");
+        OtherThread.Run(() => pending.SetException(broken));
+        var reportedInside = -1;
+        screen.ViewModel.AfterIncrement = () =>
+        {
+            host.Dispatcher.RunPosted();
+            reportedInside = host.Failures.Failures.Count;
+        };
+
+        // A method that pumps the run loop, as a modal dialog would, inside a call from the native side.
+        screen.Exporter.Run(Increment, NoValue);
+
+        Assert.Equal(0, reportedInside);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    private static void AssertNothingWentWrong(LoopHarness host)
+    {
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    private static byte[] IntBytes(int value) =>
+        new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteInt(value)).ToArray();
+
+    private static byte[] StringBytes(string value) =>
+        new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
+
+    private sealed class Screen
+    {
+        public Screen(bool connect = true)
+        {
+            Exporter = new MembersExporter(ViewModel);
+            if (connect)
+                Exporter.Connect(Sink);
+        }
+
+        public ViewModel ViewModel { get; } = new();
+
+        public RecordingSink Sink { get; } = new();
+
+        public MembersExporter Exporter { get; }
+    }
+
+    private sealed class ViewModel
+    {
+        public StateSource<int> Count { get; } = new(1);
+
+        public List<string> Calls { get; } = [];
+
+        public Action? AfterIncrement { get; set; }
+
+        public Func<Task>? SaveTask { get; set; }
+
+        public Func<CancellationToken, Task>? RefreshTask { get; set; }
+
+        public void Increment()
+        {
+            Calls.Add(nameof(Increment));
+            Count.Set(Count.Current + 1);
+            AfterIncrement?.Invoke();
+        }
+
+        public void Add(int value)
+        {
+            Calls.Add(nameof(Add));
+            Count.Set(Count.Current + value);
+        }
+
+        public Task Save()
+        {
+            Calls.Add(nameof(Save));
+            return SaveTask!();
+        }
+
+        public Task Search(string text)
+        {
+            Calls.Add(nameof(Search) + ":" + text);
+            return Task.CompletedTask;
+        }
+
+        public Task Refresh(CancellationToken cancellation)
+        {
+            Calls.Add(nameof(Refresh));
+            return RefreshTask!(cancellation);
+        }
+
+        public Task Find(string text, CancellationToken cancellation)
+        {
+            Calls.Add(nameof(Find) + ":" + text);
+            return RefreshTask!(cancellation);
+        }
+    }
+
+    private sealed class MembersExporter(ViewModel viewModel) : OahuExporter
+    {
+        public void CallOutside() => Call(NoValue, viewModel.Increment);
+
+        protected override IDisposable OpenStream(int stream) => stream switch
+        {
+            Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
+            _ => throw UnknownStream(stream),
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case Increment:
+                    Call(argument, viewModel.Increment);
+                    break;
+                case Add:
+                    Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
+                    break;
+                case Save:
+                    CallTask(argument, viewModel.Save);
+                    break;
+                case Search:
+                    CallTask(argument, static (ref OahuReader reader) => reader.ReadString(), viewModel.Search);
+                    break;
+                case Refresh:
+                    CallTask(argument, viewModel.Refresh);
+                    break;
+                case Find:
+                    CallTask(argument, static (ref OahuReader reader) => reader.ReadString(), viewModel.Find);
+                    break;
+                case CallsNothing:
+                    break;
+                case CallsTwice:
+                    Call(argument, viewModel.Increment);
+                    Call(argument, viewModel.Increment);
+                    break;
+                default:
+                    throw UnknownMember(member);
+            }
+        }
+    }
+
+    private sealed class RecordingSink : IOahuSink
+    {
+        public List<(int Stream, byte[] Bytes)> Messages { get; } = [];
+
+        public Action<int>? OnReceive { get; set; }
+
+        public void Receive(int stream, ReadOnlySpan<byte> message)
+        {
+            Messages.Add((stream, message.ToArray()));
+            OnReceive?.Invoke(stream);
+        }
+
+        public List<int> Ints(int stream) =>
+            [.. Messages.Where(message => message.Stream == stream).Select(message => new OahuReader(message.Bytes).ReadInt())];
+    }
+}

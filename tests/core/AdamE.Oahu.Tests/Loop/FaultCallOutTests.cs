@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Loop;
@@ -41,7 +42,8 @@ public sealed class FaultCallOutTests
         "an exporter's sink",
         "an exporter's codec",
         "posted work",
-        "an entry");
+        "an entry",
+        "the failure sink as a task's failure is observed");
 
     public static TheoryData<string, Raised> OperationSites => Cross(
         "the replay to a state's new observer",
@@ -67,6 +69,10 @@ public sealed class FaultCallOutTests
         "a stream's dispose in an exporter's unsubscribe",
         "a stream's dispose in an exporter's dispose",
         "a stream's dispose when it is unsubscribed during its replay",
+        "a method",
+        "a method's argument reader",
+        "the failure sink",
+        "a token's callback in an exporter's dispose",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's IsOnThread");
@@ -210,6 +216,17 @@ public sealed class FaultCallOutTests
                 break;
             case "posted work":
                 host.Loop.Post(scene.FaultAndPump);
+                break;
+            case "the failure sink as a task's failure is observed":
+                // The task fails on another thread after the call has returned, and its failure is observed through
+                // the loop, in work posted to its thread.
+                var pending = new TaskCompletionSource();
+                var failing = new Streams(source) { TaskMethod = _ => pending.Task };
+                disposables.Add(failing);
+                failing.Run(2, []);
+                OtherThread.Run(() => pending.SetException(new InvalidOperationException("The method broke.")));
+                host.Failures.Reporting = _ => scene.FaultAndPump();
+                delivered = () => Assert.Equal("The method broke.", Assert.Single(host.Failures.Failures).Message);
                 break;
             default:
                 host.Loop.Enqueue(new LoggingEntry("faults", log, scene.FaultAndPump));
@@ -627,6 +644,66 @@ public sealed class FaultCallOutTests
                     {
                         Assert.Equal(0, exporter.SubscribedCount);
                         Assert.Equal(0, stream.Observers);
+                    };
+                    break;
+                }
+
+            case "a method":
+                {
+                    var exporter = new Streams(source) { Method = scene.FaultAndPump };
+                    other = exporter;
+                    operation = () => exporter.Run(0, []);
+                    finished = () =>
+                    {
+                        Assert.Equal(1, exporter.Ran);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "a method's argument reader":
+                {
+                    var exporter = new Streams(source) { Reading = scene.FaultAndPump };
+                    other = exporter;
+                    operation = () => exporter.Run(1, [4]);
+                    finished = () =>
+                    {
+                        // The value read, and the method called with it.
+                        Assert.Equal(1, exporter.Ran);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "the failure sink":
+                {
+                    var failure = new InvalidOperationException("The method broke.");
+                    var exporter = new Streams(source) { Method = () => throw failure };
+                    host.Failures.Reporting = _ => scene.FaultAndPump();
+                    other = exporter;
+                    operation = () => exporter.Run(0, []);
+                    finished = () => Assert.Same(failure, Assert.Single(host.Failures.Failures));
+                    break;
+                }
+
+            case "a token's callback in an exporter's dispose":
+                {
+                    var exporter = new Streams(source)
+                    {
+                        TaskMethod = token =>
+                        {
+                            token.Register(scene.FaultAndPump);
+                            return new TaskCompletionSource().Task;
+                        },
+                    };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    exporter.Subscribe(0);
+                    exporter.Run(2, []);
+                    operation = exporter.Dispose;
+                    finished = () =>
+                    {
+                        Assert.Equal(0, exporter.SubscribedCount);
+                        Assert.Empty(host.Failures.Failures);
                     };
                     break;
                 }
@@ -1367,6 +1444,53 @@ public sealed class FaultCallOutTests
 
         /// <summary>Runs inside <see cref="OpenStream"/>, before the stream is subscribed to.</summary>
         public Action? Opening { get; set; }
+
+        /// <summary>The method that member 0 calls, and member 1 with the value it reads.</summary>
+        public Action? Method { get; set; }
+
+        /// <summary>Runs inside the reading of member 1's value.</summary>
+        public Action? Reading { get; set; }
+
+        /// <summary>The method that member 2 calls, with the screen's token.</summary>
+        public Func<CancellationToken, Task>? TaskMethod { get; set; }
+
+        /// <summary>How many times a method ran.</summary>
+        public int Ran { get; private set; }
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case 0:
+                    Call(argument, Invoke);
+                    break;
+                case 1:
+                    Call(
+                        argument,
+                        (ref OahuReader reader) =>
+                        {
+                            Reading?.Invoke();
+                            return reader.ReadInt();
+                        },
+                        _ => Invoke());
+                    break;
+                case 2:
+                    CallTask(argument, token =>
+                    {
+                        Ran++;
+                        return TaskMethod!(token);
+                    });
+                    break;
+                default:
+                    throw UnknownMember(member);
+            }
+        }
+
+        private void Invoke()
+        {
+            Ran++;
+            Method?.Invoke();
+        }
 
         protected override IDisposable OpenStream(int number)
         {

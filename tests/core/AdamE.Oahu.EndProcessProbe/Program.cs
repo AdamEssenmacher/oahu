@@ -11,7 +11,7 @@ var scenario = args.Length == 1 ? args[0] : "";
 var loopsThread = Environment.CurrentManagedThreadId;
 var dispatcher = new Dispatcher();
 IOahuFaultSink sink = scenario == "a sink of its own" ? new FlushingSink() : new ReportOnlySink();
-using var loop = new OahuLoop(dispatcher, sink);
+using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
 {
@@ -159,6 +159,12 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
 internal sealed class ReportOnlySink : IOahuFaultSink
 {
     public void ReportFault(Exception exception) => Output.Say("REPORTED " + exception.GetType().Name);
+}
+
+// Failures do not come up here: no method is called.
+internal sealed class FailureLog : IOahuFailureSink
+{
+    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
 }
 
 // A host's sink that does something of its own first, then ends the process the same way.

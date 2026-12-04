@@ -86,7 +86,7 @@ public sealed class LoopConcurrencyTests
     private static OahuLoop CreateLoop(
         IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<OahuFaultException>? endedItself = null)
     {
-        var loop = new OahuLoop(dispatcher, sink);
+        var loop = new OahuLoop(dispatcher, sink, new RecordingFailureSink());
         loop.EndProcessItself = end => endedItself?.Enqueue(end);
         loop.FailFast = (_, _) => { };
         return loop;

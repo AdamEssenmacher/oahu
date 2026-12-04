@@ -755,6 +755,9 @@ public sealed class ExporterTests
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
             _ => throw UnknownStream(stream),
         };
+
+        // Members are tested in ExporterMemberTests.
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument) => throw UnknownMember(member);
     }
 
     private sealed class RecordingSink : IOahuSink
