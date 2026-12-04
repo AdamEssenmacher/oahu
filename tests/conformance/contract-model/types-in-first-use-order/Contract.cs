@@ -3,13 +3,14 @@ using AdamE.Oahu;
 namespace Vectors.Order;
 
 // Each record, union and enum is listed where it is first reached: streams, then members, each type before the types
-// its fields reach. A type that reaches itself, or one before it, is listed once.
+// its fields reach. A type that reaches itself, or one before it, is listed once. The streams come first even though
+// the method is declared before them, so moving a method across a stream leaves the signature as it is.
 [OahuContract]
 public interface ITreeViewModel
 {
+    void Pick(Choice choice);
     IOahuState<Tree> Tree { get; }
     IOahuState<Leaf> Leaf { get; }
-    void Pick(Choice choice);
 }
 
 public sealed record Tree(Node Root, Leaf First);
