@@ -70,6 +70,39 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor TypeNamesRule = new(
         ContractRules.TypeNames, "The types a contract uses have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor NotGenericValuesRule = new(
+        ContractRules.NotGenericValues, "A record, a union and a union's case are not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor AccessibleValuesRule = new(
+        ContractRules.AccessibleValues, "An enum, record or union a contract uses is public or internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor RecordStateRule = new(
+        ContractRules.RecordState, "All of a record's state is in its primary constructor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CopyConstructorsRule = new(
+        ContractRules.CopyConstructors, "A contract record uses the compiler's copy constructor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor DerivedRecordsRule = new(
+        ContractRules.DerivedRecords, "A contract record derives from no record, except a case from its union, whose parameters it passes on", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor OnePrimaryConstructorRule = new(
+        ContractRules.OnePrimaryConstructor, "A contract record has one primary constructor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoRequiredMembersRule = new(
+        ContractRules.NoRequiredMembers, "A contract record has no required members", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor UnionsRule = new(
+        ContractRules.Unions, "A union is an abstract record with sealed cases declared directly inside it", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CaseOrderRule = new(
+        ContractRules.CaseOrder, "A union's cases are in one declaration, each declared once", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor EnumsRule = new(
+        ContractRules.Enums, "A contract enum has members with distinct numbers and names, and no [Flags]", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor FieldNamesRule = new(
+        ContractRules.FieldNames, "A record's fields have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NotGenericRule,
@@ -91,6 +124,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseAloneRule,
         NoValueOutsideEventsRule,
         TypeNamesRule,
+        NotGenericValuesRule,
+        AccessibleValuesRule,
+        RecordStateRule,
+        CopyConstructorsRule,
+        DerivedRecordsRule,
+        OnePrimaryConstructorRule,
+        NoRequiredMembersRule,
+        UnionsRule,
+        CaseOrderRule,
+        EnumsRule,
+        FieldNamesRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />

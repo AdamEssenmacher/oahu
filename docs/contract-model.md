@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape. The rules for values and for names, and the C# generator, are the rest of it. The native code generator reads it on the build machine in milestone 10.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator reads it on the build machine in milestone 10.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -99,5 +99,16 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
 | `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
+| `OAHU023` | A record, a union or a union's case is not generic. |
+| `OAHU024` | An enum, record or union a contract uses, and every type it is nested in, is public or internal. |
+| `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, and no redeclared positional property. |
+| `OAHU026` | A record class does not declare its own copy constructor. |
+| `OAHU027` | A record derives from no record, except a union's case from its union. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
+| `OAHU028` | No declared `Deconstruct` has the parameters of an accessible constructor, and a record with no parameter list has an accessible constructor without parameters. |
+| `OAHU029` | A record has no `required` member. |
+| `OAHU030` | A union has at least one case, each case is sealed, and nothing nested deeper derives from the union. |
+| `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
+| `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
+| `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.

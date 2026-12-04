@@ -24,3 +24,14 @@ OAHU019 | Contracts | Error | A value has a type a contract value may not have.
 OAHU020 | Contracts | Error | A union's case is used on its own.
 OAHU021 | Contracts | Error | OahuUnit is used other than as the whole type of an events stream.
 OAHU022 | Contracts | Error | Two types a contract uses have equal names, ignoring letter case and underscores.
+OAHU023 | Contracts | Error | A record, a union or a union's case is generic.
+OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a type it is nested in, is not public or internal.
+OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, or redeclares a positional property.
+OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.
+OAHU027 | Contracts | Error | A contract record derives from a record other than its union, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits.
+OAHU028 | Contracts | Error | A declared Deconstruct has the parameters of an accessible constructor, or a record with no parameter list has no accessible constructor without parameters.
+OAHU029 | Contracts | Error | A contract record has a required member.
+OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or a record nested deeper derives from the union.
+OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
+OAHU032 | Contracts | Error | A contract enum has no member, has [Flags], or two members with one number or with equal names.
+OAHU033 | Contracts | Error | Two fields of a contract record have equal names, ignoring letter case and underscores.

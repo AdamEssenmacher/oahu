@@ -20,7 +20,7 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message)
 /// of the contracts page as it reads. Each rule the contract breaks is a problem, and then there is no model: the
 /// analyzer reports the problems, and the generators do not run on such a contract.
 /// </summary>
-internal sealed class ContractModelBuilder
+internal sealed partial class ContractModelBuilder
 {
     private const string StreamTypes = "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>";
 
@@ -462,8 +462,16 @@ internal sealed class ContractModelBuilder
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
             kind = NamedKind.Enum;
-        else if (!type.IsGenericType && _values.IsRecord(type, _cancellationToken))
+        else if (_values.IsRecord(type, _cancellationToken))
         {
+            if (type.IsGenericType)
+            {
+                Problem(ContractRules.NotGenericValues, where,
+                    $"{type.ToDisplayString()} is generic. A record, a union and a union's case are not generic: declare " +
+                    "one for each type.");
+                return null;
+            }
+
             if (type.IsAbstract)
                 kind = NamedKind.Union;
             else if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
@@ -484,6 +492,7 @@ internal sealed class ContractModelBuilder
 
         _order.Add(type);
         _types.Add(type, null);
+        CheckDeclaration(type, kind);
         _types[type] = kind switch
         {
             NamedKind.Enum => new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty,
