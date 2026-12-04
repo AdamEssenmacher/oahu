@@ -64,8 +64,9 @@ namespace AdamE.Oahu;
 /// <see cref="OahuFaultException"/> this loop threw to the observer because it broke this loop's rules was reported
 /// when it was thrown, and is not reported again. An <see cref="OahuFaultException"/> that another loop threw to the
 /// observer because it broke that loop's rules is a fault of this loop too. It is not thrown to the code that set the
-/// source or subscribed. The other observers still receive the value in that delivery, as a faulted loop finishes the
-/// work already queued in the turn running.
+/// source or subscribed. In an app the fault ends the process inside the observer's call. Where it does not, as in a
+/// test whose fault sink returns from <see cref="Hosting.IOahuFaultSink.EndApp"/>, the other observers still receive the
+/// value in that delivery, as a faulted loop finishes the work already queued in the turn running.
 /// </para>
 /// <para>
 /// That holds for every exception. A fault ends the app by a call the loop makes where the fault is raised, as
@@ -76,7 +77,7 @@ namespace AdamE.Oahu;
 /// <see cref="Current"/>, the exception goes to the caller of <see cref="Set"/>, as any exception would, and nothing
 /// changes, is queued or is bound. When it throws in a delivery, as the source compares the value with the last one an
 /// observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the
-/// value, and the others still do.
+/// value, and where the fault does not end the process, the others still do.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
