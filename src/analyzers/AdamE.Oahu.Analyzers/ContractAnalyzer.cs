@@ -119,6 +119,22 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor AsciiNamesRule = new(
+        ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NameStartsRule = new(
+        ContractRules.NameStarts, "A name in a contract starts with a letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor TypeNameCaseRule = new(
+        ContractRules.TypeNameCase, "A type's name starts with an upper-case letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CaseNamesRule = new(
+        ContractRules.CaseNames, "A case's name is not its union's, a field's of its union or another case's", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NativeNamesRule = new(
+        ContractRules.NativeNames, "No two contracts have one native name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true,
+        customTags: WellKnownDiagnosticTags.CompilationEnd);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NotGenericRule,
@@ -156,6 +172,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ListItemsRule,
         RowsRule,
         NullableReferenceTypesRule,
+        AsciiNamesRule,
+        NameStartsRule,
+        TypeNameCaseRule,
+        CaseNamesRule,
+        NativeNamesRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -174,12 +195,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
             // A type that several contracts use is checked for each, and its problems are reported once.
             var reported = new ConcurrentDictionary<(string Rule, Location Location, string Message), byte>();
+            var contracts = new ConcurrentBag<INamedTypeSymbol>();
 
             start.RegisterSymbolAction(symbolContext =>
             {
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
                 if (!values.IsContract(type))
                     return;
+
+                contracts.Add(type);
 
                 var (_, problems) = ContractModelBuilder.Build(type, values, symbolContext.CancellationToken);
                 foreach (var problem in problems)
@@ -191,6 +215,27 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                         symbolContext.ReportDiagnostic(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
                 }
             }, SymbolKind.NamedType);
+
+            // Every contract's native model lands in one generated module. The analyzer compares the contracts of one
+            // assembly, and the native code generator those of an app's assemblies.
+            start.RegisterCompilationEndAction(end =>
+            {
+                foreach (var group in contracts
+                    .GroupBy(contract => ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)), System.StringComparer.Ordinal)
+                    .Where(group => group.Count() > 1))
+                {
+                    var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
+                    foreach (var contract in clashing)
+                    {
+                        var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
+                            .Select(other => other.ToDisplayString()));
+                        end.ReportDiagnostic(Diagnostic.Create(NativeNamesRule, contract.Locations.First(location => location.IsInSource),
+                            $"Contract {contract.ToDisplayString()} has the native name {ContractModelBuilder.NativeName(contract.Name)}, " +
+                            $"and so does {others}, compared ignoring letter case and underscores. Every contract's native model " +
+                            "is in one generated module: rename one of the interfaces."));
+                    }
+                }
+            });
         });
     }
 }

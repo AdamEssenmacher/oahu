@@ -15,6 +15,7 @@ internal sealed partial class ContractModelBuilder
 {
     private void CheckDeclaration(INamedTypeSymbol type, NamedKind kind)
     {
+        CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
         switch (kind)
         {
@@ -50,6 +51,9 @@ internal sealed partial class ContractModelBuilder
     private void CheckEnum(INamedTypeSymbol type)
     {
         var members = type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).ToArray();
+        foreach (var member in members)
+            CheckName(member, "Enum member");
+
         if (members.Length == 0)
             Problem(ContractRules.Enums, type, $"Enum {type.Name} has no member. An enum has at least one.");
 
@@ -103,6 +107,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var @case in cases)
         {
+            CheckName(@case, "Case", isType: true);
             CheckAccessible(@case);
             if (@case.IsGenericType)
             {
@@ -129,6 +134,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckCaseOrder(union, cases);
+        CheckCaseNames(union, cases);
     }
 
     // Every type nested in the type, at any depth.
@@ -183,6 +189,10 @@ internal sealed partial class ContractModelBuilder
             ? ImmutableArray<IParameterSymbol>.Empty
             : ContractValues.PositionalParameters(union, _cancellationToken);
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
+
+        // A case's fields that repeat its union's are named, and checked, on the union.
+        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => inherited.Name == parameter.Name)))
+            CheckName(field, "Field");
 
         foreach (var member in record.GetMembers())
         {

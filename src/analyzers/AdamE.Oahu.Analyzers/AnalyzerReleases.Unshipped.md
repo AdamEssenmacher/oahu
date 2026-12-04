@@ -40,3 +40,8 @@ OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A keyed list's row is nullable, has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id.
 OAHU038 | Contracts | Error | Nullable reference types are not enabled where a contract or a value it uses is declared.
+OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
+OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
+OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.
+OAHU042 | Contracts | Error | A union's case has its union's name, the name of one of its union's fields, or another case's name.
+OAHU043 | Contracts | Error | Two contracts in one assembly have one native name.

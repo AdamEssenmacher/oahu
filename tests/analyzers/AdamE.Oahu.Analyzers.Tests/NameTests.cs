@@ -1,0 +1,109 @@
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The rules of names, as the analyzer reports them: every name that reaches generated native code is ASCII and starts
+/// with a letter, a type's name starts with an upper-case letter, a union's cases have names of their own, and no two
+/// contracts of an assembly have one native name.
+/// </summary>
+public sealed class NameTests
+{
+    // A name is the identifier as the compiler knows it: @event is event, \u0041ge is Age, and the compiler drops the
+    // formatting character U+200D inside Ti\u200Dtle.
+    private const string Valid = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using AdamE.Oahu;
+
+        namespace Names;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Order> Order { get; }
+            IOahuState<Shape> Shape { get; }
+            IOahuEditable<Level> Level { get; }
+            IOahuEvents<string> Messages { get; }
+
+            void Save();
+
+            Task Pick(Order order, CancellationToken cancellation);
+        }
+
+        public sealed record Order(string Name, int Count2, bool @event, string \u0041ge, string Ti\u200Dtle, string Last_Name);
+
+        public abstract record Shape(string Label)
+        {
+            public sealed record Circle(string Label, double Radius) : Shape(Label);
+
+            public sealed record Square(string Label, double Side) : Shape(Label);
+        }
+
+        public enum Level
+        {
+            Low,
+            High,
+        }
+        """;
+
+    [Fact]
+    public async Task Names_that_keep_the_rules_have_no_diagnostic()
+    {
+        Assert.Empty(await ValueDeclarationTests.Diagnostics(Valid));
+    }
+
+    // Each case gives its edits as pairs: a text of the valid contract, then what replaces it.
+    public static TheoryData<string, string[], string[]> Broken => new()
+    {
+        { "a contract", ["IScreen", "IÉcran"], ["OAHU039 IÉcran"] },
+        { "a stream", ["IOahuEvents<string> Messages { get; }", "IOahuEvents<string> Nachrichtenübersicht { get; }"], ["OAHU039 Nachrichtenübersicht"] },
+        { "a method", ["void Save();", "void Spéichern();"], ["OAHU039 Spéichern"] },
+        { "a method's parameter", ["Task Pick(Order order,", "Task Pick(Order ordré,"], ["OAHU039 ordré"] },
+        { "a record", ["public sealed record Order(", "public sealed record Ordér(", "IOahuState<Order> Order", "IOahuState<Ordér> Order", "Task Pick(Order order,", "Task Pick(Ordér order,"], ["OAHU039 Ordér"] },
+        { "a field", ["int Count2,", "int Größe,"], ["OAHU039 Größe"] },
+        { "a union and the fields its cases repeat", ["(string Label)", "(string Labél)", "(string Label, double Radius) : Shape(Label)", "(string Labél, double Radius) : Shape(Labél)", "(string Label, double Side) : Shape(Label)", "(string Labél, double Side) : Shape(Labél)"], ["OAHU039 Labél"] },
+        { "a case", ["public sealed record Circle(", "public sealed record Cërcle("], ["OAHU039 Cërcle"] },
+        { "an enum member", ["    High,", "    Höch,"], ["OAHU039 Höch"] },
+        { "a name with a digit in another script", ["int Count2,", "int Count٢,"], ["OAHU039 Count٢"] },
+        { "a stream that starts with an underscore", ["IOahuEvents<string> Messages { get; }", "IOahuEvents<string> _Messages { get; }"], ["OAHU040 _Messages"] },
+        { "a method that starts with an underscore", ["void Save();", "void _Save();"], ["OAHU040 _Save"] },
+        { "a parameter that starts with an underscore", ["Task Pick(Order order,", "Task Pick(Order _order,"], ["OAHU040 _order"] },
+        { "a field that starts with an underscore", ["int Count2,", "int _Count2,"], ["OAHU040 _Count2"] },
+        { "an enum member that starts with an underscore", ["    High,", "    _High,"], ["OAHU040 _High"] },
+        { "a record that starts with an underscore", ["public sealed record Order(", "public sealed record _Order(", "IOahuState<Order> Order", "IOahuState<_Order> Order", "Task Pick(Order order,", "Task Pick(_Order order,"], ["OAHU040 _Order"] },
+        { "a contract that starts with a lower-case letter", ["IScreen", "iScreen"], ["OAHU041 iScreen"] },
+        { "a record that starts with a lower-case letter", ["public sealed record Order(", "public sealed record order(", "IOahuState<Order> Order", "IOahuState<order> Order", "Task Pick(Order order,", "Task Pick(order value,"], ["OAHU041 order"] },
+        { "a union that starts with a lower-case letter", ["public abstract record Shape(string Label)", "public abstract record shape(string Label)", "IOahuState<Shape> Shape", "IOahuState<shape> Shape", " : Shape(Label);", " : shape(Label);"], ["OAHU041 shape"] },
+        { "a case that starts with a lower-case letter", ["public sealed record Circle(", "public sealed record circle("], ["OAHU041 circle"] },
+        { "an enum that starts with a lower-case letter", ["public enum Level", "public enum level", "IOahuEditable<Level> Level", "IOahuEditable<level> Level"], ["OAHU041 level"] },
+        { "a cancellation token's name, which native code does not use", ["CancellationToken cancellation", "CancellationToken _annulación"], [] },
+        { "a case with its union's name", ["public sealed record Square(", "public sealed record SHAPE("], ["OAHU042 SHAPE"] },
+        { "a case with the name of its union's field", ["public sealed record Square(", "public sealed record LA_BEL("], ["OAHU042 LA_BEL"] },
+        { "two cases with equal names", ["public sealed record Square(", "public sealed record CIRCLE("], ["OAHU042 CIRCLE"] },
+        { "two contracts with one native name", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface Screen\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 IScreen", "OAHU043 Screen"] },
+        { "two contracts whose native names differ in letter case and underscores", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IS_CREEN\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 IS_CREEN", "OAHU043 IScreen"] },
+        { "two contracts in two namespaces", ["namespace Names;", "namespace Names.Other\n{\n    [OahuContract]\n    public interface IScreen\n    {\n        IOahuState<int> Count { get; }\n    }\n}\n\nnamespace Names\n{", "public enum Level\n{\n    Low,\n    High,\n}", "public enum Level\n{\n    Low,\n    High,\n}\n}"], ["OAHU043 IScreen", "OAHU043 IScreen"] },
+        { "two contracts whose names differ but not their native names' first letter", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface Iscreen\n{\n    IOahuState<int> Count { get; }\n}"], [] },
+    };
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_a_name_breaks_is_one_diagnostic_on_the_name(string what, string[] edits, string[] expected)
+    {
+        var source = Valid;
+        for (var i = 0; i < edits.Length; i += 2)
+        {
+            Assert.True(source.Contains(edits[i], StringComparison.Ordinal), $"{what}: '{edits[i]}' is not in the contract.");
+            source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
+        }
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(source);
+
+        Assert.Equal(
+            expected.Order(StringComparer.Ordinal),
+            diagnostics.Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+                .Order(StringComparer.Ordinal));
+    }
+}

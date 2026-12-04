@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of its values. The rules for names, and the C# generator, are the rest of it. The native code generator reads it on the build machine in milestone 10.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator is the rest of it. The native code generator reads it on the build machine in milestone 10.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -10,7 +10,7 @@ The model also checks the rules of the [contracts page](contracts.md) as it read
 
 A contract's **native name** is its interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, `IIOSSettings` is `IOSSettings`, and `Index` stays `Index`. The native name names the generated native model, starts the signature, and is the base of the class name by which a host finds the screen's provider.
 
-Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports the two within one assembly, and the native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
+Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports each of them within one assembly, as `OAHU043`, once it has seen every contract of the compilation. The native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
 
 ## Numbering
 
@@ -115,5 +115,10 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A keyed list's row is never nullable, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
+| `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
+| `OAHU040` | A name in a contract starts with a letter. |
+| `OAHU041` | The name of a contract, record, union, case or enum starts with an upper-case letter. |
+| `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
+| `OAHU043` | No two contracts of an assembly have one native name, compared ignoring letter case and underscores. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.

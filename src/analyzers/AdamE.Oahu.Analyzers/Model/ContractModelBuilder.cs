@@ -127,6 +127,7 @@ internal sealed partial class ContractModelBuilder
 
     private void CheckInterface(INamedTypeSymbol contract)
     {
+        CheckName(contract, "Contract", isType: true);
         if (contract.IsGenericType)
         {
             Problem(ContractRules.NotGeneric, contract,
@@ -229,6 +230,8 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
+        CheckName(property, "Stream");
+
         if (property.SetMethod is { } setter)
         {
             Problem(ContractRules.StreamShape, property,
@@ -275,6 +278,7 @@ internal sealed partial class ContractModelBuilder
     private bool ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
     {
         var kept = CheckMember(method, "Method");
+        CheckName(method, "Method");
         if (method.IsGenericMethod)
         {
             Problem(ContractRules.NoGenericMethods, method,
@@ -328,6 +332,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var parameter in values)
         {
+            CheckName(parameter, "Parameter");
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
                 Problem(ContractRules.NoOptionalParameters, parameter,
