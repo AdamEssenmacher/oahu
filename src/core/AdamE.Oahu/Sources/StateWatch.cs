@@ -62,7 +62,7 @@ internal interface IOahuReleasing
 
     /// <summary>
     /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
-    /// of the app interrupted it and what was not released is kept for another try.
+    /// of the app interrupted it and what was not released stays watched.
     /// </summary>
     void Released(bool completed);
 }
@@ -72,8 +72,8 @@ internal interface IOahuReleasing
 /// Its <see cref="IDisposable.Dispose"/> is for anyone: it detaches, and if that leaves its state with no observer and
 /// no watcher, it has the state release its own inputs before it returns. <see cref="Release"/> is for the loop in
 /// <see cref="StateWatch.Release"/>, which is releasing a graph: it detaches in the same way, and hands the state back
-/// to that loop to release, so that the loop does not go a level deeper for each state. Either one checks its thread
-/// first, and on a loop that has ended that check can release other states' inputs, which runs the app's code.
+/// to that loop to release, so that the loop does not go a level deeper for each state. Both operations check the
+/// bound loop's thread before detaching, even after the loop ends.
 /// </remarks>
 internal interface IOahuWatching : IDisposable
 {
@@ -179,7 +179,7 @@ internal static class StateWatch
         finally
         {
             // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
-            // released, and has the loop's owner release them when it tries again.
+            // released.
             while (releasing.Count > outer)
             {
                 var interrupted = releasing[^1];

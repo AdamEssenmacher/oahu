@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Wire;
 using Xunit;
 
@@ -255,6 +256,45 @@ public sealed class ExporterTests
         // Unsubscribing afterwards is left alone, as when the native side closes late.
         screen.Exporter.Unsubscribe(Count);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
+    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
+    public void Disposing_after_the_loop_has_ended_still_ends_the_streams(StateSourceLoopTests.LoopEnd end)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var unsubscribed = 0;
+        screen.ViewModel.Custom.OnDispose = () => unsubscribed++;
+        screen.Exporter.Subscribe(Count);
+        screen.Exporter.Subscribe(Custom);
+
+        switch (end)
+        {
+            case StateSourceLoopTests.LoopEnd.Stopped:
+                host.Dispatcher.Mode = PostMode.Refuses;
+                screen.ViewModel.Count.Set(2);
+                Assert.True(host.Loop.IsStopped);
+                break;
+            case StateSourceLoopTests.LoopEnd.Faulted:
+                host.Loop.RaiseFault(new InvalidOperationException("Elsewhere."));
+                break;
+            case StateSourceLoopTests.LoopEnd.Disposed:
+                host.Dispose();
+                break;
+        }
+
+        // A loop that ends unsubscribes nothing. The streams are the exporter's to end, whenever it is disposed.
+        Assert.Equal(0, unsubscribed);
+        Assert.Equal(2, screen.Exporter.SubscribedCount);
+
+        screen.Exporter.Dispose();
+
+        Assert.Equal(1, unsubscribed);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        Assert.Equal(end == StateSourceLoopTests.LoopEnd.Faulted ? 1 : 0, host.Sink.Faults.Count);
     }
 
     [Fact]

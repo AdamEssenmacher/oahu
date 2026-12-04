@@ -110,8 +110,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     private bool _waiting;
 
     // Registered with the loop while the source is bound and still holds occurrences, or keeps them while it waits:
-    // the loop's owner calls it when the loop has ended, so that a source that outlives its loop does not go on
-    // holding values no one can receive. Null while not registered. The loop's thread only.
+    // the loop calls it wherever its thread finds the loop ended, so that a source that outlives its loop does not go
+    // on holding values no one can receive. Null while not registered. The loop's thread only.
     private Action? _dropAtLoopEnd;
 
     /// <summary>Creates a source of events.</summary>
@@ -279,11 +279,11 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         NothingLeftToDrop();
     }
 
-    // Has the loop's owner drop what the source holds or keeps when the loop has ended. Once, on the loop's thread.
+    // Has the loop drop what the source holds or keeps, once the loop has ended. Once, on the loop's thread.
     private void DropAtLoopEnd(OahuLoop loop)
     {
         if (_dropAtLoopEnd is null)
-            loop.ReleaseOnEnd(_dropAtLoopEnd = EndHolding);
+            loop.DropOnEnd(_dropAtLoopEnd = EndHolding);
     }
 
     // The source holds and keeps nothing more for the loop's end to drop.
@@ -292,7 +292,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         if (_dropAtLoopEnd is { } drop)
         {
             _dropAtLoopEnd = null;
-            _loop!.RemoveReleaseOnEnd(drop);
+            _loop!.RemoveDropOnEnd(drop);
         }
     }
 

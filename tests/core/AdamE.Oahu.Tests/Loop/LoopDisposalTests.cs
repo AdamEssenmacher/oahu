@@ -60,6 +60,40 @@ public sealed class LoopDisposalTests
     }
 
     [Fact]
+    public void An_entry_that_disposes_its_loop_finds_the_rest_of_the_queue_dropped_at_once()
+    {
+        var host = new LoopHarness();
+        var queuedAfterDispose = -1;
+        host.Loop.Enqueue(new LoggingEntry("a", _log, () =>
+        {
+            host.Dispose();
+            queuedAfterDispose = host.Loop.QueuedCount;
+        }));
+        host.Loop.Enqueue(new LoggingEntry("b", _log));
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, queuedAfterDispose);
+        Assert.Equal(["a"], _log);
+    }
+
+    [Fact]
+    public void Queuing_on_a_loop_another_thread_disposed_drops_what_was_queued_before_too()
+    {
+        var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log));
+        OtherThread.Run(host.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        host.Loop.Enqueue(new LoggingEntry("b", _log));
+
+        Assert.Equal(0, host.Loop.QueuedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Empty(_log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_fault_raised_after_a_loop_is_disposed_still_ends_the_app()
     {
         var host = new LoopHarness();

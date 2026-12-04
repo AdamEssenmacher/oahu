@@ -445,19 +445,24 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void A_posted_replay_fault_releases_custom_input_watches_before_it_reaches_the_test()
+    public void A_posted_replay_fault_that_reaches_the_test_leaves_a_custom_input_watched_for_its_observer()
     {
         using var test = new OahuTestLoop();
         var input = new CustomState(1);
         var derived = OahuState.Derive(input, value => value * 2);
         var failure = new InvalidOperationException("Replay failed.");
-        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
         Assert.Equal(1, input.ActiveWatches);
 
         var fault = Assert.Throws<OahuFaultException>(test.RunPosted);
 
         Assert.Same(failure, fault.InnerException);
         Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+
+        // The test loop has ended its loop, and a loop that ends releases nothing: the subscription is the test's
+        // to dispose, as it is in an app.
+        Assert.Equal(1, input.ActiveWatches);
+        subscription.Dispose();
         Assert.Equal(0, input.ActiveWatches);
         test.Finish();
     }
@@ -465,13 +470,14 @@ public sealed class OahuTestLoopTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_run_that_surfaces_a_replay_fault_before_the_post_releases_custom_input_watches(bool reachesDeadline)
+    public void A_run_that_surfaces_a_replay_fault_before_the_post_frees_the_thread_for_another_test_loop(
+        bool reachesDeadline)
     {
         using var test = new OahuTestLoop();
         var input = new CustomState(1);
         var derived = OahuState.Derive(input, value => value * 2);
         var failure = new InvalidOperationException("Replay failed.");
-        using var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
+        var subscription = derived.Subscribe(new Observer<int>(_ => throw failure));
         Assert.Equal(1, input.ActiveWatches);
 
         OahuFaultException? direct = null;
@@ -493,12 +499,15 @@ public sealed class OahuTestLoopTests
         Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
         if (!reachesDeadline)
             Assert.Same(direct, fault);
-        Assert.Equal(0, input.ActiveWatches);
+        Assert.Equal(1, input.ActiveWatches);
 
-        // Finishing the faulted test loop leaves a replacement loop on this thread usable.
+        // Finishing the faulted test loop leaves a replacement loop on this thread usable, and the subscription
+        // made on the first is still disposed there.
         using var replacement = new OahuTestLoop();
         test.Finish();
         using var replay = new StateSource<int>(0).Subscribe(new Observer<int>());
+        subscription.Dispose();
+        Assert.Equal(0, input.ActiveWatches);
         replacement.Finish();
     }
 
