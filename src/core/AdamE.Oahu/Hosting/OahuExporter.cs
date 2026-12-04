@@ -15,9 +15,10 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
 /// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>
-/// or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A method that throws, or whose
-/// <see cref="Task"/> fails, is a failure instead: the loop reports it to its <see cref="IOahuFailureSink"/>, and the
-/// app goes on.
+/// or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule the exporter checks itself
+/// is reported as an <see cref="OahuFaultException"/> whose message says which rule was broken. A method that throws,
+/// or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its <see cref="IOahuFailureSink"/>,
+/// and the app goes on.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
@@ -70,10 +71,14 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ArgumentNullException.ThrowIfNull(sink);
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
+            // the default end of the app prints the message only of that type.
+            if (sink is null)
+                throw new OahuFaultException("The exporter was connected with a null sink. A screen has one sink.");
+            if (_disposed)
+                throw new OahuFaultException("The exporter was connected after it was disposed.");
             if (_sink is not null)
-                throw new InvalidOperationException("The exporter already has its sink. A screen has one sink.");
+                throw new OahuFaultException("The exporter already has its sink. A screen has one sink.");
 
             _sink = sink;
         }
@@ -107,11 +112,12 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_disposed)
+                throw new OahuFaultException($"Stream {stream} was subscribed after the exporter was disposed.");
             if (_sink is null)
-                throw new InvalidOperationException("The exporter has no sink yet. Connect it before subscribing.");
+                throw new OahuFaultException("The exporter has no sink yet. Connect it before subscribing.");
             if (_subscriptions.ContainsKey(stream))
-                throw new InvalidOperationException($"Stream {stream} is subscribed already.");
+                throw new OahuFaultException($"Stream {stream} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
             var subscription = new Subscription();
@@ -121,7 +127,9 @@ public abstract class OahuExporter : IDisposable
             try
             {
                 var opened = OpenStream(stream)
-                    ?? throw new InvalidOperationException($"OpenStream returned null for stream {stream}.");
+                    ?? throw new OahuFaultException(
+                        $"OpenStream returned null for stream {stream}: the contract has no stream with that number, " +
+                        "or the exporter opened nothing for it.");
                 subscription.Opened(opened);
             }
             catch
@@ -300,9 +308,11 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Opens the stream a number names, with <see cref="Forward"/> or <see cref="ForwardList"/>.</summary>
     /// <param name="stream">The stream's number in its contract.</param>
-    /// <returns>What <see cref="Forward"/> or <see cref="ForwardList"/> returned.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The number names no stream: throw <see cref="UnknownStream"/>.</exception>
-    protected abstract IDisposable OpenStream(int stream);
+    /// <returns>
+    /// What <see cref="Forward"/> or <see cref="ForwardList"/> returned, or <see langword="null"/> when the number
+    /// names no stream of the contract. <see cref="Subscribe"/> raises the fault for that.
+    /// </returns>
+    protected abstract IDisposable? OpenStream(int stream);
 
     /// <summary>Subscribes to a state, an editable or events, and sends each value it delivers to the sink.</summary>
     /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
@@ -332,12 +342,6 @@ public abstract class OahuExporter : IDisposable
         ArgumentNullException.ThrowIfNull(writeRow);
         return list.Subscribe(new BatchObserver<T>(this, Opening(), stream, writeRow));
     }
-
-    /// <summary>The exception <see cref="OpenStream"/> throws for a number that names no stream.</summary>
-    /// <param name="stream">The number.</param>
-    /// <returns>The exception to throw.</returns>
-    protected static ArgumentOutOfRangeException UnknownStream(int stream) =>
-        new(nameof(stream), stream, "The contract has no stream with this number.");
 
     /// <summary>Calls the method a member's number names, with <c>Call</c> or <c>CallTask</c>.</summary>
     /// <remarks>

@@ -776,8 +776,9 @@ public sealed class ExporterMemberTests
                     host.Sink.Faults.Select(fault => Assert.IsType<OahuFaultException>(fault).Message));
                 break;
             case "subscribes":
-                // A fault each time, as for any subscribe after the dispose.
-                Assert.Equal(2, host.Sink.Faults.Count);
+                Assert.Equal(
+                    Enumerable.Repeat($"Stream {Count} was subscribed after the exporter was disposed.", 2),
+                    host.Sink.Faults.Select(fault => Assert.IsType<OahuFaultException>(fault).Message));
                 break;
             default:
                 Assert.Empty(host.Sink.Faults);
@@ -977,10 +978,10 @@ public sealed class ExporterMemberTests
     {
         public void CallOutside() => Call(NoValue, viewModel.Increment);
 
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
-            _ => throw UnknownStream(stream),
+            _ => null,
         };
 
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)

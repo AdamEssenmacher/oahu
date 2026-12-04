@@ -170,6 +170,7 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     {
         lock (_gate)
             _faults.Add((cause, Environment.CurrentManagedThreadId, cause.StackTrace));
+        RuleFaults.Check(cause);
         Handling?.Invoke();
         if (Throws)
             throw new InvalidOperationException("The crash reporter is gone.");

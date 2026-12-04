@@ -200,7 +200,7 @@ When the loop checks a rule, such as the thread, it reports one `OahuFaultExcept
 
 ### How the process ends
 
-Unless the host's sink implements `HandleFatalFault`, it calls `OahuLoop.EndProcess` with the fault. `EndProcess` calls [`Environment.FailFast`](https://learn.microsoft.com/dotnet/api/system.environment.failfast) with a message and nothing else: "An Oahu fault ended the app: ", then the full name of the fault's type, then, for a fault of Oahu's own, the rule it broke, which Oahu wrote. The abort stack shows the thread that raised the fault.
+Unless the host's sink implements `HandleFatalFault`, it calls `OahuLoop.EndProcess` with the fault. `EndProcess` calls [`Environment.FailFast`](https://learn.microsoft.com/dotnet/api/system.environment.failfast) with a message and nothing else: "An Oahu fault ended the app: ", then the full name of the fault's type, then, for an exception of Oahu's own, its message, which Oahu wrote: the rule an `OahuFaultException` broke, or what an `OahuFormatException` found wrong in the bytes. Any other fault is named by its type alone. The abort stack shows the thread that raised the fault.
 
 It reads nothing of the fault but the name of its type, which runs none of the app's code, and it runs no handlers: `AppDomain.UnhandledException` is not raised. So nothing the app does keeps the process running, and nothing of the fault's own, such as a `Message` or `ToString` that blocks or raises another fault, keeps the process from ending. Marking an exception handled through `ExceptionHandling.SetUnhandledExceptionHandler` or a platform hook changes nothing. A crash reporter that hooks `AppDomain.UnhandledException` does not see an Oahu fault. A host that wants the platform's crash reporting to see it implements `HandleFatalFault`, which has the fault, as [For hosts](#for-hosts) describes.
 
@@ -209,6 +209,8 @@ It reads nothing of the fault but the name of its type, which runs none of the a
 Two threads that fault at once each call `FailFast`, and the first ends the process.
 
 If the sink throws, the app still ends: the loop calls `FailFast` itself, with a message that names the fault's type and the type of what the sink threw.
+
+What a codec lets go from the writer is named by its type alone. `OahuWriter` throws `InvalidOperationException` and `ArgumentException` to the codec that called it: for a value nested too deep, for a message too large, and for a codec that uses the writer wrongly. When the codec lets one go, it is the fault, like any exception from code that Oahu called. The default end does not print its message and does not say which stream was being written. A host's own `HandleFatalFault` has the whole exception.
 
 Some limits are the runtime's, so the default reads nothing of the fault and runs no handlers, but it cannot promise that no code of the app's runs on the way:
 

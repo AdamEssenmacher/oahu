@@ -1493,10 +1493,10 @@ public sealed class FaultCallOutTests
             Method?.Invoke();
         }
 
-        protected override IDisposable OpenStream(int number)
+        protected override IDisposable? OpenStream(int number)
         {
             if (number < 0 || number >= streams.Length)
-                throw UnknownStream(number);
+                return null;
 
             Opening?.Invoke();
             return Forward(number, streams[number], (writer, value) =>
