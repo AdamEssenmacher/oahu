@@ -82,11 +82,10 @@ public sealed class LoopConcurrencyTests
     }
 
     private static OahuLoop CreateLoop(
-        IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<Exception>? endedItself = null)
+        IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<string>? failFasts = null)
     {
         var loop = new OahuLoop(dispatcher, sink);
-        loop.EndProcessItself = cause => endedItself?.Enqueue(cause);
-        loop.FailFast = _ => { };
+        loop.FailFast = message => failFasts?.Enqueue(message);
         return loop;
     }
 
@@ -96,8 +95,8 @@ public sealed class LoopConcurrencyTests
     {
         var dispatcher = new FakeDispatcher();
         var sink = new HookSink();
-        var endedItself = new ConcurrentQueue<Exception>();
-        var loop = CreateLoop(dispatcher, sink, endedItself);
+        var failFasts = new ConcurrentQueue<string>();
+        var loop = CreateLoop(dispatcher, sink, failFasts);
 
         var faultRaised = 0;
         var disposed = 0;
@@ -174,8 +173,8 @@ public sealed class LoopConcurrencyTests
         // Nine faults raised, and one more for each of the eight drains off the loop's thread.
         if (reported.Length != 9 + 8)
             violations.Enqueue($"{reported.Length} faults were reported.");
-        if (!endedItself.IsEmpty)
-            violations.Enqueue($"The loop ended the process itself {endedItself.Count} times.");
+        if (!failFasts.IsEmpty)
+            violations.Enqueue($"The loop ended the process itself {failFasts.Count} times.");
         Assert.True(violations.IsEmpty, $"Iteration {iteration}: " + string.Join(" ", violations));
     }
 

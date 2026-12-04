@@ -5,6 +5,8 @@
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
+        <!-- The tests run the NativeAOT build too, when they are given it: dotnet publish this project. -->
+        <PublishAot>true</PublishAot>
     </PropertyGroup>
 
     <ItemGroup>

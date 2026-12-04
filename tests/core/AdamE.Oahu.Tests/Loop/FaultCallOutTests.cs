@@ -781,7 +781,6 @@ public sealed class FaultCallOutTests
         Assert.Same(second, Assert.Single(b.Sink.Faults));
         Assert.Equal("An Oahu fault ended the app: " + typeof(HookMessageException).FullName + ".", diagnostic.Message);
         Assert.Same(second, diagnostic.InnerException);
-        Assert.Empty(b.EndedItself);
         Assert.Empty(b.FailFasts);
     }
 
@@ -953,7 +952,6 @@ public sealed class FaultCallOutTests
         Assert.True(ran, "The call never ran.");
         Assert.Same(failure, thrown!.InnerException);
         Assert.Equal([failure, thrown], host.Sink.Faults);
-        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
         Assert.False(host.Loop.IsTurnRunning);
         if (ReferenceEquals(act.Target, host.Dispatcher))
@@ -1020,8 +1018,8 @@ public sealed class FaultCallOutTests
         // The posted throw is gone. Nothing reported it, and nothing ended the app in its place.
         Assert.Equal(0, older.Dispatcher.PostedCount);
         Assert.Single(older.Sink.Faults);
-        Assert.Empty(older.EndedItself);
-        Assert.Empty(host.EndedItself);
+        Assert.Empty(older.FailFasts);
+        Assert.Empty(host.FailFasts);
     }
 
     private static TheoryData<string, Raised> Cross(params string[] sites)
@@ -1182,11 +1180,9 @@ public sealed class FaultCallOutTests
 
             Assert.Equal(0, _postedByTheFault);
             Assert.Null(_cameOutOfThePump);
-            Assert.Empty(Host.EndedItself);
             Assert.Empty(Host.FailFasts);
             if (Older is not null)
             {
-                Assert.Empty(Older.EndedItself);
                 Assert.Empty(Older.FailFasts);
             }
 

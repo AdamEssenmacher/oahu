@@ -183,17 +183,11 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
 internal sealed class LoopHarness : IDisposable
 {
     private readonly Lock _gate = new();
-    private readonly List<Exception> _endedItself = [];
     private readonly List<string> _failFasts = [];
 
     public LoopHarness()
     {
         Loop = new OahuLoop(Dispatcher, Sink);
-        Loop.EndProcessItself = cause =>
-        {
-            lock (_gate)
-                _endedItself.Add(cause);
-        };
         Loop.FailFast = message =>
         {
             lock (_gate)
@@ -206,16 +200,6 @@ internal sealed class LoopHarness : IDisposable
     public RecordingFaultSink Sink { get; } = new();
 
     public OahuLoop Loop { get; }
-
-    /// <summary>Each cause the loop would have ended the process with itself, as its sink threw.</summary>
-    public IReadOnlyList<Exception> EndedItself
-    {
-        get
-        {
-            lock (_gate)
-                return [.. _endedItself];
-        }
-    }
 
     public IReadOnlyList<string> FailFasts
     {

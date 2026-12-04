@@ -59,7 +59,6 @@ public sealed class LoopFaultTests
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.False(host.Loop.IsTurnRunning);
         Assert.True(host.Loop.IsFaulted);
-        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
     }
 
@@ -103,7 +102,6 @@ public sealed class LoopFaultTests
         Assert.Null(escaped);
         Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Equal("An Oahu fault ended the app: " + type.FullName + ".", host.Loop.GetFirstFault()!.Message);
-        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
     }
 
@@ -252,10 +250,10 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void A_sink_that_throws_has_the_loop_end_the_process_itself_with_the_fault_and_what_the_sink_threw()
+    public void A_sink_that_throws_has_the_loop_fail_fast_naming_the_fault_and_what_the_sink_threw_and_reading_neither()
     {
         using var host = new LoopHarness();
-        var fault = new InvalidOperationException("Broken.");
+        var fault = new HookTextException(() => throw new InvalidOperationException("The fault's text was read."));
         host.Sink.Throws = true;
 
         var escaped = Record.Exception(() => host.Loop.RaiseFault(fault));
@@ -263,12 +261,12 @@ public sealed class LoopFaultTests
         // What the sink threw does not go on through whatever raised the fault.
         Assert.Null(escaped);
         Assert.Same(fault, host.Sink.TakeEnd());
-        var both = Assert.IsType<AggregateException>(Assert.Single(host.EndedItself));
-        Assert.StartsWith("The fault sink threw when it handled an Oahu fault", both.Message);
-        Assert.Same(fault, both.InnerExceptions[0]);
-        Assert.Equal("The crash reporter is gone.", both.InnerExceptions[1].Message);
-        Assert.Equal(2, both.InnerExceptions.Count);
-        Assert.Empty(host.FailFasts);
+        Assert.Equal(
+            [
+                "An Oahu fault ended the app: " + typeof(HookTextException).FullName + ". The fault sink threw " +
+                "System.InvalidOperationException as it handled it.",
+            ],
+            host.FailFasts);
 
         // The loop's first fault is the fault, not what the sink threw.
         Assert.Same(fault, host.Loop.GetFirstFault()!.InnerException);
@@ -291,7 +289,6 @@ public sealed class LoopFaultTests
         Assert.Equal(0, host.Sink.EndsLeft);
         Assert.Equal(0, host.Dispatcher.Refusals);
         Assert.Equal(0, host.Dispatcher.PostedCount);
-        Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
     }
 
@@ -319,27 +316,33 @@ public sealed class LoopFaultTests
     {
         using var host = new LoopHarness();
         var fault = new HookTextException(() => throw new InvalidOperationException("The fault's text was read."));
-        host.Loop.EndProcessItself = _ => throw (Exception)Activator.CreateInstance(failure)!;
+        var failFasts = new List<string>();
+        host.Loop.FailFast = message =>
+        {
+            failFasts.Add(message);
+
+            // The first fail-fast, for the sink that threw, goes wrong.
+            if (failFasts.Count == 1)
+                throw (Exception)Activator.CreateInstance(failure)!;
+        };
         host.Sink.Throws = true;
 
         var escaped = Record.Exception(() => host.Loop.RaiseFault(fault));
 
         Assert.Null(escaped);
         Assert.Equal(
-            [
-                "An Oahu fault ended the app: " + typeof(HookTextException).FullName + ". The loop could not hand it to " +
-                "the fault sink: " + failure.FullName + ".",
-            ],
-            host.FailFasts);
+            "An Oahu fault ended the app: " + typeof(HookTextException).FullName + ". The loop could not hand it to " +
+            "the fault sink: " + failure.FullName + ".",
+            failFasts[^1]);
+        Assert.Equal(2, failFasts.Count);
     }
 
     [Fact]
-    public void By_default_the_loop_ends_the_process_itself_with_EndProcess_and_fails_fast_when_handling_goes_wrong()
+    public void By_default_the_loop_fails_fast_when_it_ends_the_process_itself()
     {
         var loop = new OahuLoop(new FakeDispatcher(), new RecordingFaultSink());
         try
         {
-            Assert.Equal(OahuLoop.EndProcess, loop.EndProcessItself);
             Assert.Equal(Environment.FailFast, loop.FailFast);
         }
         finally
@@ -348,199 +351,6 @@ public sealed class LoopFaultTests
         }
 
         Assert.Throws<ArgumentNullException>("cause", () => OahuLoop.EndProcess(null!));
-    }
-
-    private const string Named = "An Oahu fault ended the app: System.InvalidOperationException.";
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Ending_the_process_starts_the_deadline_then_raises_the_event_and_fails_fast_with_the_fault_written_out(
-        bool raisingThrows)
-    {
-        var cause = new InvalidOperationException("The observer broke.");
-        object? raised = null;
-        var calls = new List<string>();
-        var ending = new ProcessEnding(
-            deadlineWords => calls.Add("prepare: " + deadlineWords),
-            exception =>
-            {
-                raised = exception;
-                calls.Add("raise");
-                if (raisingThrows)
-                    throw new InvalidOperationException("A handler broke.");
-            },
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(cause);
-
-        Assert.Equal(
-            [
-                "prepare: " + Named + " The app's crash handlers did not return within 5 seconds.",
-                "raise",
-                "fail fast: " + Named + Environment.NewLine + cause,
-            ],
-            calls);
-        var end = Assert.IsType<OahuFaultException>(raised);
-        Assert.Equal(Named, end.Message);
-        Assert.Same(cause, end.InnerException);
-    }
-
-    [Fact]
-    public void Ending_the_process_reads_nothing_of_the_faults_own_until_the_deadline_has_started()
-    {
-        var calls = new List<string>();
-        var cause = new HookTextException(() => calls.Add("read"));
-        var ending = new ProcessEnding(
-            _ => calls.Add("prepare"),
-            _ => calls.Add("raise"),
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(cause);
-
-        var named = "An Oahu fault ended the app: " + typeof(HookTextException).FullName + ".";
-        // It is read before the event is raised: raising it on NativeAOT reads it too, under a lock failing fast needs.
-        Assert.Equal(["prepare", "read", "raise", "fail fast: " + named + Environment.NewLine + "Its text."], calls);
-    }
-
-    [Fact]
-    public void A_fault_whose_text_throws_ends_the_process_named_by_its_type()
-    {
-        var calls = new List<string>();
-        var ending = new ProcessEnding(
-            _ => { },
-            _ => calls.Add("raise"),
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(new ToStringThrowsException());
-
-        Assert.Equal(
-            ["raise", "fail fast: An Oahu fault ended the app: " + typeof(ToStringThrowsException).FullName + "."],
-            calls);
-    }
-
-    [Fact]
-    public void Without_a_deadline_the_apps_crash_handlers_do_not_run_and_the_process_ends_at_once()
-    {
-        var calls = new List<string>();
-        var ending = new ProcessEnding(
-            _ => throw new OutOfMemoryException(),
-            _ => calls.Add("raise"),
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(new HookTextException(() => calls.Add("read")));
-
-        Assert.Equal(["fail fast: An Oahu fault ended the app: " + typeof(HookTextException).FullName + "."], calls);
-    }
-
-    [Fact]
-    public void A_fault_raised_by_a_handler_ends_the_process_at_once_with_the_first_cause()
-    {
-        var first = new InvalidOperationException("First.");
-        var calls = new List<string>();
-        ProcessEnding? ending = null;
-        ending = new ProcessEnding(
-            _ => { },
-            _ =>
-            {
-                calls.Add("raise");
-
-                // The handler is the app's code. It breaks a rule of the seam, and its fault comes back here.
-                ending!.End(new ArgumentException("The handler's own."));
-            },
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(first);
-
-        // The handlers ran once, and the process ends with the first cause, without waiting. In a process the first
-        // fail-fast does not return; the stand-in does, so the outer call's is recorded too.
-        Assert.Equal(
-            [
-                "raise",
-                "fail fast: " + Named + " Another fault was raised while the process was ending.",
-                "fail fast: " + Named + Environment.NewLine + first,
-            ],
-            calls);
-    }
-
-    [Fact]
-    public void A_fault_raised_by_the_faults_own_text_ends_the_process_at_once_with_the_first_cause()
-    {
-        var calls = new List<string>();
-        ProcessEnding? ending = null;
-        var first = new HookTextException(() => ending!.End(new ArgumentException("Raised as the text was read.")));
-        ending = new ProcessEnding(
-            _ => { },
-            _ => calls.Add("raise"),
-            lastWords => calls.Add("fail fast: " + lastWords),
-            () => calls.Add("wait"));
-
-        ending.End(first);
-
-        // The text is read before the handlers run, so they never run for it. In a process the first fail-fast does not
-        // return; the stand-in does, so the rest is recorded too.
-        var named = "An Oahu fault ended the app: " + typeof(HookTextException).FullName + ".";
-        Assert.Equal(
-            [
-                "fail fast: " + named + " Another fault was raised while the process was ending.",
-                "raise",
-                "fail fast: " + named + Environment.NewLine + "Its text.",
-            ],
-            calls);
-    }
-
-    [Fact]
-    public void A_fault_on_another_thread_while_the_process_is_ending_waits_for_the_end_and_runs_nothing()
-    {
-        var first = new InvalidOperationException("First.");
-        var calls = new List<string>();
-        var thread = Environment.CurrentManagedThreadId;
-        var waitedOn = 0;
-        ProcessEnding? ending = null;
-        ending = new ProcessEnding(
-            _ =>
-            {
-                lock (calls)
-                    calls.Add("prepare");
-            },
-            _ =>
-            {
-                lock (calls)
-                    calls.Add("raise");
-
-                // While the handlers record the first crash, another thread faults.
-                OtherThread.Run(() => ending!.End(new ArgumentException("Another thread's.")));
-            },
-            lastWords =>
-            {
-                lock (calls)
-                    calls.Add("fail fast: " + lastWords);
-            },
-            () =>
-            {
-                waitedOn = Environment.CurrentManagedThreadId;
-                lock (calls)
-                    calls.Add("wait");
-            });
-
-        ending.End(first);
-
-        // In a process the other thread waits for good, and the first thread or its deadline ends the process. The
-        // stand-in returns.
-        Assert.Equal(["prepare", "raise", "wait", "fail fast: " + Named + Environment.NewLine + first], calls);
-        Assert.NotEqual(0, waitedOn);
-        Assert.NotEqual(thread, waitedOn);
-    }
-
-    [Fact]
-    public void Crash_handlers_have_five_seconds_before_the_process_ends_anyway()
-    {
-        Assert.Equal(TimeSpan.FromSeconds(5), ProcessEnding.ReportingTime);
     }
 
     // A fault whose message and text run what the test gives it.
@@ -579,7 +389,7 @@ public sealed class LoopFaultTests
 
         // The app ends without the dispatcher.
         Assert.Same(fault, host.Sink.TakeEnd());
-        Assert.Empty(host.EndedItself);
+        Assert.Empty(host.FailFasts);
 
         // The faulted loop dropped the entry, and takes no more.
         host.Dispatcher.Mode = PostMode.Queues;
