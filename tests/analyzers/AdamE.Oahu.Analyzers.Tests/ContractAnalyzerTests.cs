@@ -65,6 +65,7 @@ public sealed class ContractAnalyzerTests
         { "a contract that extends an interface", "public interface IScreen", "public interface IScreen : IDisposable", ["OAHU007 IScreen"] },
         { "a property that is not a stream", "void Save();", "int Total { get; }\n    void Save();", ["OAHU008 Total"] },
         { "an indexer", "void Save();", "int this[int index] { get; }\n    void Save();", ["OAHU008 this"] },
+        { "an indexer of a stream's type", "void Save();", "IOahuState<int> this[int index] { get; }\n    void Save();", ["OAHU008 this"] },
         { "a C# event", "void Save();", "event Action Changed;\n    void Save();", ["OAHU008 Changed"] },
         { "a static method", "void Save();", "static void Make() { }\n    void Save();", ["OAHU008 Make"] },
         { "a stream with a setter", "IOahuState<string> Title { get; }", "IOahuState<string> Title { get; set; }", ["OAHU009 Title"] },
