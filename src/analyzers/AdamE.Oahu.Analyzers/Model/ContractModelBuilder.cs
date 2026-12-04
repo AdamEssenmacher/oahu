@@ -480,7 +480,7 @@ internal sealed partial class ContractModelBuilder
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
             kind = NamedKind.Enum;
-        else if (_values.IsRecord(type, _cancellationToken))
+        else if (ContractValues.IsRecord(type))
         {
             if (type.IsGenericType)
             {

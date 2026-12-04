@@ -106,7 +106,9 @@ public sealed class ContractRecordAnalyzer : DiagnosticAnalyzer
         {
             foreach (var (record, consumer) in values.ReachableFrom(partMembers, context.CancellationToken))
             {
-                if (IsDeclaredInCompilation(record, context.Compilation))
+                // A record whose fields cannot be read is refused by the contract analyzer, which says why. Its
+                // properties cannot be told apart here.
+                if (IsDeclaredInCompilation(record, context.Compilation) || ContractValues.Unreadable(record) is not null)
                     continue;
 
                 var location = declaration is null
