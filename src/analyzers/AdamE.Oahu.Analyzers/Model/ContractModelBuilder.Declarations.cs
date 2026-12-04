@@ -57,7 +57,7 @@ internal sealed partial class ContractModelBuilder
     // Generated code is in the contract's assembly, in a file of its own.
     private void CheckAccessible(INamedTypeSymbol type)
     {
-        if (!IsAccessible(type) || !_values.IsAccessibleToGeneratedCode(type))
+        if (!IsAccessible(type) || !_values.IsAccessibleToGeneratedCode(type, _contract))
         {
             Problem(ContractRules.AccessibleValues, type,
                 $"{type.ToDisplayString()} is not accessible to generated code. An enum, record or union a contract " +
@@ -142,7 +142,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // A value of a type derived from the union elsewhere would reach generated code that knows no case of it.
-        foreach (var outside in _values.DerivedTypes(union, _cancellationToken).Where(derived => !Is(derived.ContainingType, union)))
+        foreach (var outside in _values.DerivedTypes(union, _contract, _cancellationToken).Where(derived => !Is(derived.ContainingType, union)))
         {
             Problem(ContractRules.Unions, outside,
                 $"{outside.ToDisplayString()} derives from the union {union.Name} but is not declared directly inside it. " +
@@ -200,6 +200,14 @@ internal sealed partial class ContractModelBuilder
             : ContractValues.PositionalParameters(union, _cancellationToken);
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
 
+        // The compiler writes a set accessor for each field of a record struct that is not readonly, and this covers them.
+        if (record.TypeKind == TypeKind.Struct && !record.IsReadOnly)
+        {
+            Problem(ContractRules.ReadonlyRecordStructs, record,
+                $"Record struct {record.Name} is not readonly, so each of its fields can be set. A contract value never " +
+                "changes once it is built: declare it a readonly record struct.");
+        }
+
         foreach (var member in record.GetMembers())
         {
             if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
@@ -211,6 +219,23 @@ internal sealed partial class ContractModelBuilder
 
             if (member.IsStatic)
                 continue;
+
+            if (member is IPropertySymbol { SetMethod: { } setter } settable && !IsGenerated(settable, positional))
+            {
+                var name = settable.IsIndexer ? $"The indexer of {record.Name}" : $"{record.Name}.{settable.Name}";
+                if (setter.IsInitOnly)
+                {
+                    Problem(ContractRules.NoDeclaredInit, settable,
+                        $"{name} declares an init accessor. Only the property the compiler generates from a positional " +
+                        "parameter has one: any other property of a contract value has a getter only.");
+                }
+                else
+                {
+                    Problem(ContractRules.NoSetters, settable,
+                        $"{name} has a set accessor. A contract value never changes once it is built, so no instance " +
+                        "property of one can be set.");
+                }
+            }
 
             switch (member)
             {
@@ -228,7 +253,7 @@ internal sealed partial class ContractModelBuilder
                     !property.IsIndexer:
                     if (positionalNames.Contains(property.Name))
                     {
-                        if (!IsGenerated(property))
+                        if (!IsGenerated(property, positional))
                         {
                             Problem(ContractRules.RecordState, property,
                                 $"{record.Name} redeclares its positional property {property.Name}. Its property is the one " +
@@ -267,12 +292,12 @@ internal sealed partial class ContractModelBuilder
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
         // itself is reported as that.
-        if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record) && !record.InstanceConstructors.Any(constructor =>
+        if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
             constructor.Parameters.Length == positional.Length &&
             constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
                 input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
                 SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same) &&
-            _values.IsAccessibleToGeneratedCode(constructor)))
+            _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
@@ -296,12 +321,32 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // A property the compiler generated from a positional parameter: declared by the parameter in source, or with a
-    // generated getter in a compiled assembly.
-    private bool IsGenerated(IPropertySymbol property) =>
-        property.DeclaringSyntaxReferences.IsEmpty
-            ? IsCompilerGenerated(property.GetMethod)
-            : property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(_cancellationToken) is ParameterSyntax);
+    // Whether the property is the one the compiler generated from one of the record's positional parameters. In source,
+    // the parameter declares it. In a compiled assembly it has the shape of one, as ContractValues says, and the name and
+    // type of a field; a case's is its own only if it inherits no property of that name, or overrides an abstract one.
+    // One an author declared with that same shape is not told apart there.
+    private bool IsGenerated(IPropertySymbol property, ImmutableArray<IParameterSymbol> positional)
+    {
+        if (!property.DeclaringSyntaxReferences.IsEmpty)
+            return property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(_cancellationToken) is ParameterSyntax);
+
+        if (!ContractValues.HasPositionalPropertyShape(property))
+            return false;
+
+        for (var parent = property.ContainingType.BaseType; parent is { IsRecord: true }; parent = parent.BaseType)
+        {
+            if (parent.GetMembers(property.Name).OfType<IPropertySymbol>().FirstOrDefault(inherited =>
+                !inherited.IsStatic && inherited.DeclaredAccessibility == Accessibility.Public) is { } inheritedProperty)
+            {
+                if (!inheritedProperty.IsAbstract || !property.IsOverride)
+                    return false;
+                break;
+            }
+        }
+
+        return positional.Any(parameter => parameter.Name == property.Name &&
+            SymbolEqualityComparer.IncludeNullability.Equals(parameter.Type, property.Type));
+    }
 
     // Whether a property has storage of its own. In source: an accessor without a body, or the field keyword, which an
     // initializer needs too. In a compiled assembly: a generated getter. A consumer does not see the private backing field, so there a

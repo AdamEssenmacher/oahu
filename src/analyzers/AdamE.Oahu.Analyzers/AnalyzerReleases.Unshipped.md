@@ -2,9 +2,9 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|------
-OAHU001 | Contracts | Error | A contract record has an instance setter.
-OAHU002 | Contracts | Error | A contract record explicitly declares an init accessor.
-OAHU003 | Contracts | Error | A contract record struct must be readonly.
+OAHU001 | Contracts | Error | A contract record or union has an instance property with a set accessor.
+OAHU002 | Contracts | Error | A contract record or union declares an init accessor.
+OAHU003 | Contracts | Error | A contract record struct is not readonly.
 OAHU004 | Contracts | Error | A contract is generic.
 OAHU005 | Contracts | Error | A contract, or a type it is nested in, is not public or internal.
 OAHU006 | Contracts | Error | A contract declares a nested type.

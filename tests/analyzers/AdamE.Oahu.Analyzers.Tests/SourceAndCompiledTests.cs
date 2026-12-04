@@ -21,40 +21,145 @@ public sealed class SourceAndCompiledTests
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
-    // What a compiled assembly shows instead, for each broken contract that it does not show as source does.
+    // The field keyword is a preview feature of the compiler the tests run.
+    private static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
+
+    private static readonly string[] NoProblem = ["IScreen: "];
+
+    // What a compiled assembly shows instead, for each broken contract that it does not show as source does. Each is a
+    // row of the table of rules that only source shows, on the contract model's page.
     private static readonly Dictionary<string, string[]> InCompiledOnly = new(StringComparer.Ordinal)
     {
         // A compiled assembly does not record that an interface was partial.
-        ["a partial contract"] = ["IScreen: "],
+        ["a partial contract"] = NoProblem,
+
+        // Nor in which declaration of a partial union a case was, or that a case had two parts.
+        ["a case in another declaration of the union"] = NoProblem,
+        ["a case in another declaration of a union with no parameter list"] = NoProblem,
+        ["a case declared in two parts"] = NoProblem,
+
+        // Nor what a case passes to its union's constructor.
+        ["a case that passes a changed value"] = NoProblem,
+        ["a case that passes a value with !"] = NoProblem,
+        ["a case that passes another parameter"] = NoProblem,
+
+        // What is private does not show to another assembly, and a reference assembly leaves it out. Nor does what is
+        // internal show to an assembly without friend access, as the one that reads here is.
+        ["an internal setter"] = NoProblem,
+        ["a private setter"] = NoProblem,
+        ["a private field"] = NoProblem,
+        ["a private stored property"] = NoProblem,
+        ["a stored EqualityContract"] = NoProblem,
+        ["a copy constructor of its own"] = NoProblem,
+        ["a property that stores through the field keyword"] = NoProblem,
+        ["a property whose getter keeps a value in its field"] = NoProblem,
+
+        // A positional property that is redeclared as the compiler would have written it looks like the compiler's. With
+        // a private setter, it looks like one with no setter, which the compiler's never is.
+        ["a redeclared positional property"] = NoProblem,
+        ["a redeclared positional property with a private setter"] = ["IScreen: OAHU025"],
+
+        // A record that declares the Deconstruct the compiler would have written shows no fields, so it is refused, but
+        // as a record with no parameter list whose properties are all its own.
+        ["a Deconstruct of the primary constructor's parameters"] = ["IScreen: OAHU002 OAHU025 OAHU028"],
+        ["a Deconstruct with renamed parameters"] = ["IScreen: OAHU002 OAHU025 OAHU028"],
+        ["a Deconstruct that differs in nullability"] = ["IScreen: OAHU002 OAHU025 OAHU028"],
     };
 
     public static TheoryData<string, string> Broken =>
-        new(ContractAnalyzerTests.BrokenSources.Select(broken => (broken.What, broken.Source)));
+        new(ContractAnalyzerTests.BrokenSources.Concat(ValueDeclarationTests.BrokenSources)
+            .Select(broken => (broken.What, broken.Source)));
 
     [Theory]
     [MemberData(nameof(Broken))]
     public void A_contract_breaks_the_same_rules_read_from_a_compiled_assembly(string what, string source)
     {
-        var compilation = CSharpCompilation.Create(
-            "Contracts",
-            [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
-            References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var compilation = Compile("Contracts", source);
         var inSource = Rules(compilation);
 
         foreach (var metadataOnly in new[] { false, true })
         {
-            using var image = new MemoryStream();
-            var emitted = compilation.Emit(image, options: new EmitOptions(metadataOnly: metadataOnly, includePrivateMembers: !metadataOnly),
-                cancellationToken: TestContext.Current.CancellationToken);
-            Assert.True(emitted.Success, $"{what}: {string.Join(Environment.NewLine, emitted.Diagnostics)}");
             var reading = CSharpCompilation.Create(
-                "Reading", [], [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+                "Reading", [], [.. References, Emitted(compilation, metadataOnly)],
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
             var expected = InCompiledOnly.TryGetValue(what, out var differs) ? differs : inSource;
             Assert.Equal(expected, Rules(reading));
         }
+    }
+
+    // Generated code is in the contract's assembly, wherever the model is read from. So what is internal to that assembly
+    // is accessible to it, and a type there that derives from a union of another assembly, outside the union, is found.
+    [Fact]
+    public void Access_is_from_the_contracts_assembly_when_it_is_read_from_a_compiled_assembly()
+    {
+        var values = Compile("Values", """
+            public abstract record Shape
+            {
+                public sealed record Dot(int N) : Shape;
+            }
+            """);
+        var library = Emitted(values, metadataOnly: false);
+        var compilation = Compile("Contracts", """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            internal interface IScreen
+            {
+                IOahuState<Item> Item { get; }
+            }
+
+            [OahuContract]
+            public interface IPicker
+            {
+                IOahuState<Pick> Pick { get; }
+            }
+
+            [OahuContract]
+            public interface IShaper
+            {
+                IOahuState<Shape> Shape { get; }
+            }
+
+            internal sealed record Item(int N);
+
+            public abstract record Pick
+            {
+                public sealed record A(int N) : Pick;
+            }
+
+            internal sealed record Beside(int N) : Pick;
+
+            internal sealed record Line(int N) : Shape;
+            """, library);
+        string[] expected = ["IPicker: OAHU030", "IScreen: ", "IShaper: OAHU030"];
+        Assert.Equal(expected, Rules(compilation));
+
+        foreach (var metadataOnly in new[] { false, true })
+        {
+            var reading = CSharpCompilation.Create(
+                "Reading", [], [.. References, library, Emitted(compilation, metadataOnly)],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            Assert.Equal(expected, Rules(reading));
+        }
+    }
+
+    private static CSharpCompilation Compile(string name, string source, params MetadataReference[] more) =>
+        CSharpCompilation.Create(
+            name,
+            [CSharpSyntaxTree.ParseText(source, Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. References, .. more],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+    // The compilation's assembly: the assembly itself, or a reference assembly, which has no private member.
+    private static MetadataReference Emitted(CSharpCompilation compilation, bool metadataOnly)
+    {
+        using var image = new MemoryStream();
+        var emitted = compilation.Emit(image, options: new EmitOptions(metadataOnly: metadataOnly, includePrivateMembers: !metadataOnly),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
     }
 
     // The rules each contract of the assembly named Contracts breaks, as "contract: rules", in order.

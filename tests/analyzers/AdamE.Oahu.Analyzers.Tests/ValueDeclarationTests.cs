@@ -73,6 +73,14 @@ public sealed class ValueDeclarationTests
     // Each case gives its edits as pairs: a text of the valid contract, then what replaces it.
     public static TheoryData<string, string[], string[]> Broken => new()
     {
+        { "a setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; set { } }"], ["OAHU001 Twice"] },
+        { "a private setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; private set { } }"], ["OAHU001 Twice"] },
+        { "an internal setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; internal set { } }"], ["OAHU001 Twice"] },
+        { "an indexer with a setter", ["public bool Big => Count > 10;", "public int this[int index] { get => Count + index; set { } }"], ["OAHU001 this"] },
+        { "a setter on a union", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public int Sides { get => 0; set { } }"], ["OAHU001 Sides"] },
+        { "an init accessor on a computed property", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; init { } }"], ["OAHU002 Twice"] },
+        { "a record struct that is not readonly", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public record struct Point(int X);\n\npublic enum Level"], ["OAHU003 Point"] },
+        { "a readonly record struct, which keeps the rules", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X);\n\npublic enum Level"], [] },
         { "a generic record", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Box<int>> Boxed { get; }", "public enum Level", "public sealed record Box<T>(T Value);\n\npublic enum Level"], ["OAHU023 Boxed"] },
         { "a generic case", ["public sealed record Square(", "public sealed record Generic<T>(string Label) : Shape(Label) { public override double Area => 0; }\n\n    public sealed record Square("], ["OAHU023 Generic"] },
         { "a record nested as protected internal", ["public interface IScreen", "internal interface IScreen", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Outer.Deep> Deep { get; }", "public enum Level", "public class Outer { protected internal sealed record Deep(int X); }\n\npublic enum Level"], ["OAHU024 Deep"] },
@@ -80,8 +88,13 @@ public sealed class ValueDeclarationTests
         { "a property that stores through the field keyword", ["public bool Big => Count > 10;", "public bool Big { get => field; } = true;"], ["OAHU025 Big"] },
         { "a property whose getter keeps a value in its field", ["public bool Big => Count > 10;", "public bool Big => field = Count > 10;"], ["OAHU025 Big"] },
         { "a field", ["public bool Big => Count > 10;", "public int Extra = 1;"], ["OAHU025 Extra"] },
+        { "a private field", ["public bool Big => Count > 10;", "private readonly int _extra = 1;\n    public bool Big => Count > _extra;"], ["OAHU025 _extra"] },
+        { "a private stored property", ["public bool Big => Count > 10;", "private int Extra { get; } = 1;\n    public bool Big => Count > Extra;"], ["OAHU025 Extra"] },
         { "a field with a parameter's name", ["public bool Big => Count > 10;", "public string Id = Id;"], ["OAHU025 Id"] },
-        { "a redeclared positional property", ["public bool Big => Count > 10;", "public string Id { get; init; } = Id;"], ["OAHU025 Id"] },
+        { "a redeclared positional property", ["public bool Big => Count > 10;", "public string Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property with accessors of its own", ["public bool Big => Count > 10;", "public string Id { get => \"x\"; init { } }"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property that may be null", ["public bool Big => Count > 10;", "public string? Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property with a private setter", ["public bool Big => Count > 10;", "public string Id { get; private set; } = Id;"], ["OAHU001 Id", "OAHU025 Id"] },
         { "a case that hides its union's property", ["public override double Area => Side * Side;", "public override double Area => Side * Side;\n        public new string Label => \"x\";"], ["OAHU025 Label"] },
         { "a copy constructor of its own", ["public bool Big => Count > 10;", "private Order(Order other) { Id = other.Id; Count = other.Count; }"], ["OAHU026 Order"] },
         { "a constructor that takes the record by reference, which is allowed", ["public bool Big => Count > 10;", "public Order(ref Order other) : this(other.Id, other.Count) { }"], [] },
@@ -110,7 +123,7 @@ public sealed class ValueDeclarationTests
         { "a Deconstruct of another constructor's parameters, which is allowed", ["public bool Big => Count > 10;", "public Order(int Count) : this(\"x\", Count) { }\n    public void Deconstruct(out int Count) { Count = this.Count; }"], [] },
         { "a union's Deconstruct of a case's constructor's parameters, which is allowed", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public void Deconstruct(out string Label, out double Radius) { Label = this.Label; Radius = 0; }"], [] },
         { "a record with no fields and a Deconstruct without parameters, which is allowed", ["public enum Level", "public sealed record Marker\n{\n    public void Deconstruct() { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], [] },
-        { "a required member", ["public bool Big => Count > 10;", "public required int Extra { get => 1; init { } }"], ["OAHU029 Extra"] },
+        { "a required member", ["public bool Big => Count > 10;", "public required int Extra { get => 1; init { } }"], ["OAHU002 Extra", "OAHU029 Extra"] },
         { "a union with no case", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Empty> Empty { get; }", "public enum Level", "public abstract record Empty;\n\npublic enum Level"], ["OAHU030 Empty"] },
         { "a case that is protected", ["public sealed record Square(", "protected sealed record Square("], ["OAHU024 Square"] },
         { "a case that is not sealed", ["public sealed record Square(", "public record Square("], ["OAHU030 Square"] },
@@ -127,9 +140,11 @@ public sealed class ValueDeclarationTests
         { "two fields with names that differ in underscores", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, int Count, string I_d)"], ["OAHU033 I_d"] },
     };
 
-    [Theory]
-    [MemberData(nameof(Broken))]
-    public async Task Each_rule_a_value_type_breaks_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    // Each broken contract, by what it breaks, for the tests that read it another way.
+    internal static IEnumerable<(string What, string Source)> BrokenSources =>
+        Broken.Select(row => (row.Data.Item1, Edited(row.Data.Item1, row.Data.Item2)));
+
+    private static string Edited(string what, string[] edits)
     {
         var source = Valid;
         for (var i = 0; i < edits.Length; i += 2)
@@ -138,7 +153,14 @@ public sealed class ValueDeclarationTests
             source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
         }
 
-        var diagnostics = await Diagnostics(source);
+        return source;
+    }
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_a_value_type_breaks_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    {
+        var diagnostics = await Diagnostics(Edited(what, edits));
 
         Assert.Equal(expected.Order(StringComparer.Ordinal), diagnostics.Select(Described).Order(StringComparer.Ordinal));
     }

@@ -12,17 +12,14 @@ internal sealed class ContractValues
 {
     private readonly INamedTypeSymbol _attribute;
     private readonly INamedTypeSymbol _list;
-    private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
     private readonly Compilation _compilation;
     private readonly ConcurrentDictionary<IAssemblySymbol, ILookup<INamedTypeSymbol, INamedTypeSymbol>> _derived =
         new(SymbolEqualityComparer.Default);
 
-    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, ImmutableHashSet<INamedTypeSymbol> streams,
-        IAssemblySymbol core, Compilation compilation)
+    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
-        _streams = streams;
         _compilation = compilation;
         State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
@@ -75,85 +72,12 @@ internal sealed class ContractValues
             return null;
         }
 
-        var streams = ImmutableHashSet.CreateBuilder<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var name in new[] { "IOahuState", "IOahuEditable", "IOahuEvents", "IOahuKeyedList" })
-        {
-            if (core.GetTypeByMetadataName($"AdamE.Oahu.{name}`1") is { } stream)
-            {
-                streams.Add(stream);
-            }
-        }
-
-        return new ContractValues(attribute, list, streams.ToImmutable(), core, compilation);
+        return new ContractValues(attribute, list, core, compilation);
     }
 
     internal bool IsContract(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
-
-    internal IEnumerable<(INamedTypeSymbol Record, ISymbol Member)> ReachableFrom(
-        IEnumerable<ISymbol> members, CancellationToken cancellationToken)
-    {
-        var pending = new Stack<(ITypeSymbol Value, ISymbol Member)>();
-        foreach (var member in members)
-        {
-            if (member is IPropertySymbol { IsStatic: false, Type: INamedTypeSymbol stream } &&
-                _streams.Contains(stream.OriginalDefinition))
-            {
-                pending.Push((stream.TypeArguments[0], member));
-            }
-            else if (member is IMethodSymbol { IsStatic: false, MethodKind: MethodKind.Ordinary } method)
-            {
-                // Contract methods accept values, and return only void or Task.
-                foreach (var parameter in method.Parameters)
-                {
-                    pending.Push((parameter.Type, method));
-                }
-            }
-        }
-
-        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        while (pending.Count > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (pendingValue, member) = pending.Pop();
-            if (pendingValue is not INamedTypeSymbol value || !visited.Add(value))
-            {
-                continue;
-            }
-
-            if (value.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
-                SymbolEqualityComparer.Default.Equals(value.OriginalDefinition, _list))
-            {
-                pending.Push((value.TypeArguments[0], member));
-                continue;
-            }
-
-            if (value.IsGenericType || !IsRecord(value))
-            {
-                continue;
-            }
-
-            yield return (value, member);
-            foreach (var field in PositionalParameters(value, cancellationToken))
-            {
-                pending.Push((field.Type, member));
-            }
-
-            if (value.BaseType is { IsRecord: true } parent)
-            {
-                pending.Push((parent, member));
-            }
-
-            if (value.IsAbstract)
-            {
-                foreach (var nested in UnionCases(value))
-                {
-                    pending.Push((nested, member));
-                }
-            }
-        }
-    }
 
     // A record's fields. In source, the parameters of its primary constructor. In a compiled assembly, which does not
     // mark that constructor, the parameters of the Deconstruct the compiler wrote, which it marks as its own: a record
@@ -213,6 +137,9 @@ internal sealed class ContractValues
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
+    // Whether a property of a record of a compiled assembly has the shape of the one the compiler generates from a
+    // positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a struct that
+    // is not readonly, and nothing a parameter cannot give its property.
     internal static bool HasPositionalPropertyShape(IPropertySymbol property) =>
         !property.IsStatic && !property.IsIndexer && !property.IsVirtual && !property.IsRequired &&
         property.SetMethod?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
@@ -240,13 +167,13 @@ internal sealed class ContractValues
 
     // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
     // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.
-    internal bool IsAccessibleToGeneratedCode(ISymbol symbol) =>
-        _compilation.IsSymbolAccessibleWithin(symbol, _compilation.Assembly);
+    internal bool IsAccessibleToGeneratedCode(ISymbol symbol, INamedTypeSymbol contract) =>
+        _compilation.IsSymbolAccessibleWithin(symbol, contract.ContainingAssembly);
 
     // The types that derive directly from the type, in its own assembly and in the contract's: an analyzer sees no other
     // assembly that might.
-    internal IEnumerable<INamedTypeSymbol> DerivedTypes(INamedTypeSymbol type, CancellationToken cancellationToken) =>
-        new[] { type.ContainingAssembly, _compilation.Assembly }.Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
+    internal IEnumerable<INamedTypeSymbol> DerivedTypes(INamedTypeSymbol type, INamedTypeSymbol contract, CancellationToken cancellationToken) =>
+        new[] { type.ContainingAssembly, contract.ContainingAssembly }.Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
             .SelectMany(assembly => _derived.GetOrAdd(assembly, _ => ByBaseType(assembly, cancellationToken))[type]);
 
     private static ILookup<INamedTypeSymbol, INamedTypeSymbol> ByBaseType(IAssemblySymbol assembly, CancellationToken cancellationToken) =>

@@ -115,8 +115,15 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 
 ### Rules that only source shows
 
-The model finds the same rules broken whether it reads a contract from source or from a compiled assembly, apart from the ones listed here, which a compiled assembly does not record. The analyzer reports each where the contract is declared. Nothing checks them for a type in an assembly that was built without the analyzer.
+The model finds the same rules broken whether it reads a contract from source or from a compiled assembly, apart from what is listed here, which a compiled assembly does not record or does not show to another assembly. The analyzer reports each where the type is in source. Nothing checks them for a type in an assembly that was built without the analyzer.
 
 | ID | What only source shows |
 | --- | --- |
+| `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the reader no access with `InternalsVisibleTo`. |
+| `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
 | `OAHU007` | That a contract is `partial`. |
+| `OAHU025` | State that is private: a private field, a private stored property, and what a property stores through the `field` keyword. |
+| `OAHU026` | A copy constructor the record declares. |
+| `OAHU027` | What a case passes to its union's constructor. |
+| `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. |
+| `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |

@@ -15,6 +15,15 @@ namespace AdamE.Oahu.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractAnalyzer : DiagnosticAnalyzer
 {
+    private static readonly DiagnosticDescriptor NoSettersRule = new(
+        ContractRules.NoSetters, "A contract record's property has no setter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoDeclaredInitRule = new(
+        ContractRules.NoDeclaredInit, "Only the positional property the compiler generates has an init accessor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ReadonlyRecordStructsRule = new(
+        ContractRules.ReadonlyRecordStructs, "A contract record struct is readonly", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor NotGenericRule = new(
         ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -107,6 +116,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
+        NoSettersRule,
+        NoDeclaredInitRule,
+        ReadonlyRecordStructsRule,
         NotGenericRule,
         AccessibleRule,
         NoNestedTypesRule,

@@ -562,7 +562,7 @@ internal sealed partial class ContractModelBuilder
 
     // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
     private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
-        _problems.Add(new ModelProblem(rule, symbol, message, of is null ? Uses(symbol) : Uses(of).Insert(0, of)));
+        _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type that has that field was, and so on to the contract's own stream or parameter.
