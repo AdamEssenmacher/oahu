@@ -386,7 +386,7 @@ public sealed class StateSourceTests
         Assert.Equal(["first:1", "second:1", "third:1"], _log);
         Assert.Equal([firstFault, thirdFault], host.Sink.Faults);
         Assert.True(host.Loop.IsFaulted);
-        Assert.Same(firstFault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(firstFault, host.Sink.TakeEnd());
     }
 
     [Fact]
@@ -649,7 +649,7 @@ public sealed class StateSourceTests
         host.Dispatcher.RunNext();
 
         // Nothing is posted for the fault, so the observer that pumps the run loop meets nothing.
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
@@ -714,7 +714,7 @@ public sealed class StateSourceTests
         using var subscription = source.Subscribe(modal);
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Equal([0], modal.Values);
 
         // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on

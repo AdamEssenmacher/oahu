@@ -497,7 +497,7 @@ public sealed class KeyedListSourceTests
         Assert.Empty(second.Items);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("1,000,000 keyed-list operations", fault.Message);
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
@@ -538,7 +538,7 @@ public sealed class KeyedListSourceTests
         Assert.Equal(0, source.PendingCount);
         Assert.Equal(0, other.PendingCount);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -821,7 +821,7 @@ public sealed class KeyedListSourceTests
         using var subscription = source.Subscribe(modal);
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Single(modal.Values);
         Assert.Equal(1, source.ObserverCount);
     }

@@ -291,8 +291,7 @@ public sealed class StateSourceLoopTests
         Assert.Equal(0, source.Current);
 
         // Only the end of the app is posted: no turn for the set.
-        var end = host.Sink.TakeEnd();
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal([0], observer.Values);
     }

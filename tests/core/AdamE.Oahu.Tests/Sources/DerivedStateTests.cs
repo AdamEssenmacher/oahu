@@ -777,7 +777,7 @@ public sealed class DerivedStateTests
         Assert.Equal(0, host.Loop.QueuedCount);
         // The fault posts nothing, and the replay posts no delivery turn.
         Assert.Equal(0, host.Dispatcher.PostedCount);
-        Assert.Same(failure, host.Sink.TakeEnd().InnerException);
+        Assert.Same(failure, host.Sink.TakeEnd());
         Assert.Equal(1, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
@@ -1074,7 +1074,7 @@ public sealed class DerivedStateTests
         using var subscription = doubled.Subscribe(observer);
 
         Assert.Same(broke, Assert.Single(host.Sink.Faults));
-        Assert.Same(broke, host.Sink.TakeEnd().InnerException);
+        Assert.Same(broke, host.Sink.TakeEnd());
         Assert.Equal([2], observer.Values);
         Assert.Equal(1, input.Observers);
     }

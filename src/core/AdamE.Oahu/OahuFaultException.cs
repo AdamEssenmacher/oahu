@@ -12,11 +12,10 @@ namespace AdamE.Oahu;
 /// more.
 /// </para>
 /// <para>
-/// For every fault the loop also makes the end of the app: an <see cref="OahuFaultException"/> whose message names
-/// the fault and whose <see cref="Exception.InnerException"/> is the fault, with the stack trace from where it was
-/// raised. The loop gives it to <see cref="Hosting.IOahuFaultSink.EndApp"/>, and never throws it. If the fault sink
-/// threw when the fault was reported, the inner exception is an <see cref="AggregateException"/> of the fault and
-/// what the sink threw.
+/// When <see cref="Hosting.OahuLoop.EndProcess"/> ends the process, the app's crash reporting sees an
+/// <see cref="OahuFaultException"/> whose message names the type of the fault and whose
+/// <see cref="Exception.InnerException"/> is the fault, with the stack trace from where it was raised. Nothing throws
+/// it.
 /// </para>
 /// <para>
 /// <see cref="Hosting.OahuLoop.GetFirstFault"/> returns a fresh diagnostic exception for the first fault. An observer

@@ -105,102 +105,74 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 }
 
 /// <summary>
-/// A fault sink that records each fault, with the thread it was reported on and its stack trace then, and each end of
-/// the app it was asked for, instead of ending the process.
+/// A fault sink that records each fault it is asked to end the app with, with the thread it was asked on and the
+/// fault's stack trace then, instead of ending the process.
 /// </summary>
 internal sealed class RecordingFaultSink : IOahuFaultSink
 {
     private readonly Lock _gate = new();
-    private readonly List<(Exception Fault, int ThreadId, string? Trace)> _reports = [];
-    private readonly List<(OahuFaultException End, int ThreadId)> _ends = [];
+    private readonly List<(Exception Fault, int ThreadId, string? Trace)> _faults = [];
     private int _taken;
 
-    /// <summary>When set, <see cref="ReportFault"/> records the fault, then throws.</summary>
+    /// <summary>When set, <see cref="HandleFatalFault"/> records the fault, then throws.</summary>
     public bool Throws { get; set; }
 
-    /// <summary>When set, <see cref="EndApp"/> records the end of the app, then throws.</summary>
-    public bool EndThrows { get; set; }
+    /// <summary>Runs inside <see cref="HandleFatalFault"/>, after the fault is recorded.</summary>
+    public Action? Handling { get; set; }
 
-    /// <summary>Runs inside <see cref="ReportFault"/>, after the fault is recorded.</summary>
-    public Action? Reporting { get; set; }
-
-    /// <summary>Runs inside <see cref="EndApp"/>, after the end of the app is recorded.</summary>
-    public Action? Ending { get; set; }
-
-    /// <summary>Each end of the app the sink was asked for, in order.</summary>
-    public IReadOnlyList<OahuFaultException> Ends
-    {
-        get
-        {
-            lock (_gate)
-                return [.. _ends.Select(end => end.End)];
-        }
-    }
-
-    /// <summary>The thread the sink was asked to end the app on.</summary>
-    public int EndThreadOf(OahuFaultException end)
-    {
-        lock (_gate)
-            return _ends.Single(asked => ReferenceEquals(asked.End, end)).ThreadId;
-    }
-
-    /// <summary>The oldest end of the app no test has taken yet. An app would have ended inside that call.</summary>
-    public OahuFaultException TakeEnd()
-    {
-        lock (_gate)
-        {
-            Assert.True(_taken < _ends.Count, "The sink was not asked to end the app.");
-            return _ends[_taken++].End;
-        }
-    }
-
-    /// <summary>How many ends of the app no test has taken yet.</summary>
-    public int EndsLeft
-    {
-        get
-        {
-            lock (_gate)
-                return _ends.Count - _taken;
-        }
-    }
-
+    /// <summary>Each fault the sink was asked to end the app with, in order.</summary>
     public IReadOnlyList<Exception> Faults
     {
         get
         {
             lock (_gate)
-                return [.. _reports.Select(report => report.Fault)];
+                return [.. _faults.Select(handled => handled.Fault)];
         }
     }
 
+    /// <summary>
+    /// The oldest fault no test has taken yet: the sink was asked to end the app with it, and an app would have ended
+    /// inside that call.
+    /// </summary>
+    public Exception TakeEnd()
+    {
+        lock (_gate)
+        {
+            Assert.True(_taken < _faults.Count, "The sink was not asked to end the app.");
+            return _faults[_taken++].Fault;
+        }
+    }
+
+    /// <summary>How many faults no test has taken yet.</summary>
+    public int EndsLeft
+    {
+        get
+        {
+            lock (_gate)
+                return _faults.Count - _taken;
+        }
+    }
+
+    /// <summary>The thread the sink was asked to end the app on, with the fault.</summary>
     public int ThreadOf(Exception fault)
     {
         lock (_gate)
-            return _reports.Single(report => ReferenceEquals(report.Fault, fault)).ThreadId;
+            return _faults.Single(handled => ReferenceEquals(handled.Fault, fault)).ThreadId;
     }
 
     public string? TraceWhenReported(Exception fault)
     {
         lock (_gate)
-            return _reports.Single(report => ReferenceEquals(report.Fault, fault)).Trace;
+            return _faults.Single(handled => ReferenceEquals(handled.Fault, fault)).Trace;
     }
 
-    public void ReportFault(Exception exception)
+    public void HandleFatalFault(Exception cause)
     {
         lock (_gate)
-            _reports.Add((exception, Environment.CurrentManagedThreadId, exception.StackTrace));
-        Reporting?.Invoke();
+            _faults.Add((cause, Environment.CurrentManagedThreadId, cause.StackTrace));
+        Handling?.Invoke();
         if (Throws)
             throw new InvalidOperationException("The crash reporter is gone.");
-    }
-
-    public void EndApp(OahuFaultException end)
-    {
-        lock (_gate)
-            _ends.Add((end, Environment.CurrentManagedThreadId));
-        Ending?.Invoke();
-        if (EndThrows)
-            throw new InvalidOperationException("The app would not end.");
     }
 }
 
@@ -211,21 +183,21 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
 internal sealed class LoopHarness : IDisposable
 {
     private readonly Lock _gate = new();
-    private readonly List<OahuFaultException> _endedItself = [];
-    private readonly List<(string Message, Exception Exception)> _failFasts = [];
+    private readonly List<Exception> _endedItself = [];
+    private readonly List<string> _failFasts = [];
 
     public LoopHarness()
     {
         Loop = new OahuLoop(Dispatcher, Sink);
-        Loop.EndProcessItself = end =>
+        Loop.EndProcessItself = cause =>
         {
             lock (_gate)
-                _endedItself.Add(end);
+                _endedItself.Add(cause);
         };
-        Loop.FailFast = (message, exception) =>
+        Loop.FailFast = message =>
         {
             lock (_gate)
-                _failFasts.Add((message, exception));
+                _failFasts.Add(message);
         };
     }
 
@@ -235,8 +207,8 @@ internal sealed class LoopHarness : IDisposable
 
     public OahuLoop Loop { get; }
 
-    /// <summary>Each end of the app the loop would have ended the process with itself, as its sink threw.</summary>
-    public IReadOnlyList<OahuFaultException> EndedItself
+    /// <summary>Each cause the loop would have ended the process with itself, as its sink threw.</summary>
+    public IReadOnlyList<Exception> EndedItself
     {
         get
         {
@@ -245,7 +217,7 @@ internal sealed class LoopHarness : IDisposable
         }
     }
 
-    public IReadOnlyList<(string Message, Exception Exception)> FailFasts
+    public IReadOnlyList<string> FailFasts
     {
         get
         {
@@ -256,6 +228,12 @@ internal sealed class LoopHarness : IDisposable
 
     public void Dispose() => Loop.Dispose();
 }
+
+/// <summary>
+/// What a sink that breaks the rule throws or posts instead of ending the app by a call: an exception that carries the
+/// fault.
+/// </summary>
+internal sealed class ThrownEnd(Exception fault) : Exception("The end of the app, thrown instead of ended by a call.", fault);
 
 /// <summary>An entry that logs its name when it runs, then does what the test gives it.</summary>
 internal sealed class LoggingEntry(string name, List<string> log, Action? then = null) : IOahuLoopEntry
