@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -107,21 +109,77 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (ContractValues.Create(start.Compilation) is not { } values)
                 return;
 
+            var compilation = start.Compilation;
+            var gate = new object();
+            Dictionary<ISymbol, List<Diagnostic>>? owned = null;
+
+            // Each type reports the diagnostics it owns, so that the analysis of one document, which an editor runs
+            // while the document is open, reports what is wrong in that document.
             start.RegisterSymbolAction(symbolContext =>
             {
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
-                if (!values.IsContract(type))
+                if (!type.IsRecord && type.TypeKind != TypeKind.Enum && !values.IsContract(type))
                     return;
 
-                var (_, problems) = ContractModelBuilder.Build(type, values, symbolContext.CancellationToken);
-                foreach (var problem in problems)
-                {
-                    // On what breaks the rule; on the contract when that is in a referenced assembly.
-                    var location = problem.Symbol.Locations.FirstOrDefault(candidate => candidate.IsInSource) ??
-                        type.Locations.First(candidate => candidate.IsInSource);
-                    symbolContext.ReportDiagnostic(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
-                }
+                foreach (var diagnostic in Owned(type, symbolContext.CancellationToken))
+                    symbolContext.ReportDiagnostic(diagnostic);
             }, SymbolKind.NamedType);
+
+            IReadOnlyList<Diagnostic> Owned(INamedTypeSymbol type, CancellationToken cancellationToken)
+            {
+                // Built once for the compilation, at the first type that asks. A cancelled build leaves nothing, so a
+                // later analysis builds it again.
+                lock (gate)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    owned ??= Index(compilation, values, cancellationToken);
+                    return owned.TryGetValue(type, out var diagnostics) ? diagnostics : [];
+                }
+            }
         });
+    }
+
+    // Every problem of every contract in the compilation, as a diagnostic, by the type that owns it, each once. A
+    // problem of a record, a union or an enum is that type's, on what breaks the rule. A problem of something outside
+    // the compilation, in a referenced assembly or project, is each contract's that uses it, on the contract: a
+    // diagnostic can only be on the compilation's own source. Any other problem is its contract's.
+    private static Dictionary<ISymbol, List<Diagnostic>> Index(
+        Compilation compilation, ContractValues values, CancellationToken cancellationToken)
+    {
+        var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
+        var reported = new HashSet<(string Rule, Location Location, string Message)>();
+        var contracts = compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
+            .OfType<INamedTypeSymbol>().Where(values.IsContract);
+        foreach (var contract in contracts)
+        {
+            var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
+            foreach (var problem in problems)
+            {
+                var location = problem.Symbol.Locations.FirstOrDefault(candidate =>
+                    candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
+                var owner = location is null ? contract : Owner(problem.Symbol, contract);
+                location ??= contract.Locations.First(candidate => candidate.IsInSource);
+                if (!reported.Add((problem.Rule, location, problem.Message)))
+                    continue;
+
+                if (!owned.TryGetValue(owner, out var diagnostics))
+                    owned.Add(owner, diagnostics = []);
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+            }
+        }
+
+        return owned;
+    }
+
+    // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
+    private static INamedTypeSymbol Owner(ISymbol symbol, INamedTypeSymbol contract)
+    {
+        for (var type = symbol as INamedTypeSymbol ?? symbol.ContainingType; type is not null; type = type.ContainingType)
+        {
+            if (type.IsRecord || type.TypeKind == TypeKind.Enum)
+                return type;
+        }
+
+        return contract;
     }
 }

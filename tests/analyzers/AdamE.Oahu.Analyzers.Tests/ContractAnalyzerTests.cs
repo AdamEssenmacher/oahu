@@ -59,6 +59,10 @@ public sealed class ContractAnalyzerTests
     {
         { "a generic contract", "public interface IScreen", "public interface IScreen<T>", ["OAHU004 IScreen"] },
         { "a contract nested in a private type", "namespace Shapes;", "namespace Shapes;\npublic static class Holder { [OahuContract] private interface IHidden { IOahuState<int> Count { get; } } }", ["OAHU005 IHidden"] },
+        { "a file-local contract", "public interface IScreen", "file interface IScreen", ["OAHU005 IScreen"] },
+        { "a contract nested in a file-local type", "namespace Shapes;", "namespace Shapes;\nfile static class Holder { [OahuContract] internal interface IInner { IOahuState<int> Count { get; } } }", ["OAHU005 IInner"] },
+        { "a method with a variable argument list", "void Save();", "void Save(__arglist);", ["OAHU015 Save"] },
+        { "two values, neither of them a value", "void Save();", "void Save(float left, decimal right);", ["OAHU013 Save", "OAHU019 left", "OAHU019 right"] },
         { "a public contract nested in a private type", "namespace Shapes;", "namespace Shapes;\npublic static class Outer { private static class Inner { [OahuContract] public interface IDeep { IOahuState<int> Count { get; } } } }", ["OAHU005 IDeep"] },
         { "a nested type", "void Save();", "void Save();\n    public enum Inner { A }", ["OAHU006 Inner"] },
         { "a partial contract", "public interface IScreen", "public partial interface IScreen", ["OAHU007 IScreen"] },
@@ -123,6 +127,88 @@ public sealed class ContractAnalyzerTests
 
         Assert.Equal(Enumerable.Range(4, 19).Select(number => $"OAHU{number:000}"), ids);
     }
+
+    private const string Shared = """
+        using AdamE.Oahu;
+
+        public sealed record Widget(float Ratio);
+        """;
+
+    private const string Consumers = """
+        using AdamE.Oahu;
+
+        [OahuContract]
+        public interface IFirst
+        {
+            IOahuState<Widget> Widget { get; }
+        }
+
+        [OahuContract]
+        public interface ISecond
+        {
+            IOahuState<Widget> Widget { get; }
+        }
+        """;
+
+    // A problem of a record or an enum two contracts use is that type's: it is reported once, on the type, in a build
+    // and in the analysis of the type's own document, which an editor runs while it is open.
+    [Theory]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019 Widget.cs Ratio")]
+    [InlineData("public sealed record Widget(Kind Kind, KIND Other);\npublic enum Kind { One }\npublic enum KIND { Two }", "OAHU022 Widget.cs KIND")]
+    public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there(string declarations, string expected)
+    {
+        var shared = CSharpSyntaxTree.ParseText(Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var consumers = CSharpSyntaxTree.ParseText(Consumers, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [shared, consumers]).WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Equal([expected], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal([expected], Described(await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
+            analyzed.Compilation.GetSemanticModel(shared), null, TestContext.Current.CancellationToken)));
+        Assert.Empty(await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
+            analyzed.Compilation.GetSemanticModel(consumers), null, TestContext.Current.CancellationToken));
+    }
+
+    // A problem of a record from another project or a compiled assembly is reported on each contract that uses it, and
+    // the contract's own problems are still reported.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_contract(bool projectReference)
+    {
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        MetadataReference reference;
+        if (projectReference)
+        {
+            reference = library.ToMetadataReference();
+        }
+        else
+        {
+            using var image = new MemoryStream();
+            Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+            reference = MetadataReference.CreateFromImage(image.ToArray());
+        }
+
+        var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget { get; }\n}\n\n[OahuContract]",
+            "IOahuState<Widget> Widget { get; }\n    int Save();\n}\n\n[OahuContract]", StringComparison.Ordinal), path: "Contracts.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [consumers]).AddReferences(reference).WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Equal(
+            ["OAHU012 Contracts.cs Save", "OAHU019 Contracts.cs IFirst", "OAHU019 Contracts.cs ISecond"],
+            Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+    }
+
+    private static string[] Described(ImmutableArray<Diagnostic> diagnostics) =>
+        [.. diagnostics.Select(diagnostic => diagnostic.Location.SourceTree is { } tree
+                ? $"{diagnostic.Id} {tree.FilePath} {tree.GetText().ToString(diagnostic.Location.SourceSpan)}"
+                : $"{diagnostic.Id} {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}")
+            .Order(StringComparer.Ordinal)];
+
+    private static CSharpCompilation Compile(string name, SyntaxTree[] trees) =>
+        CSharpCompilation.Create(
+            name, trees, References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
 
