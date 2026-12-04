@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -237,6 +238,7 @@ public sealed class ContractModelTests
     // One type for each link, numbered by {0}, whose field is of the next, numbered by {1}, and its line in the signature.
     public static TheoryData<string, string, string> Chains => new()
     {
+        { "records through a field", "public sealed record T{0}(T{1} Next);", "type T{0} = record {{Next: T{1}}}" },
         { "records through a nullable field", "public sealed record T{0}(T{1}? Next);", "type T{0} = record {{Next: T{1}?}}" },
         { "records through a list's items", "public sealed record T{0}(OahuList<T{1}> Items);", "type T{0} = record {{Items: list<T{1}>}}" },
         {
@@ -326,6 +328,211 @@ public sealed class ContractModelTests
         Assert.False(save.TakesToken);
         var title = Assert.Single(model.Members, member => member.Kind == MemberKind.Edit);
         Assert.Equal(1, title.EditedStream);
+    }
+
+    // Every fact of the model that is text, a number or a flag, found by reflection from ContractModel, so that a fact
+    // added later is checked without a row here. What a fact is for is said by its mark alone.
+    public static TheoryData<string> Facts =>
+    [
+        .. ModelRecords().SelectMany(type => PrimaryConstructor(type)!.GetParameters()
+            .Where(parameter => IsTextNumberOrFlag(parameter.ParameterType))
+            .Select(parameter => $"{type.Name}.{parameter.Name}")).Order(StringComparer.Ordinal),
+    ];
+
+    // A fact marked [CSharpOnly] is the C# generator's alone: changing it leaves the signature and the hash as they
+    // are. Any other fact is one native code is generated from: changing it changes the signature. So a fact cannot
+    // be added to the model without saying which it is, and cannot be said to be one and behave as the other. What
+    // kind a stream, a member, a value or a type is, and what a record or a list holds, are in the rows of the
+    // theories above. Base has every one of the model's records.
+    [Theory]
+    [MemberData(nameof(Facts))]
+    public void A_fact_is_in_the_signature_unless_it_is_marked_as_the_CSharp_generators_alone(string fact)
+    {
+        var names = fact.Split('.');
+        var property = ModelRecords().Single(type => type.Name == names[0]).GetProperty(names[1])!;
+        var model = FromSource(Base);
+
+        var changed = (ContractModel)Rewrite(model, property, value => value switch
+        {
+            string text => text + "X",
+            bool flag => !flag,
+            int number => number + 1,
+            _ => throw new InvalidOperationException($"Say how to change {fact}."),
+        });
+
+        Assert.False(model.Equals(changed), $"{fact} is not in the model read from Base, or the model's equality leaves it out.");
+        if (property.IsDefined(typeof(CSharpOnlyAttribute)))
+        {
+            Assert.Equal(model.Signature, changed.Signature);
+            Assert.Equal(model.Hash, changed.Hash);
+        }
+        else
+        {
+            Assert.NotEqual(model.Signature, changed.Signature);
+        }
+    }
+
+    [Fact]
+    public void The_facts_marked_as_the_CSharp_generators_alone_are_a_methods_return_and_token_names_and_value_types() =>
+        Assert.Equal(
+            [
+                "CaseModel.QualifiedName", "ContractModel.QualifiedName", "MemberModel.ReturnsTask", "MemberModel.TakesToken",
+                "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
+            ],
+            typeof(ContractModel).Assembly.GetTypes()
+                .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+                .Where(property => property.IsDefined(typeof(CSharpOnlyAttribute)))
+                .Select(property => $"{property.DeclaringType!.Name}.{property.Name}").Order(StringComparer.Ordinal));
+
+    private static bool IsTextNumberOrFlag(Type type) =>
+        (Nullable.GetUnderlyingType(type) ?? type) is var fact && (fact == typeof(string) || fact == typeof(bool) || fact == typeof(int));
+
+    // The model's records, found from ContractModel through what each holds. Anything a record holds that is not text,
+    // a number, a flag, an enum, another of the records or an array of those fails here: a symbol would keep a whole
+    // compilation alive and never equal the next run's, and an array of the framework's equals only itself.
+    private static HashSet<Type> ModelRecords()
+    {
+        var seen = new HashSet<Type>();
+        var pending = new Stack<Type>([typeof(ContractModel)]);
+        while (pending.Count > 0)
+        {
+            var type = pending.Pop();
+            if (!seen.Add(type))
+                continue;
+
+            var constructor = PrimaryConstructor(type);
+            Assert.True(constructor is not null, $"{type} is not one of the model's records.");
+            Assert.True(typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(type), $"{type.Name} is not a record.");
+            foreach (var parameter in constructor!.GetParameters())
+            {
+                var fact = Nullable.GetUnderlyingType(parameter.ParameterType) ?? parameter.ParameterType;
+                if (fact.IsGenericType && fact.GetGenericTypeDefinition() == typeof(EquatableArray<>))
+                    fact = fact.GetGenericArguments()[0];
+                if (IsTextNumberOrFlag(fact) || fact.IsEnum)
+                    continue;
+
+                Assert.True(PrimaryConstructor(fact) is not null,
+                    $"{type.Name}.{parameter.Name} is a {parameter.ParameterType}, which does not compare by value.");
+                pending.Push(fact);
+            }
+        }
+
+        return seen;
+    }
+
+    // A copy of a part of a model in which one property of every record that has it is changed.
+    private static object Rewrite(object node, PropertyInfo target, Func<object, object> change)
+    {
+        var type = node.GetType();
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(EquatableArray<>))
+        {
+            var items = ((System.Collections.IEnumerable)node).Cast<object>().Select(item => Rewrite(item, target, change));
+            return typeof(ContractModelTests).GetMethod(nameof(ArrayOf), BindingFlags.Static | BindingFlags.NonPublic)!
+                .MakeGenericMethod(type.GetGenericArguments()[0]).Invoke(null, [items])!;
+        }
+
+        if (PrimaryConstructor(type) is not { } constructor)
+            return node;
+
+        return constructor.Invoke([.. constructor.GetParameters().Select(parameter =>
+        {
+            var property = type.GetProperty(parameter.Name!)!;
+            var value = property.GetValue(node);
+            if (value is not null)
+                value = Rewrite(value, target, change);
+            return value is not null && property.DeclaringType == target.DeclaringType && property.Name == target.Name
+                ? change(value)
+                : value;
+        })]);
+    }
+
+    private static object ArrayOf<T>(IEnumerable<object> items)
+        where T : IEquatable<T> => new EquatableArray<T>([.. items.Cast<T>()]);
+
+    // The constructor of one of the model's records that takes its facts, or null for any other type.
+    private static ConstructorInfo? PrimaryConstructor(Type type) =>
+        type.Namespace == typeof(ContractModel).Namespace && type.IsClass
+            ? type.GetConstructors().SingleOrDefault(constructor => constructor.GetParameters().Length > 0)
+            : null;
+
+    // An incremental generator keeps the model between runs and generates again only when it changes. So the model
+    // holds nothing that does not compare by value: ModelRecords fails on anything that does not.
+    [Fact]
+    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(8, ModelRecords().Count);
+
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Two_readings_of_a_contract_give_equal_models(string vector)
+    {
+        var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
+        var model = FromSource(source);
+
+        foreach (var again in new[] { FromSource(source), FromMetadata(source) })
+        {
+            Assert.NotSame(model, again);
+            Assert.True(model.Equals(again));
+            Assert.Equal(model.GetHashCode(), again.GetHashCode());
+        }
+
+        Assert.False(model.Equals(FromSource(Base)));
+    }
+
+    [Fact]
+    public void A_type_has_the_name_generated_CSharp_writes_and_whether_it_is_a_value_type()
+    {
+        const string Source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IGlobal
+            {
+                IOahuState<Top> Top { get; }
+                IOahuState<App.Deep.Mood?> Mood { get; }
+                IOahuState<App.Deep.Point?> Point { get; }
+                IOahuState<App.Deep.Shape> Shape { get; }
+                IOahuState<@namespace.@class.Inner> Inner { get; }
+            }
+
+            public sealed record Top(int Number);
+
+            namespace App.Deep
+            {
+                public enum Mood { Calm, Busy }
+
+                public readonly record struct Point(double X, double Y);
+
+                public abstract record Shape
+                {
+                    public sealed record Circle(double Radius) : Shape;
+                    public sealed record Nothing : Shape;
+                }
+            }
+
+            namespace @namespace
+            {
+                public static class @class
+                {
+                    public sealed record Inner(int Number);
+                }
+            }
+            """;
+
+        foreach (var model in new[] { FromSource(Source), FromMetadata(Source) })
+        {
+            Assert.Equal("global::IGlobal", model.QualifiedName);
+            Assert.Equal(
+                [
+                    ("Top", "global::Top", false),
+                    ("Mood", "global::App.Deep.Mood", true),
+                    ("Point", "global::App.Deep.Point", true),
+                    ("Shape", "global::App.Deep.Shape", false),
+                    ("Inner", "global::@namespace.@class.Inner", false),
+                ],
+                model.Types.Select(type => (type.Name, type.QualifiedName, type.IsValueType)));
+            Assert.Equal(
+                ["global::App.Deep.Shape.Circle", "global::App.Deep.Shape.Nothing"],
+                model.Types[3].Cases.Select(@case => @case.QualifiedName));
+        }
     }
 
     // A type the contract's own assembly declares under a framework type's name is that assembly's record. The model

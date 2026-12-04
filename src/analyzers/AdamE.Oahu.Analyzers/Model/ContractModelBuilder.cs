@@ -129,7 +129,7 @@ internal sealed class ContractModelBuilder
             Problem(first, $"The contract uses two types named {clash.Key}. Native code names a type by its name alone.");
         }
 
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types);
+        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract));
     }
 
     // The stream a property is, numbered and listed; or null after reporting why it is none.
@@ -315,7 +315,8 @@ internal sealed class ContractModelBuilder
         {
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
                 type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).Select(field => field.Name)
-                    .ToImmutableArray());
+                    .ToImmutableArray(),
+                QualifiedName(type), IsValueType: true);
             return type.Name;
         }
 
@@ -381,7 +382,8 @@ internal sealed class ContractModelBuilder
                 if (_next < _parameters.Length)
                     return _parameters[_next++];
 
-                _read.Add(new CaseModel(_holders[_read.Count].Name, _fields.ToImmutable()));
+                var holder = _holders[_read.Count];
+                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder)));
                 _fields.Clear();
                 _parameters = default;
             }
@@ -391,9 +393,14 @@ internal sealed class ContractModelBuilder
         internal void Add(FieldModel field) => _fields.Add(field);
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
-            ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty)
-            : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty);
+            ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
+                QualifiedName(type), type.IsValueType)
+            : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
+                QualifiedName(type), type.IsValueType);
     }
+
+    // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
+    private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
         known is not null && SymbolEqualityComparer.Default.Equals(type, known);
