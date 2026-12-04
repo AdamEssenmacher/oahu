@@ -76,10 +76,13 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Diagnostics
 
-The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A problem of one in a referenced assembly or project is reported on each contract that uses it. Each rule is on the [contracts page](contracts.md).
+The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A diagnostic can only be on the compilation's own source, so a problem of a type in a referenced assembly or project is reported on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
+| `OAHU001` | No instance property of a record or union has a `set` accessor. |
+| `OAHU002` | Only the property the compiler generates from a positional parameter has an `init` accessor. |
+| `OAHU003` | A record struct is `readonly`. |
 | `OAHU004` | A contract is not generic. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
@@ -113,7 +116,20 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU034` | A union that holds itself has a case that can be built. |
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
-| `OAHU037` | A keyed list's row is never nullable, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. |
+| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is never nullable. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 
-`OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
+### Rules that only source shows
+
+The model finds the same rules broken whether it reads a contract from source or from a compiled assembly, apart from what is listed here, which a compiled assembly does not record or does not show to another assembly. The analyzer reports each where the type is in source. Nothing checks them for a type in an assembly that was built without the analyzer.
+
+| ID | What only source shows |
+| --- | --- |
+| `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the reader no access with `InternalsVisibleTo`. |
+| `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
+| `OAHU007` | That a contract is `partial`. |
+| `OAHU025` | State that is private: a private field, a private stored property, and what a property stores through the `field` keyword. |
+| `OAHU026` | A copy constructor the record declares. |
+| `OAHU027` | What a case passes to its union's constructor. |
+| `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. |
+| `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |

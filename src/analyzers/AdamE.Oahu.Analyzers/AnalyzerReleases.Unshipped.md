@@ -2,9 +2,9 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|------
-OAHU001 | Contracts | Error | A contract record has an instance setter.
-OAHU002 | Contracts | Error | A contract record explicitly declares an init accessor.
-OAHU003 | Contracts | Error | A contract record struct must be readonly.
+OAHU001 | Contracts | Error | A contract record or union has an instance property with a set accessor.
+OAHU002 | Contracts | Error | A contract record or union declares an init accessor.
+OAHU003 | Contracts | Error | A contract record struct is not readonly.
 OAHU004 | Contracts | Error | A contract is generic.
 OAHU005 | Contracts | Error | A contract, or a type it is nested in, is not public or internal.
 OAHU006 | Contracts | Error | A contract declares a nested type.
@@ -38,5 +38,5 @@ OAHU033 | Contracts | Error | Two fields of a contract record have equal names, 
 OAHU034 | Contracts | Error | A union a contract uses has no case that can be built.
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
-OAHU037 | Contracts | Error | A keyed list's row is nullable, has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id.
+OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is nullable.
 OAHU038 | Contracts | Error | Nullable reference types are not enabled where a contract or a value it uses is declared.

@@ -91,6 +91,10 @@ public sealed class ValueGraphTests
         { "a union row whose case has a field named i_d", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text, int i_d) : BoardRow(Key);"], ["OAHU037 i_d"] },
         { "a union row with a field named Id", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow(string Key, int Id) : IOahuKeyed\n{\n    public sealed record Header(string Key, int Id, string Title) : BoardRow(Key, Id);\n\n    public sealed record Card(string Key, int Id, string Text) : BoardRow(Key, Id);\n}"], ["OAHU037 Id"] },
         { "a row that two keyed lists use", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow> Tasks { get; }\n    IOahuKeyedList<TaskRow> Done { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU037 Id"] },
+        { "a row with a field named Id that no keyed list uses", [Stream, Stream + "\n    IOahuState<Entry> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Id) : IOahuKeyed;"], ["OAHU037 Id"] },
+        { "a row in a field that implements its key otherwise", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Entry Entry);\n\npublic sealed record Entry(string Key, string Text) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
+        { "a union row with no Key parameter that a method takes", [Stream, Stream + "\n    void Pick(Choice choice);", Types, Types + "\n\npublic abstract record Choice : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record One(int N) : Choice;\n}"], ["OAHU037 Choice"] },
+        { "a row that no keyed list uses and may be null there, which keeps the rules", [Stream, Stream + "\n    IOahuState<Entry?> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Count) : IOahuKeyed;"], [] },
         { "a contract declared without nullable annotations", ["[OahuContract]", "#nullable disable\n[OahuContract]", "\npublic abstract record Tree", "#nullable restore\n\npublic abstract record Tree"], ["OAHU038 IScreen"] },
         { "a record declared without nullable annotations", ["public sealed record TaskRow(", "#nullable disable\npublic sealed record TaskRow(", "\npublic abstract record BoardRow", "#nullable restore\n\npublic abstract record BoardRow"], ["OAHU038 TaskRow"] },
         { "a record of values only declared without nullable annotations", ["public sealed record Tagged(Empty Mark, int Count);", "#nullable disable\npublic sealed record Tagged(Empty Mark, int Count);\n#nullable restore"], ["OAHU038 Tagged"] },
@@ -102,9 +106,11 @@ public sealed class ValueGraphTests
     private const string Stream = "IOahuKeyedList<BoardRow> Board { get; }";
     private const string Types = "    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}";
 
-    [Theory]
-    [MemberData(nameof(Broken))]
-    public async Task Each_rule_the_values_break_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    // Each broken contract, by what it breaks, for the tests that read it another way.
+    internal static IEnumerable<(string What, string Source)> BrokenSources =>
+        Broken.Select(row => (row.Data.Item1, Edited(row.Data.Item1, row.Data.Item2)));
+
+    private static string Edited(string what, string[] edits)
     {
         var source = Valid;
         for (var i = 0; i < edits.Length; i += 2)
@@ -113,7 +119,14 @@ public sealed class ValueGraphTests
             source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
         }
 
-        var diagnostics = await ValueDeclarationTests.Diagnostics(source);
+        return source;
+    }
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_the_values_break_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    {
+        var diagnostics = await ValueDeclarationTests.Diagnostics(Edited(what, edits));
 
         Assert.Equal(
             expected.Order(StringComparer.Ordinal),
@@ -202,7 +215,7 @@ public sealed class ValueGraphTests
     [Theory]
     [InlineData("public sealed record Value(string Name);", "OAHU038")]
     [InlineData("public readonly record struct Value(int X, int Y);", null)]
-    public async Task A_record_of_a_referenced_assembly_without_nullable_annotations_is_reported_on_the_contract(
+    public async Task A_record_of_a_referenced_assembly_without_nullable_annotations_is_reported_on_the_stream_that_uses_it(
         string declaration, string? expected)
     {
         var values = CSharpCompilation.Create(
@@ -236,7 +249,7 @@ public sealed class ValueGraphTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal(expected, diagnostic.Id);
         Assert.Equal(
-            "IScreen",
+            "Value",
             diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
     }
 }

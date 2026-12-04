@@ -6,6 +6,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal static class ContractRules
 {
+    internal const string NoSetters = "OAHU001";
+    internal const string NoDeclaredInit = "OAHU002";
+    internal const string ReadonlyRecordStructs = "OAHU003";
     internal const string NotGeneric = "OAHU004";
     internal const string Accessible = "OAHU005";
     internal const string NoNestedTypes = "OAHU006";

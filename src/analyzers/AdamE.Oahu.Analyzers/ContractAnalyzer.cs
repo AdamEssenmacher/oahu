@@ -15,6 +15,15 @@ namespace AdamE.Oahu.Analyzers;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ContractAnalyzer : DiagnosticAnalyzer
 {
+    private static readonly DiagnosticDescriptor NoSettersRule = new(
+        ContractRules.NoSetters, "A contract record's property has no setter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NoDeclaredInitRule = new(
+        ContractRules.NoDeclaredInit, "Only the positional property the compiler generates has an init accessor", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ReadonlyRecordStructsRule = new(
+        ContractRules.ReadonlyRecordStructs, "A contract record struct is readonly", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor NotGenericRule = new(
         ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -115,13 +124,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ListItems, "A list's item is not a record that is no bytes", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor RowsRule = new(
-        ContractRules.Rows, "A keyed list's row is keyed by its positional Key", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
+        NoSettersRule,
+        NoDeclaredInitRule,
+        ReadonlyRecordStructsRule,
         NotGenericRule,
         AccessibleRule,
         NoNestedTypesRule,
@@ -204,9 +216,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     }
 
     // Every problem of every contract in the compilation, as a diagnostic, by the type that owns it, each once. A
-    // problem of a record, a union or an enum is that type's, on what breaks the rule. A problem of something outside
-    // the compilation, in a referenced assembly or project, is each contract's that uses it, on the contract: a
-    // diagnostic can only be on the compilation's own source. Any other problem is its contract's.
+    // problem is on what breaks the rule, and is the record's, union's or enum's that is or has it, or else the
+    // contract's. A diagnostic can only be on the compilation's own source, so a problem of something outside it, in a
+    // referenced assembly or project, is on the nearest use of it in the compilation: the field of a record here, or
+    // the contract's stream or parameter.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, CancellationToken cancellationToken)
     {
@@ -219,16 +232,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
             foreach (var problem in problems)
             {
-                var location = problem.Symbol.Locations.FirstOrDefault(candidate =>
-                    candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
-                var owner = location is null ? contract : Owner(problem.Symbol, contract);
-                location ??= contract.Locations.First(candidate => candidate.IsInSource);
-                if (!reported.Add((problem.Rule, location, problem.Message)))
+                var (on, location) = problem.Uses.Prepend(problem.Symbol).Append(contract)
+                    .Select(symbol => (symbol, Location: symbol.Locations.FirstOrDefault(candidate =>
+                        candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))))
+                    .First(candidate => candidate.Location is not null);
+                var owner = Owner(on, contract);
+                if (!reported.Add((problem.Rule, location!, problem.Message)))
                     continue;
 
                 if (!owned.TryGetValue(owner, out var diagnostics))
                     owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location!, problem.Message));
             }
         }
 
