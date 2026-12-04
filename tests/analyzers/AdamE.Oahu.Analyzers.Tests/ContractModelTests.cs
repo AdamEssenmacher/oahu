@@ -207,8 +207,71 @@ public sealed class ContractModelTests
 
     // A type the contract's own assembly declares under a framework type's name is that assembly's record. The model
     // looks the framework's types up in the framework, so source and a compiled assembly give one signature.
+    public static TheoryData<string, string, string> Shadows => new()
+    {
+        {
+            "System", "TimeSpan", """
+            oahu 1 contract Clock
+            stream 0 state Lap: Lap
+            member 0 method Wait()
+            type Lap = record {Elapsed: TimeSpan, At: instant}
+            type TimeSpan = record {Label: string}
+            """
+        },
+        {
+            "System", "DateTimeOffset", """
+            oahu 1 contract Clock
+            stream 0 state Lap: Lap
+            member 0 method Wait()
+            type Lap = record {Elapsed: duration, At: DateTimeOffset}
+            type DateTimeOffset = record {Label: string}
+            """
+        },
+        {
+            "System.Threading", "CancellationToken", """
+            oahu 1 contract Clock
+            stream 0 state Lap: Lap
+            member 0 method Wait(until: CancellationToken)
+            type Lap = record {Elapsed: duration, At: instant}
+            type CancellationToken = record {Label: string}
+            """
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(Shadows))]
+    public void A_record_named_like_a_framework_type_is_a_record_in_source_and_in_a_compiled_assembly(
+        string space, string name, string signature)
+    {
+        var source = $$"""
+            using AdamE.Oahu;
+
+            namespace Shadow
+            {
+                [OahuContract]
+                public interface IClock
+                {
+                    IOahuState<Lap> Lap { get; }
+                    System.Threading.Tasks.Task Wait(System.Threading.CancellationToken until);
+                }
+
+                public sealed record Lap(System.TimeSpan Elapsed, System.DateTimeOffset At);
+            }
+
+            namespace {{space}}
+            {
+                public sealed record {{name}}(string Label);
+            }
+            """;
+
+        Assert.Equal(signature, FromSource(source).Signature);
+        Assert.Equal(signature, FromMetadata(source).Signature);
+    }
+
+    // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task,
+    // in source as in a compiled assembly.
     [Fact]
-    public void A_record_named_like_a_framework_type_is_a_record_in_source_and_in_a_compiled_assembly()
+    public void A_record_named_Task_is_not_a_task_in_source_or_in_a_compiled_assembly()
     {
         const string source = """
             using AdamE.Oahu;
@@ -218,26 +281,32 @@ public sealed class ContractModelTests
                 [OahuContract]
                 public interface IClock
                 {
-                    IOahuState<Lap> Lap { get; }
+                    System.Threading.Tasks.Task Wait();
                 }
-
-                public sealed record Lap(System.TimeSpan Elapsed, System.DateTimeOffset At);
             }
 
-            namespace System
+            namespace System.Threading.Tasks
             {
-                public sealed record TimeSpan(string Label);
+                public sealed record Task(string Label);
             }
             """;
-        const string signature = """
-            oahu 1 contract Clock
-            stream 0 state Lap: Lap
-            type Lap = record {Elapsed: TimeSpan, At: instant}
-            type TimeSpan = record {Label: string}
-            """;
+        var compiled = Compile(source);
+        using var image = new MemoryStream();
+        Assert.True(compiled.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
-        Assert.Equal(signature, FromSource(source).Signature);
-        Assert.Equal(signature, FromMetadata(source).Signature);
+        var (inSource, sourceProblems) = Build(compiled, "Shadow.IClock");
+        var (compiledModel, compiledProblems) = Build(referencing, "Shadow.IClock");
+
+        Assert.Null(inSource);
+        Assert.Null(compiledModel);
+        var problem = Assert.Single(sourceProblems);
+        Assert.Equal("Wait", problem.Symbol.Name);
+        Assert.Equal([problem.Message], compiledProblems.Select(compiledProblem => compiledProblem.Message));
     }
 
     // In source, a record struct with no fields is a record with no fields.
