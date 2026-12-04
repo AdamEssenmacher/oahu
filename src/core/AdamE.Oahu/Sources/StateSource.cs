@@ -65,7 +65,7 @@ namespace AdamE.Oahu;
 /// when it was thrown, and is not reported again. An <see cref="OahuFaultException"/> that another loop threw to the
 /// observer because it broke that loop's rules is a fault of this loop too. It is not thrown to the code that set the
 /// source or subscribed. In an app the fault ends the process inside the observer's call. Where it does not, as in a
-/// test whose fault sink returns from <see cref="Hosting.IOahuFaultSink.EndApp"/>, the other observers still receive the
+/// test whose fault sink returns from <see cref="Hosting.IOahuFaultSink.HandleFatalFault"/>, the other observers still receive the
 /// value in that delivery, as a faulted loop finishes the work already queued in the turn running.
 /// </para>
 /// <para>

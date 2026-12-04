@@ -5,8 +5,7 @@ AdamE.Oahu.Hosting.IOahuDispatcher.TryPost(System.Action! action) -> bool
 AdamE.Oahu.Hosting.IOahuFailureSink
 AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(System.Exception! exception) -> void
 AdamE.Oahu.Hosting.IOahuFaultSink
-AdamE.Oahu.Hosting.IOahuFaultSink.EndApp(AdamE.Oahu.OahuFaultException! end) -> void
-AdamE.Oahu.Hosting.IOahuFaultSink.ReportFault(System.Exception! exception) -> void
+AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> void
 AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
@@ -203,7 +202,7 @@ override sealed AdamE.Oahu.ListOp<T>.Remove.Equals(AdamE.Oahu.ListOp<T>? other) 
 override sealed AdamE.Oahu.ListOp<T>.Replace.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 static AdamE.Oahu.Hosting.OahuExporter.UnknownMember(int member) -> System.ArgumentOutOfRangeException!
 static AdamE.Oahu.Hosting.OahuExporter.UnknownStream(int stream) -> System.ArgumentOutOfRangeException!
-static AdamE.Oahu.Hosting.OahuLoop.EndProcess(AdamE.Oahu.OahuFaultException! end) -> void
+static AdamE.Oahu.Hosting.OahuLoop.EndProcess(System.Exception! cause) -> void
 static AdamE.Oahu.ListOp<T>.Clear.operator !=(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Clear.operator ==(AdamE.Oahu.ListOp<T>.Clear? left, AdamE.Oahu.ListOp<T>.Clear? right) -> bool
 static AdamE.Oahu.ListOp<T>.Insert.operator !=(AdamE.Oahu.ListOp<T>.Insert? left, AdamE.Oahu.ListOp<T>.Insert? right) -> bool

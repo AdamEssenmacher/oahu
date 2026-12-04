@@ -95,7 +95,6 @@ public sealed class LoopPostTests
         Assert.True(host.Loop.IsStopped);
         Assert.False(host.Loop.IsFaulted);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.Sink.Ends);
         Assert.Empty(host.FailFasts);
         Assert.Equal(1, host.Dispatcher.Refusals);
 
@@ -174,8 +173,7 @@ public sealed class LoopPostTests
         // The faulted loop does not run the work posted after it.
         host.Dispatcher.RunNext();
         Assert.Empty(_log);
-        var end = host.Sink.TakeEnd();
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
@@ -192,7 +190,7 @@ public sealed class LoopPostTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Equal(["pump returned"], _log);
         Assert.Equal(0, host.Dispatcher.PostedCount);
@@ -226,7 +224,7 @@ public sealed class LoopPostTests
         Assert.Empty(_log);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("off the loop's thread", fault.Message);
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -407,7 +405,7 @@ public sealed class LoopPostTests
 
         // The entry goes on after the fault, and so does the turn, with the entries already queued. The work that
         // waited for the run to end is dropped: the loop is faulted.
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Equal(["a", "pump returned", "b"], _log);
         Assert.False(host.Loop.IsTurnRunning);
