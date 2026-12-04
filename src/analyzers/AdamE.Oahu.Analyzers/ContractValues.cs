@@ -28,11 +28,18 @@ internal sealed class ContractValues
         Keyed = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyed");
         Unit = core.GetTypeByMetadataName("AdamE.Oahu.OahuUnit");
         Color = core.GetTypeByMetadataName("AdamE.Oahu.OahuColor");
-        Task = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
-        CancellationToken = compilation.GetTypeByMetadataName("System.Threading.CancellationToken");
-        DateTimeOffset = compilation.GetTypeByMetadataName("System.DateTimeOffset");
-        TimeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
+        var framework = Framework(compilation);
+        Task = framework.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        CancellationToken = framework.GetTypeByMetadataName("System.Threading.CancellationToken");
+        DateTimeOffset = framework.GetTypeByMetadataName("System.DateTimeOffset");
+        TimeSpan = framework.GetTypeByMetadataName("System.TimeSpan");
     }
+
+    // The framework's own types are looked up in the assembly that defines object. A compilation looks a name up in
+    // its own assembly first, so a type the contract's assembly declares under a framework type's name would otherwise
+    // be taken for the framework's in source, and not in a compiled assembly.
+    private static IAssemblySymbol Framework(Compilation compilation) =>
+        compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
 
     internal INamedTypeSymbol List => _list;
 
@@ -78,7 +85,8 @@ internal sealed class ContractValues
         }
 
         return new ContractValues(
-            attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable(), core, compilation);
+            attribute, list, Framework(compilation).GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable(), core,
+            compilation);
     }
 
     internal bool IsContract(INamedTypeSymbol type) =>
