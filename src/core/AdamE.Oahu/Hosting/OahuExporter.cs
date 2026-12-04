@@ -432,8 +432,8 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask(ReadOnlySpan<byte> argument, Func<CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
+        var closing = Closing();
         StartCall(argument);
-        var closing = _closing ??= new CancellationTokenSource();
         Task? task;
         try
         {
@@ -465,8 +465,10 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
+
+        // Before the value is read: a reader that closes the screen cancels the token the method is given.
+        var closing = Closing();
         var value = StartCall(argument, read);
-        var closing = _closing ??= new CancellationTokenSource();
         Task? task;
         try
         {
@@ -512,6 +514,9 @@ public abstract class OahuExporter : IDisposable
         _calling = false;
     }
 
+    // The source of the screen's token, made at the first call that takes it. The dispose cancels it.
+    private CancellationTokenSource Closing() => _closing ??= new CancellationTokenSource();
+
     // A cancellation is expected once the screen's token is cancelled, whatever token it carries.
     private void ReportUnlessClosed(Exception failure, CancellationTokenSource closing)
     {
@@ -522,6 +527,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     // Reports the outcome of a method's task: now if it has ended, or through the loop, on its thread, once it ends.
+    // A task still running holds only the loop and the screen's token source, not the exporter: a method can outlive its
+    // screen, and the screen, its sink and its view model are not kept for it.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -529,17 +536,17 @@ public abstract class OahuExporter : IDisposable
 
         if (task.IsCompleted)
         {
-            ReportOutcome(task, closing);
+            ReportOutcome(_loop, task, closing);
             return;
         }
 
         task.ContinueWith(
             static (ended, state) =>
             {
-                var (exporter, closing) = ((OahuExporter, CancellationTokenSource?))state!;
-                exporter._loop.Post(() => exporter.ReportOutcome(ended, closing));
+                var (loop, closing) = ((OahuLoop, CancellationTokenSource?))state!;
+                loop.Post(() => ReportOutcome(loop, ended, closing));
             },
-            (this, closing),
+            (_loop, closing),
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -548,7 +555,7 @@ public abstract class OahuExporter : IDisposable
     // On the loop's thread. What awaiting the task throws is the failure. Once the screen's token is cancelled, for a
     // method that takes it, a cancellation is not, and neither is a task that failed with cancellations only: the
     // first exception that is not one is reported instead, so that a real failure is not hidden behind them.
-    private void ReportOutcome(Task task, CancellationTokenSource? closing)
+    private static void ReportOutcome(OahuLoop loop, Task task, CancellationTokenSource? closing)
     {
         if (task.IsCompletedSuccessfully)
             return;
@@ -581,7 +588,7 @@ public abstract class OahuExporter : IDisposable
         }
 
         if (failure is not null)
-            _loop.ReportFailure(failure);
+            loop.ReportFailure(failure);
     }
 
     private Subscription Opening() =>

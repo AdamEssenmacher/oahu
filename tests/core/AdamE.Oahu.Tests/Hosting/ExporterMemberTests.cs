@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -19,6 +20,7 @@ public sealed class ExporterMemberTests
     private const int Find = 5;
     private const int CallsNothing = 6;
     private const int CallsTwice = 7;
+    private const int FindClosing = 8;
 
     private static readonly byte[] NoValue = [];
 
@@ -418,6 +420,47 @@ public sealed class ExporterMemberTests
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
 
+    // A method still running after its screen closed holds the loop and the screen's token source, and nothing of the
+    // screen: not the exporter, its sink or its view model.
+    [Theory]
+    [InlineData(Save)]
+    [InlineData(Refresh)]
+    public void A_method_still_running_keeps_nothing_of_its_closed_screen_alive_and_its_failure_is_still_reported(int member)
+    {
+        using var host = new LoopHarness();
+        var pending = new TaskCompletionSource();
+        var closed = RunAndClose(member, pending.Task);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(closed.IsAlive, "The closed screen's exporter is still reachable.");
+        var broken = new InvalidOperationException("Broken after the close.");
+        pending.SetException(broken);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_reader_that_closes_the_screen_in_the_first_call_that_takes_the_token_gives_the_method_a_cancelled_token()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var tokens = new List<CancellationToken>();
+        screen.ViewModel.RefreshTask = token =>
+        {
+            tokens.Add(token);
+            return Task.CompletedTask;
+        };
+
+        screen.Exporter.Run(FindClosing, StringBytes("a"));
+
+        Assert.Equal(["Find:a"], screen.ViewModel.Calls);
+        Assert.True(Assert.Single(tokens).IsCancellationRequested);
+        AssertNothingWentWrong(host);
+    }
+
     [Theory]
     [InlineData("disposed")]
     [InlineData("stopped")]
@@ -648,6 +691,19 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // Opens a screen, calls the member, whose method returns the task, and closes the screen. Only a weak reference to
+    // its exporter is left.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference RunAndClose(int member, Task task)
+    {
+        var screen = new Screen();
+        screen.ViewModel.SaveTask = () => task;
+        screen.ViewModel.RefreshTask = _ => task;
+        screen.Exporter.Run(member, NoValue);
+        screen.Exporter.Dispose();
+        return new WeakReference(screen.Exporter);
+    }
+
     private static byte[] IntBytes(int value) =>
         new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteInt(value)).ToArray();
 
@@ -757,6 +813,18 @@ public sealed class ExporterMemberTests
                 case CallsTwice:
                     Call(argument, viewModel.Increment);
                     Call(argument, viewModel.Increment);
+                    break;
+                case FindClosing:
+                    // A reader that closes the screen as it reads, on the first call that takes the token.
+                    CallTask(
+                        argument,
+                        (ref OahuReader reader) =>
+                        {
+                            var text = reader.ReadString();
+                            Dispose();
+                            return text;
+                        },
+                        viewModel.Find);
                     break;
                 default:
                     throw UnknownMember(member);
