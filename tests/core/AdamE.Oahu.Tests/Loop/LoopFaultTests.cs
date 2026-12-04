@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Wire;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
 
@@ -247,6 +248,40 @@ public sealed class LoopFaultTests
 
         Assert.Equal(0, allocated);
         Assert.Single(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void The_end_of_the_app_gives_the_message_of_an_exception_of_Oahus_own_and_only_the_type_of_any_other()
+    {
+        const string Start = "An Oahu fault ended the app: ";
+        const string SinkThrew = " The fault sink threw System.InvalidOperationException as it handled it.";
+
+        // What the reader throws for bytes that are not a value is Oahu's own type, sealed, with a message Oahu wrote.
+        var format = Assert.Throws<OahuFormatException>(() =>
+        {
+            var reader = new OahuReader([]);
+            reader.ReadInt();
+        });
+        using (var host = new LoopHarness())
+        {
+            host.Sink.Throws = true;
+            host.Loop.RaiseFault(format);
+
+            Assert.Equal([Start + "AdamE.Oahu.Wire.OahuFormatException: " + format.Message + SinkThrew], host.FailFasts);
+            Assert.Equal(
+                Start + "AdamE.Oahu.Wire.OahuFormatException: " + format.Message,
+                host.Loop.GetFirstFault()!.Message);
+        }
+
+        // Its base type can be the app's, so it is named by its type alone, as any other fault is.
+        using (var host = new LoopHarness())
+        {
+            host.Sink.Throws = true;
+            host.Loop.RaiseFault(new FormatException("The app's own."));
+
+            Assert.Equal([Start + "System.FormatException." + SinkThrew], host.FailFasts);
+            Assert.Equal(Start + "System.FormatException.", host.Loop.GetFirstFault()!.Message);
+        }
     }
 
     [Fact]

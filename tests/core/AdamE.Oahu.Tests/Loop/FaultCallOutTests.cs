@@ -1334,10 +1334,10 @@ public sealed class FaultCallOutTests
         /// <summary>Runs inside <see cref="OpenStream"/>, before the stream is subscribed to.</summary>
         public Action? Opening { get; set; }
 
-        protected override IDisposable OpenStream(int number)
+        protected override IDisposable? OpenStream(int number)
         {
             if (number < 0 || number >= streams.Length)
-                throw UnknownStream(number);
+                return null;
 
             Opening?.Invoke();
             return Forward(number, streams[number], (writer, value) =>

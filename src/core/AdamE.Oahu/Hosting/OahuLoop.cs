@@ -611,9 +611,11 @@ public sealed class OahuLoop : IDisposable
     /// </para>
     /// <para>
     /// It reads nothing of the fault but the name of its type, which runs none of the app's code, and for an
-    /// <see cref="OahuFaultException"/>, the message Oahu wrote. The message is "An Oahu fault ended the app: ", then
-    /// the type's full name, then that message if there is one. It runs no handlers: it does not raise
-    /// <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see the fault, and
+    /// <see cref="OahuFaultException"/> or an <see cref="Wire.OahuFormatException"/>, the message Oahu wrote. The
+    /// message is "An Oahu fault ended the app: ", then the type's full name, then that message if there is one. Any
+    /// other fault, such as what a codec let go from the writer, is named by its type alone. It runs no handlers: it
+    /// does not raise <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see
+    /// the fault, and
     /// nothing the app does keeps the process running. So the fault's own <see cref="Exception.Message"/> and
     /// <see cref="Exception.ToString"/> cannot keep it from ending, whatever they would do. A host that wants the
     /// platform's crash reporting to see the fault implements <see cref="IOahuFaultSink.HandleFatalFault"/>, which has
@@ -634,9 +636,10 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The message of the end of the app for the cause. It names the cause's type, and runs no code of the app's: it reads
-    // the message only of an OahuFaultException, a sealed type whose message Oahu wrote.
+    // the message only of an exception of Oahu's own, a sealed type that only Oahu creates, with a message Oahu wrote.
     private static string EndMessage(Exception cause) =>
-        "An Oahu fault ended the app: " + TypeName(cause) + (cause is OahuFaultException ours ? ": " + ours.Message : ".");
+        "An Oahu fault ended the app: " + TypeName(cause) +
+        (cause is OahuFaultException or Wire.OahuFormatException ? ": " + cause.Message : ".");
 
     // The full name of the exception's type. It runs no code of the app's.
     private static string TypeName(Exception exception)

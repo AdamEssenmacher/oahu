@@ -483,18 +483,15 @@ public sealed class ExporterTests
             Assert.Empty(screen.Sink.Messages);
         }
 
-        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number that
-        // names no stream is thrown by the exporter of the contract, with what UnknownStream gave it.
-        if (rule == "unknown")
-        {
-            Assert.IsType<ArgumentOutOfRangeException>(fault);
-            return;
-        }
-
+        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number the
+        // contract's exporter does not know, and a stream it opens nothing for, are both a null from OpenStream.
         var expected = rule switch
         {
             "twice" => $"Stream {Count} is subscribed already.",
-            "null" => $"OpenStream returned null for stream {Null}.",
+            "unknown" => "OpenStream returned null for stream 99: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
+                "the exporter opened nothing for it.",
             "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
             "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
             "connect twice" => "The exporter already has its sink. A screen has one sink.",
@@ -777,13 +774,13 @@ public sealed class ExporterTests
     {
         public const int UnsubscribesWhileWriting = 77;
 
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteString(value)),
             Rows => ForwardList(stream, viewModel.Rows, WriteRow),
             Held => Forward(stream, viewModel.Held, static (writer, value) => writer.WriteString(value)),
-            Null => null!,
+            Null => null,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
             Custom => Forward(stream, viewModel.Custom, (writer, value) =>
@@ -793,7 +790,7 @@ public sealed class ExporterTests
                 writer.WriteCount(value);
             }),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
-            _ => throw UnknownStream(stream),
+            _ => null,
         };
     }
 

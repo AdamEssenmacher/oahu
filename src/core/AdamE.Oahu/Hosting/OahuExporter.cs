@@ -114,7 +114,9 @@ public abstract class OahuExporter : IDisposable
             try
             {
                 var opened = OpenStream(stream)
-                    ?? throw new OahuFaultException($"OpenStream returned null for stream {stream}.");
+                    ?? throw new OahuFaultException(
+                        $"OpenStream returned null for stream {stream}: the contract has no stream with that number, " +
+                        "or the exporter opened nothing for it.");
                 subscription.Opened(opened);
             }
             catch
@@ -202,9 +204,11 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Opens the stream a number names, with <see cref="Forward"/> or <see cref="ForwardList"/>.</summary>
     /// <param name="stream">The stream's number in its contract.</param>
-    /// <returns>What <see cref="Forward"/> or <see cref="ForwardList"/> returned.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The number names no stream: throw <see cref="UnknownStream"/>.</exception>
-    protected abstract IDisposable OpenStream(int stream);
+    /// <returns>
+    /// What <see cref="Forward"/> or <see cref="ForwardList"/> returned, or <see langword="null"/> when the number
+    /// names no stream of the contract. <see cref="Subscribe"/> raises the fault for that.
+    /// </returns>
+    protected abstract IDisposable? OpenStream(int stream);
 
     /// <summary>Subscribes to a state, an editable or events, and sends each value it delivers to the sink.</summary>
     /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
@@ -234,12 +238,6 @@ public abstract class OahuExporter : IDisposable
         ArgumentNullException.ThrowIfNull(writeRow);
         return list.Subscribe(new BatchObserver<T>(this, Opening(), stream, writeRow));
     }
-
-    /// <summary>The exception <see cref="OpenStream"/> throws for a number that names no stream.</summary>
-    /// <param name="stream">The number.</param>
-    /// <returns>The exception to throw.</returns>
-    protected static ArgumentOutOfRangeException UnknownStream(int stream) =>
-        new(nameof(stream), stream, "The contract has no stream with this number.");
 
     private Subscription Opening() =>
         _opening ?? throw new InvalidOperationException("Forward and ForwardList are called from OpenStream only.");
