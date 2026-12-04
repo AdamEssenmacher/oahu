@@ -623,10 +623,13 @@ public sealed class OahuLoop : IDisposable
     /// An app's own <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> cannot keep the process running.
     /// </para>
     /// <para>
-    /// The first call is the one that ends the process, and the event is raised once. A call made inside it, by a
-    /// handler of the event that raised a fault of its own, fails fast at once with the end of the app the process
-    /// is already ending with. A call on another thread waits there for the process to end, so that the handlers
-    /// finish recording the first crash.
+    /// The first call is the one that ends the process, and the event is raised once. It makes the calling thread a
+    /// foreground thread first, so that the process cannot exit normally while the handlers run, as it could on a
+    /// background thread when the app's main method returns. A call made inside it, by a handler of the event that
+    /// raised a fault of its own, fails fast at once with the end of the app the process is already ending with. A
+    /// call on another thread waits there, so that the handlers can finish recording the first crash, but for five
+    /// seconds at most, and then fails fast itself with the first end of the app: a handler that waits for that
+    /// thread cannot keep the process from ending.
     /// </para>
     /// </remarks>
     /// <param name="end">The end of the app, as <see cref="IOahuFaultSink.EndApp"/> received it.</param>
@@ -699,8 +702,8 @@ public sealed class OahuLoop : IDisposable
         if (ReferenceEquals(t_current, this))
             DropWork();
 
-        var message = "An Oahu fault ended the app: " + Describe(fault);
-        Exception inner = fault;
+        // Reported before anything of the fault's own is read: its Message is the app's code, and can raise another fault,
+        // which would end the app before this one reached the sink.
         Exception? reportFailure = null;
         try
         {
@@ -708,10 +711,16 @@ public sealed class OahuLoop : IDisposable
         }
         catch (Exception sinkFailure)
         {
+            reportFailure = sinkFailure;
+        }
+
+        var message = "An Oahu fault ended the app: " + Describe(fault);
+        Exception inner = fault;
+        if (reportFailure is not null)
+        {
             message += " The fault sink threw when the fault was reported; the inner exceptions are the fault and " +
                 "what the sink threw.";
-            inner = new AggregateException(fault, sinkFailure);
-            reportFailure = sinkFailure;
+            inner = new AggregateException(fault, reportFailure);
         }
 
         var isFirst = ReferenceEquals(Volatile.Read(ref _firstCause), fault);

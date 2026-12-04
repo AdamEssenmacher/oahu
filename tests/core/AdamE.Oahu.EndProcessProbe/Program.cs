@@ -10,14 +10,22 @@ using AdamE.Oahu.Hosting;
 var scenario = args.Length == 1 ? args[0] : "";
 var loopsThread = Environment.CurrentManagedThreadId;
 var dispatcher = new Dispatcher();
-IOahuFaultSink sink = scenario == "a sink of its own" ? new FlushingSink() : new ReportOnlySink();
+var reports = new ReportCount();
+IOahuFaultSink sink = scenario == "a sink of its own" ? new FlushingSink() : new ReportOnlySink(reports);
 using var loop = new OahuLoop(dispatcher, sink);
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
 {
     if (value == 1)
         throw new InvalidOperationException("The observer broke.");
+    if (value == 9)
+    {
+        // Its Message raises another fault: an observer of another source that throws.
+        throw new FaultWithMessage(() => new StateSource<int>(0).Subscribe(
+            new Observer(_ => throw new InvalidOperationException("Raised as the message was read."))));
+    }
 }));
+using var handlerStarted = new ManualResetEventSlim();
 
 var handlerRuns = 0;
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -38,8 +46,22 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             Output.Say("THE HANDLER WENT ON");
             break;
         case "two threads at once":
-            // Long enough for the other thread's fault to arrive while this one is being recorded.
-            Thread.Sleep(500);
+            // Until the other thread's fault has arrived, while this one is being recorded.
+            if (!reports.Second.Wait(TimeSpan.FromSeconds(30)))
+                Output.Say("THE OTHER THREAD NEVER REPORTED");
+            break;
+        case "a background fault as the app exits":
+            // The app's main method returns while this handler runs.
+            handlerStarted.Set();
+            Thread.Sleep(300);
+            Output.Say("HANDLER DONE");
+            break;
+        case "a handler that waits for a thread that faults":
+            // A crash reporter that hands work to a thread and waits for it, and that thread faults too.
+            var worker = new Thread(() => source.Set(3));
+            worker.Start();
+            worker.Join();
+            Output.Say("THE HANDLER WENT ON");
             break;
     }
 };
@@ -63,6 +85,21 @@ switch (scenario)
         break;
     case "two threads at once":
         OnThreads(2, number => source.Set(2 + number));
+        break;
+    case "a background fault as the app exits":
+        // The UI thread has stopped taking work, as while the app shuts down, and a background thread faults.
+        dispatcher.Refuses = true;
+        source.Set(5);
+        new Thread(() => source.Set(6)) { IsBackground = true }.Start();
+        handlerStarted.Wait();
+        break;
+    case "a handler that waits for a thread that faults":
+        source.Set(1);
+        dispatcher.RunPosted();
+        break;
+    case "a fault whose Message raises another":
+        source.Set(9);
+        dispatcher.RunPosted();
         break;
     default:
         Output.Say("UNKNOWN SCENARIO");
@@ -117,8 +154,14 @@ internal sealed class Dispatcher : IOahuDispatcher
     /// <summary>Whether a posted action is running now.</summary>
     public bool IsRunning { get; private set; }
 
+    /// <summary>When set, it refuses work, as a UI thread does while the app shuts down.</summary>
+    public bool Refuses { get; set; }
+
     public bool TryPost(Action action)
     {
+        if (Refuses)
+            return false;
+
         lock (_posted)
             _posted.Enqueue(action);
         return true;
@@ -155,10 +198,44 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
     }
 }
 
-// Only the report: the interface's own EndApp ends the process.
-internal sealed class ReportOnlySink : IOahuFaultSink
+// Only the report: the interface's own EndApp ends the process. It reads nothing of the fault but its type.
+internal sealed class ReportOnlySink(ReportCount reports) : IOahuFaultSink
 {
-    public void ReportFault(Exception exception) => Output.Say("REPORTED " + exception.GetType().Name);
+    public void ReportFault(Exception exception)
+    {
+        Output.Say("REPORTED " + exception.GetType().Name);
+        reports.Add();
+    }
+}
+
+internal sealed class ReportCount
+{
+    private int _count;
+
+    // Set once a second fault has been reported.
+    public ManualResetEventSlim Second { get; } = new();
+
+    public void Add()
+    {
+        if (Interlocked.Increment(ref _count) == 2)
+            Second.Set();
+    }
+}
+
+// A fault whose Message runs the app's code.
+internal sealed class FaultWithMessage(Action reading) : Exception
+{
+    private int _reads;
+
+    public override string Message
+    {
+        get
+        {
+            if (Interlocked.Increment(ref _reads) == 1)
+                reading();
+            return "Read.";
+        }
+    }
 }
 
 // A host's sink that does something of its own first, then ends the process the same way.

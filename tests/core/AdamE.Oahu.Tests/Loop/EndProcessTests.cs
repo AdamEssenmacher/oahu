@@ -90,6 +90,50 @@ public sealed class EndProcessTests
     }
 
     [Fact]
+    public void A_background_fault_as_the_app_exits_keeps_the_process_alive_until_the_fault_ends_it()
+    {
+        var (exitCode, output, error) = RunProbe("a background fault as the app exits");
+
+        // The app's main method returned while the handler ran, and the process waited for it.
+        Assert.Contains("RETURNED", output);
+        Assert.Contains("HANDLER DONE", output);
+        AssertEnded(exitCode, error, OffThread);
+    }
+
+    [Fact]
+    public void A_handler_that_waits_for_a_thread_that_faults_cannot_keep_the_process_from_ending()
+    {
+        var (exitCode, output, error) = RunProbe("a handler that waits for a thread that faults");
+
+        // The other thread's fault is reported. It waits for the first to end the process, then ends it itself, with
+        // the first fault, and the handlers do not run for it.
+        Assert.Equal(
+            [
+                "REPORTED InvalidOperationException",
+                "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True",
+                "REPORTED OahuFaultException",
+            ],
+            output);
+        AssertEnded(exitCode, error, Fault);
+    }
+
+    [Fact]
+    public void A_fault_whose_Message_raises_another_reaches_the_sink_first()
+    {
+        var (exitCode, output, error) = RunProbe("a fault whose Message raises another");
+
+        // Both reach the sink, the first first. Reading the first's message raised the second, which ends the process.
+        Assert.Equal(
+            [
+                "REPORTED FaultWithMessage",
+                "REPORTED InvalidOperationException",
+                "HANDLER 1|OahuFaultException|InvalidOperationException|the loop's thread|in a turn: True",
+            ],
+            output);
+        AssertEnded(exitCode, error, "An Oahu fault ended the app: System.InvalidOperationException: Raised as the message was read.");
+    }
+
+    [Fact]
     public void A_sink_of_its_own_that_calls_EndProcess_last_ends_the_process_the_same_way()
     {
         var (exitCode, output, error) = RunProbe("a sink of its own");

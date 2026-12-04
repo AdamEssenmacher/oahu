@@ -401,12 +401,13 @@ public sealed class LoopFaultTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Ending_the_process_raises_the_unhandled_exception_event_then_fails_fast_even_if_raising_throws(
+    public void Ending_the_process_keeps_it_alive_raises_the_unhandled_exception_event_then_fails_fast_even_if_raising_throws(
         bool raisingThrows)
     {
         var end = new OahuFaultException("The end.");
         var calls = new List<string>();
         var ending = new ProcessEnding(
+            () => calls.Add("keep alive"),
             exception =>
             {
                 Assert.Same(end, exception);
@@ -420,11 +421,11 @@ public sealed class LoopFaultTests
                 Assert.Same(end, exception);
                 calls.Add("fail fast");
             },
-            () => calls.Add("wait"));
+            _ => calls.Add("wait"));
 
         ending.End(end);
 
-        Assert.Equal(["raise", "fail fast"], calls);
+        Assert.Equal(["keep alive", "raise", "fail fast"], calls);
     }
 
     [Fact]
@@ -435,6 +436,7 @@ public sealed class LoopFaultTests
         var calls = new List<string>();
         ProcessEnding? ending = null;
         ending = new ProcessEnding(
+            () => { },
             exception =>
             {
                 calls.Add("raise " + ((Exception)exception).Message);
@@ -448,25 +450,30 @@ public sealed class LoopFaultTests
                 Assert.Equal(exception.Message, message);
                 calls.Add("fail fast " + message);
             },
-            () => calls.Add("wait"));
+            _ => calls.Add("wait"));
 
         ending.End(first);
 
-        // The handlers ran once, for the first end, and the process ends with it. In a process the first fail-fast
-        // does not return; the stand-in does, so the outer call's is recorded too.
+        // The handlers ran once, for the first end, and the process ends with it, without waiting. In a process the
+        // first fail-fast does not return; the stand-in does, so the outer call's is recorded too.
         Assert.Equal(["raise The first end.", "fail fast The first end.", "fail fast The first end."], calls);
     }
 
-    [Fact]
-    public void A_fault_on_another_thread_while_the_process_is_ending_waits_and_raises_nothing()
+    [Theory]
+    [InlineData("the time is up")]
+    [InlineData("the wait is interrupted")]
+    public void A_fault_on_another_thread_while_the_process_is_ending_waits_a_while_then_ends_it_with_the_first_end(
+        string how)
     {
         var first = new OahuFaultException("The first end.");
         var second = new OahuFaultException("Another thread's.");
         var calls = new List<string>();
-        ProcessEnding? ending = null;
         var thread = Environment.CurrentManagedThreadId;
         var waitedOn = 0;
+        var waitedFor = TimeSpan.Zero;
+        ProcessEnding? ending = null;
         ending = new ProcessEnding(
+            () => { },
             exception =>
             {
                 lock (calls)
@@ -480,19 +487,67 @@ public sealed class LoopFaultTests
                 lock (calls)
                     calls.Add("fail fast " + message);
             },
-            () =>
+            time =>
             {
                 waitedOn = Environment.CurrentManagedThreadId;
+                waitedFor = time;
                 lock (calls)
                     calls.Add("wait");
+                if (how == "the wait is interrupted")
+                    throw new ThreadInterruptedException();
             });
 
         ending.End(first);
 
-        // In a process the wait never ends: the first thread's fail-fast ends the process under it.
-        Assert.Equal(["raise The first end.", "wait", "fail fast The first end."], calls);
+        // In a process the first thread's fail-fast ends it while the other waits, unless its handlers take longer than
+        // the wait, or wait for that thread. Then the other thread ends it, with the first end, and raises nothing.
+        Assert.Equal(["raise The first end.", "wait", "fail fast The first end.", "fail fast The first end."], calls);
         Assert.NotEqual(0, waitedOn);
         Assert.NotEqual(thread, waitedOn);
+        Assert.Equal(ProcessEnding.ReportingTime, waitedFor);
+    }
+
+    [Fact]
+    public void The_process_waits_five_seconds_at_most_for_another_thread_to_end_it()
+    {
+        Assert.Equal(TimeSpan.FromSeconds(5), ProcessEnding.ReportingTime);
+    }
+
+    [Fact]
+    public void A_fault_is_reported_before_its_own_Message_is_read()
+    {
+        using var host = new LoopHarness();
+        var reportedWhenRead = -1;
+        var fault = new FaultWithMessage(() => reportedWhenRead = host.Sink.Faults.Count);
+
+        host.Loop.RaiseFault(fault);
+
+        Assert.Equal(1, reportedWhenRead);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void A_fault_whose_Message_raises_another_reaches_the_sink_before_the_other()
+    {
+        using var host = new LoopHarness();
+        var second = new InvalidOperationException("Raised by the Message getter.");
+        var first = new FaultWithMessage(() => host.Loop.RaiseFault(second));
+
+        host.Loop.RaiseFault(first);
+
+        Assert.Equal([first, second], host.Sink.Faults);
+    }
+
+    private sealed class FaultWithMessage(Action reading) : Exception
+    {
+        public override string Message
+        {
+            get
+            {
+                reading();
+                return "Read.";
+            }
+        }
     }
 
     [Fact]
