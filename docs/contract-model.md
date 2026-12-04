@@ -76,7 +76,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Diagnostics
 
-The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A problem of one in a referenced assembly or project is reported on each contract that uses it. Each rule is on the [contracts page](contracts.md).
+The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A diagnostic can only be on the compilation's own source, so a problem of a type in a referenced assembly or project is reported on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
@@ -101,3 +101,11 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
+
+### Rules that only source shows
+
+The model finds the same rules broken whether it reads a contract from source or from a compiled assembly, apart from the ones listed here, which a compiled assembly does not record. The analyzer reports each where the contract is declared. Nothing checks them for a type in an assembly that was built without the analyzer.
+
+| ID | What only source shows |
+| --- | --- |
+| `OAHU007` | That a contract is `partial`. |

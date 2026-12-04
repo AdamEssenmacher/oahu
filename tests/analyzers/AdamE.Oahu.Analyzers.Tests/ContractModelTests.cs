@@ -172,7 +172,7 @@ public sealed class ContractModelTests
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
-        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "The contract uses the types Other.Query and Base.Query," },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
         { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
         { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
