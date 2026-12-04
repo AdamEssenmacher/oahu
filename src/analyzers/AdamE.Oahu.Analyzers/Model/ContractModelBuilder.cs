@@ -50,7 +50,11 @@ internal sealed class ContractModelBuilder
     private ContractModel Read(INamedTypeSymbol contract)
     {
         var streams = ImmutableArray.CreateBuilder<StreamModel>();
-        var members = ImmutableArray.CreateBuilder<MemberModel>();
+
+        // The members in declaration order: each method, and each editable, whose edit is a member at its place. A
+        // method's value is read only after every stream's, so that the types are reached streams first, then members,
+        // whichever is declared first.
+        var declared = new List<(ISymbol Member, int EditedStream)>();
 
         if (contract.IsGenericType)
             Problem(contract, "A contract is not generic.");
@@ -64,10 +68,11 @@ internal sealed class ContractModelBuilder
             switch (member)
             {
                 case IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }:
-                    ReadStream(property, streams, members);
+                    if (ReadStream(property, streams) is { Kind: StreamKind.Editable } editable)
+                        declared.Add((property, editable.Number));
                     break;
                 case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
-                    ReadMethod(method, members);
+                    declared.Add((method, -1));
                     break;
                 case IMethodSymbol { MethodKind: MethodKind.PropertySet, AssociatedSymbol: { } setProperty }:
                     Problem(setProperty, $"Stream {setProperty.Name} has a setter. A stream is a get-only property.");
@@ -87,6 +92,16 @@ internal sealed class ContractModelBuilder
             }
         }
 
+        var members = ImmutableArray.CreateBuilder<MemberModel>();
+        foreach (var (member, editedStream) in declared)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            if (member is IMethodSymbol method)
+                ReadMethod(method, members);
+            else
+                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false, false));
+        }
+
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         foreach (var clash in types.GroupBy(type => type.Name, StringComparer.Ordinal).Where(group => group.Count() > 1))
         {
@@ -97,14 +112,14 @@ internal sealed class ContractModelBuilder
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types);
     }
 
-    private void ReadStream(
-        IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, ImmutableArray<MemberModel>.Builder members)
+    // The stream a property is, numbered and listed; or null after reporting why it is none.
+    private StreamModel? ReadStream(IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams)
     {
         if (property.IsStatic || property.IsIndexer || property.Type is not INamedTypeSymbol { IsGenericType: true } type)
         {
             Problem(property, $"Property {property.Name} is not a stream. A stream is an instance property of type " +
                 "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>.");
-            return;
+            return null;
         }
 
         var definition = type.OriginalDefinition;
@@ -121,16 +136,15 @@ internal sealed class ContractModelBuilder
         {
             Problem(property, $"Property {property.Name} is not a stream. A stream is an instance property of type " +
                 "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>.");
-            return;
+            return null;
         }
 
         if (Value(type.TypeArguments[0], property) is not { } value)
-            return;
+            return null;
 
-        var number = streams.Count;
-        streams.Add(new StreamModel(number, kind, property.Name, value));
-        if (kind == StreamKind.Editable)
-            members.Add(new MemberModel(members.Count, MemberKind.Edit, property.Name, null, number, false, false));
+        var stream = new StreamModel(streams.Count, kind, property.Name, value);
+        streams.Add(stream);
+        return stream;
     }
 
     private void ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
