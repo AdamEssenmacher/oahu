@@ -43,6 +43,11 @@ internal sealed partial class ContractModelBuilder
     private readonly Dictionary<INamedTypeSymbol, ISymbol> _reachedThrough = new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
 
+    // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
+    // one below it. The types are walked with this stack, not with one call inside another for each type, so that a
+    // long chain of types cannot run the thread out of stack.
+    private readonly Stack<Reading> _reading = new();
+
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
         _contract = contract;
@@ -545,32 +550,88 @@ internal sealed partial class ContractModelBuilder
         _types.Add(type, null);
         _reachedThrough.Add(type, where);
         CheckDeclaration(type, kind);
-        _types[type] = kind switch
+        if (kind == NamedKind.Enum)
         {
-            NamedKind.Enum => new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty,
-                ImmutableArray<CaseModel>.Empty,
+            _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
                 type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).Select(field => field.Name)
-                    .ToImmutableArray()),
-            NamedKind.Record => new NamedTypeModel(kind, type.Name, Fields(type), ImmutableArray<CaseModel>.Empty,
-                ImmutableArray<string>.Empty),
-            _ => new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty,
-                ContractValues.UnionCases(type).Select(@case => new CaseModel(@case.Name, Fields(@case))).ToImmutableArray(),
-                ImmutableArray<string>.Empty),
-        };
+                    .ToImmutableArray());
+            return type.Name;
+        }
+
+        // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
+        // reached through a field is left on the stack for the ReadFields that is reading that field.
+        _reading.Push(new Reading(type, kind));
+        if (_reading.Count == 1)
+            ReadFields();
         return type.Name;
     }
 
-    // A record's or a case's fields: its positional parameters, in order.
-    private ImmutableArray<FieldModel> Fields(INamedTypeSymbol record)
+    // Reads the fields of the types on the stack until none is left. A field's type, when it is first reached there,
+    // is put on top by Named, and its fields are read before the next field of the type below it. So a type is listed
+    // before the types its fields reach, and a field's type and all it reaches before the type of the next field.
+    private void ReadFields()
     {
-        var fields = ImmutableArray.CreateBuilder<FieldModel>();
-        foreach (var parameter in ContractValues.PositionalParameters(record, _cancellationToken))
+        while (_reading.Count > 0)
         {
-            if (Value(parameter.Type, parameter, unitAllowed: false) is { } type)
-                fields.Add(new FieldModel(parameter.Name, type));
+            var reading = _reading.Peek();
+            if (reading.NextField(_cancellationToken) is { } parameter)
+            {
+                if (Value(parameter.Type, parameter, unitAllowed: false) is { } type)
+                    reading.Add(new FieldModel(parameter.Name, type));
+            }
+            else
+            {
+                _types[reading.Type] = reading.Model();
+                _reading.Pop();
+            }
+        }
+    }
+
+    // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
+    // order, and a union's are those of each of its cases, in order.
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind)
+    {
+        // What has the fields: the record itself, or each of the union's cases.
+        private readonly ImmutableArray<INamedTypeSymbol> _holders =
+            kind == NamedKind.Record ? [type] : [.. ContractValues.UnionCases(type)];
+
+        private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
+        private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();
+
+        // The fields of the holder being read, and how many of them have been handed out. Default between holders.
+        private ImmutableArray<IParameterSymbol> _parameters;
+        private int _next;
+
+        internal INamedTypeSymbol Type => type;
+
+        // The next field to read, or null when every field of every holder has been.
+        internal IParameterSymbol? NextField(CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                if (_parameters.IsDefault)
+                {
+                    if (_read.Count == _holders.Length)
+                        return null;
+                    _parameters = ContractValues.PositionalParameters(_holders[_read.Count], cancellationToken);
+                    _next = 0;
+                }
+
+                if (_next < _parameters.Length)
+                    return _parameters[_next++];
+
+                _read.Add(new CaseModel(_holders[_read.Count].Name, _fields.ToImmutable()));
+                _fields.Clear();
+                _parameters = default;
+            }
         }
 
-        return fields.ToImmutable();
+        // Adds the field NextField gave last, once its type is read.
+        internal void Add(FieldModel field) => _fields.Add(field);
+
+        internal NamedTypeModel Model() => kind == NamedKind.Record
+            ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty)
+            : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty);
     }
 
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
