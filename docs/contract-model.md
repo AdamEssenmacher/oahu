@@ -76,12 +76,12 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Diagnostics
 
-The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type, or the contract when that is in a referenced assembly. Each rule is on the [contracts page](contracts.md).
+The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A problem of one in a referenced assembly or project is reported on each contract that uses it. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
 | `OAHU004` | A contract is not generic. |
-| `OAHU005` | A contract, and every type it is nested in, is public or internal. |
+| `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
@@ -91,7 +91,7 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU012` | A method returns `void` or `Task`. |
 | `OAHU013` | A method takes one value at most. |
 | `OAHU014` | A method's `CancellationToken` is its last parameter, the only one, with no default value, on a `Task` method. |
-| `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`. |
+| `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
 | `OAHU016` | A method's value parameter is not optional. |
 | `OAHU017` | A method is not generic. |
 | `OAHU018` | No two of a contract's streams and methods have equal names, compared ignoring letter case and underscores. |
@@ -100,13 +100,13 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
 | `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
 | `OAHU023` | A record, a union or a union's case is not generic. |
-| `OAHU024` | An enum, record or union a contract uses, and every type it is nested in, is public or internal. |
-| `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, and no redeclared positional property. |
-| `OAHU026` | A record class does not declare its own copy constructor. |
-| `OAHU027` | A record derives from no record, except a union's case from its union. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
-| `OAHU028` | No declared `Deconstruct` has the parameters of an accessible constructor, and a record with no parameter list has an accessible constructor without parameters. |
+| `OAHU024` | An enum, record or union a contract uses, each case of a union, and every type it is nested in, is public or internal and not file-local, and accessible from the contract's assembly. |
+| `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |
+| `OAHU026` | A record class does not declare its own copy constructor, which takes the record by value. |
+| `OAHU027` | A record derives from no record, except a union's case from its union, and a record class other than a union is sealed. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
+| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark. A record has an accessible constructor that takes its fields; for one with no parameter list, the one without parameters. |
 | `OAHU029` | A record has no `required` member. |
-| `OAHU030` | A union has at least one case, each case is sealed, and nothing nested deeper derives from the union. |
+| `OAHU030` | A union has at least one case, each case is sealed, and no other type in the union's assembly or the contract's derives from the union. |
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |

@@ -150,8 +150,8 @@ internal sealed partial class ContractModelBuilder
         if (!IsAccessible(contract))
         {
             Problem(ContractRules.Accessible, contract,
-                $"Contract {contract.Name} is not accessible to generated code. A contract is public or internal, and so " +
-                "is every type it is nested in.");
+                $"Contract {contract.Name} is not accessible to generated code. A contract is public or internal and not " +
+                "file-local, and so is every type it is nested in: generated code is in a file of its own.");
         }
 
         foreach (var nested in contract.GetTypeMembers())
@@ -180,7 +180,7 @@ internal sealed partial class ContractModelBuilder
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
-            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal))
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || current.IsFileLocal)
                 return false;
         }
 
@@ -328,6 +328,14 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        if (method.IsVararg)
+        {
+            Problem(ContractRules.NoParameterModifiers, method,
+                $"Method {method.Name} takes a variable argument list. A method's parameters are the ones it declares, " +
+                "each with no modifier: native code sends one value at most.");
+            kept = false;
+        }
+
         var values = parameters.Where(parameter => !Is(parameter.Type, _values.CancellationToken)).ToArray();
         foreach (var parameter in parameters)
         {
@@ -358,14 +366,12 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
-        ParameterModel? value = null;
-        if (values.Length == 1)
-        {
-            if (Value(values[0].Type, values[0], unitAllowed: false) is { } type)
-                value = new ParameterModel(values[0].Name, type);
-            else
-                kept = false;
-        }
+        // Every value is read, so that each one that is not a value is reported, whatever else is wrong.
+        var types = values.Select(parameter => Value(parameter.Type, parameter, unitAllowed: false)).ToArray();
+        if (types.Any(type => type is null))
+            kept = false;
+
+        var value = values.Length == 1 && types[0] is { } only ? new ParameterModel(values[0].Name, only) : null;
 
         if (kept)
         {
@@ -486,7 +492,7 @@ internal sealed partial class ContractModelBuilder
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
             kind = NamedKind.Enum;
-        else if (_values.IsRecord(type, _cancellationToken))
+        else if (ContractValues.IsRecord(type))
         {
             if (type.IsGenericType)
             {
