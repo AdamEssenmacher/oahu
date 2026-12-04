@@ -133,6 +133,7 @@ The model finds the same rules broken whether it reads a contract from source or
 | `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the reader no access with `InternalsVisibleTo`. |
 | `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
 | `OAHU007` | That a contract is `partial`. |
+| `OAHU008`, `OAHU010`, `OAHU011` | A private member of a contract, which has a body or is static. A compiled assembly does not show it to another assembly, and a reference assembly leaves it out. Every member a contract may have is there. |
 | `OAHU025` | State that is private: a private field, a private stored property, and what a property stores through the `field` keyword. |
 | `OAHU026` | A copy constructor the record declares. |
 | `OAHU027` | What a case passes to its union's constructor. |

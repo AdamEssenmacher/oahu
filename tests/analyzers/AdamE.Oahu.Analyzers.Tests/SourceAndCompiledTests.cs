@@ -33,6 +33,11 @@ public sealed class SourceAndCompiledTests
         // A compiled assembly does not record that an interface was partial.
         ["a partial contract"] = NoProblem,
 
+        // Nor does it show another assembly a contract's private member, which has a body or is static, and a reference
+        // assembly leaves it out. The members that are numbered are never private, so they are all there.
+        ["a private member with a body"] = NoProblem,
+        ["a private static member"] = NoProblem,
+
         // Nor in which declaration of a partial union a case was, or that a case had two parts.
         ["a case in another declaration of the union"] = NoProblem,
         ["a case in another declaration of a union with no parameter list"] = NoProblem,
@@ -87,6 +92,45 @@ public sealed class SourceAndCompiledTests
             var expected = InCompiledOnly.TryGetValue(what, out var differs) ? differs : inSource;
             Assert.Equal(expected, Rules(reading));
         }
+    }
+
+    // A contract's members that are not public are numbered too, and a compiled assembly shows them to any assembly,
+    // a reference assembly included: the contract's signature is the same wherever it is read.
+    [Fact]
+    public void A_contracts_internal_members_are_read_from_a_compiled_assembly()
+    {
+        var compilation = Compile("Contracts", """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<int> Count { get; }
+                internal IOahuEditable<int> Level { get; }
+                internal void Step();
+                protected internal void Hop();
+                void Save();
+            }
+            """);
+        var inSource = Signature(compilation);
+        Assert.Contains("member 1 method Step()", inSource, StringComparison.Ordinal);
+
+        foreach (var metadataOnly in new[] { false, true })
+        {
+            var reading = CSharpCompilation.Create(
+                "Reading", [], [.. References, Emitted(compilation, metadataOnly)],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            Assert.Equal(inSource, Signature(reading));
+        }
+    }
+
+    private static string Signature(Compilation compilation)
+    {
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IScreen")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Empty(problems);
+        return model!.Signature;
     }
 
     // Generated code is in the contract's assembly, wherever the model is read from. So what is internal to that assembly
