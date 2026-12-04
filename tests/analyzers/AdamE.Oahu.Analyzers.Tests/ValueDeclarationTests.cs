@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -443,6 +444,45 @@ public sealed class ValueDeclarationTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(stream.ToArray());
+    }
+
+    // Nothing the model does for a type with a problem goes back to a call for each type. A chain too long for the
+    // thread's stack, with a problem in every record, is read from source and from a compiled assembly, and the uses of
+    // the deepest problem are all there: from the field that holds its record up to the contract's stream. If one of
+    // these goes wrong the test host dies with "Stack overflow", as ContractModelTests says of its own chains.
+    [Fact]
+    public void A_chain_of_types_too_long_for_the_stack_is_read_with_a_problem_in_every_record()
+    {
+        const int Length = 1_500;
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
+
+        var compiled = Compile(source.ToString());
+        using var stream = new MemoryStream();
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = CSharpCompilation.Create(
+            "Referencing", [], [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        foreach (var compilation in new Compilation[] { compiled, referencing })
+        {
+            var (problems, uses) = ContractModelTests.OnASmallStack(() =>
+            {
+                var (_, problems) = ContractModelBuilder.Build(
+                    compilation.GetTypeByMetadataName("IDeep")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+                return (problems, problems[problems.Length - 1].Uses.ToArray());
+            });
+
+            Assert.Equal(
+                Enumerable.Range(0, Length + 1).Select(i => $"{ContractRules.NoSetters} T{i}.Extra"),
+                problems.Select(problem => $"{problem.Rule} {problem.Symbol.ContainingType.Name}.{problem.Symbol.Name}"));
+            Assert.Equal(
+                Enumerable.Range(0, Length).Reverse().Select(i => $"T{i}.Next").Append("IDeep.Top"),
+                uses.Select(use => $"{use.ContainingType.Name}.{use.Name}"));
+        }
     }
 
     private static CSharpCompilation Compile(string source, params MetadataReference[] more) =>
