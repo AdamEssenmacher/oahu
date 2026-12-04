@@ -358,6 +358,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
+        // An exporter does not check again what this source checked: the batches an observer of Oahu's own receives
+        // from here on are this source's.
+        (observer as IOahuSourceObserver)?.SubscribedToSource();
+
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The
         // operations pending for the others are in the rows it receives now.
         var subscription = new Subscription(this, observer, _pendingEnd);
@@ -478,14 +482,16 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         _pendingStart = seen;
     }
 
-    // Applies the operations to the rows and their keys, and returns the result; throws, and changes nothing, when one
-    // is not valid where it applies.
-    private static (ImmutableList<T> Items, ImmutableHashSet<string> Keys) Check(
-        ImmutableArray<ListOp<T>> operations, ImmutableList<T> items, ImmutableHashSet<string> keys)
+    // Applies the operations to the rows and their keys, and returns the result; throws an ArgumentException, and
+    // changes nothing, when one is not valid where it applies. The exporter checks the batches of a keyed list that is
+    // not Oahu's own with it too.
+    internal static (ImmutableList<T> Items, ImmutableHashSet<string> Keys) Check<TOperations>(
+        TOperations operations, ImmutableList<T> items, ImmutableHashSet<string> keys)
+        where TOperations : IReadOnlyList<ListOp<T>>
     {
         var rows = items.ToBuilder();
         var rowKeys = keys.ToBuilder();
-        for (var position = 0; position < operations.Length; position++)
+        for (var position = 0; position < operations.Count; position++)
         {
             switch (operations[position])
             {
@@ -615,4 +621,14 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             source.Remove(this);
         }
     }
+}
+
+/// <summary>
+/// An observer of Oahu's own that a keyed-list source tells it subscribes to it, so that it can trust the batches it
+/// receives from there: the source checked them when they were applied.
+/// </summary>
+internal interface IOahuSourceObserver
+{
+    /// <summary>Called by a <see cref="KeyedListSource{T}"/> as it subscribes the observer, before its replay.</summary>
+    void SubscribedToSource();
 }

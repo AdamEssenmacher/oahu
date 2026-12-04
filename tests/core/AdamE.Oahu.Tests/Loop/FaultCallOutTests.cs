@@ -75,6 +75,7 @@ public sealed class FaultCallOutTests
         "a token's callback in an exporter's dispose",
         "an editable's Edit",
         "an editable's Current in the check of its settlement",
+        "a row's key in the check of a custom keyed list's batch",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's IsOnThread");
@@ -728,6 +729,23 @@ public sealed class FaultCallOutTests
                         // Proposed, settled and delivered, inside the call.
                         Assert.Equal(2, editable.Current);
                         Assert.Equal(2, received);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "a row's key in the check of a custom keyed list's batch":
+                {
+                    var list = new ListOfItsOwn(new HookRow("a", scene.FaultAndPump));
+                    var exporter = new Streams(source) { List = list };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    other = exporter;
+                    operation = () => exporter.Subscribe(99);
+                    finished = () =>
+                    {
+                        // Checked and sent.
+                        Assert.Equal(1, exporter.SubscribedCount);
+                        Assert.Equal(1, received);
                         Assert.Empty(host.Failures.Failures);
                     };
                     break;
@@ -1399,6 +1417,28 @@ public sealed class FaultCallOutTests
         }
     }
 
+    // A keyed list that is not Oahu's own, which replays its rows.
+    private sealed class ListOfItsOwn(params HookRow[] rows) : IOahuKeyedList<HookRow>
+    {
+        public IReadOnlyList<HookRow> Items => rows;
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<HookRow>>> observer)
+        {
+            List<ListOp<HookRow>> replay = [new ListOp<HookRow>.Clear()];
+            for (var i = 0; i < rows.Length; i++)
+                replay.Add(new ListOp<HookRow>.Insert(i, rows[i]));
+            observer.OnNext(replay);
+            return new Nothing();
+        }
+
+        private sealed class Nothing : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+
     // An editable that is not Oahu's own, which delivers an edit at once, and whose code runs what the test gives it.
     private sealed class EditableState(int value) : IOahuEditable<int>
     {
@@ -1528,6 +1568,9 @@ public sealed class FaultCallOutTests
         /// <summary>The editable that member 3 edits: stream 0.</summary>
         public IOahuEditable<int>? Editable { get; set; }
 
+        /// <summary>A keyed list that is not Oahu's own: stream 99.</summary>
+        public IOahuKeyedList<HookRow>? List { get; set; }
+
         /// <summary>How many times a method ran.</summary>
         public int Ran { get; private set; }
 
@@ -1571,6 +1614,8 @@ public sealed class FaultCallOutTests
 
         protected override IDisposable OpenStream(int number)
         {
+            if (number == 99)
+                return ForwardList(number, List!, static (writer, row) => writer.WriteString(row.Key));
             if (number < 0 || number >= streams.Length)
                 throw UnknownStream(number);
 

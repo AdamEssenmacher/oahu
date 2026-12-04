@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -818,11 +819,24 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
+    // For a keyed list that is not Oahu's own, it keeps the rows it has sent, and checks each batch against them before
+    // it is written, as Oahu's own source checks a batch when it is applied: a batch that would not apply on the
+    // native side is a fault here, with the C# stack, and nothing of it is sent. A source of Oahu's own says so as it
+    // subscribes this observer, and its batches are not checked again. Nor is anything kept for them.
     private sealed class BatchObserver<T>(
         OahuExporter exporter, Subscription subscription, int stream, Action<OahuWriter, T> writeRow)
-        : IObserver<IReadOnlyList<ListOp<T>>>, IEncoder<IReadOnlyList<ListOp<T>>>
+        : IObserver<IReadOnlyList<ListOp<T>>>, IEncoder<IReadOnlyList<ListOp<T>>>, IOahuSourceObserver
         where T : IOahuKeyed
     {
+        private bool _fromSource;
+
+        // The rows sent, and their keys; and the rows the batch being sent leaves, once it is checked.
+        private ImmutableList<T> _rows = ImmutableList<T>.Empty;
+        private ImmutableHashSet<string> _keys = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
+        private (ImmutableList<T> Rows, ImmutableHashSet<string> Keys) _checked;
+
+        public void SubscribedToSource() => _fromSource = true;
+
         public void OnNext(IReadOnlyList<ListOp<T>> value) => exporter.Send(subscription, stream, this, value);
 
         public void OnError(Exception error) => exporter.StreamEnded(stream, error);
@@ -831,12 +845,35 @@ public abstract class OahuExporter : IDisposable
 
         public void Sending(IReadOnlyList<ListOp<T>> value)
         {
+            if (!_fromSource)
+                (_rows, _keys) = _checked;
         }
 
         public ReadOnlySpan<byte> Encode(OahuWriter writer, IReadOnlyList<ListOp<T>> value)
         {
             writer.Reset();
-            writer.WriteBatch(value, writeRow);
+            if (_fromSource)
+            {
+                writer.WriteBatch(value, writeRow);
+                return writer.GetCompletedSpan();
+            }
+
+            // Read once, so that what is checked is what is written: reading the batch runs the list's own code.
+            var batch = ImmutableArray.CreateRange(value);
+            try
+            {
+                _checked = KeyedListSource<T>.Check(batch, _rows, _keys);
+            }
+            catch (ArgumentException notValid)
+            {
+                throw new OahuFaultException(
+                    $"Stream {stream} is a keyed list that is not Oahu's own, and it delivered a batch that does not " +
+                    "apply to the rows it delivered before, so the native list would refuse it. Nothing of it was sent. " +
+                    "The inner exception says which operation is not valid.",
+                    notValid);
+            }
+
+            writer.WriteBatch(batch, writeRow);
             return writer.GetCompletedSpan();
         }
     }
