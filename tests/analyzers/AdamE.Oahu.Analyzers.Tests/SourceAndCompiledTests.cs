@@ -26,6 +26,11 @@ public sealed class SourceAndCompiledTests
     {
         // A compiled assembly does not record that an interface was partial.
         ["a partial contract"] = ["IScreen: "],
+
+        // Nor does it show another assembly a contract's private member, which has a body or is static, and a reference
+        // assembly leaves it out. The members that are numbered are never private, so they are all there.
+        ["a private member with a body"] = ["IScreen: "],
+        ["a private static member"] = ["IScreen: "],
     };
 
     public static TheoryData<string, string> Broken =>
@@ -55,6 +60,53 @@ public sealed class SourceAndCompiledTests
             var expected = InCompiledOnly.TryGetValue(what, out var differs) ? differs : inSource;
             Assert.Equal(expected, Rules(reading));
         }
+    }
+
+    // A contract's members that are not public are numbered too, and a compiled assembly shows them to any assembly,
+    // a reference assembly included: the contract's signature is the same wherever it is read.
+    [Fact]
+    public void A_contracts_internal_members_are_read_from_a_compiled_assembly()
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText("""
+                using AdamE.Oahu;
+
+                [OahuContract]
+                public interface IScreen
+                {
+                    IOahuState<int> Count { get; }
+                    internal IOahuEditable<int> Level { get; }
+                    internal void Step();
+                    protected internal void Hop();
+                    void Save();
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var inSource = Signature(compilation);
+        Assert.Contains("member 1 method Step()", inSource, StringComparison.Ordinal);
+
+        foreach (var metadataOnly in new[] { false, true })
+        {
+            using var image = new MemoryStream();
+            var emitted = compilation.Emit(image, options: new EmitOptions(metadataOnly: metadataOnly, includePrivateMembers: !metadataOnly),
+                cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+            var reading = CSharpCompilation.Create(
+                "Reading", [], [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+
+            Assert.Equal(inSource, Signature(reading));
+        }
+    }
+
+    private static string Signature(Compilation compilation)
+    {
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IScreen")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Empty(problems);
+        return model!.Signature;
     }
 
     // The rules each contract of the assembly named Contracts breaks, as "contract: rules", in order.

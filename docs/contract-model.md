@@ -109,3 +109,4 @@ The model finds the same rules broken whether it reads a contract from source or
 | ID | What only source shows |
 | --- | --- |
 | `OAHU007` | That a contract is `partial`. |
+| `OAHU008`, `OAHU010`, `OAHU011` | A private member of a contract, which has a body or is static. A compiled assembly does not show it to another assembly, and a reference assembly leaves it out. Every member a contract may have is there. |
