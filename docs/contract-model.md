@@ -80,6 +80,9 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 
 | ID | Rule |
 | --- | --- |
+| `OAHU001` | No instance property of a record or union has a `set` accessor. |
+| `OAHU002` | Only the property the compiler generates from a positional parameter has an `init` accessor. |
+| `OAHU003` | A record struct is `readonly`. |
 | `OAHU004` | A contract is not generic. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
@@ -110,8 +113,6 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
-
-`OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
 
 ### Rules that only source shows
 
