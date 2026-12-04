@@ -77,6 +77,8 @@ public sealed class ContractAnalyzerTests
         { "a nullable stream", "IOahuState<string> Title { get; }", "IOahuState<string>? Title { get; }", ["OAHU009 Title"] },
         { "a default implementation", "void Save();", "void Save() { }", ["OAHU010 Save"] },
         { "a protected member", "void Save();", "protected void Save();", ["OAHU011 Save"] },
+        { "a private member with a body", "void Save();", "void Save();\nprivate void Step() { }", ["OAHU010 Step", "OAHU011 Step"] },
+        { "a private static member", "void Save();", "void Save();\nprivate static void Step() { }", ["OAHU008 Step", "OAHU011 Step"] },
         { "a method that returns a value", "void Save();", "int Save();", ["OAHU012 Save"] },
         { "a method that returns a Task of a value", "void Save();", "Task<int> Save();", ["OAHU012 Save"] },
         { "a method that returns a ValueTask", "void Save();", "ValueTask Save();", ["OAHU012 Save"] },
