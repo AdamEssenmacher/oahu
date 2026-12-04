@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator reads it on the build machine in milestone 10.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of its values. The rules for names, and the C# generator, are the rest of it. The native code generator reads it on the build machine in milestone 10.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -110,5 +110,10 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
+| `OAHU034` | A union that holds itself has a case that can be built. |
+| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
+| `OAHU036` | A list's item is not a record that is no bytes. |
+| `OAHU037` | A keyed list's row is never nullable, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. |
+| `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.

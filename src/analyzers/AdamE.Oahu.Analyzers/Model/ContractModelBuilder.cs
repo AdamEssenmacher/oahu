@@ -111,9 +111,17 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckMemberNames(named);
+        CheckAnnotations(contract, contract.GetMembers().SelectMany(member => member switch
+        {
+            IPropertySymbol property => [(property, property.Type)],
+            IMethodSymbol { MethodKind: MethodKind.Ordinary } method =>
+                method.Parameters.Select(parameter => ((ISymbol)parameter, parameter.Type)),
+            _ => Enumerable.Empty<(ISymbol, ITypeSymbol)>(),
+        }));
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
+        CheckAcrossTypes();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types);
     }
 
@@ -237,6 +245,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+        if (kind == StreamKind.KeyedList)
+            CheckRow(property, ((INamedTypeSymbol)property.Type).TypeArguments[0]);
+
         if (!kept || value is null)
             return true;
 
@@ -429,6 +440,7 @@ internal sealed partial class ContractModelBuilder
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
+                _lists.Add((named.TypeArguments[0], where));
                 return Value(named.TypeArguments[0], where, unitAllowed: false) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;

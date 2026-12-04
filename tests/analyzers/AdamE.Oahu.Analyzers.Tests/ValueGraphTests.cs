@@ -1,0 +1,179 @@
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The rules across the values a contract uses, as the analyzer reports them: each value can be built, no record holds
+/// itself through records alone, no list's item is no bytes, a keyed list's rows are keyed by their positional Key, and
+/// nullable annotations are enabled where contracts and values are declared.
+/// </summary>
+public sealed class ValueGraphTests
+{
+    private const string Valid = """
+        using AdamE.Oahu;
+
+        namespace Values;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Tree> Tree { get; }
+            IOahuState<Node> Node { get; }
+            IOahuState<Tagged> Tagged { get; }
+            IOahuState<OahuList<Empty?>> Marks { get; }
+            IOahuState<OahuList<Tagged>> Tags { get; }
+            IOahuKeyedList<TaskRow> Tasks { get; }
+            IOahuKeyedList<BoardRow> Board { get; }
+        }
+
+        public abstract record Tree
+        {
+            public sealed record Leaf(int Value) : Tree;
+
+            public sealed record Branch(Tree Left, Tree Right) : Tree;
+        }
+
+        public sealed record Node(int Value, Node? Next, OahuList<Node> Children);
+
+        public sealed record Empty;
+
+        public sealed record Tagged(Empty Mark, int Count);
+
+        public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;
+
+        public abstract record BoardRow(string Key) : IOahuKeyed
+        {
+            public sealed record Header(string Key, string Title) : BoardRow(Key);
+
+            public sealed record Card(string Key, string Text) : BoardRow(Key);
+        }
+        """;
+
+    [Fact]
+    public async Task Values_that_keep_the_rules_have_no_diagnostic()
+    {
+        Assert.Empty(await ValueDeclarationTests.Diagnostics(Valid));
+    }
+
+    // Each case gives its edits as pairs: a text of the valid contract, then what replaces it.
+    public static TheoryData<string, string[], string[]> Broken => new()
+    {
+        { "a union whose one case holds the union", [Stream, Stream + "\n    IOahuState<Chain> Chain { get; }", Types, Types + "\n\npublic abstract record Chain\n{\n    public sealed record Link(int Value, Chain Next) : Chain;\n}"], ["OAHU034 Chain"] },
+        { "two unions that hold each other", [Stream, Stream + "\n    IOahuState<Up> Up { get; }", Types, Types + "\n\npublic abstract record Up\n{\n    public sealed record ToDown(Down Down) : Up;\n}\n\npublic abstract record Down\n{\n    public sealed record ToUp(Up Up) : Down;\n}"], ["OAHU034 Down", "OAHU034 Up"] },
+        { "a union and a record that hold each other", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Wrap Wrap);\n\npublic abstract record Wrap\n{\n    public sealed record Of(Holder Holder) : Wrap;\n}"], ["OAHU034 Wrap"] },
+        { "a union with a case that ends it in a list only", [Stream, Stream + "\n    IOahuState<Chain> Chain { get; }", Types, Types + "\n\npublic abstract record Chain\n{\n    public sealed record Link(Chain Next) : Chain;\n    public sealed record Many(OahuList<Chain> All) : Chain;\n}"], [] },
+        { "a record that holds itself", [Stream, Stream + "\n    IOahuState<Loop> Loop { get; }", Types, Types + "\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
+        { "two records that hold each other", [Stream, Stream + "\n    IOahuState<Ping> Ping { get; }", Types, Types + "\n\npublic sealed record Ping(Pong Pong);\n\npublic sealed record Pong(Ping Ping);"], ["OAHU035 Ping", "OAHU035 Pong"] },
+        { "a record that holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Outer> Outer { get; }", Types, Types + "\n\npublic sealed record Outer(Loop Loop);\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
+        { "a union whose cases hold a record that holds itself", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record Looped(Loop Loop) : Choice;\n}\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
+        { "a list of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<Empty>> Marks { get; }"], ["OAHU036 Marks"] },
+        { "a list of a record whose fields are no bytes", [Stream, Stream + "\n    IOahuState<OahuList<Pair>> Pairs { get; }", Types, Types + "\n\npublic sealed record Pair(Empty First, Empty Second);"], ["OAHU036 Pairs"] },
+        { "a list of lists of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<OahuList<Empty>>> Marks { get; }"], ["OAHU036 Marks"] },
+        { "a field that is a list of a record with no fields", ["public sealed record Tagged(Empty Mark, int Count);", "public sealed record Tagged(Empty Mark, int Count, OahuList<Empty> Marks);"], ["OAHU036 Marks"] },
+        { "a method that takes a list of a record with no fields", [Stream, Stream + "\n    void Mark(OahuList<Empty> marks);"], ["OAHU036 marks"] },
+        { "a nullable row", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }"], ["OAHU037 Tasks"] },
+        { "a row with no Key parameter", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Text, bool Done) : IOahuKeyed\n{\n    public string Key => Text;\n}"], ["OAHU037 TaskRow"] },
+        { "a row whose Key is nullable", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string? Key, string Text, bool Done) : IOahuKeyed;"], ["OAHU037 Key"] },
+        { "a row whose Key is an int", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(int Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key", "OAHU037 Key"] },
+        { "a row that implements its key otherwise", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
+        { "a union row whose case implements its key otherwise", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }"], ["OAHU037 Key"] },
+        { "a union row whose case implements its key again", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        public new string Key => Text;\n    }"], ["OAHU025 Key", "OAHU037 Key"] },
+        { "a union row with no Key parameter", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public string Key => Name;\n\n    public abstract string Name { get; }\n\n    public sealed record Card(string Text) : BoardRow\n    {\n        public override string Name => Text;\n    }\n}"], ["OAHU037 BoardRow"] },
+        { "a row with a field named ID", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int ID) : IOahuKeyed;"], ["OAHU037 ID"] },
+        { "a union row whose case has a field named i_d", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text, int i_d) : BoardRow(Key);"], ["OAHU037 i_d"] },
+        { "a union row with a field named Id", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow(string Key, int Id) : IOahuKeyed\n{\n    public sealed record Header(string Key, int Id, string Title) : BoardRow(Key, Id);\n\n    public sealed record Card(string Key, int Id, string Text) : BoardRow(Key, Id);\n}"], ["OAHU037 Id"] },
+        { "a row that two keyed lists use", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow> Tasks { get; }\n    IOahuKeyedList<TaskRow> Done { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU037 Id"] },
+        { "a contract declared without nullable annotations", ["[OahuContract]", "#nullable disable\n[OahuContract]", "\npublic abstract record Tree", "#nullable restore\n\npublic abstract record Tree"], ["OAHU038 IScreen"] },
+        { "a record declared without nullable annotations", ["public sealed record TaskRow(", "#nullable disable\npublic sealed record TaskRow(", "\npublic abstract record BoardRow", "#nullable restore\n\npublic abstract record BoardRow"], ["OAHU038 TaskRow"] },
+        { "a record of values only declared without nullable annotations", ["public sealed record Tagged(Empty Mark, int Count);", "#nullable disable\npublic sealed record Tagged(Empty Mark, int Count);\n#nullable restore"], ["OAHU038 Tagged"] },
+        { "a record whose list holds a reference type, declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Names> Names { get; }", Types, Types + "\n\n#nullable disable\npublic sealed record Names(OahuList<string> All);\n#nullable restore"], ["OAHU038 Names"] },
+        { "a record of no reference type declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Point> Point { get; }", Types, Types + "\n\n#nullable disable\npublic readonly record struct Point(int X, int Y);\n#nullable restore"], [] },
+    };
+
+    // Where a case adds a stream, and where it adds types.
+    private const string Stream = "IOahuKeyedList<BoardRow> Board { get; }";
+    private const string Types = "    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}";
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_the_values_break_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    {
+        var source = Valid;
+        for (var i = 0; i < edits.Length; i += 2)
+        {
+            Assert.True(source.Contains(edits[i], StringComparison.Ordinal), $"{what}: '{edits[i]}' is not in the contract.");
+            source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
+        }
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(source);
+
+        Assert.Equal(
+            expected.Order(StringComparer.Ordinal),
+            diagnostics.Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void A_row_that_two_keyed_lists_use_is_one_problem_of_the_model()
+    {
+        var source = Valid
+            .Replace("IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow> Tasks { get; }\n    IOahuKeyedList<TaskRow> Done { get; }", StringComparison.Ordinal)
+            .Replace("TaskRow(string Key, string Text, bool Done)", "TaskRow(string Key, string Text, bool Done, int Id)", StringComparison.Ordinal);
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("Values.IScreen")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal(ContractRules.Rows, Assert.Single(problems).Rule);
+    }
+
+    [Theory]
+    [InlineData("public sealed record Value(string Name);", "OAHU038")]
+    [InlineData("public readonly record struct Value(int X, int Y);", null)]
+    public async Task A_record_of_a_referenced_assembly_without_nullable_annotations_is_reported_on_the_contract(
+        string declaration, string? expected)
+    {
+        var values = CSharpCompilation.Create(
+            "Values",
+            [CSharpSyntaxTree.ParseText("""
+                namespace Referenced;
+
+                DECLARATION
+                """.Replace("DECLARATION", declaration, StringComparison.Ordinal), ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Disable));
+        using var stream = new MemoryStream();
+        Assert.True(values.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Value> Value { get; }
+            }
+            """, MetadataReference.CreateFromImage(stream.ToArray()));
+
+        if (expected is null)
+        {
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(expected, diagnostic.Id);
+        Assert.Equal(
+            "IScreen",
+            diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+    }
+}

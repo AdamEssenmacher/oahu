@@ -121,7 +121,7 @@ public sealed class ContractAnalyzerTests
     {
         var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
 
-        Assert.Equal(Enumerable.Range(4, 30).Select(number => $"OAHU{number:000}"), ids);
+        Assert.Equal(Enumerable.Range(4, 35).Select(number => $"OAHU{number:000}"), ids);
     }
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);

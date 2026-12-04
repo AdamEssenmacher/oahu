@@ -25,6 +25,7 @@ internal sealed class ContractValues
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
         Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
         KeyedList = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyedList`1");
+        Keyed = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyed");
         Unit = core.GetTypeByMetadataName("AdamE.Oahu.OahuUnit");
         Color = core.GetTypeByMetadataName("AdamE.Oahu.OahuColor");
         Task = compilation.GetTypeByMetadataName("System.Threading.Tasks.Task");
@@ -42,6 +43,8 @@ internal sealed class ContractValues
     internal INamedTypeSymbol? Events { get; }
 
     internal INamedTypeSymbol? KeyedList { get; }
+
+    internal INamedTypeSymbol? Keyed { get; }
 
     internal INamedTypeSymbol? Unit { get; }
 

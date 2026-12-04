@@ -239,6 +239,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckDeconstructs(record, record);
+        CheckAnnotations(record, positional.Select(parameter => ((ISymbol)parameter, parameter.Type)));
 
         // A record with no fields is built with no arguments, so it has an accessible constructor that takes none.
         if (positional.IsEmpty && !record.IsAbstract && !record.InstanceConstructors.Any(constructor =>
@@ -372,6 +373,92 @@ internal sealed partial class ContractModelBuilder
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} does not pass its own parameters to {union.Name}, unchanged and in " +
                     $"order: ({string.Join(", ", unionPositional.Select(parameter => parameter.Name))}).");
+            }
+        }
+    }
+
+    // Nullable reference types are enabled where a contract, a record, a union or a case is declared: no reference type
+    // of its streams, parameters or fields lacks a nullable annotation. Seen in a compiled assembly too.
+    private void CheckAnnotations(ISymbol declared, IEnumerable<(ISymbol Member, ITypeSymbol Type)> typed)
+    {
+        if (typed.FirstOrDefault(member => Oblivious(member.Type)) is { Member: { } member })
+        {
+            Problem(ContractRules.NullableReferenceTypes, declared,
+                $"Nullable reference types are not enabled where {declared.Name} is declared: the type of {member.Name} has " +
+                "no nullable annotation. Enable them, with <Nullable>enable</Nullable> or #nullable enable, so that a type " +
+                "without ? is a value that is never null.");
+        }
+    }
+
+    // A type with no nullable annotation, or with one inside it, as in OahuList<string>, a struct. Only a reference type
+    // can lack one: a value type is always annotated, in source and in a compiled assembly alike.
+    private static bool Oblivious(ITypeSymbol type) =>
+        type.NullableAnnotation == NullableAnnotation.None ||
+        type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious);
+
+    // The rules of a keyed list's row: never nullable, a record or a union with a positional string Key, which is
+    // what IOahuKeyed returns, and no field named Id. Each row is checked once.
+    private readonly HashSet<INamedTypeSymbol> _rows = new(SymbolEqualityComparer.Default);
+
+    private void CheckRow(IPropertySymbol stream, ITypeSymbol row)
+    {
+        if (row.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            Problem(ContractRules.Rows, stream,
+                $"Keyed list {stream.Name}'s row is nullable. A row is never null: remove the row instead.");
+            return;
+        }
+
+        if (row is not INamedTypeSymbol type || type.TypeKind == TypeKind.Enum || !_types.ContainsKey(type) ||
+            !_rows.Add(type))
+        {
+            return;
+        }
+
+        var key = ContractValues.PositionalParameters(type, _cancellationToken).FirstOrDefault(parameter => parameter.Name == "Key");
+        if (key is null)
+        {
+            Problem(ContractRules.Rows, type, type.IsAbstract
+                ? $"Row {type.Name} has no positional parameter Key. A union that is a row takes the key as a parameter " +
+                  "of its primary constructor, and each case passes its own Key to it."
+                : $"Row {type.Name} has no positional parameter Key. A row's key is a parameter of its primary " +
+                  "constructor, so that it is one of the row's fields.");
+        }
+        else if (key.Type.SpecialType != SpecialType.System_String || key.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            Problem(ContractRules.Rows, key,
+                $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
+        }
+
+        if (_values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
+        {
+            foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
+            {
+                if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
+                    !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
+                        Is(property.ContainingType, type)))
+                {
+                    Problem(ContractRules.Rows, implementation,
+                        $"{owner.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
+                        $"screen sees is the property of {type.Name}'s positional Key parameter, so that it is the key C# " +
+                        "compares.");
+                }
+            }
+        }
+
+        var unionFields = type.IsAbstract
+            ? ContractValues.PositionalParameters(type, _cancellationToken).Select(parameter => parameter.Name).ToArray()
+            : [];
+        var owners = type.IsAbstract ? new[] { type }.Concat(ContractValues.UnionCases(type)) : new[] { type };
+        foreach (var owner in owners)
+        {
+            var own = SymbolEqualityComparer.Default.Equals(owner, type);
+            foreach (var field in ContractValues.PositionalParameters(owner, _cancellationToken).Where(parameter =>
+                ContractNames.Key(parameter.Name) == "id" && (own || !unionFields.Contains(parameter.Name))))
+            {
+                Problem(ContractRules.Rows, field,
+                    $"Row {type.Name} has the field {owner.Name}.{field.Name}. A row has no field named Id, compared " +
+                    "ignoring letter case and underscores: native code can identify a row by its key under the name id.");
             }
         }
     }

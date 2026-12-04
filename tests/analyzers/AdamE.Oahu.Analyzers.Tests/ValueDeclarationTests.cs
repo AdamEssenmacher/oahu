@@ -11,7 +11,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed class ValueDeclarationTests
 {
-    private static readonly MetadataReference[] References =
+    internal static readonly MetadataReference[] References =
     [
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
@@ -19,7 +19,7 @@ public sealed class ValueDeclarationTests
     ];
 
     // The field keyword is a preview feature of the compiler the tests run.
-    private static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
+    internal static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
 
     private const string Valid = """
         using System;
@@ -195,7 +195,8 @@ public sealed class ValueDeclarationTests
             diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source, params MetadataReference[] more)
+    // The analyzer's diagnostics on a source that compiles, with nullable annotations enabled.
+    internal static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source, params MetadataReference[] more)
     {
         var compilation = CSharpCompilation.Create(
             "Contracts",

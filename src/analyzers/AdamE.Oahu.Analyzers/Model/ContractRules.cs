@@ -36,6 +36,11 @@ internal static class ContractRules
     internal const string CaseOrder = "OAHU031";
     internal const string Enums = "OAHU032";
     internal const string FieldNames = "OAHU033";
+    internal const string Buildable = "OAHU034";
+    internal const string Cycles = "OAHU035";
+    internal const string ListItems = "OAHU036";
+    internal const string Rows = "OAHU037";
+    internal const string NullableReferenceTypes = "OAHU038";
 }
 
 /// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>
