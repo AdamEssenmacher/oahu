@@ -76,12 +76,12 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Diagnostics
 
-The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type, or the contract when that is in a referenced assembly. Each rule is on the [contracts page](contracts.md).
+The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A problem of one in a referenced assembly or project is reported on each contract that uses it. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
 | `OAHU004` | A contract is not generic. |
-| `OAHU005` | A contract, and every type it is nested in, is public or internal. |
+| `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
@@ -91,7 +91,7 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU012` | A method returns `void` or `Task`. |
 | `OAHU013` | A method takes one value at most. |
 | `OAHU014` | A method's `CancellationToken` is its last parameter, the only one, with no default value, on a `Task` method. |
-| `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`. |
+| `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
 | `OAHU016` | A method's value parameter is not optional. |
 | `OAHU017` | A method is not generic. |
 | `OAHU018` | No two of a contract's streams and methods have equal names, compared ignoring letter case and underscores. |
