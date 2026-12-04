@@ -36,13 +36,13 @@ A value's type is one of these, written in the signature as the second column sh
 | `OahuList<T>` | `list<T>` |
 | An enum, a record or a union | its name |
 
-A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same to the model. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
+A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same in the signature; the model keeps which it is for the C# generator, as [What only the C# generator reads](#what-only-the-c-generator-reads) says. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
 
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
 
 ## The canonical signature
 
-The signature covers everything the native code is generated from, and nothing else. A change to the generated native code changes the signature, and so the hash, and nothing else does. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
+The signature covers everything the native code is generated from, and nothing else. A change to a contract that changes the native code generated from it changes the signature, and so the hash, and no other change to a contract does. A change to a generator is not a change to a contract: it changes the generated code and leaves the signature as it is. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
 
 It is UTF-8 text, one line for the contract and then one for each stream, each member and each named type, in that order, separated by a line feed, with none after the last:
 
@@ -65,6 +65,18 @@ type Destination = record {Folder: string, Overwrite: bool}
 - **A record.** `type`, its name, ` = record {`, its fields as name, `: ` and type, separated by `, `, and `}`.
 - **A union.** `type`, its name, ` = union {`, its cases, separated by `, `, each its name and its fields as a record's in braces, and `}`. A case with no fields is written `Name {}`.
 - **An enum.** `type`, its name, ` = enum {`, its members' names separated by `, `, and `}`.
+
+## What only the C# generator reads
+
+The native code generator and the C# generator read one model. The C# generator also needs a few facts that native code is not generated from. The model holds them, each marked `[CSharpOnly]`, and the signature holds none of them, so changing one changes neither the signature nor the hash:
+
+- **A method's return and token.** Whether a method returns a `Task`, and whether it takes the screen's `CancellationToken`.
+- **Qualified names.** The contract interface, each record, union and enum, and each case of a union has its qualified name: the type as generated C# writes it. That is `global::`, then its namespaces and the types it is nested in, then its name, joined by dots, as in `global::App.Screens.BoardRow.Header` for the case `Header` of the union `BoardRow`. A type in the global namespace is `global::Name`. A namespace or a containing type whose name is a C# keyword is written with its `@`, as in `global::@namespace.Point`, so generated code writes a qualified name as it is. A case has its own qualified name and does not make it from its union's.
+- **Value types.** Whether a named type is a value type: a record struct or an enum, and not a record class. A nullable value of a value type is a `Nullable<T>` in C#, and a nullable value of a class is a reference that may be null, so the C# codecs for the two differ.
+
+Names that the signature has, such as a field's or a method's, are the identifiers as the compiler knows them, without an `@`. The C# generator escapes one that is a keyword when it writes it.
+
+The model holds no symbol of the compiler, and two models read from the same contract are equal, in source or from a compiled assembly: each fact is text, a number, a flag, one of the model's own records, or an array of those that equals another array with equal items in the same order. An incremental generator keeps the model from one run to the next and generates again only when it is not equal to the last one.
 
 ## The contract hash
 
