@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -17,6 +18,14 @@ internal sealed partial class ContractModelBuilder
     {
         CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
+
+        // The other rules of a record or a union whose fields cannot be read wait until they can be.
+        if (kind != NamedKind.Enum && ContractValues.Unreadable(type) is { } unreadable)
+        {
+            Problem(ContractRules.OnePrimaryConstructor, type, unreadable);
+            return;
+        }
+
         switch (kind)
         {
             case NamedKind.Enum:
@@ -30,6 +39,14 @@ internal sealed partial class ContractModelBuilder
                         "derives from no record, except a union's case from its union.");
                 }
 
+                if (type.TypeKind == TypeKind.Class && !type.IsSealed)
+                {
+                    Problem(ContractRules.DerivedRecords, type,
+                        $"Record {type.Name} is not sealed. A contract record class is sealed: a record derived from it " +
+                        "could hold state that none of its fields carries, and nothing on the wire would say which record " +
+                        "it is.");
+                }
+
                 CheckRecord(type, union: null);
                 break;
             default:
@@ -38,13 +55,15 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
+    // Generated code is in the contract's assembly, in a file of its own.
     private void CheckAccessible(INamedTypeSymbol type)
     {
-        if (!IsAccessible(type))
+        if (!IsAccessible(type) || !_values.IsAccessibleToGeneratedCode(type))
         {
             Problem(ContractRules.AccessibleValues, type,
                 $"{type.ToDisplayString()} is not accessible to generated code. An enum, record or union a contract " +
-                "uses is public or internal, and so is every type it is nested in.");
+                "uses is public or internal and not file-local, and so is every type it is nested in; an internal one " +
+                "of another assembly gives the contract's assembly access with InternalsVisibleTo.");
         }
     }
 
@@ -64,26 +83,29 @@ internal sealed partial class ContractModelBuilder
                 "position on the wire.");
         }
 
-        for (var i = 1; i < members.Length; i++)
+        // Each member is compared with the first one before it of each number and of each name.
+        var numbers = new Dictionary<object, IFieldSymbol>();
+        var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
+        foreach (var member in members)
         {
-            for (var j = 0; j < i; j++)
+            var key = ContractNames.Key(member.Name);
+            if (numbers.TryGetValue(member.ConstantValue!, out var sameNumber))
             {
-                if (Equals(members[i].ConstantValue, members[j].ConstantValue))
-                {
-                    Problem(ContractRules.Enums, members[i],
-                        $"Enum member {type.Name}.{members[i].Name} has the number of {members[j].Name}. No two members of " +
-                        "a contract enum have one number.");
-                    break;
-                }
-
-                if (ContractNames.Key(members[i].Name) == ContractNames.Key(members[j].Name))
-                {
-                    Problem(ContractRules.Enums, members[i],
-                        $"Enum member {type.Name}.{members[i].Name} has the name of {members[j].Name}, compared ignoring " +
-                        "letter case and underscores. Native code writes member names in its own casing.");
-                    break;
-                }
+                Problem(ContractRules.Enums, member,
+                    $"Enum member {type.Name}.{member.Name} has the number of {sameNumber.Name}. No two members of a " +
+                    "contract enum have one number.");
             }
+            else if (names.TryGetValue(key, out var sameName))
+            {
+                Problem(ContractRules.Enums, member,
+                    $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
+                    "and underscores. Native code writes member names in its own casing.");
+            }
+
+            if (!numbers.ContainsKey(member.ConstantValue!))
+                numbers.Add(member.ConstantValue!, member);
+            if (!names.ContainsKey(key))
+                names.Add(key, member);
         }
     }
 
@@ -122,30 +144,18 @@ internal sealed partial class ContractModelBuilder
             }
 
             CheckRecord(@case, union);
-            CheckDeconstructs(union, @case);
         }
 
-        foreach (var deeper in NestedTypes(union).Where(nested =>
-            Is(nested.BaseType, union) && !Is(nested.ContainingType, union)))
+        // A value of a type derived from the union elsewhere would reach generated code that knows no case of it.
+        foreach (var outside in _values.DerivedTypes(union, _cancellationToken).Where(derived => !Is(derived.ContainingType, union)))
         {
-            Problem(ContractRules.Unions, deeper,
-                $"{deeper.ToDisplayString()} derives from the union {union.Name} but is not declared directly inside it. " +
+            Problem(ContractRules.Unions, outside,
+                $"{outside.ToDisplayString()} derives from the union {union.Name} but is not declared directly inside it. " +
                 "Only the union's cases derive from it, each declared directly inside the union.");
         }
 
         CheckCaseOrder(union, cases);
         CheckCaseNames(union, cases);
-    }
-
-    // Every type nested in the type, at any depth.
-    private static IEnumerable<INamedTypeSymbol> NestedTypes(INamedTypeSymbol type)
-    {
-        foreach (var nested in type.GetTypeMembers())
-        {
-            yield return nested;
-            foreach (var deeper in NestedTypes(nested))
-                yield return deeper;
-        }
     }
 
     // From source only: a compiled assembly does not record in which declaration of a partial union a case was, or that
@@ -184,6 +194,12 @@ internal sealed partial class ContractModelBuilder
     // The rules of a record's own declaration: a record, a union's abstract record or a union's case.
     private void CheckRecord(INamedTypeSymbol record, INamedTypeSymbol? union)
     {
+        if (ContractValues.Unreadable(record) is { } unreadable)
+        {
+            Problem(ContractRules.OnePrimaryConstructor, record, unreadable);
+            return;
+        }
+
         var positional = ContractValues.PositionalParameters(record, _cancellationToken);
         var unionPositional = union is null
             ? ImmutableArray<IParameterSymbol>.Empty
@@ -213,7 +229,13 @@ internal sealed partial class ContractModelBuilder
                         $"{record.Name} declares the field {field.Name}. All of a record's state is in its primary " +
                         "constructor's parameters: compute anything else with a property that has a body.");
                     break;
-                case IPropertySymbol property when property.Name != "EqualityContract" && !property.IsAbstract && !property.IsIndexer:
+                case IEventSymbol { IsAbstract: false, AddMethod: { } add } @event when add.IsImplicitlyDeclared || IsCompilerGenerated(add):
+                    Problem(ContractRules.RecordState, @event,
+                        $"{record.Name} declares the field-like event {@event.Name}, which keeps its handlers in a field " +
+                        "that record equality compares. All of a record's state is in its primary constructor's parameters.");
+                    break;
+                case IPropertySymbol property when !IsCompilersEqualityContract(property) && !property.IsAbstract &&
+                    !property.IsIndexer:
                     if (positionalNames.Contains(property.Name))
                     {
                         if (!IsGenerated(property))
@@ -234,12 +256,14 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        // From source only, as a compiled assembly may omit a private constructor: the compiler writes the copy
+        // constructor that `with` uses unless the record declares one, which takes its own type by value. One that takes
+        // it by reference is another overload, and the compiler still writes its own.
         if (record.TypeKind == TypeKind.Class)
         {
-            // The compiler's own copy constructor has no declaration in source, and in a compiled assembly the two look
-            // alike, so only a declared one is seen.
             foreach (var copy in record.InstanceConstructors.Where(constructor =>
-                !constructor.DeclaringSyntaxReferences.IsEmpty && constructor.Parameters.Length == 1 &&
+                !constructor.IsImplicitlyDeclared && !constructor.DeclaringSyntaxReferences.IsEmpty &&
+                constructor.Parameters.Length == 1 && constructor.Parameters[0].RefKind == RefKind.None &&
                 Is(constructor.Parameters[0].Type, record)))
             {
                 Problem(ContractRules.CopyConstructors, copy,
@@ -248,17 +272,24 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        CheckDeconstructs(record, record);
+        CheckDeconstruct(record, positional);
         CheckAnnotations(record, positional.Select(parameter => ((ISymbol)parameter, parameter.Type)));
 
-        // A record with no fields is built with no arguments, so it has an accessible constructor that takes none.
-        if (positional.IsEmpty && !record.IsAbstract && !record.InstanceConstructors.Any(constructor =>
-            constructor.Parameters.IsEmpty && constructor.DeclaredAccessibility is Accessibility.Public or
-                Accessibility.Internal or Accessibility.ProtectedOrInternal))
+        // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
+        // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
+        // itself is reported as that.
+        if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record) && !record.InstanceConstructors.Any(constructor =>
+            constructor.Parameters.Length == positional.Length &&
+            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same) &&
+            _values.IsAccessibleToGeneratedCode(constructor)))
         {
-            Problem(ContractRules.OnePrimaryConstructor, record,
-                $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with no " +
-                "fields is built by the constructor without parameters.");
+            Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
+                ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
+                    "no fields is built by the constructor without parameters."
+                : $"{record.Name} has no accessible constructor that takes its fields, " +
+                    $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
         }
 
         if (union is not null)
@@ -302,32 +333,39 @@ internal sealed partial class ContractModelBuilder
         symbol is not null && symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
-    // From source only: no Deconstruct declared on the owner has the parameters of an accessible constructor of the
-    // record, its primary one included. A case's union is the owner of the Deconstruct the case inherits.
-    private void CheckDeconstructs(INamedTypeSymbol owner, INamedTypeSymbol record)
+    // From source only. Compiled code tells a record's fields by the Deconstruct the compiler writes for a record with
+    // fields, and marks [CompilerGenerated]. The compiler writes none when the record declares one with the same types,
+    // whatever its parameters are named, and no Deconstruct of the author's may carry the mark.
+    private void CheckDeconstruct(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional)
     {
-        var constructors = record.InstanceConstructors.Where(constructor =>
-            constructor.DeclaredAccessibility is not Accessibility.Private &&
-            !(constructor.Parameters.Length == 1 && Is(constructor.Parameters[0].Type, record))).ToArray();
-        foreach (var deconstruct in owner.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
-            !method.IsImplicitlyDeclared && !method.DeclaringSyntaxReferences.IsEmpty && !method.IsStatic &&
-            method.DeclaredAccessibility is not Accessibility.Private))
+        if (record.DeclaringSyntaxReferences.IsEmpty)
+            return;
+
+        var deconstructs = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method => !method.IsStatic).ToArray();
+        if (!positional.IsEmpty && !deconstructs.Any(method => method.IsImplicitlyDeclared))
         {
-            if (constructors.FirstOrDefault(constructor => Matches(constructor, deconstruct)) is { } matched)
-            {
-                Problem(ContractRules.OnePrimaryConstructor, deconstruct,
-                    $"{owner.Name} declares a Deconstruct with the parameters of {(matched.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(_cancellationToken) is RecordDeclarationSyntax) ? "its primary constructor" : "a constructor of " + record.Name)}. " +
-                    "Generated code finds a record's fields through the Deconstruct the compiler writes for its primary " +
-                    "constructor, so no other may have a constructor's parameters.");
-            }
+            var declared = deconstructs.FirstOrDefault(method => method.Parameters.Length == positional.Length &&
+                method.Parameters.Zip(positional, (output, field) => output.RefKind == RefKind.Out &&
+                    SymbolEqualityComparer.Default.Equals(output.Type, field.Type)).All(same => same));
+            Problem(ContractRules.OnePrimaryConstructor, (ISymbol?)declared ?? record,
+                $"{record.Name} declares a Deconstruct with the types of its primary constructor's parameters, so the " +
+                "compiler writes none. Generated code reads a record's fields from the Deconstruct the compiler writes.");
+        }
+
+        foreach (var marked in deconstructs.Where(method => !method.IsImplicitlyDeclared && IsCompilerGenerated(method)))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, marked,
+                $"{record.Name} marks a Deconstruct of its own [CompilerGenerated]. Generated code reads a record's fields " +
+                "from the Deconstruct the compiler writes, which a compiled assembly tells by that mark.");
         }
     }
 
-    private static bool Matches(IMethodSymbol constructor, IMethodSymbol deconstruct) =>
-        constructor.Parameters.Length == deconstruct.Parameters.Length && constructor.Parameters.Length > 0 &&
-        constructor.Parameters.Zip(deconstruct.Parameters, (input, output) =>
-            output.RefKind == RefKind.Out && input.Name == output.Name &&
-            SymbolEqualityComparer.IncludeNullability.Equals(input.Type, output.Type)).All(same => same);
+    // The property the compiler writes for a record class's equality, which has no storage: implicitly declared in
+    // source, and marked in a compiled assembly. A record struct has none, and a property of that name declared on a
+    // record is checked like any other.
+    private static bool IsCompilersEqualityContract(IPropertySymbol property) =>
+        property.Name == "EqualityContract" &&
+        (property.IsImplicitlyDeclared || property.DeclaringSyntaxReferences.IsEmpty && IsCompilerGenerated(property));
 
     // A case takes each of its union's parameters, with its name and type, and passes exactly that parameter. Whether it
     // passes it is seen in source only.
@@ -412,11 +450,12 @@ internal sealed partial class ContractModelBuilder
 
     private void CheckRow(IPropertySymbol stream, ITypeSymbol row)
     {
+        // A nullable row is reported on the stream, and the row's own declaration is still checked. Only a reference
+        // type can be one: a nullable struct does not satisfy the keyed list's constraint.
         if (row.NullableAnnotation == NullableAnnotation.Annotated)
         {
             Problem(ContractRules.Rows, stream,
                 $"Keyed list {stream.Name}'s row is nullable. A row is never null: remove the row instead.");
-            return;
         }
 
         if (row is not INamedTypeSymbol type || type.TypeKind == TypeKind.Enum || !_types.ContainsKey(type) ||
@@ -442,14 +481,17 @@ internal sealed partial class ContractModelBuilder
 
         if (_values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
+            // Cases that inherit one implementation from their union share it, and it is reported once.
+            var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
             foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
-                        Is(property.ContainingType, type)))
+                        Is(property.ContainingType, type)) &&
+                    implementations.Add(implementation))
                 {
                     Problem(ContractRules.Rows, implementation,
-                        $"{owner.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
+                        $"{implementation.ContainingType.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
                         $"screen sees is the property of {type.Name}'s positional Key parameter, so that it is the key C# " +
                         "compares.");
                 }

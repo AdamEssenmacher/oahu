@@ -35,10 +35,53 @@ public sealed class ContractModelTests
         var signature = File.ReadAllText(Path.Combine(directory, "signature.txt")).TrimEnd('\n');
         var hash = File.ReadAllText(Path.Combine(directory, "hash.txt")).Trim();
 
-        foreach (var model in new[] { FromSource(source), FromMetadata(source) })
+        foreach (var model in new[] { FromSource(source), FromMetadata(source), FromMetadata(source, referenceOnly: true) })
         {
             Assert.Equal(signature, model.Signature);
             Assert.Equal(hash, ContractSignature.HashText(model.Hash));
+        }
+    }
+
+    // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
+    // name, and read each field. It compiles in another assembly for every record and case of every vector.
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_records_can_be_built_and_read_by_their_fields_from_another_assembly(string vector)
+    {
+        var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
+        foreach (var referenceOnly in new[] { false, true })
+        {
+            var (model, referencing) = Referenced(source, referenceOnly);
+            var types = referencing.SourceModule.ReferencedAssemblySymbols.Single(assembly => assembly.Name == "Contracts")
+                .GlobalNamespace.GetMembersRecursive().ToArray();
+            var accesses = new List<string>();
+            foreach (var type in model.Types.Where(type => type.Kind != NamedKind.Enum))
+            {
+                var symbol = types.Single(candidate => candidate.Name == type.Name && !IsCase(candidate));
+                if (type.Kind == NamedKind.Record)
+                    accesses.Add(Access(symbol, type.Fields));
+                foreach (var @case in type.Cases)
+                    accesses.Add(Access(symbol.GetTypeMembers(@case.Name).Single(), @case.Fields));
+            }
+
+            var generated = referencing.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+                $"internal static class Generated\n{{\n    internal static void Access()\n    {{\n{string.Join("\n", accesses)}\n    }}\n}}\n",
+                cancellationToken: TestContext.Current.CancellationToken));
+            var errors = generated.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        }
+
+        static bool IsCase(INamedTypeSymbol type) =>
+            type.ContainingType is { IsRecord: true, IsAbstract: true } union &&
+            SymbolEqualityComparer.Default.Equals(type.BaseType, union);
+
+        static string Access(INamedTypeSymbol record, ImmutableArray<FieldModel> fields)
+        {
+            var name = record.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var arguments = string.Join(", ", fields.Select(field => $"@{field.Name}: default!"));
+            var reads = string.Concat(fields.Select(field => $" _ = value.@{field.Name};"));
+            return $"        {{ var value = new {name}({arguments});{reads} }}";
         }
     }
 
@@ -265,18 +308,60 @@ public sealed class ContractModelTests
         Assert.Equal(signature, FromMetadata(source).Signature);
     }
 
-    // Roslyn 4.0 and 4.1, the first C# 10 compilers, mark none of a record struct's own members, and a record struct
-    // with no fields has no Deconstruct to read fields from. In their compiled assembly it cannot be told from an
-    // ordinary struct: float shows the same members and no field in the framework's reference assembly. So it is not a
-    // value, and the contract is refused, rather than read as a record that might leave state out. Opaque has every
-    // member a record struct has and a field; Ordinary has a Deconstruct that no record gave it.
+    // A Deconstruct the author declares beside the compiler's, of other types or another count, is not read: a compiled
+    // assembly gives the fields of the one the compiler marks, as source gives the primary constructor's.
+    [Fact]
+    public void A_record_with_a_Deconstruct_of_its_own_has_the_same_fields_in_source_and_in_a_compiled_assembly()
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<Item> Item { get; }
+                IOahuState<Shape> Shape { get; }
+            }
+
+            public sealed record Item(string Name, int Count)
+            {
+                public Item(int Count) : this("", Count) { }
+                public void Deconstruct(out int Count) => Count = this.Count;
+            }
+
+            public abstract record Shape(string Label)
+            {
+                public void Deconstruct(out string Label, out double Size) => (Label, Size) = (this.Label, 0);
+
+                public sealed record Circle(string Label, double Radius) : Shape(Label);
+            }
+            """;
+        const string signature = """
+            oahu 1 contract View
+            stream 0 state Item: Item
+            stream 1 state Shape: Shape
+            type Item = record {Name: string, Count: int}
+            type Shape = union {Circle {Label: string, Radius: double}}
+            """;
+
+        Assert.Equal(signature, FromSource(source).Signature);
+        Assert.Equal(signature, FromMetadata(source).Signature);
+        Assert.Equal(signature, FromMetadata(source, referenceOnly: true).Signature);
+    }
+
+    // A compiled assembly tells a record struct by the equality operator the compiler writes for it and marks. Roslyn 4.0
+    // and 4.1, the first C# 10 compilers, mark none of the members they write, so a record struct they compiled cannot
+    // be told from an ordinary struct, and is not a value. Opaque has every member a record struct has; Ordinary has a
+    // Deconstruct too.
     [Theory]
+    [InlineData("LegacyReading")]
+    [InlineData("LegacyMutable")]
     [InlineData("LegacyMarker")]
     [InlineData("Opaque")]
     [InlineData("Ordinary")]
-    public void A_struct_from_an_early_CSharp_10_compiler_that_shows_no_positional_fields_is_not_a_value(string value)
+    public void A_struct_from_a_compiler_before_Roslyn_4_2_is_not_a_value(string value)
     {
-        var (model, problems) = FromLegacy($$"""
+        var (model, problems) = FromLegacy("CSharp10", $$"""
             using AdamE.Oahu;
 
             [OahuContract]
@@ -291,12 +376,45 @@ public sealed class ContractModelTests
             StringComparison.Ordinal);
     }
 
-    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) FromLegacy(string contract)
+    // A record class from a compiler before Roslyn 4.2 is a record, as its clone method shows, but its fields are not
+    // shown: the Deconstruct the compiler wrote has no mark. Each of these was a way to guess them.
+    [Theory]
+    [InlineData("LegacyItem")]
+    [InlineData("LegacyUnion")]
+    [InlineData("LegacyMarkedUnion")]
+    [InlineData("LegacySubsetUnion")]
+    [InlineData("LegacyFieldlessUnion")]
+    [InlineData("LegacyFieldlessUnionWithDeconstruct")]
+    [InlineData("LegacyNonPositionalInit")]
+    [InlineData("LegacySubsetEnvelope")]
+    [InlineData("LegacyReorderedUnion")]
+    [InlineData("LegacyReorderedEnvelope")]
+    [InlineData("LegacyEnvelope")]
+    [InlineData("LegacyDetail")]
+    public void A_record_from_a_compiler_before_Roslyn_4_2_is_refused(string value)
+    {
+        var (model, problems) = FromLegacy("CSharp9", $$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<{{value}}> Current { get; }
+            }
+            """);
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal(ContractRules.OnePrimaryConstructor, problem.Rule);
+        Assert.StartsWith("The assembly CSharp9 was compiled before Roslyn 4.2", problem.Message, StringComparison.Ordinal);
+    }
+
+    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) FromLegacy(string assembly, string contract)
     {
         var compilation = CSharpCompilation.Create(
             "Consumer",
             [CSharpSyntaxTree.ParseText(contract, cancellationToken: TestContext.Current.CancellationToken)],
-            [.. References, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp10.dll"))],
+            [.. References, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", assembly + ".dll"))],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
@@ -317,14 +435,22 @@ public sealed class ContractModelTests
         return model!;
     }
 
-    private static ContractModel FromMetadata(string source)
+    private static ContractModel FromMetadata(string source, bool referenceOnly = false) =>
+        Referenced(source, referenceOnly).Model;
+
+    // The contract read from its compiled assembly, as a package gives it or, as a project reference does, as a reference
+    // assembly; and the compilation that references it.
+    private static (ContractModel Model, CSharpCompilation Referencing) Referenced(string source, bool referenceOnly)
     {
         var compiled = Compile(source);
         var contract = compiled.SourceModule.GlobalNamespace.GetMembersRecursive()
             .Single(type => type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
                 attribute.AttributeClass?.Name == nameof(OahuContractAttribute)));
         using var stream = new MemoryStream();
-        var emitted = compiled.Emit(stream);
+        var emitted = compiled.Emit(
+            stream,
+            options: referenceOnly ? new EmitOptions(metadataOnly: true, includePrivateMembers: false) : null,
+            cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         var referencing = CSharpCompilation.Create(
             "Referencing",
@@ -333,7 +459,7 @@ public sealed class ContractModelTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var (model, problems) = Build(referencing, contract.ToDisplayString());
         Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
-        return model!;
+        return (model!, referencing);
     }
 
     private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(Compilation compilation, string contract)
@@ -365,8 +491,7 @@ internal static class NamespaceSymbols
     {
         foreach (var type in @namespace.GetTypeMembers())
         {
-            yield return type;
-            foreach (var nested in type.GetTypeMembers())
+            foreach (var nested in WithNested(type))
                 yield return nested;
         }
 
@@ -374,6 +499,16 @@ internal static class NamespaceSymbols
         {
             foreach (var type in inner.GetMembersRecursive())
                 yield return type;
+        }
+    }
+
+    private static IEnumerable<INamedTypeSymbol> WithNested(INamedTypeSymbol type)
+    {
+        yield return type;
+        foreach (var nested in type.GetTypeMembers())
+        {
+            foreach (var deeper in WithNested(nested))
+                yield return deeper;
         }
     }
 }

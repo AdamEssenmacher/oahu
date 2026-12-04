@@ -66,22 +66,25 @@ public sealed class ContractRecordAnalyzerTests
             await AssertDiagnostic(consumer.AddReferences(assembly), metadataId, contract == "IPrivateSetter" ? member : contract);
     }
 
+    // The contract analyzer refuses a record whose fields a compiled assembly does not show, and says why: the
+    // compiler that built it marked none of the members it writes for a record, or a second Deconstruct has the mark the
+    // compiler's has. Which of its properties are positional cannot be told, so this analyzer leaves it alone.
     [Theory]
-    [InlineData("CSharp9", "LegacyItem", null)]
-    [InlineData("CSharp9", "LegacyUnion", null)]
-    [InlineData("CSharp9", "LegacyMarkedUnion", null)]
-    [InlineData("CSharp9", "LegacySubsetUnion", null)]
-    [InlineData("CSharp9", "LegacyFieldlessUnion", "OAHU002")]
-    [InlineData("CSharp9", "LegacyFieldlessUnionWithDeconstruct", "OAHU002")]
-    [InlineData("CSharp9", "LegacyNonPositionalInit", "OAHU002")]
-    [InlineData("CSharp9", "LegacySubsetEnvelope", "OAHU001")]
-    [InlineData("CSharp9", "LegacyReorderedUnion", null)]
-    [InlineData("CSharp9", "LegacyReorderedEnvelope", "OAHU001")]
-    [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
-    [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
-    [InlineData("CSharp10", "LegacyReading", null)]
-    [InlineData("CSharp10", "Ordinary", null)]
-    public async Task Checks_records_imported_from_legacy_compilers(string assembly, string value, string? expectedId)
+    [InlineData("CSharp9", "LegacyItem")]
+    [InlineData("CSharp9", "LegacyUnion")]
+    [InlineData("CSharp9", "LegacyMarkedUnion")]
+    [InlineData("CSharp9", "LegacySubsetUnion")]
+    [InlineData("CSharp9", "LegacyFieldlessUnion")]
+    [InlineData("CSharp9", "LegacyFieldlessUnionWithDeconstruct")]
+    [InlineData("CSharp9", "LegacyNonPositionalInit")]
+    [InlineData("CSharp9", "LegacySubsetEnvelope")]
+    [InlineData("CSharp9", "LegacyReorderedUnion")]
+    [InlineData("CSharp9", "LegacyReorderedEnvelope")]
+    [InlineData("CSharp9", "LegacyEnvelope")]
+    [InlineData("CSharp10", "LegacyMutable")]
+    [InlineData("CSharp10", "LegacyReading")]
+    [InlineData("CSharp10", "Ordinary")]
+    public async Task Leaves_a_record_whose_compiled_fields_cannot_be_read_to_the_contract_analyzer(string assembly, string value)
     {
         var contract = CSharpSyntaxTree.ParseText($$"""
             using AdamE.Oahu;
@@ -89,7 +92,7 @@ public sealed class ContractRecordAnalyzerTests
             public interface IView { IOahuState<{{value}}> Current { get; } }
             """, cancellationToken: TestContext.Current.CancellationToken);
         var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", assembly + ".dll"));
-        await AssertDiagnostic(Compile("Consumer", contract).AddReferences(reference), expectedId, "IView");
+        await AssertDiagnostic(Compile("Consumer", contract).AddReferences(reference), null);
     }
 
     [Theory]
@@ -110,94 +113,29 @@ public sealed class ContractRecordAnalyzerTests
         await AssertDiagnostic(Compile("RecursiveRow", tree), "OAHU001", "Count");
     }
 
-    [Theory]
-    [InlineData("string Name")]
-    [InlineData("in string Name")]
-    [InlineData("ref readonly string Name")]
-    public async Task Ignores_a_marked_deconstruct_overload_that_does_not_match_a_constructor(string positionalParameter)
+    [Fact]
+    public async Task Leaves_a_referenced_record_with_a_second_marked_Deconstruct_to_the_contract_analyzer()
     {
         var contract = CSharpSyntaxTree.ParseText("""
             using AdamE.Oahu;
             [OahuContract]
             public interface IView { IOahuState<Item> Current { get; } }
             """, cancellationToken: TestContext.Current.CancellationToken);
-        var values = CSharpSyntaxTree.ParseText($$"""
-            public sealed record Item({{positionalParameter}})
+        var values = CSharpSyntaxTree.ParseText("""
+            public sealed record Item(string Name)
             {
+                public int Count { get; init; }
+
                 [System.Runtime.CompilerServices.CompilerGenerated]
                 public void Deconstruct(out int Length) => Length = Name.Length;
             }
             """, cancellationToken: TestContext.Current.CancellationToken);
 
-        await AssertDiagnostic(Compile("Source", contract, values), null);
+        await AssertDiagnostic(Compile("Source", contract, values), "OAHU002", "Count");
         var library = Compile("Library", values);
         var consumer = Compile("Consumer", contract);
         foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
             await AssertDiagnostic(consumer.AddReferences(assembly), null);
-    }
-
-    [Fact]
-    public async Task Prefers_positional_properties_when_a_marked_deconstruct_matches_a_protected_constructor()
-    {
-        var contract = CSharpSyntaxTree.ParseText("""
-            using AdamE.Oahu;
-            [OahuContract]
-            public interface IView { IOahuState<Row> Current { get; } }
-            """, cancellationToken: TestContext.Current.CancellationToken);
-        var values = CSharpSyntaxTree.ParseText("""
-            public abstract record Row(string Key)
-            {
-                public record Item(string Key, string Name) : Row(Key)
-                {
-                    protected Item(int Count) : this("", Count.ToString()) { }
-                    public int Count => Name.Length;
-                    [System.Runtime.CompilerServices.CompilerGenerated]
-                    public void Deconstruct(out int Count) => Count = this.Count;
-                }
-            }
-            """, cancellationToken: TestContext.Current.CancellationToken);
-
-        await AssertDiagnostic(Compile("Source", contract, values), null);
-        var library = Compile("Library", values);
-        var consumer = Compile("Consumer", contract);
-        foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
-            await AssertDiagnostic(consumer.AddReferences(assembly), null);
-    }
-
-    [Theory]
-    [InlineData("string Name", "\"\"")]
-    [InlineData("string Name, string Key", "\"\", \"\"")]
-    public async Task A_deconstruct_with_different_fields_does_not_hide_declared_accessors(
-        string primaryParameters, string primaryArguments)
-    {
-        var token = TestContext.Current.CancellationToken;
-        var contract = CSharpSyntaxTree.ParseText("""
-            using AdamE.Oahu;
-            [OahuContract]
-            public interface IView { IOahuState<Item> Current { get; } }
-            """, cancellationToken: token);
-        var value = CSharpSyntaxTree.ParseText($$"""
-            public abstract record Item({{primaryParameters}})
-            {
-                protected Item(int Count, int Size) : this({{primaryArguments}}) { }
-                public int Count { get; init; }
-                public int Size { get; init; }
-
-                [System.Runtime.CompilerServices.CompilerGenerated]
-                public void Deconstruct(out int Count, out int Size) => (Count, Size) = (this.Count, this.Size);
-            }
-            """, cancellationToken: token);
-        var library = Compile("Library", value);
-        var consumer = Compile("Consumer", contract);
-
-        foreach (var assembly in new[] { EmitAssembly(library), EmitAssembly(library, referenceOnly: false) })
-        {
-            var diagnostics = await GetDiagnostics(consumer.AddReferences(assembly));
-            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU002" &&
-                diagnostic.GetMessage().Contains("Item.Count", StringComparison.Ordinal));
-            Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU002" &&
-                diagnostic.GetMessage().Contains("Item.Size", StringComparison.Ordinal));
-        }
     }
 
     [Theory]
