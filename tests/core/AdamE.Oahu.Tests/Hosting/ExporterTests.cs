@@ -757,7 +757,9 @@ public sealed class ExporterTests
         };
 
         // Members are tested in ExporterMemberTests.
-        protected override void CallMember(int member, ReadOnlySpan<byte> argument) => throw UnknownMember(member);
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
     }
 
     private sealed class RecordingSink : IOahuSink

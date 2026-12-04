@@ -73,6 +73,7 @@ public sealed class FaultCallOutTests
         "a method's argument reader",
         "the failure sink",
         "a token's callback in an exporter's dispose",
+        "the failure sink as a token's callback fails in an exporter's dispose",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's IsOnThread");
@@ -701,6 +702,39 @@ public sealed class FaultCallOutTests
                     {
                         Assert.Equal(0, exporter.SubscribedCount);
                         Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "the failure sink as a token's callback fails in an exporter's dispose":
+                {
+                    var first = new InvalidOperationException("A callback broke.");
+                    var second = new InvalidOperationException("Another callback broke.");
+                    var exporter = new Streams(source)
+                    {
+                        TaskMethod = token =>
+                        {
+                            token.Register(() => throw first);
+                            token.Register(() => throw second);
+                            return new TaskCompletionSource().Task;
+                        },
+                    };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    exporter.Subscribe(0);
+                    exporter.Run(2, []);
+
+                    // The sink is told of the first failure, raises a fault and pumps; it is still told of the other.
+                    var told = 0;
+                    host.Failures.Reporting = _ =>
+                    {
+                        if (told++ == 0)
+                            scene.FaultAndPump();
+                    };
+                    operation = exporter.Dispose;
+                    finished = () =>
+                    {
+                        Assert.Equal(0, exporter.SubscribedCount);
+                        Assert.Equal([second, first], host.Failures.Failures);
                     };
                     break;
                 }
@@ -1448,7 +1482,8 @@ public sealed class FaultCallOutTests
                     });
                     break;
                 default:
-                    throw UnknownMember(member);
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
             }
         }
 

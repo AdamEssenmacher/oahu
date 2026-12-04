@@ -188,7 +188,8 @@ public sealed class OahuTestLoopFailureTests
                     CallTask(argument, viewModel.Load);
                     break;
                 default:
-                    throw UnknownMember(member);
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
             }
         }
     }

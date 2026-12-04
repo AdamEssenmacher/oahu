@@ -84,7 +84,10 @@ public sealed class ExporterMemberTests
 
         screen.Exporter.Run(member, argument);
 
-        Assert.IsType<OahuFormatException>(Assert.Single(host.Sink.Faults));
+        // The fault says which member, and repeats what the reader found wrong, which is its inner exception.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        var format = Assert.IsType<OahuFormatException>(fault.InnerException);
+        Assert.Equal($"Member {member}'s argument is not its value in the wire format: {format.Message}", fault.Message);
         Assert.Empty(screen.ViewModel.Calls);
         Assert.Equal(1, screen.ViewModel.Count.Current);
         Assert.Empty(host.Failures.Failures);
@@ -99,9 +102,13 @@ public sealed class ExporterMemberTests
 
         screen.Exporter.Run(99, NoValue);
 
-        var fault = Assert.IsType<ArgumentOutOfRangeException>(Assert.Single(host.Sink.Faults));
-        Assert.Equal(99, fault.ActualValue);
+        // The contract's exporter calls nothing for a number it does not know, and the exporter raises the fault.
+        Assert.Equal(
+            "CallMember called no method for member 99: the contract has no member with that number, or the exporter " +
+            "called nothing for it.",
+            Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Empty(host.Failures.Failures);
+        Assert.Empty(screen.ViewModel.Calls);
     }
 
     [Fact]
@@ -113,7 +120,9 @@ public sealed class ExporterMemberTests
 
         screen.Exporter.Run(Increment, NoValue);
 
-        Assert.IsType<ObjectDisposedException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            $"Member {Increment} was run after the exporter was disposed.",
+            Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Empty(screen.ViewModel.Calls);
     }
 
@@ -130,8 +139,8 @@ public sealed class ExporterMemberTests
     }
 
     [Theory]
-    [InlineData(CallsNothing, "CallMember called no method for member 6.")]
-    [InlineData(CallsTwice, "Call and CallTask are called from CallMember only, and once for each member.")]
+    [InlineData(CallsNothing, "CallMember called no method for member 6: the contract has no member with that number, or the exporter called nothing for it.")]
+    [InlineData(CallsTwice, "CallMember called a second method for one member. It calls Call or CallTask once for each member.")]
     public void An_exporter_that_calls_no_method_or_two_for_a_member_is_a_fault(int member, string message)
     {
         using var host = new LoopHarness();
@@ -139,7 +148,35 @@ public sealed class ExporterMemberTests
 
         screen.Exporter.Run(member, NoValue);
 
-        Assert.Equal(message, Assert.Single(host.Sink.Faults).Message);
+        Assert.Equal(message, Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+    }
+
+    [Fact]
+    public void A_second_method_is_a_fault_also_after_the_first_let_the_screen_call_again()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var again = true;
+        screen.ViewModel.AfterIncrement = () =>
+        {
+            if (!again)
+                return;
+
+            // The call inside has a method of its own, and leaves the outer call as it found it.
+            again = false;
+            screen.Exporter.Run(Add, IntBytes(10));
+        };
+
+        screen.Exporter.Run(CallsTwice, NoValue);
+
+        Assert.Equal(
+            "CallMember called a second method for one member. It calls Call or CallTask once for each member.",
+            Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+        Assert.Equal([nameof(ViewModel.Increment), nameof(ViewModel.Add)], screen.ViewModel.Calls);
+
+        // No call is in progress now, so a method called from outside is refused to its caller, not raised.
+        Assert.Throws<InvalidOperationException>(screen.Exporter.CallOutside);
+        Assert.Single(host.Sink.Faults);
     }
 
     [Fact]
@@ -150,8 +187,12 @@ public sealed class ExporterMemberTests
 
         var thrown = Assert.Throws<InvalidOperationException>(screen.Exporter.CallOutside);
 
-        Assert.Equal("Call and CallTask are called from CallMember only, and once for each member.", thrown.Message);
+        // Not a fault, and not Oahu's type for one: no call from the native side is in progress, so it goes to the code
+        // that called.
+        Assert.IsNotType<OahuFaultException>(thrown);
+        Assert.Equal("Call and CallTask are called from CallMember only.", thrown.Message);
         Assert.Empty(screen.ViewModel.Calls);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -552,7 +593,7 @@ public sealed class ExporterMemberTests
 
         Assert.Equal(
             "A Task method returned null instead of a Task.",
-            Assert.IsType<InvalidOperationException>(Assert.Single(host.Sink.Faults)).Message);
+            Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Empty(host.Failures.Failures);
         Assert.Single(screen.ViewModel.Calls);
     }
@@ -606,31 +647,173 @@ public sealed class ExporterMemberTests
     }
 
     [Fact]
-    public void The_screens_token_callbacks_that_throw_are_a_fault_and_the_others_still_run()
+    public void What_the_screens_token_callbacks_throw_are_failures_one_for_each_and_the_others_still_run()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
-        var tokens = new List<CancellationToken>();
-        screen.ViewModel.RefreshTask = token =>
-        {
-            tokens.Add(token);
-            return new TaskCompletionSource().Task;
-        };
-        screen.Exporter.Run(Refresh, NoValue);
+        var token = TokenOfARunningMethod(screen);
         var ran = new List<string>();
-        tokens[0].Register(() =>
+        var first = new InvalidOperationException("A callback broke.");
+        var third = new ObjectDisposedException("What another callback used.");
+        token.Register(() =>
         {
             ran.Add("first");
-            throw new InvalidOperationException("A callback broke.");
+            throw first;
         });
-        tokens[0].Register(() => ran.Add("second"));
+        token.Register(() => ran.Add("second"));
+        token.Register(() =>
+        {
+            ran.Add("third");
+            throw third;
+        });
 
         screen.Exporter.Dispose();
 
-        Assert.Equal(["second", "first"], ran);
-        var fault = Assert.IsType<AggregateException>(Assert.Single(host.Sink.Faults));
-        Assert.Equal("A callback broke.", Assert.Single(fault.InnerExceptions).Message);
+        // The token runs the callbacks last registered first, and all of them. Then each exception is a failure of
+        // its own, as it is when the method itself throws: the app goes on.
+        Assert.Equal(["third", "second", "first"], ran);
+        Assert.Equal([third, first], host.Failures.Failures);
+        Assert.Equal(Environment.CurrentManagedThreadId, host.Failures.ThreadOf(first));
+        Assert.Empty(host.Sink.Faults);
+        Assert.False(host.Loop.IsFaulted);
+    }
+
+    [Theory]
+    [InlineData("of the screen's token")]
+    [InlineData("of another token")]
+    public void A_cancellation_that_a_token_callback_throws_is_expected_and_the_other_failures_are_reported(string which)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var broke = new InvalidOperationException("A callback broke.");
+        token.Register(() => throw broke);
+        token.Register(() => throw (which == "of another token"
+            ? new OperationCanceledException("Something else was cancelled.")
+            : new OperationCanceledException(token)));
+        token.Register(() => throw new TaskCanceledException());
+
+        screen.Exporter.Dispose();
+
+        Assert.Equal([broke], host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_failure_sink_that_throws_as_it_is_told_of_a_callbacks_failure_is_a_fault_and_the_rest_are_still_reported()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var first = new InvalidOperationException("A callback broke.");
+        var second = new InvalidOperationException("Another callback broke.");
+        token.Register(() => throw first);
+        token.Register(() => throw second);
+        host.Failures.Throws = true;
+
+        var escaped = Record.Exception(screen.Exporter.Dispose);
+
+        // Dispose throws nothing. The sink was told of both, and each time it threw is a fault, as it is anywhere.
+        Assert.Null(escaped);
+        Assert.Equal([second, first], host.Failures.Failures);
+        Assert.Equal(2, host.Sink.Faults.Count);
+        Assert.All(host.Sink.Faults, fault => Assert.Equal("The failure log is gone.", fault.Message));
+    }
+
+    [Theory]
+    [InlineData("disposes the exporter again")]
+    [InlineData("runs a member")]
+    [InlineData("subscribes")]
+    [InlineData("disposes the loop")]
+    [InlineData("pumps the run loop")]
+    public void A_failure_sink_that_uses_what_is_closing_as_it_is_told_of_a_callbacks_failure_finds_it_closed(string does)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var token = TokenOfARunningMethod(screen);
+        var first = new InvalidOperationException("A callback broke.");
+        var second = new InvalidOperationException("Another callback broke.");
+        token.Register(() => throw first);
+        token.Register(() => throw second);
+        var pumped = new List<string>();
+        host.Loop.Post(() => pumped.Add("posted before the close"));
+        host.Failures.Reporting = _ =>
+        {
+            switch (does)
+            {
+                case "disposes the exporter again":
+                    screen.Exporter.Dispose();
+                    break;
+                case "runs a member":
+                    screen.Exporter.Run(Increment, NoValue);
+                    break;
+                case "subscribes":
+                    screen.Exporter.Subscribe(Count);
+                    break;
+                case "disposes the loop":
+                    host.Loop.Dispose();
+                    break;
+                case "pumps the run loop":
+                    host.Dispatcher.RunPosted();
+                    break;
+            }
+        };
+
+        screen.Exporter.Dispose();
+
+        // The exporter was disposed, and its token cancelled, before the sink was told of anything: so the sink is
+        // told of each failure once, whatever it does, and what it does meets a closed exporter.
+        Assert.Equal([second, first], host.Failures.Failures);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        Assert.Equal([nameof(ViewModel.Refresh)], screen.ViewModel.Calls);
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        switch (does)
+        {
+            case "runs a member":
+                Assert.Equal(
+                    Enumerable.Repeat($"Member {Increment} was run after the exporter was disposed.", 2),
+                    host.Sink.Faults.Select(fault => Assert.IsType<OahuFaultException>(fault).Message));
+                break;
+            case "subscribes":
+                // A fault each time, as for any subscribe after the dispose.
+                Assert.Equal(2, host.Sink.Faults.Count);
+                break;
+            default:
+                Assert.Empty(host.Sink.Faults);
+                break;
+        }
+
+        // Dispose is not a call across the seam, so a run loop pumped inside it runs what was posted, once.
+        Assert.Equal(does == "pumps the run loop" ? ["posted before the close"] : [], pumped);
+    }
+
+    [Fact]
+    public void A_token_callback_that_throws_what_the_loop_already_reported_as_a_fault_is_not_a_failure_too()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => OtherThread.Run(() => screen.ViewModel.Count.Set(5)));
+
+        screen.Exporter.Dispose();
+
+        // The source's thread check reported the fault, and threw the callback one that counts as reported.
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_screen_whose_token_no_method_took_closes_with_nothing_to_report()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Run(Increment, NoValue);
+
+        screen.Exporter.Dispose();
+
+        AssertNothingWentWrong(host);
     }
 
     [Fact]
@@ -702,6 +885,20 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(member, NoValue);
         screen.Exporter.Dispose();
         return new WeakReference(screen.Exporter);
+    }
+
+    // Runs a method that takes the screen's token and has not ended, and returns the token it was given.
+    private static CancellationToken TokenOfARunningMethod(Screen screen)
+    {
+        CancellationToken taken = default;
+        screen.ViewModel.RefreshTask = token =>
+        {
+            taken = token;
+            return new TaskCompletionSource().Task;
+        };
+        screen.Exporter.Run(Refresh, NoValue);
+        Assert.True(taken.CanBeCanceled);
+        return taken;
     }
 
     private static byte[] IntBytes(int value) =>
@@ -827,7 +1024,8 @@ public sealed class ExporterMemberTests
                         viewModel.Find);
                     break;
                 default:
-                    throw UnknownMember(member);
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
             }
         }
     }
