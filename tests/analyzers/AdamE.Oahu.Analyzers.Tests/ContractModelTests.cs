@@ -165,6 +165,15 @@ public sealed class ContractModelTests
         { "void Pair(int left, int right);", "Method Pair takes 2 values. A method takes one value at most: take a record of them." },
         { "void Pick<T>(T value);", "Method Pick is generic. A contract's methods are instance methods with no type parameters." },
         { "int Count { get; }", "Property Count is not a stream. A stream is an instance property of type IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>." },
+        { "void Step(ref int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
+        { "void Step(in int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
+        { "void Step(out int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
+        { "void Step(int count = 3);", "Parameter count of method Step is optional. A method's parameter has no modifier and no default value." },
+        { "Task Step(CancellationToken cancellation = default);", "Parameter cancellation of method Step is optional. A method's parameter has no modifier and no default value." },
+        { "void Step(params OahuList<int> counts);", "Parameter counts of method Step is params. A method's parameter has no modifier and no default value." },
+        { "void Step() { }", "Method Step has a body. A contract's members have none." },
+        { "private void Step() { }", "Method Step has a body. A contract's members have none." },
+        { "IOahuState<int> Count => null!;", "Property Count has a body. A contract's members have none." },
         { "IOahuState<int> Count { get; set; }", "Stream Count has a setter. A stream is a get-only property." },
         { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
         { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
@@ -185,6 +194,44 @@ public sealed class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+    }
+
+    [Fact]
+    public void A_contract_that_extends_an_interface_is_a_problem_and_there_is_no_model()
+    {
+        var source = Base.Replace("public interface IScreen", "public interface IScreen : IShared", StringComparison.Ordinal) +
+            "\npublic interface IShared { IOahuState<int> Count { get; } void Reset(); }";
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(
+            "Contract IScreen extends Base.IShared. A contract extends no interface: every member is declared on the contract itself.",
+            Assert.Single(problems).Message);
+    }
+
+    // What is a problem in source is one in the compiled assembly too, where a referenced assembly shows it.
+    [Theory]
+    [InlineData("void Step() { }")]
+    [InlineData("void Step(ref int count);")]
+    [InlineData("void Step(int count = 3);")]
+    [InlineData("void Step(params OahuList<int> counts);")]
+    public void A_problem_in_source_is_the_same_problem_in_a_compiled_assembly(string member)
+    {
+        var compiled = Compile(Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal));
+        using var stream = new MemoryStream();
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var (_, inSource) = Build(compiled, "Base.IScreen");
+        var (model, inCompiled) = Build(referencing, "Base.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(Assert.Single(inSource).Message, Assert.Single(inCompiled).Message);
     }
 
     [Fact]

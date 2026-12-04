@@ -4,7 +4,7 @@
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model reads a contract's shape only. What it cannot represent is a problem, and then there is no model: a member that is neither a stream nor a method, a method that returns a value or takes two, a type that is not a contract value, a union's case used on its own, or two types the contract uses with one name. The rules a contract follows beyond its shape, such as those of [Names](contracts.md#names) and [What is not allowed](contracts.md#what-is-not-allowed), are the analyzer's to check.
+The model reads a contract's shape only. What it cannot represent is a problem, and then there is no model: a contract that extends an interface, a member that is neither a stream nor a method, a member with a body, a method that returns a value or takes two, a parameter with a modifier or a default value, a type that is not a contract value, a union's case used on its own, or two types the contract uses with one name. The rules a contract follows beyond its shape, such as those of [Names](contracts.md#names) and [What is not allowed](contracts.md#what-is-not-allowed), are the analyzer's to check.
 
 ## Native names
 

@@ -59,6 +59,13 @@ internal sealed class ContractModelBuilder
         if (contract.IsGenericType)
             Problem(contract, "A contract is not generic.");
 
+        // An interface's members do not include those it inherits, and nothing orders them among its own.
+        if (!contract.AllInterfaces.IsEmpty)
+        {
+            Problem(contract, $"Contract {contract.Name} extends {contract.AllInterfaces[0].ToDisplayString()}. A contract " +
+                "extends no interface: every member is declared on the contract itself.");
+        }
+
         // Declaration order across properties and methods is the order of the methods, a property's getter at its
         // place: in a referenced assembly, properties and methods are listed apart, and the methods in declaration
         // order. Read from source the same way, so that both give one numbering.
@@ -67,6 +74,14 @@ internal sealed class ContractModelBuilder
             _cancellationToken.ThrowIfCancellationRequested();
             switch (member)
             {
+                // A member with a body is not the view model's to implement, and a private one is not read from a
+                // referenced assembly at all, so it would be numbered in source only.
+                case IMethodSymbol { MethodKind: MethodKind.PropertyGet, IsStatic: false, IsAbstract: false, AssociatedSymbol: { } bodied }:
+                    Problem(bodied, $"Property {bodied.Name} has a body. A contract's members have none.");
+                    break;
+                case IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsAbstract: false }:
+                    Problem(member, $"Method {member.Name} has a body. A contract's members have none.");
+                    break;
                 case IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }:
                     if (ReadStream(property, streams) is { Kind: StreamKind.Editable } editable)
                         declared.Add((property, editable.Number));
@@ -162,6 +177,21 @@ internal sealed class ContractModelBuilder
             Problem(method, $"Method {method.Name} returns {method.ReturnType.ToDisplayString()}. A contract's method " +
                 "returns void or Task.");
             return;
+        }
+
+        // The token too: native code always sends the value, once, and nothing comes back through a parameter.
+        foreach (var parameter in method.Parameters)
+        {
+            var what = parameter.RefKind != RefKind.None ? "is passed by reference"
+                : parameter.IsParams ? "is params"
+                : parameter.IsOptional ? "is optional"
+                : null;
+            if (what is not null)
+            {
+                Problem(parameter, $"Parameter {parameter.Name} of method {method.Name} {what}. A method's parameter has no " +
+                    "modifier and no default value.");
+                return;
+            }
         }
 
         var parameters = method.Parameters;
