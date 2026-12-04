@@ -506,9 +506,8 @@ public sealed class OahuLoop : IDisposable
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>
     internal void Drain()
     {
-        // The check drops the work of a loop that has ended.
-        CheckThread(DrainedOffThreadMessage);
-        if (_turnRunning || !TakesWork)
+        ThrowIfOffThread(DrainedOffThreadMessage);
+        if (DropWorkIfEnded() || _turnRunning)
             return;
 
         RunTurn();
@@ -576,13 +575,15 @@ public sealed class OahuLoop : IDisposable
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread.</exception>
     internal void CheckThread(string message)
     {
+        ThrowIfOffThread(message);
+        // A bound source may be the first to notice that a worker ended the loop.
+        DropWorkIfEnded();
+    }
+
+    private void ThrowIfOffThread(string message)
+    {
         if (_dispatcher.IsOnThread)
-        {
-            // The owner may be using a bound source after a worker ended the loop, without ever running the posted
-            // turn.
-            DropWorkIfEnded();
             return;
-        }
 
         var reported = new OahuFaultException(message);
         ExceptionDispatchInfo.SetCurrentStackTrace(reported);
@@ -711,9 +712,10 @@ public sealed class OahuLoop : IDisposable
         if (!_turnRunning || Is(Disposed | Stopped))
             DropEntries();
 
-        // A source takes itself off as it drops, which the table allows while it is enumerated.
         if (_dropOnEnd is { } drops)
         {
+            // Take the registrations once. Later checks on the ended loop have nothing left to visit.
+            _dropOnEnd = null;
             foreach (var (drop, _) in drops)
                 drop();
         }

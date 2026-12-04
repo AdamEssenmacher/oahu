@@ -72,8 +72,8 @@ internal interface IOahuReleasing
 /// Its <see cref="IDisposable.Dispose"/> is for anyone: it detaches, and if that leaves its state with no observer and
 /// no watcher, it has the state release its own inputs before it returns. <see cref="Release"/> is for the loop in
 /// <see cref="StateWatch.Release"/>, which is releasing a graph: it detaches in the same way, and hands the state back
-/// to that loop to release, so that the loop does not go a level deeper for each state. Either one checks its thread
-/// first, and on a loop that has ended that check can release other states' inputs, which runs the app's code.
+/// to that loop to release, so that the loop does not go a level deeper for each state. Both operations check the
+/// bound loop's thread before detaching, even after the loop ends.
 /// </remarks>
 internal interface IOahuWatching : IDisposable
 {

@@ -557,8 +557,8 @@ internal sealed class DerivedState<T>
             loop.RaiseFault(fault);
         }
 
-        // A nested end of the app can interrupt Dispose, and goes on out. That input and all remaining ones then stay
-        // watched. The loop has faulted by then, and delivers nothing more.
+        // If the end of the app interrupts Dispose, keep its handle. The input may already have detached its
+        // observer. Inputs later in the release still have their watches.
         inputs[index] = null;
     }
 

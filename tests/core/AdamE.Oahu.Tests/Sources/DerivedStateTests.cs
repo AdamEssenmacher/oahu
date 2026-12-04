@@ -2889,11 +2889,13 @@ public sealed class DerivedStateTests
         var host = new LoopHarness();
         var source = new StateSource<int>(1);
         var ending = new HandWrittenState<int>(0);
-        var inner = OahuState.Derive(ending, static value => value);
+        var remaining = new HandWrittenState<int>(0);
+        var inner = OahuState.Derive(ending, remaining, static (x, y) => x + y);
 
         // The outer state has only inputs of Oahu's own: the inner state, released first, and a source.
         var outer = OahuState.Derive(inner, source, static (x, y) => x + y);
         var subscription = outer.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(1, remaining.Observers);
 
         // The inner state's input runs the loop's end of the app as it is disposed, the first time only.
         var ended = false;
@@ -2909,18 +2911,27 @@ public sealed class DerivedStateTests
 
         // The end of the app comes out of the dispose, with the outer state's watch of the source not yet released.
         Assert.Throws<OahuFaultException>(subscription.Dispose);
+        Assert.Equal(0, ending.Observers);
         Assert.Equal(1, source.WatcherCount);
+        Assert.Equal(1, remaining.Observers);
 
         // Nothing releases what was left: the loop has faulted, and ending it releases nothing.
         host.Dispose();
         Assert.Equal(1, source.WatcherCount);
+        Assert.Equal(1, remaining.Observers);
 
-        // The state still knows what it watches. A later observer takes no second watch, and releases what was left
-        // when it leaves.
+        // The outer state still watches the source, but it already detached from the inner state.
         var later = outer.Subscribe(new RecordingObserver<int>());
         Assert.Equal(1, source.WatcherCount);
         later.Dispose();
         Assert.Equal(0, source.WatcherCount);
+        Assert.Equal(1, remaining.Observers);
+
+        // A later observer of the inner state can release that state's remaining watch.
+        var innerSubscription = inner.Subscribe(new RecordingObserver<int>());
+        Assert.Equal(1, remaining.Observers);
+        innerSubscription.Dispose();
+        Assert.Equal(0, remaining.Observers);
     }
 
     [Fact]
