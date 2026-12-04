@@ -13,7 +13,12 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <param name="Rule">The rule: the ID of the analyzer's diagnostic for it, from <see cref="ContractRules"/>.</param>
 /// <param name="Symbol">What breaks the rule: the contract, a member, a parameter, a field or a type.</param>
 /// <param name="Message">What is wrong, and what to do instead.</param>
-internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message);
+/// <param name="Uses">
+/// How the contract reaches the type that the symbol is or is in: the field, stream or parameter each type on the way
+/// was first reached through, the nearest first and the contract's own stream or parameter last. Empty for a problem
+/// of the contract itself.
+/// </param>
+internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, ImmutableArray<ISymbol> Uses);
 
 /// <summary>
 /// Reads the model of a contract from its symbols, in source or in a referenced assembly alike, and checks the rules
@@ -33,8 +38,13 @@ internal sealed partial class ContractModelBuilder
     private readonly List<INamedTypeSymbol> _order = [];
     private readonly Dictionary<INamedTypeSymbol, NamedTypeModel?> _types = new(SymbolEqualityComparer.Default);
 
-    private ContractModelBuilder(ContractValues values, CancellationToken cancellationToken)
+    // What each of those types was first reached through: a stream, a method's parameter or a field.
+    private readonly Dictionary<INamedTypeSymbol, ISymbol> _reachedThrough = new(SymbolEqualityComparer.Default);
+    private readonly INamedTypeSymbol _contract;
+
+    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
+        _contract = contract;
         _values = values;
         _cancellationToken = cancellationToken;
     }
@@ -43,7 +53,7 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var builder = new ContractModelBuilder(values, cancellationToken);
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
         return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, builder._problems.ToImmutableArray());
     }
@@ -167,17 +177,22 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // Whether the type and every type it is nested in are public or internal.
+    // Whether the type and every type it is nested in are public or internal, and not file-local.
     private static bool IsAccessible(INamedTypeSymbol type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
-            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || current.IsFileLocal)
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || IsFileLocal(current))
                 return false;
         }
 
         return true;
     }
+
+    // A compiled assembly shows a file-local type as an internal one, under the name the compiler gave it, which starts
+    // with a character no C# name can have.
+    private static bool IsFileLocal(INamedTypeSymbol type) =>
+        type.IsFileLocal || type.MetadataName.StartsWith("<", StringComparison.Ordinal);
 
     // From source only: a compiled assembly does not record that a type was partial.
     private bool IsPartial(INamedTypeSymbol type) =>
@@ -387,7 +402,8 @@ internal sealed partial class ContractModelBuilder
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
     // No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and
-    // underscores.
+    // underscores. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the
+    // stream or parameter through which it reaches the second.
     private void CheckTypeNames()
     {
         foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
@@ -395,10 +411,11 @@ internal sealed partial class ContractModelBuilder
             var first = group.First();
             foreach (var other in group.Skip(1))
             {
-                Problem(ContractRules.TypeNames, other,
-                    $"The contract uses the types {first.ToDisplayString()} and {other.ToDisplayString()}, whose names are " +
-                    "equal compared ignoring letter case and underscores. Native code names a type by its name alone: " +
-                    "rename one.");
+                var uses = Uses(other);
+                Problem(ContractRules.TypeNames, uses[uses.Length - 1],
+                    $"Contract {_contract.Name} uses the types {first.ToDisplayString()} and {other.ToDisplayString()}, " +
+                    "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
+                    "name alone: rename one.");
             }
         }
     }
@@ -510,6 +527,7 @@ internal sealed partial class ContractModelBuilder
 
         _order.Add(type);
         _types.Add(type, null);
+        _reachedThrough.Add(type, where);
         CheckDeclaration(type, kind);
         _types[type] = kind switch
         {
@@ -542,5 +560,30 @@ internal sealed partial class ContractModelBuilder
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
         known is not null && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition ?? type, known.OriginalDefinition);
 
-    private void Problem(string rule, ISymbol symbol, string message) => _problems.Add(new ModelProblem(rule, symbol, message));
+    // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
+    private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
+        _problems.Add(new ModelProblem(rule, symbol, message, of is null ? Uses(symbol) : Uses(of).Insert(0, of)));
+
+    // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
+    // through, then what the type that has that field was, and so on to the contract's own stream or parameter.
+    private ImmutableArray<ISymbol> Uses(ISymbol symbol)
+    {
+        var uses = ImmutableArray.CreateBuilder<ISymbol>();
+        for (var at = symbol; Reached(at) is { } type; at = _reachedThrough[type])
+            uses.Add(_reachedThrough[type]);
+        return uses.ToImmutable();
+    }
+
+    // The type the contract reached that is the symbol or holds it, or null for the contract and its own members.
+    private INamedTypeSymbol? Reached(ISymbol symbol)
+    {
+        for (var type = symbol as INamedTypeSymbol ?? symbol.ContainingType; type is not null && !Is(type, _contract);
+            type = type.ContainingType)
+        {
+            if (_reachedThrough.ContainsKey(type))
+                return type;
+        }
+
+        return null;
+    }
 }

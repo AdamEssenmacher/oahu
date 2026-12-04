@@ -146,7 +146,7 @@ internal sealed partial class ContractModelBuilder
         {
             Problem(ContractRules.Unions, outside,
                 $"{outside.ToDisplayString()} derives from the union {union.Name} but is not declared directly inside it. " +
-                "Only the union's cases derive from it, each declared directly inside the union.");
+                "Only the union's cases derive from it, each declared directly inside the union.", of: union);
         }
 
         CheckCaseOrder(union, cases);

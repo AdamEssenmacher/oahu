@@ -99,8 +99,13 @@ public sealed class ContractAnalyzerTests
         { "OahuUnit as a state", "IOahuState<string> Title { get; }", "IOahuState<OahuUnit> Title { get; }", ["OAHU021 Title"] },
         { "OahuUnit as a parameter", "void Save();", "void Save(OahuUnit nothing);", ["OAHU021 nothing"] },
         { "OahuUnit inside an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuList<OahuUnit>> Pinged { get; }", ["OAHU021 Pinged"] },
-        { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 QUERY"] },
+        { "a contract nested in a record it uses", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(float Ratio) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }", ["OAHU019 Ratio"] },
+        { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 query"] },
     };
+
+    // Each broken contract, by what it breaks, for the tests that read it another way.
+    internal static IEnumerable<(string What, string Source)> BrokenSources =>
+        Broken.Select(row => ((string)row.Data.Item1, Valid.Replace(Indented(row.Data.Item2), Indented(row.Data.Item3), StringComparison.Ordinal)));
 
     [Theory]
     [MemberData(nameof(Broken))]
@@ -150,54 +155,94 @@ public sealed class ContractAnalyzerTests
         }
         """;
 
-    // A problem of a record or an enum two contracts use is that type's: it is reported once, on the type, in a build
-    // and in the analysis of the type's own document, which an editor runs while it is open.
-    [Theory]
-    [InlineData("public sealed record Widget(float Ratio);", "OAHU019 Widget.cs Ratio")]
-    [InlineData("public sealed record Widget(Kind Kind, KIND Other);\npublic enum Kind { One }\npublic enum KIND { Two }", "OAHU022 Widget.cs KIND")]
-    public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there(string declarations, string expected)
+    // A problem of a record two contracts use is that record's: it is reported once, on what breaks the rule, in a build
+    // and in the analysis of the record's own document, which an editor runs while it is open.
+    [Fact]
+    public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there()
     {
-        var shared = CSharpSyntaxTree.ParseText(Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
+        var shared = CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var consumers = CSharpSyntaxTree.ParseText(Consumers, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [shared, consumers]).WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Equal(["OAHU019 Widget.cs Ratio"], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal(["OAHU019 Widget.cs Ratio"], Described(await InDocument(analyzed, shared)));
+        Assert.Empty(await InDocument(analyzed, consumers));
+    }
+
+    // Two types with one name break no rule alone: each contract that uses both does. So the problem is each contract's,
+    // on the stream through which it reaches the second, and names the contract.
+    [Fact]
+    public async Task Two_types_with_one_name_are_a_problem_of_each_contract_that_uses_both()
+    {
+        var shared = CSharpSyntaxTree.ParseText(
+            Shared.Replace("public sealed record Widget(float Ratio);",
+                "public sealed record Widget(Kind Kind, KIND Other);\npublic enum Kind { One }\npublic enum KIND { Two }", StringComparison.Ordinal),
             path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
         var consumers = CSharpSyntaxTree.ParseText(Consumers, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
         var analyzed = Compile("Contracts", [shared, consumers]).WithAnalyzers([new ContractAnalyzer()]);
 
-        Assert.Equal([expected], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
-        Assert.Equal([expected], Described(await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
-            analyzed.Compilation.GetSemanticModel(shared), null, TestContext.Current.CancellationToken)));
-        Assert.Empty(await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
-            analyzed.Compilation.GetSemanticModel(consumers), null, TestContext.Current.CancellationToken));
+        var diagnostics = await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["OAHU022 Contracts.cs Widget", "OAHU022 Contracts.cs Widget"], Described(diagnostics));
+        Assert.Equal(
+            ["Contract IFirst uses the types Kind and KIND,", "Contract ISecond uses the types Kind and KIND,"],
+            diagnostics.Select(diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split(" whose")[0])
+                .Order(StringComparer.Ordinal));
+        Assert.Empty(await InDocument(analyzed, shared));
+        Assert.Equal(["OAHU022 Contracts.cs Widget", "OAHU022 Contracts.cs Widget"], Described(await InDocument(analyzed, consumers)));
     }
 
-    // A problem of a record from another project or a compiled assembly is reported on each contract that uses it, and
-    // the contract's own problems are still reported.
+    // A diagnostic can only be on the compilation's own source. A problem of a record from another project or a compiled
+    // assembly is reported on each stream that uses it, and the contract's own problems are still reported.
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_contract(bool projectReference)
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_each_stream_that_uses_it(bool projectReference)
     {
-        var library = Compile("Library", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
-        MetadataReference reference;
-        if (projectReference)
-        {
-            reference = library.ToMetadataReference();
-        }
-        else
-        {
-            using var image = new MemoryStream();
-            Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
-            reference = MetadataReference.CreateFromImage(image.ToArray());
-        }
-
         var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget { get; }\n}\n\n[OahuContract]",
             "IOahuState<Widget> Widget { get; }\n    int Save();\n}\n\n[OahuContract]", StringComparison.Ordinal), path: "Contracts.cs",
             cancellationToken: TestContext.Current.CancellationToken);
-        var analyzed = Compile("Contracts", [consumers]).AddReferences(reference).WithAnalyzers([new ContractAnalyzer()]);
+        var analyzed = Compile("Contracts", [consumers]).AddReferences(Library(projectReference)).WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(
-            ["OAHU012 Contracts.cs Save", "OAHU019 Contracts.cs IFirst", "OAHU019 Contracts.cs ISecond"],
+            ["OAHU012 Contracts.cs Save", "OAHU019 Contracts.cs Widget", "OAHU019 Contracts.cs Widget"],
             Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
     }
+
+    // When a record of the compilation has the field that uses it, the problem is on that field: it is the record's,
+    // reported once, in the record's own document, however many contracts use the record.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_field_that_uses_it(bool projectReference)
+    {
+        var holder = CSharpSyntaxTree.ParseText("public sealed record Holder(int Count, Widget Held);", path: "Holder.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget", "IOahuState<Holder> Holder", StringComparison.Ordinal),
+            path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [holder, consumers]).AddReferences(Library(projectReference)).WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Equal(["OAHU019 Holder.cs Held"], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal(["OAHU019 Holder.cs Held"], Described(await InDocument(analyzed, holder)));
+        Assert.Empty(await InDocument(analyzed, consumers));
+    }
+
+    // The record with a problem, as a project of the same solution or as a compiled assembly.
+    private static MetadataReference Library(bool projectReference)
+    {
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        if (projectReference)
+            return library.ToMetadataReference();
+
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    // What the analysis of one document reports, which an editor runs while the document is open.
+    private static Task<ImmutableArray<Diagnostic>> InDocument(CompilationWithAnalyzers analyzed, SyntaxTree document) =>
+        analyzed.GetAnalyzerSemanticDiagnosticsAsync(
+            analyzed.Compilation.GetSemanticModel(document), null, TestContext.Current.CancellationToken);
 
     private static string[] Described(ImmutableArray<Diagnostic> diagnostics) =>
         [.. diagnostics.Select(diagnostic => diagnostic.Location.SourceTree is { } tree

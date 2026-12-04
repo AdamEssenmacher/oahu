@@ -215,7 +215,15 @@ public sealed class ContractModelTests
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
-        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "The contract uses the types Other.Query and Base.Query," },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
+        { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
+        { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
+        { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
+        { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
+        { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
+        { "void Step() { }", "OAHU010", "Method Step has a body." },
+        { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
     };
 
     [Theory]
@@ -230,6 +238,46 @@ public sealed class ContractModelTests
         var problem = Assert.Single(problems);
         Assert.Equal(rule, problem.Rule);
         Assert.StartsWith(message, problem.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_contract_that_extends_an_interface_is_a_problem_and_there_is_no_model()
+    {
+        var source = Base.Replace("public interface IScreen", "public interface IScreen : IShared", StringComparison.Ordinal) +
+            "\npublic interface IShared { IOahuState<int> Count { get; } void Reset(); }";
+
+        var (model, problems) = Build(Compile(source), "Base.IScreen");
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal("OAHU007", problem.Rule);
+        Assert.StartsWith("Contract IScreen extends Base.IShared.", problem.Message, StringComparison.Ordinal);
+    }
+
+    // What is a problem in source is one in the compiled assembly too, where a referenced assembly shows it.
+    [Theory]
+    [InlineData("void Step() { }")]
+    [InlineData("void Step(ref int count);")]
+    [InlineData("void Step(int count = 3);")]
+    [InlineData("void Step(params OahuList<int> counts);")]
+    public void A_problem_in_source_is_the_same_problem_in_a_compiled_assembly(string member)
+    {
+        var compiled = Compile(Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal));
+        using var stream = new MemoryStream();
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var (_, inSource) = Build(compiled, "Base.IScreen");
+        var (model, inCompiled) = Build(referencing, "Base.IScreen");
+
+        Assert.Null(model);
+        var (source, compiledProblem) = (Assert.Single(inSource), Assert.Single(inCompiled));
+        Assert.Equal(source.Rule, compiledProblem.Rule);
+        Assert.Equal(source.Message, compiledProblem.Message);
     }
 
     [Fact]

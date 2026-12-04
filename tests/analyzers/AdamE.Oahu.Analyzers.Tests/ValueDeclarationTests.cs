@@ -172,7 +172,7 @@ public sealed class ValueDeclarationTests
     }
 
     [Fact]
-    public async Task A_record_of_a_referenced_assembly_that_breaks_a_rule_is_reported_on_the_contract()
+    public async Task A_record_of_a_referenced_assembly_that_breaks_a_rule_is_reported_on_the_stream_that_uses_it()
     {
         var values = Library("""
             namespace Referenced;
@@ -193,17 +193,17 @@ public sealed class ValueDeclarationTests
             }
             """, values);
 
-        Assert.Equal("OAHU025 IScreen", Described(Assert.Single(diagnostics)));
+        Assert.Equal("OAHU025 Stored", Described(Assert.Single(diagnostics)));
     }
 
     // Generated code is in the contract's assembly. What it does with a case is name it and build it from its fields, so
-    // a case is accessible to that assembly, or the contract is refused.
+    // a case is accessible to that assembly, or the stream that uses its union is refused.
     [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
     [InlineData(true, true)]
-    public async Task A_case_of_a_referenced_union_is_accessible_to_the_contracts_assembly_or_reported_on_the_contract(
+    public async Task A_case_of_a_referenced_union_is_accessible_to_the_contracts_assembly_or_reported_on_the_stream(
         bool friend, bool referenceOnly)
     {
         var values = Library($$"""
@@ -243,13 +243,14 @@ public sealed class ValueDeclarationTests
         }
         else
         {
-            Assert.Equal("OAHU024 IScreen", Described(Assert.Single(diagnostics)));
+            Assert.Equal("OAHU024 Pick", Described(Assert.Single(diagnostics)));
             Assert.Equal(["CS0122"], built);
         }
     }
 
     // A value of a type that derives from a union outside it would reach generated code that knows no case of it. The
-    // analyzer looks in the union's own assembly and in the contract's.
+    // analyzer looks in the union's own assembly and in the contract's. One in the compilation is reported where it is
+    // declared, and one in the referenced assembly on the stream that uses the union.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -278,7 +279,7 @@ public sealed class ValueDeclarationTests
             public sealed record Extra(int N) : Referenced.Pick;
             """, values);
 
-        Assert.Equal(["OAHU030 Extra", "OAHU030 IScreen"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Equal(["OAHU030 Extra", "OAHU030 Pick"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
             "Referenced.Beside derives from the union Pick", StringComparison.Ordinal));
     }
@@ -292,7 +293,7 @@ public sealed class ValueDeclarationTests
     [InlineData("public readonly record struct Item(int N)\n{\n    public System.Type EqualityContract { get; } = typeof(Item);\n}", true)]
     [InlineData("public abstract record Item\n{\n    protected virtual System.Type EqualityContract { get; } = typeof(Item);\n\n    public sealed record Case(int N) : Item;\n}", false)]
     [InlineData("public abstract record Item\n{\n    protected virtual System.Type EqualityContract { get; } = typeof(Item);\n\n    public sealed record Case(int N) : Item;\n}", true)]
-    public async Task Storage_of_a_referenced_record_is_reported_on_the_contract(string record, bool referenceOnly)
+    public async Task Storage_of_a_referenced_record_is_reported_on_the_stream_that_uses_it(string record, bool referenceOnly)
     {
         var values = Library("namespace Referenced;\n\n" + record, referenceOnly);
 
@@ -306,7 +307,7 @@ public sealed class ValueDeclarationTests
             }
             """, values);
 
-        Assert.Equal("OAHU025 IScreen", Described(Assert.Single(diagnostics)));
+        Assert.Equal("OAHU025 Item", Described(Assert.Single(diagnostics)));
     }
 
     // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
@@ -341,7 +342,7 @@ public sealed class ValueDeclarationTests
             """, values);
 
         var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 IScreen", Described(diagnostic));
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
         Assert.StartsWith("Item has no accessible constructor that takes its fields, (Length).",
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -351,7 +352,7 @@ public sealed class ValueDeclarationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_referenced_record_with_two_Deconstructs_marked_as_the_compilers_is_refused_on_the_contract(bool referenceOnly)
+    public async Task A_referenced_record_with_two_Deconstructs_marked_as_the_compilers_is_refused_on_the_stream_that_uses_it(bool referenceOnly)
     {
         var values = Library("""
             namespace Referenced;
@@ -374,15 +375,15 @@ public sealed class ValueDeclarationTests
             """, values);
 
         var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 IScreen", Described(diagnostic));
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
         Assert.StartsWith("Referenced.Item has more than one Deconstruct marked [CompilerGenerated]",
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // Before Roslyn 4.2 the compiler marked none of the members it writes for a record, so a compiled assembly does not
-    // show a record's fields. The problem is the assembly's, so a contract that uses several of its records is refused once.
+    // show a record's fields. Each stream that uses one of its records is refused, with the assembly's one message.
     [Fact]
-    public async Task Records_from_an_assembly_compiled_before_Roslyn_4_2_are_refused_once_on_the_contract()
+    public async Task Records_from_an_assembly_compiled_before_Roslyn_4_2_are_refused_on_each_stream_that_uses_one()
     {
         var diagnostics = await Diagnostics("""
             using AdamE.Oahu;
@@ -392,13 +393,14 @@ public sealed class ValueDeclarationTests
             {
                 IOahuState<LegacyItem> Item { get; }
                 IOahuState<LegacyUnion> Union { get; }
+                IOahuState<int> Count { get; }
             }
             """, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp9.dll")));
 
-        var diagnostic = Assert.Single(diagnostics);
-        Assert.Equal("OAHU028 IScreen", Described(diagnostic));
+        Assert.Equal(["OAHU028 Item", "OAHU028 Union"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
         Assert.StartsWith("The assembly CSharp9 was compiled before Roslyn 4.2",
-            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Single(diagnostics.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)).Distinct()),
+            StringComparison.Ordinal);
     }
 
     private static string Described(Diagnostic diagnostic) =>
