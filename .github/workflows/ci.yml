@@ -47,7 +47,17 @@ jobs:
       - name: Build
         run: dotnet build Oahu.slnx -c Release --no-restore
 
+      - name: Install the NativeAOT prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      # The tests of a fault's real end run this build as well as the CoreCLR one.
+      - name: Publish the end-process probe with NativeAOT
+        run: dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release -o artifacts/end-process-probe
+
       - name: Test
+        env:
+          OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
 
   format-and-pack:

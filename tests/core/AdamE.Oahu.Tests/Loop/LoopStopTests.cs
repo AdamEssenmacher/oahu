@@ -79,6 +79,6 @@ public sealed class LoopStopTests
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Same(fault, host.Sink.TakeEnd());
-        Assert.Empty(host.EndedItself);
+        Assert.Empty(host.FailFasts);
     }
 }
