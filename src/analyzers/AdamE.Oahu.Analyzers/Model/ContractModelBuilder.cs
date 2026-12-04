@@ -59,7 +59,11 @@ internal sealed partial class ContractModelBuilder
         CheckInterface(contract);
 
         var streams = ImmutableArray.CreateBuilder<StreamModel>();
-        var members = ImmutableArray.CreateBuilder<MemberModel>();
+
+        // The members in declaration order: each method, and each editable, whose edit is a member at its place. A
+        // method's value is read only after every stream's, so that the types are reached streams first, then members,
+        // whichever is declared first.
+        var declared = new List<(ISymbol Member, int EditedStream)>();
 
         // The names of the streams and methods, for the rule that no two are equal. An editable and its own edit are
         // one name.
@@ -74,12 +78,12 @@ internal sealed partial class ContractModelBuilder
             switch (member)
             {
                 case IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }:
-                    if (ReadStream(property, streams, members))
+                    if (ReadStream(property, streams, declared))
                         named.Add(property);
                     break;
                 case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
-                    if (ReadMethod(method, members))
-                        named.Add(method);
+                    named.Add(method);
+                    declared.Add((method, -1));
                     break;
                 case IMethodSymbol
                 {
@@ -108,6 +112,16 @@ internal sealed partial class ContractModelBuilder
                         "an IOahuEvents<T> stream instead of a C# event.");
                     break;
             }
+        }
+
+        var members = ImmutableArray.CreateBuilder<MemberModel>();
+        foreach (var (member, editedStream) in declared)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            if (member is IMethodSymbol method)
+                ReadMethod(method, members);
+            else
+                members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false, false));
         }
 
         CheckMemberNames(named);
@@ -200,9 +214,9 @@ internal sealed partial class ContractModelBuilder
         return kept;
     }
 
-    // Reads a stream. Returns whether it is one, whatever its value.
+    // Reads a stream, and lists an editable's edit among the members. Returns whether it is a stream, whatever its value.
     private bool ReadStream(
-        IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, ImmutableArray<MemberModel>.Builder members)
+        IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, List<(ISymbol Member, int EditedStream)> declared)
     {
         if (property.IsIndexer)
         {
@@ -243,7 +257,7 @@ internal sealed partial class ContractModelBuilder
         var number = streams.Count;
         streams.Add(new StreamModel(number, kind.Value, property.Name, value));
         if (kind == StreamKind.Editable)
-            members.Add(new MemberModel(members.Count, MemberKind.Edit, property.Name, null, number, false, false));
+            declared.Add((property, number));
         return true;
     }
 
@@ -260,8 +274,8 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    // Reads a method. Returns whether it is one, whatever its parameters.
-    private bool ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
+    // Reads a method, and lists it among the members if it keeps every rule.
+    private void ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
     {
         var kept = CheckMember(method, "Method");
         if (method.IsGenericMethod)
@@ -347,8 +361,6 @@ internal sealed partial class ContractModelBuilder
             members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
                 tokens.Length == 1));
         }
-
-        return true;
     }
 
     // No two streams or methods have equal names, compared ignoring letter case and underscores.
