@@ -428,6 +428,12 @@ public sealed class OahuLoop : IDisposable
         }
 
         _queue.Enqueue(entry);
+        PostTurn();
+    }
+
+    // Posts a delivery turn, unless one is posted or running already.
+    private void PostTurn()
+    {
         if (_turnPosted || _turnRunning)
             return;
 
@@ -527,8 +533,10 @@ public sealed class OahuLoop : IDisposable
     /// that what the call changed has reached the native side when it returns.
     /// </summary>
     /// <remarks>
-    /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
-    /// pass: none of it ran inside the call.
+    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
+    /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
+    /// ran inside the call.
     /// </remarks>
     /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
@@ -540,22 +548,40 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            if (--_nativeCalls == 0 && !_turnRunning)
+            // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop posts
+            // when the message's call ends, and the actions wait for that turn's end.
+            if (drain && !_turnRunning && _whenDelivered is not null)
             {
+                // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn. They
+                // throw nothing, as WhenDelivered requires.
+                _turnRunning = true;
                 RunWhenDelivered();
-                PostWaiting();
+                _turnRunning = false;
             }
+
+            if (--_nativeCalls == 0 && !_turnRunning)
+                ReleaseDeferred();
         }
     }
 
     /// <summary>
     /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
-    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain.
-    /// The loop's thread only, inside a turn or a native call.
+    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain. A
+    /// message handed out outside a run has no drain, so inside one the action waits for the end of the turn the loop
+    /// posts when the message's call ends. The loop's thread only, inside a turn or a native call.
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// The actions are the last phase of the delivery, and run before it has ended: before the turn has, or before the
+    /// outermost native call has, as a run of their own. So what the dispatcher reaches while they run, as in a nested
+    /// run loop their code pumps, waits as it does inside any run. Posted work is posted again once they have run, and
+    /// entries they queue are delivered in a turn the loop then posts. Nothing that the dispatcher reaches while they run
+    /// is delivered before they have seen what the delivery left.
+    /// </para>
+    /// <para>
     /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
-    /// itself. One given while they run waits for the next such point.
+    /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// </para>
     /// </remarks>
     internal void WhenDelivered(Action action)
     {
@@ -564,14 +590,29 @@ public sealed class OahuLoop : IDisposable
         (_whenDelivered ??= []).Add(action);
     }
 
+    // Runs the actions given to WhenDelivered. The caller has a run in progress.
     private void RunWhenDelivered()
     {
+        Debug.Assert(_turnRunning, "The actions run before the delivery has ended.");
         if (_whenDelivered is not { } actions)
             return;
 
         _whenDelivered = null;
         foreach (var action in actions)
             action();
+    }
+
+    // Once a run or the last native call has ended: posts a turn for entries still queued and for actions given to
+    // WhenDelivered that have not run, as those given while the last phase ran or during a message handed out outside
+    // a run, then posts again the work the dispatcher reached during it. On a loop that has ended, drops them all.
+    private void ReleaseDeferred()
+    {
+        if (DropWorkIfEnded())
+            return;
+
+        if (_queue.Count > 0 || _whenDelivered is not null)
+            PostTurn();
+        PostWaiting();
     }
 
     private void PostWaiting()
@@ -939,6 +980,11 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
+            // The last phase of the delivery, while the run is still in progress. Inside a native call it waits for
+            // the outermost call's return.
+            if (_nativeCalls == 0)
+                RunWhenDelivered();
+
             _turnRunning = false;
             _countKeyedListOperations = counted;
             DeliveryLimitExceeded = false;
@@ -948,10 +994,7 @@ public sealed class OahuLoop : IDisposable
             // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
             // call is in progress the work goes on waiting, for the outermost call's return.
             if (_nativeCalls == 0)
-            {
-                RunWhenDelivered();
-                PostWaiting();
-            }
+                ReleaseDeferred();
         }
     }
 
