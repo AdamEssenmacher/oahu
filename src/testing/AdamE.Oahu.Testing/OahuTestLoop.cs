@@ -387,14 +387,10 @@ public sealed class OahuTestLoop : IDisposable
             return true;
         }
 
-        public void ReportFault(Exception exception)
-        {
-        }
-
         // A test's process goes on after a fault. The end of the app is queued instead, behind the work already
         // queued, and the run that reaches it throws the loop's first fault to the test, from the run and never
         // through the code that raised the fault.
-        public void EndApp(OahuFaultException end)
+        public void HandleFatalFault(Exception cause)
         {
             var testLoop = _owner;
             testLoop?.Enqueue(testLoop.ThrowFirstFault);

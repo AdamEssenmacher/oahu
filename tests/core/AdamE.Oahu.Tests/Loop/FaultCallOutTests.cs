@@ -80,10 +80,7 @@ public sealed class FaultCallOutTests
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's IsOnThread");
 
-    public static TheoryData<string, Raised> SinkSites => Cross(
-        "the sink's ReportFault",
-        "the sink's EndApp",
-        "a fault's Message");
+    public static TheoryData<string, Raised> SinkSites => Cross("the sink's HandleFatalFault");
 
     [Theory]
     [MemberData(nameof(TurnSites))]
@@ -824,48 +821,26 @@ public sealed class FaultCallOutTests
 
     [Theory]
     [MemberData(nameof(SinkSites))]
-    public void A_fault_raised_inside_what_the_report_of_a_fault_calls_ends_the_app_there_too(string site, Raised raised)
+    public void A_fault_raised_inside_what_the_handling_of_a_fault_calls_ends_the_app_there_too(string site, Raised raised)
     {
+        Assert.Equal("the sink's HandleFatalFault", site);
         using var scene = new Scene(raised);
         var host = scene.Host;
-        Exception first = new InvalidOperationException("The first fault.");
-        switch (site)
-        {
-            case "the sink's ReportFault":
-                host.Sink.Reporting = scene.FaultAndPump;
-                break;
-            case "the sink's EndApp":
-                scene.Ending = scene.FaultAndPump;
-                break;
-            default:
-                first = new HookMessageException(scene.FaultAndPump);
-                break;
-        }
+        var first = new InvalidOperationException("The first fault.");
+        scene.Handling = scene.FaultAndPump;
 
         var escaped = Record.Exception(() => host.Loop.RaiseFault(first));
 
         Assert.Null(escaped);
         var inner = scene.AssertRaisedInside(first);
 
-        // The fault whose report was under way is reported and ended as if nothing had happened inside it: what the
-        // host's code raised there is another fault, and not a failure of the sink or of the message.
-        var end = Assert.Single(host.Sink.Ends, asked => ReferenceEquals(asked.InnerException, first));
-        Assert.DoesNotContain("sink threw", end.Message);
-        Assert.Equal(
-            site == "a fault's Message"
-                ? "An Oahu fault ended the app: " + typeof(HookMessageException).FullName + ": First."
-                : "An Oahu fault ended the app: System.InvalidOperationException: The first fault.",
-            end.Message);
-        Assert.Equal(Environment.CurrentManagedThreadId, host.Sink.EndThreadOf(end));
-
-        // The fault raised inside is ended first, except inside EndApp, where the first is being ended already.
+        // The first fault reached the sink first, on this thread. What the host's code raised inside the sink is another
+        // fault, handed over in turn, and not a failure of the sink.
+        Assert.Equal(Environment.CurrentManagedThreadId, host.Sink.ThreadOf(first));
         if (!scene.LoopGoesOn)
-        {
-            Exception[] expected = site == "the sink's EndApp" ? [first, .. inner] : [.. inner, first];
-            Assert.Equal(expected, host.Sink.Ends.Select(asked => asked.InnerException));
-        }
+            Assert.Equal([first, .. inner], host.Sink.Faults);
 
-        // The loop's first fault is still the one whose report was under way.
+        // The loop's first fault is still the one being handled.
         Assert.Same(first, host.Loop.GetFirstFault()!.InnerException);
     }
 
@@ -878,7 +853,7 @@ public sealed class FaultCallOutTests
         var failure = new InvalidOperationException("Something broke.");
         older.Loop.RaiseFault(failure);
         older.Dispose();
-        Assert.Same(failure, Assert.Single(older.Sink.Ends).InnerException);
+        Assert.Same(failure, Assert.Single(older.Sink.Faults));
         Assert.Equal(0, older.Dispatcher.PostedCount);
 
         using var host = new LoopHarness();
@@ -896,11 +871,11 @@ public sealed class FaultCallOutTests
         host.Dispatcher.RunPosted();
         Assert.Equal([0, 1], observer.Values);
         Assert.Empty(host.Sink.Faults);
-        Assert.Single(older.Sink.Ends);
+        Assert.Single(older.Sink.Faults);
     }
 
     [Fact]
-    public void A_fault_whose_message_pumps_the_run_loop_finds_no_end_of_the_app_there()
+    public void The_loop_reads_nothing_of_a_faults_own_so_none_of_its_code_can_pump_the_run_loop()
     {
         // Loop A faulted and was disposed. Its sink was asked to end the app then.
         var a = new LoopHarness();
@@ -909,16 +884,23 @@ public sealed class FaultCallOutTests
         a.Dispose();
         Assert.Equal(0, a.Dispatcher.PostedCount);
 
-        // Loop B reports a fault whose Message pumps the run loop of the thread.
+        // Loop B raises a fault whose Message and ToString would pump the run loop of the thread.
         using var b = new LoopHarness();
-        var second = new HookMessageException(a.Dispatcher.RunPosted);
+        var read = 0;
+        var second = new HookMessageException(() =>
+        {
+            read++;
+            a.Dispatcher.RunPosted();
+        });
         b.Loop.RaiseFault(second);
+        var diagnostic = b.Loop.GetFirstFault()!;
 
-        // Each fault ended the app with its own sink, by a call, and the second is named in full.
-        Assert.Same(first, Assert.Single(a.Sink.Ends).InnerException);
-        var end = Assert.Single(b.Sink.Ends);
-        Assert.Same(second, end.InnerException);
-        Assert.EndsWith(": First.", end.Message);
+        // The loop handed the fault over, and named it, without reading it.
+        Assert.Equal(0, read);
+        Assert.Same(first, Assert.Single(a.Sink.Faults));
+        Assert.Same(second, Assert.Single(b.Sink.Faults));
+        Assert.Equal("An Oahu fault ended the app: " + typeof(HookMessageException).FullName + ".", diagnostic.Message);
+        Assert.Same(second, diagnostic.InnerException);
         Assert.Empty(b.EndedItself);
         Assert.Empty(b.FailFasts);
     }
@@ -952,16 +934,18 @@ public sealed class FaultCallOutTests
         var later = new RecordingObserver<int>();
         var disposables = new List<IDisposable>();
         var ran = false;
+        ThrownEnd? thrown = null;
         void FaultAndRunWhatTheSinkPosted()
         {
             if (ran)
                 return;
 
             ran = true;
-            host.Sink.Ending = () =>
+            host.Sink.Handling = () =>
             {
-                host.Sink.Ending = null;
-                var end = host.Sink.Ends[^1];
+                host.Sink.Handling = null;
+                var end = new ThrownEnd(host.Sink.Faults[^1]);
+                thrown = end;
                 host.Dispatcher.TryPost(() => throw end);
             };
             host.Loop.RaiseFault(failure);
@@ -1087,11 +1071,8 @@ public sealed class FaultCallOutTests
 
         Assert.Null(escaped);
         Assert.True(ran, "The call never ran.");
-        var thrown = host.Sink.Ends[0];
-        Assert.Same(failure, thrown.InnerException);
+        Assert.Same(failure, thrown!.InnerException);
         Assert.Equal([failure, thrown], host.Sink.Faults);
-        Assert.Equal(2, host.Sink.Ends.Count);
-        Assert.Same(thrown, host.Sink.Ends[1].InnerException);
         Assert.Empty(host.EndedItself);
         Assert.Empty(host.FailFasts);
         Assert.False(host.Loop.IsTurnRunning);
@@ -1109,10 +1090,10 @@ public sealed class FaultCallOutTests
         // the run loop, what comes out is that operation's outcome, as any exception from that code is.
         using var host = new LoopHarness();
         var failure = new InvalidOperationException("Something broke.");
-        host.Sink.Ending = () =>
+        host.Sink.Handling = () =>
         {
-            host.Sink.Ending = null;
-            var end = host.Sink.Ends[^1];
+            host.Sink.Handling = null;
+            var end = new ThrownEnd(host.Sink.Faults[^1]);
             host.Dispatcher.TryPost(() => throw end);
         };
         var editable = new EditableSource<int>(1, (_, proposed) =>
@@ -1123,57 +1104,42 @@ public sealed class FaultCallOutTests
         });
         using var subscription = editable.Subscribe(new RecordingObserver<int>());
 
-        var thrown = Assert.Throws<OahuFaultException>(() => editable.Edit(2));
+        var thrown = Assert.Throws<ThrownEnd>(() => editable.Edit(2));
 
-        Assert.Same(Assert.Single(host.Sink.Ends), thrown);
+        Assert.Same(failure, thrown.InnerException);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
         Assert.Equal(1, editable.Current);
     }
 
-    [Theory]
-    [InlineData("the dispatcher's TryPost")]
-    [InlineData("a fault's Message")]
-    public void An_end_of_the_app_that_a_sink_posts_as_a_throw_is_lost_where_the_loop_takes_it_for_something_else(string site)
+    [Fact]
+    public void An_end_of_the_app_that_a_sink_posts_as_a_throw_is_lost_where_the_loop_takes_it_for_a_refusal()
     {
         // Why the rule is a call and not a posted throw. The loop takes what a dispatcher's TryPost throws for a
-        // refusal, and what a fault's Message throws for a message it cannot read. A sink that ends the app by a call
-        // leaves nothing for either to meet. A posted throw that one of them runs is consumed there, and with it the
-        // only thing that would have ended the app.
+        // refusal. A sink that ends the app by a call leaves nothing for it to meet. A posted throw that it runs is
+        // consumed there, and with it the only thing that would have ended the app.
         var older = new LoopHarness();
-        older.Sink.Ending = () =>
+        older.Sink.Handling = () =>
         {
-            var end = older.Sink.Ends[^1];
+            var end = new ThrownEnd(older.Sink.Faults[^1]);
             older.Dispatcher.TryPost(() => throw end);
         };
         older.Loop.RaiseFault(new InvalidOperationException("Something broke."));
         older.Dispose();
         Assert.Equal(1, older.Dispatcher.PostedCount);
 
+        // The dispatcher of the loop in use pumps the run loop as it takes the post of a delivery turn.
         using var host = new LoopHarness();
-        if (site == "the dispatcher's TryPost")
-        {
-            // The dispatcher pumps the run loop as it takes the post of a delivery turn.
-            var source = new StateSource<int>(0);
-            using var subscription = source.Subscribe(new RecordingObserver<int>());
-            host.Dispatcher.BeforePost = older.Dispatcher.RunPosted;
-            source.Set(1);
+        var source = new StateSource<int>(0);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        host.Dispatcher.BeforePost = older.Dispatcher.RunPosted;
+        source.Set(1);
 
-            Assert.True(host.Loop.IsStopped);
-            Assert.Empty(host.Sink.Faults);
-        }
-        else
-        {
-            // A fault's Message pumps the run loop as the loop reads it.
-            host.Loop.RaiseFault(new HookMessageException(older.Dispatcher.RunPosted));
-
-            Assert.Equal(
-                "An Oahu fault ended the app: " + typeof(HookMessageException).FullName,
-                Assert.Single(host.Sink.Ends).Message);
-        }
+        Assert.True(host.Loop.IsStopped);
+        Assert.Empty(host.Sink.Faults);
 
         // The posted throw is gone. Nothing reported it, and nothing ended the app in its place.
         Assert.Equal(0, older.Dispatcher.PostedCount);
-        Assert.Single(older.Sink.Ends);
+        Assert.Single(older.Sink.Faults);
         Assert.Empty(older.EndedItself);
         Assert.Empty(host.EndedItself);
     }
@@ -1211,11 +1177,11 @@ public sealed class FaultCallOutTests
             {
                 Older = new LoopHarness();
                 Older.Dispose();
-                Older.Sink.Ending = Asked;
+                Older.Sink.Handling = Asked;
             }
 
             Host = new LoopHarness();
-            Host.Sink.Ending = Asked;
+            Host.Sink.Handling = Asked;
         }
 
         public Exception Failure { get; } = new InvalidOperationException("Something broke.");
@@ -1232,8 +1198,8 @@ public sealed class FaultCallOutTests
         /// <summary>Whether the loop in use is not the one that faults, so that it goes on delivering.</summary>
         public bool LoopGoesOn => Older is not null;
 
-        /// <summary>Runs inside the sink's EndApp, for a test that raises the fault from there.</summary>
-        public Action? Ending { get; set; }
+        /// <summary>Runs inside the sink's HandleFatalFault, for a test that raises the fault from there.</summary>
+        public Action? Handling { get; set; }
 
         /// <summary>The faults the call raises, in order.</summary>
         private Exception[] Raises => _raised == Raised.TwiceOnTheLoopsThread ? [Before, Failure] : [Failure];
@@ -1289,19 +1255,17 @@ public sealed class FaultCallOutTests
         {
             Assert.True(_ran, "The call never ran.");
             Assert.Equal(Raises, Faulting.Sink.Faults);
-            Assert.Equal(Raises, Faulting.Sink.Ends.Select(end => end.InnerException));
             Assert.Equal(0, _endedOutside);
             AssertNothingElse();
             Assert.Equal(!LoopGoesOn, Host.Loop.IsFaulted);
             if (Older is not null)
             {
                 Assert.Empty(Host.Sink.Faults);
-                Assert.Empty(Host.Sink.Ends);
             }
         }
 
         /// <summary>
-        /// As <see cref="AssertTheAppEndedInTheCall"/>, for a fault raised inside the report of
+        /// As <see cref="AssertTheAppEndedInTheCall"/>, for a fault raised inside the handling of
         /// <paramref name="first"/>, which the test raised on the loop in use. Returns the faults raised inside.
         /// </summary>
         public Exception[] AssertRaisedInside(Exception first)
@@ -1309,10 +1273,10 @@ public sealed class FaultCallOutTests
             Assert.True(_ran, "The call never ran.");
             var all = Faulting.Sink.Faults;
             Assert.Equal(Raises, all.Where(fault => !ReferenceEquals(fault, first)));
-            Assert.Equal(Raises.Length + (LoopGoesOn ? 0 : 1), Faulting.Sink.Ends.Count);
+            Assert.Equal(Raises.Length + (LoopGoesOn ? 0 : 1), all.Count);
             Assert.Contains(first, Host.Sink.Faults);
 
-            // Only the end of the first fault was asked for outside the call that raised the others.
+            // Only the first fault was handed over outside the call that raised the others.
             Assert.Equal(1, _endedOutside);
             AssertNothingElse();
             Assert.True(Host.Loop.IsFaulted);
@@ -1327,9 +1291,9 @@ public sealed class FaultCallOutTests
 
         private void AssertNothingElse()
         {
-            foreach (var end in Faulting.Sink.Ends.Where(end => Raises.Contains(end.InnerException)))
+            foreach (var fault in Raises)
             {
-                var asked = Faulting.Sink.EndThreadOf(end);
+                var asked = Faulting.Sink.ThreadOf(fault);
                 if (_raised == Raised.FromAnotherThread)
                     Assert.NotEqual(_thread, asked);
                 else
@@ -1354,7 +1318,7 @@ public sealed class FaultCallOutTests
         {
             if (!_inside)
                 Interlocked.Increment(ref _endedOutside);
-            Ending?.Invoke();
+            Handling?.Invoke();
         }
 
         private int Posted() => Host.Dispatcher.PostedCount + (Older?.Dispatcher.PostedCount ?? 0);
@@ -1532,7 +1496,7 @@ public sealed class FaultCallOutTests
         public override int GetHashCode() => Number;
     }
 
-    // A fault whose message runs what the test gives it.
+    // A fault whose message and text run what the test gives it.
     private sealed class HookMessageException(Action reading) : Exception
     {
         public override string Message
@@ -1542,6 +1506,12 @@ public sealed class FaultCallOutTests
                 reading();
                 return "First.";
             }
+        }
+
+        public override string ToString()
+        {
+            reading();
+            return "First.";
         }
     }
 

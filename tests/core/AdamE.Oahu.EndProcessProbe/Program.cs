@@ -2,30 +2,37 @@ using System.Runtime.ExceptionServices;
 using AdamE.Oahu;
 using AdamE.Oahu.Hosting;
 
-// Runs a fault to its real end. The default IOahuFaultSink.EndApp and OahuLoop.EndProcess end the process they are
-// called in, so no test can call them in the test run: the core's tests start this app instead, with the name of a
-// scenario, and read what it wrote and how it ended. It uses the public API only, as a host and an app do.
+// Runs a fault to its real end. The default IOahuFaultSink.HandleFatalFault and OahuLoop.EndProcess end the process
+// they are called in, so no test can call them in the test run: the core's tests start this app instead, with the name
+// of a scenario, and read what it wrote and how it ended. It uses the public API only, as a host and an app do.
 //
 // It should never return. If the fault does not end the process, it says so and exits with 0.
 var scenario = args.Length == 1 ? args[0] : "";
 var loopsThread = Environment.CurrentManagedThreadId;
 var dispatcher = new Dispatcher();
 var reports = new ReportCount();
-IOahuFaultSink sink = scenario == "a sink of its own" ? new FlushingSink() : new ReportOnlySink(reports);
+IOahuFaultSink sink = scenario == "the default sink" ? new DefaultSink() : new ReportingSink(reports);
 using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
+var logLock = new object();
+var textLock = new object();
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
 {
     if (value == 1)
         throw new InvalidOperationException("The observer broke.");
+    if (value == 7)
+        throw new FaultNeedingLock(textLock);
+    if (value == 8)
+        throw new FaultNeedingLock(logLock);
     if (value == 9)
     {
-        // Its Message raises another fault: an observer of another source that throws.
-        throw new FaultWithMessage(() => new StateSource<int>(0).Subscribe(
-            new Observer(_ => throw new InvalidOperationException("Raised as the message was read."))));
+        // Its text raises another fault: an observer of another source that throws.
+        throw new FaultWithText(() => new StateSource<int>(0).Subscribe(
+            new Observer(_ => throw new InvalidOperationException("Raised as the text was read."))));
     }
 }));
-using var handlerStarted = new ManualResetEventSlim();
+var handlerStarted = new ManualResetEventSlim();
+var mainReturning = new ManualResetEventSlim();
 
 var handlerRuns = 0;
 AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -51,10 +58,22 @@ AppDomain.CurrentDomain.UnhandledException += (_, e) =>
                 Output.Say("THE OTHER THREAD NEVER REPORTED");
             break;
         case "a background fault as the app exits":
-            // The app's main method returns while this handler runs.
+            Output.Say($"HANDLER FOREGROUND: {!Thread.CurrentThread.IsBackground}");
             handlerStarted.Set();
-            Thread.Sleep(300);
+            mainReturning.Wait();
             Output.Say("HANDLER DONE");
+            break;
+        case "a handler that needs a lock held by the faulting thread":
+        case "a handler and the fault's text that need a lock held by the faulting thread":
+            var logger = new Thread(() =>
+            {
+                Output.Say("LOGGER WAITING FOR LOCK");
+                lock (logLock)
+                    Output.Say("LOGGER FLUSHED");
+            });
+            logger.Start();
+            logger.Join();
+            Output.Say("THE HANDLER WENT ON");
             break;
         case "a handler that waits for a thread that faults":
             // A crash reporter that hands work to a thread and waits for it, and that thread faults too.
@@ -71,7 +90,7 @@ switch (scenario)
     case "a turn":
     case "a handler that throws":
     case "a handler that faults":
-    case "a sink of its own":
+    case "the default sink":
         source.Set(1);
         dispatcher.RunPosted();
         break;
@@ -92,13 +111,53 @@ switch (scenario)
         source.Set(5);
         new Thread(() => source.Set(6)) { IsBackground = true }.Start();
         handlerStarted.Wait();
+        Output.Say("MAIN RETURNING");
+        mainReturning.Set();
+        return 0;
+    case "a handler that needs a lock held by the faulting thread":
+        OnThreads(1, _ =>
+        {
+            lock (logLock)
+                source.Set(2);
+        });
         break;
     case "a handler that waits for a thread that faults":
         source.Set(1);
         dispatcher.RunPosted();
         break;
-    case "a fault whose Message raises another":
+    case "a fault whose text raises another":
         source.Set(9);
+        dispatcher.RunPosted();
+        break;
+    case "a handler and the fault's text that need a lock held by the faulting thread":
+        // The app holds its lock while it runs the turn whose observer faults.
+        lock (logLock)
+        {
+            source.Set(8);
+            dispatcher.RunPosted();
+        }
+
+        break;
+    case "a fault whose text blocks":
+        // A thread of the app's holds the lock the fault's text needs, and keeps it.
+        using (var taken = new ManualResetEventSlim())
+        {
+            new Thread(() =>
+            {
+                lock (textLock)
+                {
+                    taken.Set();
+                    Thread.Sleep(Timeout.Infinite);
+                }
+            })
+            {
+                IsBackground = true,
+            }.Start();
+            taken.Wait();
+        }
+
+        Output.Say("TEXT LOCK TAKEN");
+        source.Set(7);
         dispatcher.RunPosted();
         break;
     default:
@@ -198,15 +257,26 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
     }
 }
 
-// Only the report: the interface's own EndApp ends the process. It reads nothing of the fault but its type.
-internal sealed class ReportOnlySink(ReportCount reports) : IOahuFaultSink
+// A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but
+// its type.
+// Failures do not come up here: no method is called.
+internal sealed class FailureLog : IOahuFailureSink
 {
-    public void ReportFault(Exception exception)
+    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
+}
+
+internal sealed class ReportingSink(ReportCount reports) : IOahuFaultSink
+{
+    public void HandleFatalFault(Exception cause)
     {
-        Output.Say("REPORTED " + exception.GetType().Name);
+        Output.Say("REPORTED " + cause.GetType().Name);
         reports.Add();
+        OahuLoop.EndProcess(cause);
     }
 }
+
+// A sink that implements nothing: the interface's own HandleFatalFault ends the process.
+internal sealed class DefaultSink : IOahuFaultSink;
 
 internal sealed class ReportCount
 {
@@ -222,36 +292,38 @@ internal sealed class ReportCount
     }
 }
 
-// A fault whose Message runs the app's code.
-internal sealed class FaultWithMessage(Action reading) : Exception
+// A fault whose own text runs the app's code, once.
+internal sealed class FaultWithText(Action reading) : Exception
 {
     private int _reads;
 
+    public override string Message => Read("Read.");
+
+    public override string ToString() => Read("Its text.");
+
+    private string Read(string text)
+    {
+        if (Interlocked.Increment(ref _reads) == 1)
+            reading();
+        return text;
+    }
+}
+
+// A fault whose own text needs a lock of the app's.
+internal sealed class FaultNeedingLock(object gate) : Exception
+{
     public override string Message
     {
         get
         {
-            if (Interlocked.Increment(ref _reads) == 1)
-                reading();
-            return "Read.";
+            lock (gate)
+                return "Locked.";
         }
     }
-}
 
-// Failures do not come up here: no method is called.
-internal sealed class FailureLog : IOahuFailureSink
-{
-    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
-}
-
-// A host's sink that does something of its own first, then ends the process the same way.
-internal sealed class FlushingSink : IOahuFaultSink
-{
-    public void ReportFault(Exception exception) => Output.Say("REPORTED " + exception.GetType().Name);
-
-    public void EndApp(OahuFaultException end)
+    public override string ToString()
     {
-        Output.Say("FLUSHED");
-        OahuLoop.EndProcess(end);
+        lock (gate)
+            return "Locked.";
     }
 }

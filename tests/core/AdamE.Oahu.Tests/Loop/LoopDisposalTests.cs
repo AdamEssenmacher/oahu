@@ -103,7 +103,7 @@ public sealed class LoopDisposalTests
         OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
