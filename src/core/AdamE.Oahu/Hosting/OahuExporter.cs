@@ -14,7 +14,8 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
 /// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/> or <see cref="Unsubscribe"/>
-/// is a fault, reported through the loop, and the call returns.
+/// is a fault, reported through the loop, and the call returns. A rule the exporter checks itself is reported as an
+/// <see cref="OahuFaultException"/> whose message says which rule was broken.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
@@ -57,10 +58,14 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ArgumentNullException.ThrowIfNull(sink);
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
+            // the default end of the app prints the message only of that type.
+            if (sink is null)
+                throw new OahuFaultException("The exporter was connected with a null sink. A screen has one sink.");
+            if (_disposed)
+                throw new OahuFaultException("The exporter was connected after it was disposed.");
             if (_sink is not null)
-                throw new InvalidOperationException("The exporter already has its sink. A screen has one sink.");
+                throw new OahuFaultException("The exporter already has its sink. A screen has one sink.");
 
             _sink = sink;
         }
@@ -94,11 +99,12 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_disposed)
+                throw new OahuFaultException($"Stream {stream} was subscribed after the exporter was disposed.");
             if (_sink is null)
-                throw new InvalidOperationException("The exporter has no sink yet. Connect it before subscribing.");
+                throw new OahuFaultException("The exporter has no sink yet. Connect it before subscribing.");
             if (_subscriptions.ContainsKey(stream))
-                throw new InvalidOperationException($"Stream {stream} is subscribed already.");
+                throw new OahuFaultException($"Stream {stream} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
             var subscription = new Subscription();
@@ -108,7 +114,7 @@ public abstract class OahuExporter : IDisposable
             try
             {
                 var opened = OpenStream(stream)
-                    ?? throw new InvalidOperationException($"OpenStream returned null for stream {stream}.");
+                    ?? throw new OahuFaultException($"OpenStream returned null for stream {stream}.");
                 subscription.Opened(opened);
             }
             catch

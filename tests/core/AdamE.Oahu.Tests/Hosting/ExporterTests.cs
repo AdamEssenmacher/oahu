@@ -476,12 +476,52 @@ public sealed class ExporterTests
                 break;
         }
 
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.Single(host.Sink.Faults);
         if (rule != "twice")
         {
             Assert.Equal(0, screen.Exporter.SubscribedCount);
             Assert.Empty(screen.Sink.Messages);
         }
+
+        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number that
+        // names no stream is thrown by the exporter of the contract, with what UnknownStream gave it.
+        if (rule == "unknown")
+        {
+            Assert.IsType<ArgumentOutOfRangeException>(fault);
+            return;
+        }
+
+        var expected = rule switch
+        {
+            "twice" => $"Stream {Count} is subscribed already.",
+            "null" => $"OpenStream returned null for stream {Null}.",
+            "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
+            "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
+            "connect twice" => "The exporter already has its sink. A screen has one sink.",
+            "connect null" => "The exporter was connected with a null sink. A screen has one sink.",
+            "connect after dispose" => "The exporter was connected after it was disposed.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
+    }
+
+    [Fact]
+    public void A_rule_the_exporter_checks_ends_the_app_with_the_message_Oahu_wrote()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // A sink that throws has the loop end the process itself, with the message the default end gives the fault.
+        host.Sink.Throws = true;
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Equal(
+            [
+                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} is subscribed already. " +
+                "The fault sink threw System.InvalidOperationException as it handled it.",
+            ],
+            host.FailFasts);
     }
 
     [Fact]

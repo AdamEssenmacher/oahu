@@ -81,6 +81,16 @@ public sealed class LoopConcurrencyTests
             RunStressIteration(iteration);
     }
 
+    [Fact]
+    public void The_sink_these_tests_use_checks_each_fault_as_the_recording_sink_does()
+    {
+        var wrong = Record.Exception(RuleFaultStandIn.ThrowsAnotherType)!;
+
+        new HookSink().HandleFatalFault(wrong);
+
+        Assert.Single(RuleFaults.Take(TestContext.Current.Test!.UniqueID));
+    }
+
     private static OahuLoop CreateLoop(
         IOahuDispatcher dispatcher, IOahuFaultSink sink, ConcurrentQueue<string>? failFasts = null)
     {
@@ -227,6 +237,7 @@ public sealed class LoopConcurrencyTests
         public void HandleFatalFault(Exception cause)
         {
             Faults.Enqueue(cause);
+            RuleFaults.Check(cause);
             Handling?.Invoke(cause);
         }
     }
