@@ -271,7 +271,7 @@ public sealed class EventSourceTests
         source.Publish(1);
         host.Dispatcher.RunNext();
 
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
     }

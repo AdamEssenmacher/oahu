@@ -21,7 +21,6 @@ public sealed class LoopStopTests
         Assert.True(host.Loop.IsStopped);
         Assert.False(host.Loop.IsFaulted);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.Sink.Ends);
         Assert.Empty(host.FailFasts);
         Assert.Equal(1, host.Dispatcher.Refusals);
 
@@ -79,7 +78,7 @@ public sealed class LoopStopTests
         OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Same(fault, host.Sink.TakeEnd().InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Empty(host.EndedItself);
     }
 }
