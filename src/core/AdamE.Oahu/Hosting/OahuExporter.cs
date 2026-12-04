@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -307,11 +308,14 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// <para>Called from <see cref="OpenStream"/> only.</para>
     /// <para>
-    /// For a list that is not Oahu's own, the exporter keeps the rows it has sent, starting from none, and checks each
-    /// batch against them before writing it, as <see cref="KeyedListSource{T}"/> checks a batch it applies. A batch
-    /// that would not apply on the native side is a fault, and nothing of it is sent. The batch is read once, and what
-    /// is read is what is checked and written. A <see cref="KeyedListSource{T}"/>'s batches are not checked again: the
-    /// source's own, and those of a list that passes this observer on to one.
+    /// For a list that is not a <see cref="KeyedListSource{T}"/>, the exporter keeps the rows it has sent, starting from
+    /// none, and checks each batch against them before writing it, as <see cref="KeyedListSource{T}"/> checks a batch it
+    /// applies. A batch that would not apply on the native side is a fault, and nothing of it is sent. The batch is read
+    /// once, and what is read is what is checked and written. A batch the list delivers while one is being read,
+    /// checked or written, from the list's code or a row's, is a fault too, and nothing of it is sent. Each fault has the
+    /// stack of the code that delivered the batch. A <see cref="KeyedListSource{T}"/> given here is not checked again:
+    /// it checked its batches as it applied them. A list that passes this observer on to one is checked like any other,
+    /// as nothing keeps it from delivering batches of its own too.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The list's row type.</typeparam>
@@ -325,7 +329,9 @@ public abstract class OahuExporter : IDisposable
         ArgumentNullException.ThrowIfNull(list);
         ArgumentNullException.ThrowIfNull(writeRow);
         var subscription = Opening();
-        var observer = new BatchObserver<T>(this, subscription, stream, writeRow);
+
+        // The source is sealed, and only it is given the observer, so every batch the observer receives is its own.
+        var observer = new BatchObserver<T>(this, subscription, stream, writeRow, checks: list is not KeyedListSource<T>);
         subscription.Sender = observer;
         return list.Subscribe(observer);
     }
@@ -847,23 +853,24 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // For a keyed list that is not Oahu's own, it keeps the rows it has sent, and checks each batch against them before
-    // it is written, as Oahu's own source checks a batch when it is applied: a batch that would not apply on the
-    // native side is a fault here, with the C# stack, and nothing of it is sent. A source of Oahu's own says so as it
-    // subscribes this observer, and its batches are not checked again. Nor is anything kept for them.
+    // Sends a keyed list's batches. For a list that is not a KeyedListSource<T> subscribed to directly, it keeps the
+    // rows it has sent, and checks each batch against them before it is written, as Oahu's own source checks a batch when
+    // it is applied: a batch that would not apply on the native side is a fault here, with the C# stack of the code that
+    // delivered it, and nothing of it is sent. A source's own batches were checked as they were applied, so nothing is
+    // checked or kept for them.
     private sealed class BatchObserver<T>(
-        OahuExporter exporter, Subscription subscription, int stream, Action<OahuWriter, T> writeRow)
-        : IObserver<IReadOnlyList<ListOp<T>>>, IEncoder<IReadOnlyList<ListOp<T>>>, IOahuSourceObserver
+        OahuExporter exporter, Subscription subscription, int stream, Action<OahuWriter, T> writeRow, bool checks)
+        : IObserver<IReadOnlyList<ListOp<T>>>, IEncoder<IReadOnlyList<ListOp<T>>>
         where T : IOahuKeyed
     {
-        private bool _fromSource;
-
         // The rows sent, and their keys; and the rows the batch being sent leaves, once it is checked.
         private ImmutableList<T> _rows = ImmutableList<T>.Empty;
         private ImmutableHashSet<string> _keys = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
         private (ImmutableList<T> Rows, ImmutableHashSet<string> Keys) _checked;
 
-        public void SubscribedToSource() => _fromSource = true;
+        // Set while a batch is read, checked and written, which runs the list's code and its rows'. A batch delivered
+        // then would be checked against rows the one in progress is about to change.
+        private bool _reading;
 
         public void OnNext(IReadOnlyList<ListOp<T>> value) => exporter.Send(subscription, stream, this, value);
 
@@ -871,38 +878,58 @@ public abstract class OahuExporter : IDisposable
 
         public void OnCompleted() => exporter.StreamEnded(stream, null);
 
+        // Nothing runs between the end of Encode and this, so the rows kept advance once for each batch, before the
+        // sink has it.
         public void Sending(IReadOnlyList<ListOp<T>> value)
         {
-            if (!_fromSource)
+            if (checks)
                 (_rows, _keys) = _checked;
         }
 
         public ReadOnlySpan<byte> Encode(OahuWriter writer, IReadOnlyList<ListOp<T>> value)
         {
             writer.Reset();
-            if (_fromSource)
+            if (!checks)
             {
                 writer.WriteBatch(value, writeRow);
                 return writer.GetCompletedSpan();
             }
 
-            // Read once, so that what is checked is what is written: reading the batch runs the list's own code.
-            var batch = ImmutableArray.CreateRange(value);
-            try
+            // Raised with the stack of the delivery, which names the code that delivered the batch: a fault caught in
+            // Send would have only the frames from here to there.
+            if (_reading)
             {
-                _checked = KeyedListSource<T>.Check(batch, _rows, _keys);
-            }
-            catch (ArgumentException notValid)
-            {
-                throw new OahuFaultException(
-                    $"Stream {stream} is a keyed list that is not Oahu's own, and it delivered a batch that does not " +
-                    "apply to the rows it delivered before, so the native list would refuse it. Nothing of it was sent. " +
-                    "The inner exception says which operation is not valid.",
-                    notValid);
+                throw ExceptionDispatchInfo.SetCurrentStackTrace(new OahuFaultException(
+                    $"Stream {stream} is a keyed list that is not Oahu's own, and it delivered a batch while the batch " +
+                    "before it was being read, checked or written: the list's code, or a row's, delivered to the list. " +
+                    "Nothing of this batch was sent."));
             }
 
-            writer.WriteBatch(batch, writeRow);
-            return writer.GetCompletedSpan();
+            _reading = true;
+            try
+            {
+                // Read once, so that what is checked is what is written: reading the batch runs the list's own code.
+                var batch = ImmutableArray.CreateRange(value);
+                try
+                {
+                    _checked = KeyedListSource<T>.Check(batch, _rows, _keys);
+                }
+                catch (ArgumentException notValid)
+                {
+                    throw ExceptionDispatchInfo.SetCurrentStackTrace(new OahuFaultException(
+                        $"Stream {stream} is a keyed list that is not Oahu's own, and it delivered a batch that does not " +
+                        "apply to the rows it delivered before, so the native list would refuse it. Nothing of it was " +
+                        "sent. The inner exception says which operation is not valid.",
+                        notValid));
+                }
+
+                writer.WriteBatch(batch, writeRow);
+                return writer.GetCompletedSpan();
+            }
+            finally
+            {
+                _reading = false;
+            }
         }
     }
 }

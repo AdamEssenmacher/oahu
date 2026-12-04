@@ -358,10 +358,6 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
-        // An exporter does not check again what this source checked: the batches an observer of Oahu's own receives
-        // from here on are this source's.
-        (observer as IOahuSourceObserver)?.SubscribedToSource();
-
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The
         // operations pending for the others are in the rows it receives now.
         var subscription = new Subscription(this, observer, _pendingEnd);
@@ -621,14 +617,4 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
             source.Remove(this);
         }
     }
-}
-
-/// <summary>
-/// An observer of Oahu's own that a keyed-list source tells it subscribes to it, so that it can trust the batches it
-/// receives from there: the source checked them when they were applied.
-/// </summary>
-internal interface IOahuSourceObserver
-{
-    /// <summary>Called by a <see cref="KeyedListSource{T}"/> as it subscribes the observer, before its replay.</summary>
-    void SubscribedToSource();
 }

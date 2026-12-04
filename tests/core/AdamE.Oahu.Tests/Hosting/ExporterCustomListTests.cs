@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Wire;
@@ -8,7 +9,7 @@ namespace AdamE.Oahu.Tests.Hosting;
 
 /// <summary>
 /// The batches of a keyed list that is not Oahu's own: the exporter checks each against the rows it sent before, and
-/// sends nothing of one that would not apply. A list whose batches are Oahu's own source's is not checked again.
+/// sends nothing of one that would not apply. An Oahu source given to the exporter itself is not checked again.
 /// </summary>
 public sealed class ExporterCustomListTests
 {
@@ -168,20 +169,15 @@ public sealed class ExporterCustomListTests
     }
 
     [Fact]
-    public void A_list_that_passes_the_exporters_observer_on_to_an_Oahu_source_is_not_checked_again()
+    public void Only_an_Oahu_source_given_to_the_exporter_itself_is_not_checked_again()
     {
         using var host = new LoopHarness();
         var readsByList = new List<int>();
-        foreach (var kind in new[] { "the source", "a list that passes the observer on", "a list of its own" })
+        foreach (var kind in new[] { "the source", "a list that passes the observer on" })
         {
             var reads = new KeyReads();
             var source = new KeyedListSource<CountedRow>();
-            IOahuKeyedList<CountedRow> list = kind switch
-            {
-                "the source" => source,
-                "a list that passes the observer on" => new PassesOn(source),
-                _ => new WrapsObserver<CountedRow>(source),
-            };
+            IOahuKeyedList<CountedRow> list = kind == "the source" ? source : new PassesOn(source);
             var exporter = new ListExporter<CountedRow>(list, static (writer, row) => writer.WriteString(row.Key));
             exporter.Connect(new RecordingSink());
             source.Apply([new ListOp<CountedRow>.Insert(0, new CountedRow("a", reads))]);
@@ -196,13 +192,84 @@ public sealed class ExporterCustomListTests
             readsByList.Add(reads.Count);
         }
 
-        // An Oahu source's batches, passed on as they are, cost no more than the source's own, in the replay and after
-        // it. A list that observes the source itself and sends batches of its own is checked: the key is read for
-        // the check too.
-        Assert.Equal(readsByList[0..2], readsByList[2..4]);
-        Assert.True(readsByList[4] > readsByList[0], $"Key reads: {string.Join(", ", readsByList)}");
-        Assert.True(readsByList[5] > readsByList[1], $"Key reads: {string.Join(", ", readsByList)}");
+        // The source's own batches cost only their writing. Passed on by a list that is not Oahu's own, they are
+        // checked, in the replay and after it: the key is read for the check too.
+        Assert.True(readsByList[2] > readsByList[0], $"Key reads: {string.Join(", ", readsByList)}");
+        Assert.True(readsByList[3] > readsByList[1], $"Key reads: {string.Join(", ", readsByList)}");
         AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void A_list_that_passes_the_observer_on_to_an_Oahu_source_and_delivers_a_batch_of_its_own_is_checked()
+    {
+        using var host = new LoopHarness();
+        var list = new PassesOnAndDelivers(new KeyedListSource<Row>());
+        var screen = new Screen(list);
+        screen.Exporter.Subscribe(List);
+
+        // The source replayed no rows, so there is nothing to remove.
+        list.Deliver(Remove(0));
+
+        Assert.StartsWith(NotValid, Assert.Single(host.Sink.Faults).Message);
+        Assert.Single(screen.Sink.Messages);
+    }
+
+    [Theory]
+    [InlineData("as the batch is read")]
+    [InlineData("as its keys are read for the check")]
+    [InlineData("as its rows are written")]
+    public void A_batch_delivered_while_another_is_read_checked_or_written_is_a_fault_and_nothing_of_it_is_sent(string when)
+    {
+        using var host = new LoopHarness();
+        var list = new CustomList();
+        var nested = false;
+        void Nest()
+        {
+            if (nested)
+                return;
+
+            nested = true;
+            DeliverNested(list);
+        }
+
+        var screen = new Screen(list, writing: row =>
+        {
+            if (when == "as its rows are written" && row.Key == "a")
+                Nest();
+        });
+        screen.Exporter.Subscribe(List);
+        var insert = new ListOp<Row>.Insert(0, new Row("a") { ReadingKey = when == "as its keys are read for the check" ? Nest : null });
+
+        list.DeliverBatch(when == "as the batch is read" ? new NestingBatch(insert, Nest) : [insert]);
+
+        // Reported with the stack of the code that delivered the batch.
+        Assert.True(nested);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(
+            "Stream 0 is a keyed list that is not Oahu's own, and it delivered a batch while the batch before it was being",
+            fault.Message);
+        Assert.Contains(nameof(DeliverNested), fault.StackTrace);
+
+        // The batch in progress was sent, and the rows kept are the rows the screen holds: removing its row is valid.
+        Assert.Equal(["a"], screen.Sink.Rows());
+        list.Deliver(Remove(0));
+        Assert.Single(host.Sink.Faults);
+        Assert.Empty(screen.Sink.Rows());
+    }
+
+    [Fact]
+    public void A_batch_that_would_not_apply_is_reported_with_the_stack_of_the_code_that_delivered_it()
+    {
+        using var host = new LoopHarness();
+        var list = new CustomList(new Row("a"));
+        var screen = new Screen(list);
+        screen.Exporter.Subscribe(List);
+
+        DeliverPastTheEnd(list);
+
+        var fault = Assert.Single(host.Sink.Faults);
+        Assert.StartsWith(NotValid, fault.Message);
+        Assert.Contains(nameof(DeliverPastTheEnd), fault.StackTrace);
     }
 
     [Fact]
@@ -222,6 +289,12 @@ public sealed class ExporterCustomListTests
         Assert.Equal(["a"], screen.Sink.Rows());
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DeliverNested(CustomList list) => list.Deliver(Insert(0, "b"));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DeliverPastTheEnd(CustomList list) => list.Deliver(Insert(5, "x"));
+
     private static void AssertNothingWentWrong(LoopHarness host)
     {
         Assert.Empty(host.Failures.Failures);
@@ -237,7 +310,24 @@ public sealed class ExporterCustomListTests
     private static ListOp<Row> Replace(int index, string key, string text) =>
         new ListOp<Row>.Replace(index, new Row(key, text));
 
-    public sealed record Row(string Key, string Text = "") : IOahuKeyed;
+    public sealed record Row(string Key, string Text = "") : IOahuKeyed
+    {
+        private readonly string _key = Key;
+
+        /// <summary>Runs each time the key is read.</summary>
+        public Action? ReadingKey { get; init; }
+
+        public string Key
+        {
+            get
+            {
+                ReadingKey?.Invoke();
+                return _key;
+            }
+
+            init => _key = value;
+        }
+    }
 
     // A row that counts the reads of its key.
     private sealed class CountedRow(string key, KeyReads reads) : IOahuKeyed
@@ -300,6 +390,23 @@ public sealed class ExporterCustomListTests
         public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<CountedRow>>> observer) => source.Subscribe(observer);
     }
 
+    // A list that is not Oahu's own, which passes the exporter's observer on to an Oahu source, and delivers batches of
+    // its own to it too.
+    private sealed class PassesOnAndDelivers(KeyedListSource<Row> source) : IOahuKeyedList<Row>
+    {
+        private IObserver<IReadOnlyList<ListOp<Row>>>? _observer;
+
+        public IReadOnlyList<Row> Items => source.Items;
+
+        public void Deliver(params ListOp<Row>[] batch) => _observer!.OnNext(batch);
+
+        public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<Row>>> observer)
+        {
+            _observer = observer;
+            return source.Subscribe(observer);
+        }
+    }
+
     // A list that is not Oahu's own, which observes an Oahu source itself and sends what it receives, as a list of its
     // own. One that shifts indexes sends batches that do not apply.
     private sealed class WrapsObserver<T>(KeyedListSource<T> source) : IOahuKeyedList<T>
@@ -351,12 +458,36 @@ public sealed class ExporterCustomListTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    // A batch of one operation that runs the test's code each time it is read.
+    private sealed class NestingBatch(ListOp<Row> operation, Action reading) : IReadOnlyList<ListOp<Row>>
+    {
+        public int Count => 1;
+
+        public ListOp<Row> this[int index]
+        {
+            get
+            {
+                reading();
+                return operation;
+            }
+        }
+
+        public IEnumerator<ListOp<Row>> GetEnumerator()
+        {
+            reading();
+            yield return operation;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class Screen
     {
-        public Screen(IOahuKeyedList<Row> list)
+        public Screen(IOahuKeyedList<Row> list, Action<Row>? writing = null)
         {
-            Exporter = new ListExporter<Row>(list, static (writer, row) =>
+            Exporter = new ListExporter<Row>(list, (writer, row) =>
             {
+                writing?.Invoke(row);
                 if (row.Text == "boom")
                     throw new InvalidOperationException("The codec broke.");
                 writer.WriteString(row.Key);
