@@ -17,6 +17,9 @@ internal static class ContractSignature
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
     internal const int Version = 1;
 
+    /// <summary>The word before <c>record</c> or <c>union</c> in the line of a type that is a row.</summary>
+    internal const string KeyedWord = "keyed";
+
     internal static string Of(ContractModel contract)
     {
         var lines = new List<string> { $"oahu {Version.ToString(CultureInfo.InvariantCulture)} contract {contract.NativeName}" };
@@ -31,7 +34,7 @@ internal static class ContractSignature
         }
 
         foreach (var type in contract.Types)
-            lines.Add($"type {type.Name} = {Body(type)}");
+            lines.Add($"type {type.Name} = {(type.IsKeyed ? KeyedWord + " " : "")}{Body(type)}");
 
         return string.Join("\n", lines);
     }
