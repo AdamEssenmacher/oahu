@@ -270,6 +270,11 @@ public sealed class ContractModelTests
             "IOahuEvents<Row?> Shown { get; }", null
         },
         {
+            "IOahuEvents<OahuUnit>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<OahuUnit>, without the `?`.",
+            "IOahuEvents<OahuUnit> Shown { get; }", null
+        },
+        {
             "IOahuKeyedList<Row>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`.",
             "IOahuKeyedList<Row> Shown { get; }", "IOahuKeyedList<Row?> Shown { get; }"
