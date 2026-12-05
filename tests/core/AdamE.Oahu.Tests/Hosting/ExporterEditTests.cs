@@ -18,6 +18,7 @@ public sealed class ExporterEditTests
     private const int Fresh = 5;
     private const int Names = 6;
     private const int Unset = 7;
+    private const int Rows = 8;
     private const int NegativeCustom = -9;
     private const int NegativePlain = -8;
     private const int NegativeNames = -7;
@@ -35,6 +36,7 @@ public sealed class ExporterEditTests
     private const int EditUnset = 9;
     private const int EditNegativeNames = 10;
     private const int EditNegativeUnset = 11;
+    private const int EditCustomAsRows = 12;
 
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
@@ -968,6 +970,22 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    public void An_edit_that_names_the_stream_of_a_keyed_list_is_a_fault_and_edits_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+
+        // What a keyed list's stream forwards is kept too, so the editable is found to be another object.
+        screen.Exporter.Run(EditCustomAsRows, IntBytes(5));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(OtherObject("8"), fault.Message);
+        Assert.Equal(0, screen.ViewModel.Custom.Edits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
     public void An_edit_of_an_object_that_its_stream_forwards_as_another_type_is_a_fault_and_edits_nothing()
     {
         using var host = new LoopHarness();
@@ -1349,6 +1367,8 @@ public sealed class ExporterEditTests
 
         public CustomEditable<string> Names { get; } = new("");
 
+        public KeyedListSource<KeyedListSourceTests.Row> Rows { get; } = new();
+
         /// <summary>A property with no editable behind it.</summary>
         public CustomEditable<int>? Unset => null;
 
@@ -1402,6 +1422,7 @@ public sealed class ExporterEditTests
             NegativeCustom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
             NegativePlain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
             Fresh => Forward(stream, viewModel.Fresh, static (writer, value) => writer.WriteInt(value)),
+            Rows => ForwardList(stream, viewModel.Rows, static (writer, row) => writer.WriteString(row.Text)),
 
             // The editable of strings, forwarded as a state of objects.
             Names or NegativeNames => Forward<object>(
@@ -1439,6 +1460,9 @@ public sealed class ExporterEditTests
                 case EditCustomAsNegativePlain:
                     CallEdit(
                         argument, static (ref OahuReader reader) => reader.ReadInt(), NegativePlain, viewModel.Custom);
+                    break;
+                case EditCustomAsRows:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Rows, viewModel.Custom);
                     break;
                 case EditFresh:
                     CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Fresh, viewModel.Fresh);

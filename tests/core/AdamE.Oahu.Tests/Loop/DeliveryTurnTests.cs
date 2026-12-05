@@ -43,6 +43,26 @@ public sealed class DeliveryTurnTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void An_action_given_in_a_run_in_which_a_fault_is_raised_still_runs_at_the_end_of_that_run()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        host.Loop.Post(() =>
+        {
+            host.Loop.WhenDelivered(() => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork));
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            log.Add("the run goes on");
+        });
+
+        host.Dispatcher.RunNext();
+
+        // A run in progress finishes on a loop that is only faulted, and its last phase is part of it. The action
+        // finds for itself that the loop takes no more work.
+        Assert.Equal(["the run goes on", "the action, on a loop that takes work: False"], log);
+        Assert.Single(host.Sink.Faults);
+    }
+
     private readonly List<string> _log = [];
 
     [Fact]
