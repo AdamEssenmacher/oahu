@@ -4,7 +4,7 @@
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model reads a contract's shape only. What it cannot represent is a problem, and then there is no model: a contract that extends an interface, a member that is neither a stream nor a method, a member with a body, a method that returns a value or takes two, a parameter with a modifier or a default value, a type that is not a contract value, a union's case used on its own, or two types the contract uses with one name. The rules a contract follows beyond its shape, such as those of [Names](contracts.md#names) and [What is not allowed](contracts.md#what-is-not-allowed), are the analyzer's to check.
+The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far.
 
 ## Native names
 
@@ -19,7 +19,7 @@ Two contracts with one native name, compared ignoring ASCII letter case and unde
 
 ## Values
 
-A value's type is one of these, written in the signature as the second column shows. `T?` is a nullable value of any of them, and is never itself nullable.
+A value's type is one of these, written in the signature as the second column shows. `T?` is a nullable value of any of them but `OahuUnit`, which is never nullable, as [No value](contracts.md#no-value) says. A nullable value is never itself nullable.
 
 | In C# | In the signature |
 | --- | --- |
@@ -109,3 +109,32 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 ## Test vectors
 
 [`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, the hash from the signature, and the model from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, and no two vectors list one type's name with two lines.
+
+## Rules
+
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
+
+| ID | Rule |
+| --- | --- |
+| `OAHU004` | A contract is not generic. |
+| `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
+| `OAHU006` | A contract declares no type inside it. |
+| `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
+| `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
+| `OAHU009` | A stream is a get-only property, never nullable itself, that does not return by reference. |
+| `OAHU010` | A contract's member has no default implementation. |
+| `OAHU011` | A contract's member is public, internal or protected internal. |
+| `OAHU012` | A method returns `void` or `Task`. |
+| `OAHU013` | A method takes one value at most. |
+| `OAHU014` | A method's `CancellationToken` is its last parameter, the only one, with no default value, on a `Task` method. |
+| `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
+| `OAHU016` | A method's value parameter is not optional. |
+| `OAHU017` | A method is not generic. |
+| `OAHU018` | No two of a contract's streams and methods have equal names, compared ignoring letter case and underscores. |
+| `OAHU019` | A value's type is one a contract value may have. |
+| `OAHU020` | A union's case is never used on its own. |
+| `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
+| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
+| `OAHU044` | A value's type has at most 8 lists, one inside another. |
+
+`OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.

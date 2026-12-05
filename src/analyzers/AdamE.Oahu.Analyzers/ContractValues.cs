@@ -53,6 +53,14 @@ internal sealed class ContractValues
     internal bool Declares(INamedTypeSymbol type) =>
         SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
 
+    /// <summary>
+    /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
+    /// project is not one of them: it is read in its own compilation.
+    /// </summary>
+    internal IEnumerable<INamedTypeSymbol> Contracts(CancellationToken cancellationToken) =>
+        _compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
+            .OfType<INamedTypeSymbol>().Where(IsContract);
+
     internal INamedTypeSymbol? State { get; }
 
     internal INamedTypeSymbol? Editable { get; }

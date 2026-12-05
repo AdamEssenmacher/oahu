@@ -47,7 +47,8 @@ public sealed partial class ContractModelTests
     // Every contract's native model is in one generated module, so two contracts of one native name cannot be generated
     // together, and one type's name there is one type. A generator's tests generate every vector, so the set is held to
     // what one app is: each contract has a native name of its own, and a type listed by two vectors has one line in both.
-    // Two contracts' names are one when they are equal ignoring letter case and underscores, as the contracts page says.
+    // Two names are one when they are equal ignoring letter case and underscores, as the contracts page says of a
+    // contract's names and of its types' names, and as the rules compare them.
     [Fact]
     public void The_vectors_can_be_generated_together()
     {
@@ -57,12 +58,12 @@ public sealed partial class ContractModelTests
             .ToArray();
 
         Assert.All(signatures, lines => Assert.StartsWith(Starts, lines[0], StringComparison.Ordinal));
-        var contracts = signatures.Select(lines => lines[0][Starts.Length..].Replace("_", "", StringComparison.Ordinal).ToLowerInvariant());
+        var contracts = signatures.Select(lines => ContractNames.Key(lines[0][Starts.Length..]));
         Assert.Equal(signatures.Length, contracts.Distinct(StringComparer.Ordinal).Count());
 
         var types = signatures.SelectMany(lines => lines.Where(line => line.StartsWith("type ", StringComparison.Ordinal)))
             .Distinct(StringComparer.Ordinal)
-            .Select(line => line.Split(' ')[1])
+            .Select(line => ContractNames.Key(line.Split(' ')[1]))
             .ToArray();
         Assert.NotEmpty(types);
         Assert.Equal(types.Length, types.Distinct(StringComparer.Ordinal).Count());
@@ -200,55 +201,60 @@ public sealed partial class ContractModelTests
         Assert.Equal(plain.Signature.Replace("type Query = record", "type Query = keyed record", StringComparison.Ordinal), row.Signature);
     }
 
-    public static TheoryData<string, string> Problems => new()
+    public static TheoryData<string, string, string> Problems => new()
     {
-        { "Task<int> Count();", "Method Count returns System.Threading.Tasks.Task<int>. A contract's method returns void or Task." },
-        { "void Pair(int left, int right);", "Method Pair takes 2 values. A method takes one value at most: take a record of them." },
-        { "void Pick<T>(T value);", "Method Pick is generic. A contract's methods are instance methods with no type parameters." },
-        { "int Count { get; }", "Property Count is not a stream. A stream is an instance property of type IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>." },
-        { "void Step(ref int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
-        { "void Step(in int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
-        { "void Step(out int count);", "Parameter count of method Step is passed by reference. A method's parameter has no modifier and no default value." },
-        { "void Step(int count = 3);", "Parameter count of method Step is optional. A method's parameter has no modifier and no default value." },
-        { "Task Step(CancellationToken cancellation = default);", "Parameter cancellation of method Step is optional. A method's parameter has no modifier and no default value." },
-        { "void Step(params OahuList<int> counts);", "Parameter counts of method Step is params. A method's parameter has no modifier and no default value." },
-        { "void Step() { }", "Method Step has a body. A contract's members have none." },
-        { "private void Step() { }", "Method Step has a body. A contract's members have none." },
-        { "IOahuState<int> Count => null!;", "Property Count has a body. A contract's members have none." },
-        { "IOahuState<int> Count { get; set; }", "Stream Count has a setter. A stream is a get-only property." },
-        { "static abstract IScreen operator +(IScreen left, IScreen right);", "Base.IScreen.operator +(Base.IScreen, Base.IScreen) is not a stream or a method. A contract declares streams and methods only." },
-        { "static virtual IScreen operator -(IScreen left, IScreen right) => left;", "Base.IScreen.operator -(Base.IScreen, Base.IScreen) is not a stream or a method. A contract declares streams and methods only." },
-        { "static IScreen operator !(IScreen screen) => screen;", "Base.IScreen.operator !(Base.IScreen) is not a stream or a method. A contract declares streams and methods only." },
-        { "static IScreen() { }", "Base.IScreen.IScreen() is not a stream or a method. A contract declares streams and methods only." },
-        { "static int Limit = 3;", "Limit is not a stream or a method. A contract declares streams and methods only." },
-        { "ref Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
-        { "ref readonly Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
-        { "Task? Refresh();", "Method Refresh returns System.Threading.Tasks.Task?. A contract's method returns void or Task." },
-        { "void Refresh(__arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
-        { "Task Refresh(Query query, __arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
-        { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
-        { "event System.Action Changed { add { } remove { } }", "Changed is not a stream or a method. A contract declares streams and methods only." },
-        { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
-        { "IOahuState<System.Guid> Id { get; }", "System.Guid is not a type a contract value may have." },
-        { "IOahuState<int[]> Numbers { get; }", "int[] is not a type a contract value may have." },
-        { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "System.Collections.Generic.List<int> is not a type a contract value may have." },
-        { "IOahuState<Pet.Cat> Cat { get; }", "Base.Pet.Cat is a case of the union Pet. A value's type is the union, not one of its cases." },
-        { "IOahuState<Other.Query> Other { get; }", "The contract uses two types named Query. Native code names a type by its name alone." },
+        { "Task<int> Count();", "OAHU012", "Method Count returns System.Threading.Tasks.Task<int>." },
+        { "void Pair(int left, int right);", "OAHU013", "Method Pair takes 2 values." },
+        { "void Pick<T>();", "OAHU017", "Method Pick is generic." },
+        { "int Count { get; }", "OAHU008", "Property Count is not a stream." },
+        { "IOahuState<int> Count { get; set; }", "OAHU009", "Stream Count has a setter." },
+        { "static abstract IScreen operator +(IScreen left, IScreen right);", "OAHU008", "Base.IScreen.operator +(Base.IScreen, Base.IScreen) is not a stream or a method." },
+        { "static virtual IScreen operator -(IScreen left, IScreen right) => left;", "OAHU008", "Base.IScreen.operator -(Base.IScreen, Base.IScreen) is not a stream or a method." },
+        { "static IScreen operator !(IScreen screen) => screen;", "OAHU008", "Base.IScreen.operator !(Base.IScreen) is not a stream or a method." },
+        { "static IScreen() { }", "OAHU008", "Base.IScreen.IScreen() is not a stream or a method." },
+        { "static int Limit = 3;", "OAHU008", "Limit is not a stream or a method. A contract declares streams and methods only." },
+        { "ref Task Refresh();", "OAHU012", "Method Refresh returns by reference." },
+        { "ref readonly Task Refresh();", "OAHU012", "Method Refresh returns by reference." },
+        { "Task? Refresh();", "OAHU012", "Method Refresh returns System.Threading.Tasks.Task?." },
+        { "void Refresh(__arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
+        { "Task Refresh(Query query, __arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
+        { "IOahuState<int>? Count { get; }", "OAHU009", "Stream Count is nullable." },
+        { "IOahuEvents<Person?>? Count { get; }", "OAHU009", "Stream Count is nullable." },
+        { "event System.Action Changed;", "OAHU008", "Changed is not a stream or a method." },
+        { "event System.Action Changed { add { } remove { } }", "OAHU008", "Changed is not a stream or a method." },
+        { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
+        { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
+        { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
+        { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
+        { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
+        { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
+        { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
+        { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
+        { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
+        { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
+        { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
+        { "void Step() { }", "OAHU010", "Method Step has a body." },
+        { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
     };
 
     [Theory]
     [MemberData(nameof(Problems))]
-    public void What_the_model_cannot_represent_is_a_problem_and_there_is_no_model(string member, string message)
+    public void A_rule_the_contract_breaks_is_a_problem_and_there_is_no_model(string member, string rule, string message)
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
         var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); }"), "Base.IScreen");
 
         Assert.Null(model);
-        Assert.Equal(message, Assert.Single(problems).Message);
+        var problem = Assert.Single(problems);
+        Assert.Equal(rule, problem.Rule);
+        Assert.StartsWith(message, problem.Message, StringComparison.Ordinal);
     }
 
     // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
+    // The message says to make the value nullable only where that gives a stream: not for a keyed list, not for
+    // OahuUnit, which is never nullable, and not where the value is nullable already.
     public static TheoryData<string, string, string, string?> NullableStreams => new()
     {
         {
@@ -262,7 +268,7 @@ public sealed partial class ContractModelTests
             "IOahuEditable<string?> Shown { get; }", null
         },
         {
-            "IOahuEvents<Row?>? Shown { get; }",
+            "IOahuEvents<Row>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
             "IOahuEvents<Row?> Shown { get; }", null
         },
@@ -271,11 +277,32 @@ public sealed partial class ContractModelTests
             "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`.",
             "IOahuKeyedList<Row> Shown { get; }", "IOahuKeyedList<Row?> Shown { get; }"
         },
+        {
+            "IOahuEvents<OahuUnit>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
+            "IOahuEvents<OahuUnit> Shown { get; }", null
+        },
+        {
+            "IOahuState<int?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuState<T>, without the `?`.",
+            "IOahuState<int?> Shown { get; }", null
+        },
+        {
+            "IOahuEditable<string?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEditable<T>, without the `?`.",
+            "IOahuEditable<string?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<Row?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
+            "IOahuEvents<Row?> Shown { get; }", null
+        },
     };
 
     // The message says what to write, so what it says is checked to be a stream: it compiles with no warning and the
-    // model reads it. A keyed list's row with the `?` in the stream's place is what the compiler warns of in the last
-    // column, so that message does not say to move it there.
+    // model reads it, and no value in it is an OahuUnit that is nullable. Where the message says only to take the `?`
+    // away, what is written is the stream as it was without it. A keyed list's row with the `?` in the stream's place
+    // is what the compiler warns of in the last column, so that message does not say to move it there.
     [Theory]
     [MemberData(nameof(NullableStreams))]
     public void A_nullable_stream_is_a_problem_and_what_its_message_says_to_write_is_a_stream(
@@ -289,12 +316,16 @@ public sealed partial class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+        if (!message.Contains("<T?>", StringComparison.Ordinal))
+            Assert.Equal(stream.Replace(">? Shown", "> Shown", StringComparison.Ordinal), written);
 
         var corrected = Compile(Source(written));
         Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
         var (read, none) = Build(corrected, "Rows.IScreen");
         Assert.Empty(none);
-        Assert.Equal("Shown", Assert.Single(read!.Streams).Name);
+        var shown = Assert.Single(read!.Streams);
+        Assert.Equal("Shown", shown.Name);
+        Assert.False(shown.Type is { Kind: ValueKind.Unit, IsNullable: true });
 
         if (notWritten is not null)
         {
@@ -404,9 +435,9 @@ public sealed partial class ContractModelTests
         var (model, problems) = Build(Compile(source), "Base.IScreen");
 
         Assert.Null(model);
-        Assert.Equal(
-            "Contract IScreen extends Base.IShared. A contract extends no interface: every member is declared on the contract itself.",
-            Assert.Single(problems).Message);
+        var problem = Assert.Single(problems);
+        Assert.Equal("OAHU007", problem.Rule);
+        Assert.StartsWith("Contract IScreen extends Base.IShared.", problem.Message, StringComparison.Ordinal);
     }
 
     // The values a contract is read with are made from the compilation the contract is taken from. An editor makes a
@@ -938,7 +969,8 @@ public sealed partial class ContractModelTests
             """);
 
         Assert.Null(model);
-        Assert.Equal($"{value} is not a type a contract value may have.", Assert.Single(problems).Message);
+        Assert.StartsWith($"{value} is not a type a contract value may have.", Assert.Single(problems).Message,
+            StringComparison.Ordinal);
     }
 
     private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) FromLegacy(string contract)

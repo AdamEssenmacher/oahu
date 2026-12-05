@@ -19,7 +19,7 @@ A member is a [method](#methods) of the contract, or the edit of an [editable va
 ### The contract interface
 
 - **Not generic.** A contract has no type parameters. Declare one contract for each concrete type.
-- **Accessible.** The interface is `public` or `internal`, and so is every type it is nested in, so that the code Oahu generates in the contract's assembly can use it.
+- **Accessible.** The interface is `public` or `internal`, and so is every type it is nested in, so that the code Oahu generates in the contract's assembly can use it. None of them is `file`-local: generated code is in a file of its own.
 - **No nested types.** A contract declares no type inside it, not even a record it uses. Declare its records, unions and enums beside it.
 - **One declaration.** A contract is not `partial` and extends no interface, as [What is not allowed](#what-is-not-allowed) says.
 - **Names.** The interface's name, and the names of its streams, its methods and their parameters, follow the rules of [Names](#names). So the interface's name, like every type's name, starts with an upper-case letter, `A` to `Z`.
@@ -321,12 +321,12 @@ A contract declares streams and methods and nothing else. These rules say what a
 - **No split or inherited contract.** A contract is one declaration: it is not `partial`, and it extends no interface, not even another contract. Every member is declared on the contract itself, so that its streams and members have one order, as [Order](#order) says. To share something between contracts, share their records, unions and enums.
 - **No result.** A method returns `void` or `Task` and nothing else: not `Task<T>`, `ValueTask`, a nullable `Task?`, a value or a return by reference. Publish the result through a stream.
 - **At most one value parameter.** A method that needs several values takes one record of them. The token does not count.
-- **No parameter modifiers.** A parameter is not `ref`, `out`, `in`, `ref readonly` or `params`. Nothing comes back through a parameter, and the value is sent once. For several values of one type, take an `OahuList<T>` instead of `params`.
+- **No parameter modifiers.** A parameter is not `ref`, `out`, `in`, `ref readonly` or `params`, and a method takes no `__arglist`. Nothing comes back through a parameter, and the value is sent once. For several values of one type, take an `OahuList<T>` instead of `params`.
 - **No optional parameters.** A parameter has no default value and no `[Optional]` attribute, and neither does the token. Native code always sends the value. Take a nullable value and treat null as "not given", or declare a second method, with a name of its own, that takes no parameter.
 - **No generic methods.** Every type a method takes must be known when the contract is generated. Declare one method for each type, or take a union.
 - **No overloads.** Two methods do not share a name, even when they differ only in their parameters, and `Refresh()` beside `Refresh(CancellationToken)` is an overload too. Native code calls a method by its name alone, so give each method its own name.
 - **No `OahuUnit` parameter.** A method with no value declares no parameter, as [No value](#no-value) says.
-- **No properties that are not streams.** A property of a contract is a get-only property whose type is one of the four stream interfaces, and is not nullable: `IOahuState<T?>`, not `IOahuState<T>?`. It has no setter and no `init` accessor. For something the screen asks for, declare a method.
+- **No properties that are not streams.** A property of a contract is a get-only property whose type is one of the four stream interfaces, and is not nullable: `IOahuState<T?>`, not `IOahuState<T>?`. It has no setter and no `init` accessor, and does not return by reference. For something the screen asks for, declare a method.
 - **No indexers.** Use a keyed list or a method.
 - **No C# events.** Use an `IOahuEvents<T>` stream.
 - **No static members.** A contract has no static method, property, field, operator or constructor, including static abstract members.

@@ -183,8 +183,14 @@ public sealed partial class ContractModelTests
 
                 Assert.Null(model);
                 var problem = Assert.Single(problems);
+                Assert.Equal("OAHU044", problem.Rule);
                 Assert.Equal(ListsRule, problem.Message);
                 Assert.Equal(symbol, problem.Symbol.Name);
+
+                // Wherever the type with the ninth list is declared, the problem is placed in the contract's own source.
+                var placed = problem.Place(compilation.GetTypeByMetadataName("Deep.IDeep")!, compilation);
+                Assert.True(placed.Location.IsInSource);
+                Assert.True(compilation.ContainsSyntaxTree(placed.Location.SourceTree!));
             }
         }
     }
