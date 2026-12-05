@@ -19,7 +19,7 @@ Two contracts with one native name, compared ignoring ASCII letter case and unde
 
 ## Values
 
-A value's type is one of these, written in the signature as the second column shows. `T?` is a nullable value of any of them, and is never itself nullable.
+A value's type is one of these, written in the signature as the second column shows. `T?` is a nullable value of any of them but `OahuUnit`, which is never nullable, as [No value](contracts.md#no-value) says. A nullable value is never itself nullable.
 
 | In C# | In the signature |
 | --- | --- |

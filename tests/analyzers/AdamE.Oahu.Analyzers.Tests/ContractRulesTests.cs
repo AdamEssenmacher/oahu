@@ -133,6 +133,7 @@ public sealed class ContractRulesTests
         { "OahuUnit as a state", "IOahuState<string> Title { get; }", "IOahuState<OahuUnit> Title { get; }", ["OAHU021 Title"] },
         { "OahuUnit as a parameter", "void Save();", "void Save(OahuUnit nothing);", ["OAHU021 nothing"] },
         { "OahuUnit inside an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuList<OahuUnit>> Pinged { get; }", ["OAHU021 Pinged"] },
+        { "a nullable OahuUnit as an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuUnit?> Pinged { get; }", ["OAHU021 Pinged"] },
         { "a contract nested in a record it uses", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(float Ratio) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }", ["OAHU019 Ratio"] },
         { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 query"] },
         { "two types with one name, in a record the contract is nested in", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(Kind A, KIND B) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }\npublic enum Kind { One }\npublic enum KIND { Two }", ["OAHU022 Value"] },

@@ -14,12 +14,17 @@ namespace AdamE.Oahu.Hosting;
 /// member's number names and how its argument is read, in <see cref="CallMember"/>. This class holds the rules.
 /// </para>
 /// <para>
-/// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
-/// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>
-/// or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule the exporter checks itself
-/// is reported as an <see cref="OahuFaultException"/> whose message says which rule was broken. A method that throws,
-/// or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its <see cref="IOahuFailureSink"/>,
-/// and the app goes on.
+/// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
+/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/> and
+/// <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
+/// <see cref="ContractName"/> and <see cref="ContractHash"/> never change, and may be read on any thread.
+/// </para>
+/// <para>
+/// No call the native side makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>,
+/// <see cref="Unsubscribe"/> or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule
+/// the exporter checks itself is reported as an <see cref="OahuFaultException"/> whose message says which rule was
+/// broken. A method that throws, or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its
+/// <see cref="IOahuFailureSink"/>, and the app goes on.
 /// </para>
 /// <para>
 /// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
@@ -439,10 +444,22 @@ public abstract class OahuExporter : IDisposable
         return list.Subscribe(observer);
     }
 
-    /// <summary>Calls the method a member's number names, with <c>Call</c> or <c>CallTask</c>.</summary>
+    /// <summary>
+    /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or
+    /// proposes a value for one of its editables, with <see cref="CallEdit{T}"/>.
+    /// </summary>
     /// <remarks>
-    /// It calls one of them once, and does nothing else with <paramref name="argument"/>. For a number that names no
-    /// member of the contract it calls nothing, and <see cref="Run"/> raises the fault for that.
+    /// <para>
+    /// It calls one of the three once, and does nothing else with <paramref name="argument"/>. For a number that
+    /// names no member of the contract it calls nothing, and <see cref="Run"/> raises the fault for that.
+    /// </para>
+    /// <para>
+    /// A member that is an editable's edit goes through <see cref="CallEdit{T}"/>, which is given the editable and its
+    /// number as a stream. It does not go through <c>Call</c> with a method that calls
+    /// <see cref="IOahuEditable{T}.Edit"/>: that makes the edit too, and checks nothing. Only
+    /// <see cref="CallEdit{T}"/> checks that the editable is the object the stream forwards to the screen, and that
+    /// the edit settled before it returned.
+    /// </para>
     /// </remarks>
     /// <param name="member">The member's number in its contract.</param>
     /// <param name="argument">The argument, as <see cref="Run"/> received it.</param>
@@ -813,10 +830,11 @@ public abstract class OahuExporter : IDisposable
             case CallState.Made:
                 // Inside CallMember, so Run raises it: a fault, as any rule the exporter checks.
                 throw new OahuFaultException(
-                    "CallMember called a second method for one member. It calls Call or CallTask once for each member.");
+                    "CallMember called a second method for one member. It calls Call, CallTask or CallEdit once for each " +
+                    "member.");
             default:
                 // Outside CallMember there is no call from the native side to end: this goes to the code that called.
-                throw new InvalidOperationException("Call and CallTask are called from CallMember only.");
+                throw new InvalidOperationException("Call, CallTask and CallEdit are called from CallMember only.");
         }
     }
 

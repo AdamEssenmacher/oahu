@@ -296,6 +296,8 @@ public sealed class ContractModelTests
     }
 
     // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
+    // The message says to make the value nullable only where that gives a stream: not for a keyed list, not for
+    // OahuUnit, which is never nullable, and not where the value is nullable already.
     public static TheoryData<string, string, string, string?> NullableStreams => new()
     {
         {
@@ -309,25 +311,41 @@ public sealed class ContractModelTests
             "IOahuEditable<string?> Shown { get; }", null
         },
         {
-            "IOahuEvents<Row?>? Shown { get; }",
+            "IOahuEvents<Row>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
             "IOahuEvents<Row?> Shown { get; }", null
-        },
-        {
-            "IOahuEvents<OahuUnit>? Shown { get; }",
-            "Stream Shown is nullable. A stream is never null: write IOahuEvents<OahuUnit>, without the `?`.",
-            "IOahuEvents<OahuUnit> Shown { get; }", null
         },
         {
             "IOahuKeyedList<Row>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`.",
             "IOahuKeyedList<Row> Shown { get; }", "IOahuKeyedList<Row?> Shown { get; }"
         },
+        {
+            "IOahuEvents<OahuUnit>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
+            "IOahuEvents<OahuUnit> Shown { get; }", null
+        },
+        {
+            "IOahuState<int?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuState<T>, without the `?`.",
+            "IOahuState<int?> Shown { get; }", null
+        },
+        {
+            "IOahuEditable<string?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEditable<T>, without the `?`.",
+            "IOahuEditable<string?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<Row?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
+            "IOahuEvents<Row?> Shown { get; }", null
+        },
     };
 
     // The message says what to write, so what it says is checked to be a stream: it compiles with no warning and the
-    // model reads it. A keyed list's row with the `?` in the stream's place is what the compiler warns of in the last
-    // column, so that message does not say to move it there.
+    // model reads it, and no value in it is an OahuUnit that is nullable. Where the message says only to take the `?`
+    // away, what is written is the stream as it was without it. A keyed list's row with the `?` in the stream's place
+    // is what the compiler warns of in the last column, so that message does not say to move it there.
     [Theory]
     [MemberData(nameof(NullableStreams))]
     public void A_nullable_stream_is_a_problem_and_what_its_message_says_to_write_is_a_stream(
@@ -341,12 +359,16 @@ public sealed class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+        if (!message.Contains("<T?>", StringComparison.Ordinal))
+            Assert.Equal(stream.Replace(">? Shown", "> Shown", StringComparison.Ordinal), written);
 
         var corrected = Compile(Source(written));
         Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
         var (read, none) = Build(corrected, "Rows.IScreen");
         Assert.Empty(none);
-        Assert.Equal("Shown", Assert.Single(read!.Streams).Name);
+        var shown = Assert.Single(read!.Streams);
+        Assert.Equal("Shown", shown.Name);
+        Assert.False(shown.Type is { Kind: ValueKind.Unit, IsNullable: true });
 
         if (notWritten is not null)
         {
