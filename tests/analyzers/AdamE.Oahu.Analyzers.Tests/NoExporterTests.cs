@@ -142,7 +142,7 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, withExporter = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
@@ -186,13 +186,22 @@ public sealed class NoExporterTests
                         $"The analyzer reports nothing that this quotes:\n{problem}\nIt reports:\n{Generated.Lines(reported)}\nThe source:\n{held}");
                 }
             }
+
+            // With one contract, every problem the analyzer reports is that contract's, and the error counts as many:
+            // the builder gives each problem once.
+            if (contracts.Count == 1 && readings[0].Refused is { } only)
+            {
+                alone++;
+                Assert.True(reported.Length == only.Count, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
+            }
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared, {withExporter} exporters.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
-        Assert.True(counted >= 150, found);
+        Assert.True(counted >= 200, found);
+        Assert.True(alone >= 150, found);
         Assert.True(withExporter >= 100, found);
     }
 
