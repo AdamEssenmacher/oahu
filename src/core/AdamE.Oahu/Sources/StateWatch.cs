@@ -155,23 +155,35 @@ internal static class StateWatch
         var outer = releasing.Count;
         releasing.Add(new Releasing(state, inputs));
 
-        // Nothing leaves this loop by an exception: what an input's own code throws is a fault, raised where it is
-        // caught, and a fault unwinds nothing.
-        while (releasing.Count > outer)
+        // No rule of Oahu's has an exception leave this loop: what an input's own code throws is a fault, raised where
+        // it is caught, and a fault unwinds nothing. What nobody expects still can, such as running out of memory as
+        // the list grows.
+        try
         {
-            var innermost = releasing[^1];
-            if (innermost.Next == innermost.Inputs.Length)
+            while (releasing.Count > outer)
             {
-                releasing.RemoveAt(releasing.Count - 1);
-                innermost.State.Released();
-                continue;
-            }
+                var innermost = releasing[^1];
+                if (innermost.Next == innermost.Inputs.Length)
+                {
+                    releasing.RemoveAt(releasing.Count - 1);
+                    innermost.State.Released();
+                    continue;
+                }
 
-            var index = innermost.Next;
-            releasing[^1] = innermost with { Next = index + 1 };
-            innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
-            if (next is not null)
-                releasing.Add(new Releasing(next, nextInputs!));
+                var index = innermost.Next;
+                releasing[^1] = innermost with { Next = index + 1 };
+                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
+                if (next is not null)
+                    releasing.Add(new Releasing(next, nextInputs!));
+            }
+        }
+        finally
+        {
+            // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
+            // those states and their inputs for as long as the thread lives, and a release this one runs inside would
+            // go on with them as its own. They are not told that their release is over, as it is not.
+            if (releasing.Count > outer)
+                releasing.RemoveRange(outer, releasing.Count - outer);
         }
     }
 
