@@ -1079,6 +1079,7 @@ public sealed class ExporterEditTests
         var thrown = Assert.Throws<InvalidOperationException>(screen.Exporter.EditUnsetOutside);
 
         Assert.IsNotType<OahuFaultException>(thrown);
+        Assert.Equal("Call, CallTask and CallEdit are called from CallMember only.", thrown.Message);
         AssertNothingWentWrong(host);
     }
 
