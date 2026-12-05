@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
@@ -32,18 +33,10 @@ namespace AdamE.Oahu.Tests.Loop;
 /// message.
 /// </para>
 /// <para>
-/// A read made to answer <see cref="object.ToString"/> belongs to whoever called it. A value's text is a question its
-/// caller asks, in the caller's culture: a list writes its items with their own <c>ToString</c>, as a record the
-/// compiler writes does. So the check passes over a frame that overrides <c>ToString</c>, and over the
-/// <c>PrintMembers</c> the compiler gives a record, which <c>ToString</c> calls to write the members, and judges by
-/// the caller above them. A test or an app that prints a value of Oahu's reads the culture freely, and Oahu printing
-/// a value into a message of its own is found.
-/// </para>
-/// <para>
-/// The runtime's code is the code in the runtime's own assemblies, which are told by the folder they are loaded
-/// from. A namespace says nothing: an app may call one of its own <c>Systematic</c>. If the tests were ever published
-/// with the runtime beside them, every assembly would count as the runtime's and the check would find nothing; its
-/// own tests fail then, as they expect a read of Oahu's to be found.
+/// Whose code asked is read from the stack of the read, and <see cref="Reader"/> is the one place that says how.
+/// A read made to answer <see cref="object.ToString"/> belongs to whoever called it: a value's text is a question
+/// its caller asks, in the caller's culture. So a test or an app that prints a value of Oahu's reads the culture
+/// freely, and Oahu printing a value into a message of its own is found.
 /// </para>
 /// <para>
 /// A non-negative integer is formatted without the culture, so only what does read it is found: a negative number,
@@ -94,50 +87,93 @@ internal static class CultureReads
     }
 
     /// <summary>
-    /// The method of Oahu's that read the culture, or null when the code that asked the runtime for it is not Oahu's:
-    /// the first frame decides that is not in an assembly of the runtime's, nor the check's own, nor an override of
-    /// <see cref="object.ToString"/>, nor the method a record's <c>ToString</c> writes its members with.
+    /// The method of Oahu's that read the culture, or null when the code that asked the runtime for it is not Oahu's.
     /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A frame is whose the assembly of its method's module is. Not a name, and not its type: code that is made while
+    /// the app runs, such as a compiled expression, has no type, and it still has a module.
+    /// </para>
+    /// <para>
+    /// Walking out from the read, three kinds of frame are passed over. The first frame that is none of them decides:
+    /// the read is Oahu's when that frame is Oahu's, and the app's when it is anyone else's.
+    /// </para>
+    /// <para>
+    /// The check's own frames are passed over: the watched culture's and this class's.
+    /// </para>
+    /// <para>
+    /// The runtime's are passed over. A frame is the runtime's when its assembly is in the folder the runtime's own
+    /// assemblies are loaded from. That takes in the method the runtime makes to call through reflection, which has no
+    /// type and is in the runtime's module. A namespace says nothing: an app may call one of its own
+    /// <c>Systematic</c>. If the tests were ever published with the runtime beside them, every assembly would count
+    /// as the runtime's and the check would find nothing; its own tests fail then, as they expect a read of Oahu's
+    /// to be found.
+    /// </para>
+    /// <para>
+    /// A frame that answers <see cref="object.ToString"/> is passed over, and the caller above it is judged. That is
+    /// an override of <see cref="object.ToString"/>, and the method a record writes its members with, which the
+    /// record's <c>ToString</c> calls: <c>PrintMembers</c>, taking the <see cref="StringBuilder"/>. A record's is
+    /// told by what the compiler wrote, which it marks: that method, or, where the record's author wrote that
+    /// method, the record's <c>ToString</c>. A method that has only the name is judged as any other.
+    /// </para>
+    /// <para>
+    /// This is a tool of the tests, and it has only a stack to go by. A method the runtime compiled into its caller
+    /// is no frame, so in a Release build a read through a small method of Oahu's can be taken for its caller's; the
+    /// Debug build compiles no method into another. An override of <see cref="object.ToString"/> that is given to
+    /// Oahu as the callback itself is taken for Oahu printing a value. And a frame the runtime left with a tail call
+    /// is not there to judge.
+    /// </para>
+    /// </remarks>
     /// <param name="read">The stack of the read.</param>
     /// <param name="oahu">The assembly whose reads are found. The tests of the check give their own.</param>
     public static string? Reader(StackTrace read, Assembly? oahu = null)
     {
         foreach (var frame in read.GetFrames())
         {
-            var method = frame.GetMethod();
-            var type = method?.DeclaringType;
-            if (type is null || type == typeof(WatchedCulture) || type == typeof(CultureReads))
-                continue;
-            if (IsRuntimes(type.Assembly))
-                continue;
-            if (IsToString(method!) || IsPrintMembers(method!))
+            if (frame.GetMethod() is not { } method)
                 continue;
 
-            return type.Assembly == (oahu ?? s_oahu) ? $"{type.FullName}.{method!.Name}" : null;
+            var type = method.DeclaringType;
+            if (type == typeof(WatchedCulture) || type == typeof(CultureReads))
+                continue;
+
+            var owner = method.Module.Assembly;
+            if (IsRuntimes(owner) || AnswersToString(method))
+                continue;
+            if (owner != (oahu ?? s_oahu))
+                return null;
+
+            return type is null
+                ? $"{method.Name}, a method with no type in {owner.GetName().Name},"
+                : $"{type.FullName}.{method.Name}";
         }
 
         return null;
     }
 
-    // The runtime's code is told by where its assembly is, not by a name: an app can call a namespace of its own
-    // anything, and one that begins as the runtime's do is still the app's.
+    // An assembly made while the app runs is loaded from no folder, so it is not the runtime's.
     private static bool IsRuntimes(Assembly assembly) =>
         s_runtimes.GetOrAdd(
             assembly,
             static assembly => string.Equals(
                 Path.GetDirectoryName(assembly.Location), s_runtimeDirectory, StringComparison.Ordinal));
 
-    private static bool IsToString(MethodBase method) =>
-        method is MethodInfo { Name: nameof(ToString) } candidate &&
-        candidate.GetParameters().Length == 0 &&
-        candidate.GetBaseDefinition().DeclaringType == typeof(object);
+    private static bool AnswersToString(MethodBase method) =>
+        method is MethodInfo candidate && (IsToString(candidate) || IsMemberWriter(candidate));
 
-    // The method a record writes its members with, which the record's ToString calls: the compiler's, or one the
-    // record's author wrote in its place. The members are formatted there, so it is part of answering ToString.
-    private static bool IsPrintMembers(MethodBase method) =>
-        method is MethodInfo { Name: "PrintMembers" } candidate &&
-        candidate.GetParameters() is [{ ParameterType: var builder }] &&
-        builder == typeof(StringBuilder);
+    private static bool IsToString(MethodInfo method) =>
+        method.Name == nameof(ToString) && method.GetBaseDefinition().DeclaringType == typeof(object);
+
+    // The method a record's ToString writes the members with. The compiler writes both, and marks what it wrote. An
+    // author may write either one in its place, and the compiler still writes the other.
+    private static bool IsMemberWriter(MethodInfo method) =>
+        method.Name == "PrintMembers" &&
+        method.GetParameters() is [{ ParameterType: var builder }] &&
+        builder == typeof(StringBuilder) &&
+        (IsCompilers(method) || IsCompilers(method.DeclaringType?.GetMethod(nameof(ToString), Type.EmptyTypes)));
+
+    private static bool IsCompilers(MethodInfo? method) =>
+        method is not null && method.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false);
 
     /// <summary>Records a read of <paramref name="what"/> for the test, if Oahu's code made it.</summary>
     public static void Check(string what, string test, Assembly? oahu = null)
