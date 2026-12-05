@@ -78,7 +78,8 @@ public sealed class SourceAndCompiledTests
     // The contract's assembly has to be a friend of the types' assembly for these to compile.
     private static readonly string[] OverAFriend = ["a record nested as protected internal"];
 
-    private static IEnumerable<(string What, string Source)> All =>
+    // Every broken contract of the analyzer's tests, by what it breaks.
+    internal static IEnumerable<(string What, string Source)> All =>
         ContractAnalyzerTests.BrokenSources.Concat(ValueDeclarationTests.BrokenSources);
 
     public static TheoryData<string, string> Broken =>
@@ -92,7 +93,7 @@ public sealed class SourceAndCompiledTests
         var expected = InCompiledOnly.TryGetValue(what, out var differs) ? differs : inSource;
 
         foreach (var reference in new[] { false, true })
-            Assert.Equal(expected, Rules(ContractModelTests.OverCompiledTypes(source, reference, OverAFriend.Contains(what), Parse)));
+            Assert.Equal(expected, Rules(Over(what, source, reference)));
     }
 
     [Fact]
@@ -107,6 +108,21 @@ public sealed class SourceAndCompiledTests
 
         Assert.Equal(NestedInAType, nested);
     }
+
+    // A broken source's readings: all of it in source and, unless its contract is nested in a type, the contract in
+    // source over the rest compiled, as an assembly and as a reference assembly.
+    internal static IEnumerable<CSharpCompilation> Readings(string what, string source)
+    {
+        yield return Compile(source);
+        if (NestedInAType.Contains(what))
+            yield break;
+
+        yield return Over(what, source, reference: false);
+        yield return Over(what, source, reference: true);
+    }
+
+    private static CSharpCompilation Over(string what, string source, bool reference) =>
+        ContractModelTests.OverCompiledTypes(source, reference, OverAFriend.Contains(what), Parse);
 
     private static CSharpCompilation Compile(string source) =>
         CSharpCompilation.Create(

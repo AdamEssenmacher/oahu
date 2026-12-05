@@ -197,32 +197,27 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // Every problem of every contract in the compilation, as a diagnostic, by the type that owns it, each once. A
     // problem is on what breaks the rule, and is the record's, union's or enum's that is or has it, or else the
-    // contract's. A diagnostic can only be on the compilation's own source, so a problem of something outside it, in a
-    // referenced assembly or project, is on the nearest use of it in the compilation: the field of a record here, or
-    // the contract's stream or parameter.
+    // contract's. A problem of something outside the compilation, in a referenced assembly or project, is on the nearest
+    // use of it in the compilation, as the problem's own Place says.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, CancellationToken cancellationToken)
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
-        var contracts = compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
-            .OfType<INamedTypeSymbol>().Where(values.IsContract);
+        var contracts = values.Contracts(cancellationToken);
         foreach (var contract in contracts)
         {
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
             foreach (var problem in problems)
             {
-                var (on, location) = problem.Uses.Prepend(problem.Symbol).Append(contract)
-                    .Select(symbol => (symbol, Location: symbol.Locations.FirstOrDefault(candidate =>
-                        candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))))
-                    .First(candidate => candidate.Location is not null);
+                var (on, location) = problem.Place(contract, compilation);
                 var owner = Owner(on, contract);
-                if (!reported.Add((problem.Rule, location!, problem.Message)))
+                if (!reported.Add((problem.Rule, location, problem.Message)))
                     continue;
 
                 if (!owned.TryGetValue(owner, out var diagnostics))
                     owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location!, problem.Message));
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
             }
         }
 

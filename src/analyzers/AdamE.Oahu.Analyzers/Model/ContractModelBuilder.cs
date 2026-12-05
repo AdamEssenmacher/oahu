@@ -19,7 +19,31 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// of the contract itself. Each use is found when it is asked for, so a problem costs the same however deep in the
 /// contract's types it is.
 /// </param>
-internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses);
+internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
+{
+    /// <summary>
+    /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
+    /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
+    /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
+    /// problem places it here, so that a problem is in one place whoever reports it.
+    /// </summary>
+    /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <returns>What the problem is placed on, and that symbol's first location in the compilation.</returns>
+    internal (ISymbol On, Location Location) Place(INamedTypeSymbol contract, Compilation compilation)
+    {
+        foreach (var symbol in Uses.Prepend(Symbol).Append(contract))
+        {
+            if (symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)) is { } location)
+                return (symbol, location);
+        }
+
+        throw new ArgumentException(
+            $"Contract {contract.ToDisplayString()} has no declaration in the compilation. A problem is placed in the " +
+            "compilation that declares its contract.",
+            nameof(contract));
+    }
+}
 
 /// <summary>
 /// Reads the model of a contract from its symbols, in the compilation that declares the contract, and checks the rules
