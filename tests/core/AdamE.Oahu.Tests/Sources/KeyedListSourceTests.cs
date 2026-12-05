@@ -227,6 +227,22 @@ public sealed class KeyedListSourceTests
     }
 
     [Theory]
+    [InlineData(false, "the index -1 is not from 0 to 1")]
+    [InlineData(true, "the index is -1, and the list has no rows")]
+    public void A_negative_index_is_written_the_same_whatever_the_culture_of_the_thread(bool empty, string expected)
+    {
+        using var host = new LoopHarness();
+        var source = empty ? new KeyedListSource<Row>() : Filled(A, B);
+
+        // A negative number is written with the sign of a culture, and the culture is the app's.
+        var thrown = Hosting.UnreadableCulture.Run(() => source.Apply([new Op.Remove(-1)]));
+
+        Assert.Equal(
+            $"The operation at position 0 of the batch is not valid: {expected}. Nothing was changed. (Parameter 'batch')",
+            Assert.IsType<ArgumentException>(thrown).Message);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Pending_operation_overflow_preserves_rows_and_previously_queued_operations(bool reconcile)
