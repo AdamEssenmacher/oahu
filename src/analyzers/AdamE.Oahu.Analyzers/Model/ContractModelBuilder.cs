@@ -51,7 +51,7 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
 /// referenced assembly alike. Each rule the contract breaks is a problem, and then there is no model: the analyzer
 /// reports the problems, and the generators do not run on such a contract.
 /// </summary>
-internal sealed class ContractModelBuilder
+internal sealed partial class ContractModelBuilder
 {
     private const string StreamTypes = "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>";
 
@@ -598,8 +598,16 @@ internal sealed class ContractModelBuilder
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
             kind = NamedKind.Enum;
-        else if (!type.IsGenericType && _values.IsRecord(type, _cancellationToken))
+        else if (_values.IsRecord(type, _cancellationToken))
         {
+            if (type.IsGenericType)
+            {
+                Problem(ContractRules.NotGenericValues, where,
+                    $"{type.ToDisplayString()} is generic. A record, a union and a union's case are not generic: declare " +
+                    "one for each type.");
+                return null;
+            }
+
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.
             if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
@@ -621,6 +629,7 @@ internal sealed class ContractModelBuilder
         _order.Add(type);
         _types.Add(type, null);
         _reachedThrough.Add(type, (where, _reading.Count > 0 ? _reading.Peek().Type : null));
+        CheckDeclaration(type, kind);
         if (kind == NamedKind.Enum)
         {
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
@@ -632,7 +641,7 @@ internal sealed class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type)));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -661,7 +670,7 @@ internal sealed class ContractModelBuilder
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed)
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -685,7 +694,7 @@ internal sealed class ContractModelBuilder
                 {
                     if (_read.Count == _holders.Length)
                         return null;
-                    _parameters = ContractValues.PositionalParameters(_holders[_read.Count], cancellationToken);
+                    _parameters = values.PositionalParameters(_holders[_read.Count], cancellationToken);
                     _next = 0;
                 }
 
@@ -736,8 +745,9 @@ internal sealed class ContractModelBuilder
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
         known is not null && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition ?? type, known.OriginalDefinition);
 
-    private void Problem(string rule, ISymbol symbol, string message) =>
-        _problems.Add(new ModelProblem(rule, symbol, message, Uses(symbol)));
+    // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
+    private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
+        _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.

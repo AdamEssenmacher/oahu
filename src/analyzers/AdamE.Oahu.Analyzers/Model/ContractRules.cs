@@ -6,6 +6,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal static class ContractRules
 {
+    internal const string NoSetters = "OAHU001";
+    internal const string NoDeclaredInit = "OAHU002";
+    internal const string ReadonlyRecordStructs = "OAHU003";
     internal const string NotGeneric = "OAHU004";
     internal const string Accessible = "OAHU005";
     internal const string NoNestedTypes = "OAHU006";
@@ -25,6 +28,17 @@ internal static class ContractRules
     internal const string CaseAlone = "OAHU020";
     internal const string NoValueOutsideEvents = "OAHU021";
     internal const string TypeNames = "OAHU022";
+    internal const string NotGenericValues = "OAHU023";
+    internal const string AccessibleValues = "OAHU024";
+    internal const string RecordState = "OAHU025";
+    internal const string CopyConstructors = "OAHU026";
+    internal const string DerivedRecords = "OAHU027";
+    internal const string OnePrimaryConstructor = "OAHU028";
+    internal const string NoRequiredMembers = "OAHU029";
+    internal const string Unions = "OAHU030";
+    internal const string CaseOrder = "OAHU031";
+    internal const string Enums = "OAHU032";
+    internal const string FieldNames = "OAHU033";
 }
 
 /// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>

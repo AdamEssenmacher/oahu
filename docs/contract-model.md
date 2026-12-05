@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape. The rules for values and for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -94,6 +94,9 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 
 | ID | Rule |
 | --- | --- |
+| `OAHU001` | No instance property of a record or union has a `set` accessor. |
+| `OAHU002` | Only the property the compiler generates from a positional parameter has an `init` accessor. |
+| `OAHU003` | A record struct is `readonly`. |
 | `OAHU004` | A contract is not generic. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
@@ -113,8 +116,35 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
 | `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
+| `OAHU023` | A record, a union or a union's case is not generic. |
+| `OAHU024` | An enum, record or union a contract uses, each case of a union, and every type it is nested in, is public or internal and not file-local, and accessible from the contract's assembly. |
+| `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |
+| `OAHU026` | A record class does not declare its own copy constructor, which takes the record by value. |
+| `OAHU027` | A record derives from no record, except a union's case from its union, and a record class other than a union is sealed. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
+| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark, is public, returns nothing and gives each field `out`, and each field is a property or field of the record by its name and type that generated code can read. A record has an accessible constructor that takes its fields, none of them by `in` or `ref readonly`; for one with no parameter list, the one without parameters. |
+| `OAHU029` | A record has no `required` member. |
+| `OAHU030` | A union has at least one case, each case is sealed, and no other type in the union's assembly or the contract's derives from the union. |
+| `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
+| `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
+| `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
 
-`OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
+### Rules that only source shows
+
+The model finds the same rules broken whether the records, unions and enums a contract uses are in source or in a compiled assembly, apart from what is listed here, which a compiled assembly does not record or does not show to another assembly. These are checked on a type that the contract's compilation declares, and on no other.
+
+A type the compilation does not declare is read as its reference assembly shows it, however the compiler is given it. A build gives the compiler a referenced project's reference assembly. An editor gives it the project itself, with its source and every member. The two must find the same rules broken, because the build decides whether a contract has an exporter: an error that only the editor showed could not be cleared from the contract's project, and the build would not have it. So a referenced project's type is read by what its reference assembly will show: the members that are public or protected, those that are internal or private protected only when the project gives the contract's assembly access with `InternalsVisibleTo`, and two kinds of member that are private: the fields of a struct, and what implements an interface's member explicitly.
+
+What is listed here is reported where the type's own project has a contract that uses it, and nowhere else. Nothing checks it for a type in a project or an assembly with no contract of its own.
+
+| ID | What only source shows |
+| --- | --- |
+| `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the contract's assembly no access with `InternalsVisibleTo`. |
+| `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
+| `OAHU025` | State that is private, or internal without that access: a field of a record class, a stored property, a field-like event, and what a property stores through the `field` keyword. A compiled assembly shows the fields of a struct, so a private field of a record struct is refused there too. Of a stored property with one accessor that is not shown, the other is still read. |
+| `OAHU026` | A copy constructor the record declares. |
+| `OAHU027` | What a case passes to its union's constructor; and that a case's parameter has the name of a property of its union that is internal without that access. |
+| `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. Also a private `Deconstruct` that the record marks `[CompilerGenerated]`. |
+| `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |
 
 ## Diagnostics
 

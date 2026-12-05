@@ -1,0 +1,725 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Emit;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The rules for the declarations of the records, unions and enums a contract uses, as the analyzer reports them.
+/// </summary>
+public sealed class ValueDeclarationTests
+{
+    private static readonly MetadataReference[] References =
+    [
+        MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
+        MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
+        MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
+    ];
+
+    // The field keyword is a preview feature of the compiler the tests run.
+    private static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
+
+    private const string Valid = """
+        using System;
+        using AdamE.Oahu;
+
+        namespace Values;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Order> Order { get; }
+            IOahuState<Shape> Shape { get; }
+            IOahuState<Level> Level { get; }
+        }
+
+        public sealed record Order(string Id, int Count)
+        {
+            public bool Big => Count > 10;
+        }
+
+        public abstract record Shape(string Label)
+        {
+            public abstract double Area { get; }
+
+            public sealed record Circle(string Label, double Radius) : Shape(Label)
+            {
+                public override double Area => Math.PI * Radius * Radius;
+            }
+
+            public sealed record Square(string Label, double Side) : Shape(Label)
+            {
+                public override double Area => Side * Side;
+            }
+        }
+
+        public enum Level
+        {
+            Low,
+            High,
+        }
+        """;
+
+    [Fact]
+    public async Task Values_that_keep_the_rules_have_no_diagnostic()
+    {
+        Assert.Empty(await Diagnostics(Valid));
+    }
+
+    // Each case gives its edits as pairs: a text of the valid contract, then what replaces it.
+    public static TheoryData<string, string[], string[]> Broken => new()
+    {
+        { "a setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; set { } }"], ["OAHU001 Twice"] },
+        { "a private setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; private set { } }"], ["OAHU001 Twice"] },
+        { "an internal setter", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; internal set { } }"], ["OAHU001 Twice"] },
+        { "an indexer with a setter", ["public bool Big => Count > 10;", "public int this[int index] { get => Count + index; set { } }"], ["OAHU001 this"] },
+        { "a setter on a union", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public int Sides { get => 0; set { } }"], ["OAHU001 Sides"] },
+        { "an init accessor on a computed property", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; init { } }"], ["OAHU002 Twice"] },
+        { "a record struct that is not readonly", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public record struct Point(int X);\n\npublic enum Level"], ["OAHU003 Point"] },
+        { "a readonly record struct, which keeps the rules", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X);\n\npublic enum Level"], [] },
+        { "a generic record", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Box<int>> Boxed { get; }", "public enum Level", "public sealed record Box<T>(T Value);\n\npublic enum Level"], ["OAHU023 Boxed"] },
+        { "a generic case", ["public sealed record Square(", "public sealed record Generic<T>(string Label) : Shape(Label) { public override double Area => 0; }\n\n    public sealed record Square("], ["OAHU023 Generic"] },
+        { "a record nested as protected internal", ["public interface IScreen", "internal interface IScreen", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Outer.Deep> Deep { get; }", "public enum Level", "public class Outer { protected internal sealed record Deep(int X); }\n\npublic enum Level"], ["OAHU024 Deep"] },
+        { "a stored property", ["public bool Big => Count > 10;", "public bool Big { get; } = true;"], ["OAHU025 Big"] },
+        { "a property that stores through the field keyword", ["public bool Big => Count > 10;", "public bool Big { get => field; } = true;"], ["OAHU025 Big"] },
+        { "a property whose getter keeps a value in its field", ["public bool Big => Count > 10;", "public bool Big => field = Count > 10;"], ["OAHU025 Big"] },
+        { "a field", ["public bool Big => Count > 10;", "public int Extra = 1;"], ["OAHU025 Extra"] },
+        { "a private field", ["public bool Big => Count > 10;", "private readonly int _extra = 1;\n    public bool Big => Count > _extra;"], ["OAHU025 _extra"] },
+        { "a private stored property", ["public bool Big => Count > 10;", "private int Extra { get; } = 1;\n    public bool Big => Count > Extra;"], ["OAHU025 Extra"] },
+        { "a private field of a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    private readonly int _extra = 1;\n\n    public bool Big => X > _extra;\n}\n\npublic enum Level"], ["OAHU025 _extra"] },
+        { "a private stored property of a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    private int Extra { get; } = 1;\n\n    public bool Big => X > Extra;\n}\n\npublic enum Level"], ["OAHU025 Extra"] },
+        { "an internal field", ["public bool Big => Count > 10;", "internal readonly int Extra = 1;"], ["OAHU025 Extra"] },
+        { "an internal stored property", ["public bool Big => Count > 10;", "internal int Extra { get; } = 1;"], ["OAHU025 Extra"] },
+        { "a private protected field of a union", ["public abstract double Area { get; }", "private protected readonly int Extra = 1;\n    public abstract double Area { get; }"], ["OAHU025 Extra"] },
+        { "a protected stored property of a union", ["public abstract double Area { get; }", "protected int Extra { get; } = 1;\n    public abstract double Area { get; }"], ["OAHU025 Extra"] },
+        { "a stored property whose init accessor has a body", ["public bool Big => Count > 10;", "public int Extra { get; init => field = value; }"], ["OAHU002 Extra", "OAHU025 Extra"] },
+        { "a stored property with an internal init accessor", ["public bool Big => Count > 10;", "public int Extra { get; internal init; } = 1;"], ["OAHU002 Extra", "OAHU025 Extra"] },
+        { "a stored property with an internal getter", ["public bool Big => Count > 10;", "public int Extra { internal get; init; } = 1;"], ["OAHU002 Extra", "OAHU025 Extra"] },
+        { "a private setter on a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    public int Twice { get => X * 2; private set { } }\n}\n\npublic enum Level"], ["OAHU001 Twice"] },
+        { "a private field-like event", ["public bool Big => Count > 10;", "private event Action? Changed;\n    public bool Big => Changed is null;"], ["OAHU025 Changed"] },
+        { "a setter that implements an interface's explicitly", ["public sealed record Order(string Id, int Count)", "public interface IHasName { string Name { get; set; } }\n\npublic sealed record Order(string Id, int Count) : IHasName", "public bool Big => Count > 10;", "string IHasName.Name { get => Id; set { } }"], ["OAHU001 Name"] },
+        { "a stored property that implements an interface's explicitly", ["public sealed record Order(string Id, int Count)", "public interface IHasName { string Name { get; } }\n\npublic sealed record Order(string Id, int Count) : IHasName", "public bool Big => Count > 10;", "string IHasName.Name { get; } = \"\";"], ["OAHU025 Name"] },
+        { "a field-like event that is private, beside one that implements an interface's explicitly", ["public sealed record Order(string Id, int Count)", "public interface IHasEvent { event Action? Changed; }\n\npublic sealed record Order(string Id, int Count) : IHasEvent", "public bool Big => Count > 10;", "private event Action? Hidden;\n    event Action? IHasEvent.Changed { add => Hidden += value; remove => Hidden -= value; }"], ["OAHU025 Hidden"] },
+        { "an indexer with a private setter", ["public bool Big => Count > 10;", "public int this[int index] { get => index; private set { } }"], ["OAHU001 this"] },
+        { "a union's positional property redeclared as abstract", ["public abstract double Area { get; }", "public abstract string Label { get; init; }\n\n    public abstract double Area { get; }"], ["OAHU002 Label"] },
+        { "a redeclared positional property that is internal", ["public bool Big => Count > 10;", "internal string Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a partial property with a body, which is allowed", ["public sealed record Order(string Id, int Count)", "public sealed partial record Order(string Id, int Count)", "public bool Big => Count > 10;", "public partial int Extra { get; }\n    public partial int Extra { get => Count * 2; }"], [] },
+        { "a partial property that stores through the field keyword", ["public sealed record Order(string Id, int Count)", "public sealed partial record Order(string Id, int Count)", "public bool Big => Count > 10;", "public partial int Extra { get; }\n    public partial int Extra { get => field; }"], ["OAHU025 Extra"] },
+        { "a case parameter named like an internal property it inherits", ["public abstract double Area { get; }", "internal string Extra => \"x\";\n    public abstract double Area { get; }", "public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, double Radius, string Extra) : Shape(Label)"], ["OAHU027 Extra"] },
+        { "a private Deconstruct marked as the compiler's", ["public bool Big => Count > 10;", "[System.Runtime.CompilerServices.CompilerGenerated]\n    private void Deconstruct(out int count) => count = Count;"], ["OAHU028 Deconstruct"] },
+        { "a field with a parameter's name", ["public bool Big => Count > 10;", "public string Id = Id;"], ["OAHU025 Id"] },
+        { "a redeclared positional property", ["public bool Big => Count > 10;", "public string Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property with accessors of its own", ["public bool Big => Count > 10;", "public string Id { get => \"x\"; init { } }"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property that may be null", ["public bool Big => Count > 10;", "public string? Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
+        { "a redeclared positional property with a private setter", ["public bool Big => Count > 10;", "public string Id { get; private set; } = Id;"], ["OAHU001 Id", "OAHU025 Id"] },
+        { "a case that hides its union's property", ["public override double Area => Side * Side;", "public override double Area => Side * Side;\n        public new string Label => \"x\";"], ["OAHU025 Label"] },
+        { "a copy constructor of its own", ["public bool Big => Count > 10;", "private Order(Order other) { Id = other.Id; Count = other.Count; }"], ["OAHU026 Order"] },
+        { "a constructor that takes the record by reference, which is allowed", ["public bool Big => Count > 10;", "public Order(ref Order other) : this(other.Id, other.Count) { }"], [] },
+        { "a constructor that takes the record by in, which is allowed", ["public bool Big => Count > 10;", "public Order(in Order other) : this(other.Id, other.Count) { }"], [] },
+        { "a positional parameter taken by in", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, in int Count)"], ["OAHU028 Count"] },
+        { "a positional parameter taken by in beside a private constructor that takes it plainly", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, in int Count)", "public bool Big => Count > 10;", "private Order(string Id, int Count) : this(Id, in Count) { }"], ["OAHU028 Count"] },
+        { "a positional parameter taken by ref readonly", ["public sealed record Order(string Id, int Count)", "public sealed record Order(ref readonly string Id, int Count)"], ["OAHU028 Id"] },
+        { "a positional parameter taken by scoped in", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, scoped in int Count)"], ["OAHU028 Count"] },
+        { "two positional parameters with modifiers", ["public sealed record Order(string Id, int Count)", "public sealed record Order(in string Id, ref readonly int Count)"], ["OAHU028 Count", "OAHU028 Id"] },
+        { "a union's positional parameter taken by in", ["public abstract record Shape(string Label)", "public abstract record Shape(in string Label)"], ["OAHU028 Label"] },
+        { "a case's positional parameter taken by in", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, in double Radius) : Shape(Label)"], ["OAHU028 Radius"] },
+        { "a record struct's positional parameter taken by in", ["public sealed record Order(string Id, int Count)", "public readonly record struct Order(string Id, in int Count)"], ["OAHU028 Count"] },
+        { "another constructor that takes the fields by in, which is allowed", ["public bool Big => Count > 10;", "public Order(in string Id, in int Count, bool other) : this(Id, Count) { }"], [] },
+        { "a field-like event", ["public bool Big => Count > 10;", "public event Action? Changed;"], ["OAHU025 Changed"] },
+        { "an event with accessors, which is allowed", ["public bool Big => Count > 10;", "public event Action? Changed { add { } remove { } }"], [] },
+        { "a stored EqualityContract", ["public bool Big => Count > 10;", "private Type EqualityContract { get; } = typeof(Order);"], ["OAHU025 EqualityContract"] },
+        { "a computed EqualityContract, which is allowed", ["public bool Big => Count > 10;", "private Type EqualityContract => typeof(Order);"], [] },
+        { "a stored EqualityContract on a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    public Type EqualityContract { get; } = typeof(Point);\n}\n\npublic enum Level"], ["OAHU025 EqualityContract"] },
+        { "a record that is not sealed", ["public sealed record Order(", "public record Order("], ["OAHU027 Order"] },
+        { "a record that derives from a record", ["public sealed record Order(string Id, int Count)", "public record Base(string Id);\n\npublic sealed record Order(string Id, int Count) : Base(Id)"], ["OAHU027 Order"] },
+        { "a record nested in the record it derives from", ["public sealed record Order(string Id, int Count)", "public record Base(string Id) { public sealed record Inner(string Id) : Base(Id); }\n\npublic sealed record Order(string Id, int Count, Base.Inner Other)"], ["OAHU027 Inner"] },
+        { "a union that derives from a record", ["public abstract record Shape(string Label)", "public abstract record Thing;\n\npublic abstract record Shape(string Label) : Thing"], ["OAHU027 Shape"] },
+        { "a case that lacks its union's parameter", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(double Radius) : Shape(\"circle\")"], ["OAHU027 Circle", "OAHU027 Circle"] },
+        { "a case that passes a changed value", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, double Radius) : Shape(Label + \"!\")"], ["OAHU027 Circle"] },
+        { "a case that passes a value with !", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, double Radius) : Shape(Label!)"], ["OAHU027 Circle"] },
+        { "a case that passes another parameter", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, string Other, double Radius) : Shape(Other)"], ["OAHU027 Circle"] },
+        { "a case that passes a parameter of another type", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string? Label, double Radius) : Shape(Label ?? \"\")"], ["OAHU027 Circle", "OAHU027 Circle"] },
+        { "a record with no parameter list, which keeps the rules", ["public enum Level", "public sealed record Marker;\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], [] },
+        { "a case parameter named like a property it inherits", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public string Kind => \"shape\";", "public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, string Kind, double Radius) : Shape(Label)"], ["OAHU027 Kind"] },
+        { "a record with no parameter list and no constructor without parameters", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int x) { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Marker"] },
+        { "a record with no parameter list and a private constructor without parameters", ["public enum Level", "public sealed record Marker\n{\n    private Marker() { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Marker"] },
+        { "a Deconstruct of the primary constructor's parameters", ["public bool Big => Count > 10;", "public void Deconstruct(out string Id, out int Count) { Id = this.Id; Count = this.Count; }"], ["OAHU028 Deconstruct"] },
+        { "a Deconstruct with renamed parameters", ["public bool Big => Count > 10;", "public void Deconstruct(out string id, out int count) { id = Id; count = Count; }"], ["OAHU028 Deconstruct"] },
+        { "a Deconstruct that differs in nullability", ["public bool Big => Count > 10;", "public void Deconstruct(out string? Id, out int Count) { Id = this.Id; Count = this.Count; }"], ["OAHU028 Deconstruct"] },
+        { "a Deconstruct marked as the compiler's", ["public bool Big => Count > 10;", "[System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int Length) { Length = Id.Length; }"], ["OAHU028 Deconstruct"] },
+        { "a marked Deconstruct that gives a field the record has no member for", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose property has another type", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public long N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose property is protected", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    protected int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose name is a method's", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N() => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that returns a value", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public int Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that takes a field by ref", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(ref int N) { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that is generic", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct<T>(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that is protected", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    protected void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a Deconstruct of another constructor's parameters, which is allowed", ["public bool Big => Count > 10;", "public Order(int Count) : this(\"x\", Count) { }\n    public void Deconstruct(out int Count) { Count = this.Count; }"], [] },
+        { "a union's Deconstruct of a case's constructor's parameters, which is allowed", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public void Deconstruct(out string Label, out double Radius) { Label = this.Label; Radius = 0; }"], [] },
+        { "a record with no fields and a Deconstruct without parameters, which is allowed", ["public enum Level", "public sealed record Marker\n{\n    public void Deconstruct() { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], [] },
+        { "a required member", ["public bool Big => Count > 10;", "public required int Extra { get => 1; init { } }"], ["OAHU002 Extra", "OAHU029 Extra"] },
+        { "a union with no case", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Empty> Empty { get; }", "public enum Level", "public abstract record Empty;\n\npublic enum Level"], ["OAHU030 Empty"] },
+        { "a case that is protected", ["public sealed record Square(", "protected sealed record Square("], ["OAHU024 Square"] },
+        { "a case that is not sealed", ["public sealed record Square(", "public record Square("], ["OAHU030 Square"] },
+        { "a record beside the union that derives from it", ["public enum Level", "public sealed record Outside(string Label) : Shape(Label) { public override double Area => 0; }\n\npublic enum Level"], ["OAHU030 Outside"] },
+        { "a record nested deeper that derives from the union", ["public override double Area => Math.PI * Radius * Radius;", "public override double Area => Math.PI * Radius * Radius;\n\n        public sealed record Deep(string Label) : Shape(Label) { public override double Area => 0; }"], ["OAHU030 Deep"] },
+        { "a case in another declaration of the union", ["public abstract record Shape(string Label)", "public abstract partial record Shape\n{\n    public sealed record Triangle(string Label) : Shape(Label) { public override double Area => 0; }\n}\n\npublic abstract partial record Shape(string Label)"], ["OAHU031 Triangle"] },
+        { "a case in another declaration of a union with no parameter list", ["public enum Level", "public abstract partial record Mode\n{\n    public sealed record Auto : Mode;\n}\n\npublic abstract partial record Mode\n{\n    public sealed record On : Mode;\n    public sealed record Off : Mode;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Mode> Mode { get; }"], ["OAHU031 Auto"] },
+        { "a case declared in two parts", ["public sealed record Square(string Label, double Side) : Shape(Label)", "public sealed partial record Square { public double Twice => Side * 2; }\n\n    public sealed partial record Square(string Label, double Side) : Shape(Label)"], ["OAHU031 Square"] },
+        { "an enum with no member", ["public enum Level\n{\n    Low,\n    High,\n}", "public enum Level\n{\n}"], ["OAHU032 Level"] },
+        { "an enum with [Flags]", ["public enum Level", "[Flags]\npublic enum Level"], ["OAHU032 Level"] },
+        { "two enum members with one number", ["    Low,\n    High,", "    Low = 1,\n    High = 1,"], ["OAHU032 High"] },
+        { "two enum members with equal names", ["    Low,\n    High,", "    Low,\n    LOW,"], ["OAHU032 LOW"] },
+        { "two fields with names that differ in case", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, int Count, int count)"], ["OAHU033 count"] },
+        { "two fields with names that differ in underscores", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, int Count, string I_d)"], ["OAHU033 I_d"] },
+    };
+
+    // Each broken contract, by what it breaks, for the tests that read it another way.
+    internal static IEnumerable<(string What, string Source)> BrokenSources =>
+        Broken.Select(row => (row.Data.Item1, Edited(row.Data.Item1, row.Data.Item2)));
+
+    private static string Edited(string what, string[] edits)
+    {
+        var source = Valid;
+        for (var i = 0; i < edits.Length; i += 2)
+        {
+            Assert.True(source.Contains(edits[i], StringComparison.Ordinal), $"{what}: '{edits[i]}' is not in the contract.");
+            source = source.Replace(edits[i], edits[i + 1], StringComparison.Ordinal);
+        }
+
+        return source;
+    }
+
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public async Task Each_rule_a_value_type_breaks_is_one_diagnostic_on_what_breaks_it(string what, string[] edits, string[] expected)
+    {
+        var diagnostics = await Diagnostics(Edited(what, edits));
+
+        Assert.Equal(expected.Order(StringComparer.Ordinal), diagnostics.Select(Described).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_record_that_two_contracts_use_is_reported_once()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Stored> Stored { get; }
+            }
+
+            [OahuContract]
+            public interface ISecond
+            {
+                IOahuState<Stored> Stored { get; }
+            }
+
+            public sealed record Stored(int Count)
+            {
+                public int Twice { get; } = 2;
+            }
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU025", diagnostic.Id);
+    }
+
+    [Fact]
+    public async Task A_record_of_a_referenced_assembly_that_breaks_a_rule_is_reported_on_the_stream_that_uses_it()
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Stored(int Count)
+            {
+                public int Twice { get; } = 2;
+            }
+            """, referenceOnly: false);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Stored> Stored { get; }
+            }
+            """, values);
+
+        Assert.Equal("OAHU025 Stored", Described(Assert.Single(diagnostics)));
+    }
+
+    // Generated code is in the contract's assembly. What it does with a case is name it and build it from its fields, so
+    // a case is accessible to that assembly, or the stream that uses its union is refused.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_case_of_a_referenced_union_is_accessible_to_the_contracts_assembly_or_reported_on_the_stream(
+        bool friend, bool referenceOnly)
+    {
+        var values = Library($$"""
+            {{(friend ? "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"Contracts\")]" : "")}}
+            namespace Referenced;
+
+            public abstract record Pick
+            {
+                public sealed record A(int N) : Pick;
+                internal sealed record B(int N) : Pick;
+            }
+            """, referenceOnly);
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Pick> Pick { get; }
+            }
+            """;
+
+        var diagnostics = await Diagnostics(contract, values);
+        var built = Compile(contract + """
+
+            internal static class Generated
+            {
+                internal static object Build() => new global::Referenced.Pick.B(N: 1);
+            }
+            """, values).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id);
+
+        if (friend)
+        {
+            Assert.Empty(diagnostics);
+            Assert.Empty(built);
+        }
+        else
+        {
+            Assert.Equal("OAHU024 Pick", Described(Assert.Single(diagnostics)));
+            Assert.Equal(["CS0122"], built);
+        }
+    }
+
+    // A value of a type that derives from a union outside it would reach generated code that knows no case of it. The
+    // analyzer looks in the union's own assembly and in the contract's. One in the compilation is reported where it is
+    // declared, and one in the referenced assembly on the stream that uses the union.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_record_outside_a_referenced_union_that_derives_from_it_is_reported(bool referenceOnly)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public abstract record Pick
+            {
+                public sealed record A(int N) : Pick;
+            }
+
+            public sealed record Beside(int N) : Pick;
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Pick> Pick { get; }
+            }
+
+            public sealed record Extra(int N) : Referenced.Pick;
+            """, values);
+
+        Assert.Equal(["OAHU030 Extra", "OAHU030 Pick"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
+            "Referenced.Beside derives from the union Pick", StringComparison.Ordinal));
+    }
+
+    // A compiled assembly shows storage by the compiler's marks: a field-like event's accessors are marked, and so is
+    // the EqualityContract the compiler writes for a record class, though not one an author declares.
+    [Theory]
+    [InlineData("public sealed record Item(int N)\n{\n    public event System.Action? Changed;\n}", false)]
+    [InlineData("public sealed record Item(int N)\n{\n    public event System.Action? Changed;\n}", true)]
+    [InlineData("public readonly record struct Item(int N)\n{\n    public System.Type EqualityContract { get; } = typeof(Item);\n}", false)]
+    [InlineData("public readonly record struct Item(int N)\n{\n    public System.Type EqualityContract { get; } = typeof(Item);\n}", true)]
+    [InlineData("public abstract record Item\n{\n    protected virtual System.Type EqualityContract { get; } = typeof(Item);\n\n    public sealed record Case(int N) : Item;\n}", false)]
+    [InlineData("public abstract record Item\n{\n    protected virtual System.Type EqualityContract { get; } = typeof(Item);\n\n    public sealed record Case(int N) : Item;\n}", true)]
+    public async Task Storage_of_a_referenced_record_is_reported_on_the_stream_that_uses_it(string record, bool referenceOnly)
+    {
+        var values = Library("namespace Referenced;\n\n" + record, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        Assert.Equal("OAHU025 Item", Described(Assert.Single(diagnostics)));
+    }
+
+    // A compiled assembly gives a record's fields from its Deconstruct, so the constructor that takes them says how each
+    // is taken. A referenced record whose field is taken by in or ref readonly is reported on the stream that uses it.
+    // With a second constructor that takes the fields plainly, a plain argument chooses that one, and nothing is wrong.
+    [Theory]
+    [InlineData("in int Count", null, "is taken by in", false)]
+    [InlineData("in int Count", null, "is taken by in", true)]
+    [InlineData("ref readonly int Count", null, "is taken by ref readonly", false)]
+    [InlineData("ref readonly int Count", null, "is taken by ref readonly", true)]
+    [InlineData("int Count", null, null, false)]
+    [InlineData("in int Count", "public Item(string Id, int Count, bool plain = false) : this(Id, in Count) { }", "is taken by in", true)]
+    [InlineData("in int Count", "public Item(string Id, int Count) : this(Id, in Count) { _ = 0; }", null, false)]
+    [InlineData("in int Count", "public Item(string Id, int Count) : this(Id, in Count) { _ = 0; }", null, true)]
+    public async Task A_referenced_record_whose_field_is_taken_with_a_modifier_is_reported_on_the_stream(
+        string parameter, string? other, string? expected, bool referenceOnly)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            public sealed record Item(string Id, {{parameter}})
+            {
+                {{other}}
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        if (expected is null)
+        {
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith($"Field Item.Count {expected}.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
+    // name and type. One whose only marked Deconstruct gives a field no constructor takes is refused.
+    [Theory]
+    [InlineData("int Other", false)]
+    [InlineData("int Other", true)]
+    [InlineData("string Length", false)]
+    [InlineData("string Length", true)]
+    public async Task A_referenced_record_with_no_constructor_that_takes_its_fields_is_refused(string parameter, bool referenceOnly)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            public sealed record Item
+            {
+                public Item({{parameter}}) { }
+
+                public int Length { get; init; }
+
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int Length) => Length = 0;
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith("Item has no accessible constructor that takes its fields, (Length).",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Generated code builds a record by position, each argument of exactly its field's type, so a record may declare
+    // other constructors beside its primary one: none of them takes the call. Each record here keeps the rules, and the
+    // call that generated code writes binds to the primary constructor, in source and over a compiled assembly.
+    [Theory]
+    [InlineData("public Item(int N, string Name) : this(Name, N) { }")]
+    [InlineData("public Item(string Name, long N) : this(Name, (int)N) { }")]
+    [InlineData("public Item(object Name, int N) : this(Name.ToString()!, N) { }")]
+    [InlineData("public Item(string Name, int N, int Extra = 0) : this(Name, N) { }")]
+    [InlineData("public Item(string Name, params int[] N) : this(Name, N.Length) { }")]
+    [InlineData("public Item(in string Name, in int N, bool Twice = false) : this(Name, N) { }")]
+    public async Task A_record_with_other_constructors_is_built_by_its_primary_one(string constructor)
+    {
+        var record = $$"""
+            namespace Referenced;
+
+            public sealed record Item(string Name, int N)
+            {
+                {{constructor}}
+            }
+            """;
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """;
+        const string generated = """
+
+            internal static class Generated
+            {
+                internal static object Build() => new global::Referenced.Item(default(string)!, default(int));
+            }
+            """;
+
+        foreach (var (inSource, values) in new[] { (true, (MetadataReference?)null), (false, Library(record, false)), (false, Library(record, true)) })
+        {
+            var source = inSource ? contract + "\n" + record.Replace("namespace Referenced;", "namespace Referenced\n{", StringComparison.Ordinal) + "\n}" : contract;
+            Assert.Empty(await Diagnostics(source, values is null ? [] : [values]));
+
+            var compilation = Compile(source + generated, values is null ? [] : [values]);
+            Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+            var tree = compilation.SyntaxTrees.Single();
+            var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+            var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+            Assert.Equal(["string Name", "int N"], bound.Parameters.Select(parameter => $"{parameter.Type} {parameter.Name}"));
+            Assert.All(bound.Parameters, parameter => Assert.Equal(RefKind.None, parameter.RefKind));
+        }
+    }
+
+    // The mark is an attribute, which an author can put on a Deconstruct of a record with no parameter list. The one the
+    // compiler writes is public, returns nothing and gives each field out, and each field is a member of the record by
+    // its name and type. A marked one that is not so is refused, with why: generated code would not compile against it.
+    [Theory]
+    [InlineData("[Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("[Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public long N { get; init; } [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("protected int N { get; init; } [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public int N() => 0; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("public static int N => 0; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public long N; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("protected int N; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public int N { get; init; } [Marked] public int Deconstruct(out int N) => N = 0;", "is not the one the compiler writes", false)]
+    [InlineData("public int N { get; init; } [Marked] public void Deconstruct(ref int N) { }", "is not the one the compiler writes", true)]
+    [InlineData("public int N { get; init; } [Marked] public void Deconstruct<T>(out int N) => N = 0;", "is not the one the compiler writes", false)]
+    [InlineData("public int N { get; init; } [Marked] protected void Deconstruct(out int N) => N = 0;", "is not the one the compiler writes", true)]
+    public async Task A_referenced_record_whose_marked_Deconstruct_is_not_one_the_compiler_writes_is_refused_on_the_stream(
+        string members, string why, bool referenceOnly)
+    {
+        var values = Library($$"""
+            #pragma warning disable CS0628
+            namespace Referenced;
+
+            public sealed record Item
+            {
+                public Item(int N) { }
+
+                {{members.Replace("[Marked]", "[System.Runtime.CompilerServices.CompilerGenerated]", StringComparison.Ordinal)}}
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith($"Referenced.Item has a Deconstruct marked [CompilerGenerated] that {why}",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A field the marked Deconstruct gives is read by its name, so the member of that name the record has or inherits,
+    // with a constructor that takes it, is a record generated code can build and read: it compiles.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_referenced_record_whose_marked_Deconstruct_gives_members_it_has_is_read(bool referenceOnly)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Item
+            {
+                public Item(int N) => this.N = N;
+
+                public int N { get; init; }
+
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int N) => N = this.N;
+            }
+            """, referenceOnly);
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """;
+
+        Assert.Empty(await Diagnostics(contract, values));
+        Assert.Empty(Compile(contract + """
+
+            internal static class Generated
+            {
+                internal static int Read(int n) => new global::Referenced.Item(n).N;
+            }
+            """, values).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+    }
+
+    // A compiled assembly tells a record's fields by the Deconstruct the compiler marks as its own. A second one with the
+    // mark leaves them unknown, as it does in source, where the mark is reported on the declaration.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_referenced_record_with_two_Deconstructs_marked_as_the_compilers_is_refused_on_the_stream_that_uses_it(bool referenceOnly)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Item(string Name)
+            {
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int Length) => Length = Name.Length;
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith("Referenced.Item has more than one Deconstruct marked [CompilerGenerated]",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Before Roslyn 4.2 the compiler marked none of the members it writes for a record, so a compiled assembly does not
+    // show a record's fields. Each stream that uses one of its records is refused, with the assembly's one message.
+    [Fact]
+    public async Task Records_from_an_assembly_compiled_before_Roslyn_4_2_are_refused_on_each_stream_that_uses_one()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<LegacyItem> Item { get; }
+                IOahuState<LegacyUnion> Union { get; }
+                IOahuState<int> Count { get; }
+            }
+            """, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp9.dll")));
+
+        Assert.Equal(["OAHU028 Item", "OAHU028 Union"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.StartsWith("The assembly CSharp9 was compiled before Roslyn 4.2",
+            Assert.Single(diagnostics.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)).Distinct()),
+            StringComparison.Ordinal);
+    }
+
+    private static string Described(Diagnostic diagnostic) =>
+        $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}";
+
+    // A referenced assembly: a reference assembly, as a project reference gives it, or the assembly itself.
+    private static MetadataReference Library(string source, bool referenceOnly)
+    {
+        var library = CSharpCompilation.Create(
+            "Values",
+            [CSharpSyntaxTree.ParseText(source, Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        var emitted = library.Emit(
+            stream,
+            options: referenceOnly ? new EmitOptions(metadataOnly: true, includePrivateMembers: false) : null,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(stream.ToArray());
+    }
+
+    // Nothing the model does for a type with a problem goes back to a call for each type. A chain too long for the
+    // thread's stack, with a problem in every record, is read over source and over a compiled assembly, and the uses of
+    // the deepest problem are all there: from the field that holds its record up to the contract's stream. If one of
+    // these goes wrong the test host dies with "Stack overflow", as ContractModelTests says of its own chains.
+    [Fact]
+    public void A_chain_of_types_too_long_for_the_stack_is_read_with_a_problem_in_every_record()
+    {
+        const int Length = 1_500;
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+        for (var i = 0; i < Length; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
+
+        foreach (var compilation in new Compilation[] { Compile(source.ToString()), ContractModelTests.OverCompiledTypes(source.ToString()) })
+        {
+            var (problems, uses) = ContractModelTests.OnASmallStack(() =>
+            {
+                var (_, problems) = ContractModelBuilder.Build(
+                    compilation.GetTypeByMetadataName("IDeep")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+                return (problems, problems[problems.Length - 1].Uses.ToArray());
+            });
+
+            Assert.Equal(
+                Enumerable.Range(0, Length + 1).Select(i => $"{ContractRules.NoSetters} T{i}.Extra"),
+                problems.Select(problem => $"{problem.Rule} {problem.Symbol.ContainingType.Name}.{problem.Symbol.Name}"));
+            Assert.Equal(
+                Enumerable.Range(0, Length).Reverse().Select(i => $"T{i}.Next").Append("IDeep.Top"),
+                uses.Select(use => $"{use.ContainingType.Name}.{use.Name}"));
+        }
+    }
+
+    private static CSharpCompilation Compile(string source, params MetadataReference[] more) =>
+        CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            [.. References, .. more],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source, params MetadataReference[] more)
+    {
+        var compilation = Compile(source, more);
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        return await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+    }
+}
