@@ -282,13 +282,27 @@ internal sealed partial class ContractModelBuilder
 
         var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
 
-        // A keyed list's row is never null. Only a reference type can be: a nullable struct does not satisfy the keyed
-        // list's constraint. The row's own rules are its type's, as CheckRow says.
-        if (kind == StreamKind.KeyedList &&
-            ((INamedTypeSymbol)property.Type).TypeArguments[0].NullableAnnotation == NullableAnnotation.Annotated)
+        // A keyed list's row is a row, a record or a union that implements IOahuKeyed, and is never null. The keyed
+        // list's own constraint tells the compiler both of a struct and the first of a class. The model is also read from
+        // source that breaks the constraint, which does not compile, so it checks them itself. A value that is not one
+        // at all is already a problem. The row's own rules are its type's, as CheckRow says.
+        if (kind == StreamKind.KeyedList)
         {
-            Problem(ContractRules.Rows, property,
-                $"Keyed list {property.Name}'s row is nullable. A row is never null: remove the row instead.");
+            var written = ((INamedTypeSymbol)property.Type).TypeArguments[0];
+            var row = written is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+                ? nullable.TypeArguments[0]
+                : written.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+            if (value is not null && !IsKeyed(row))
+            {
+                Problem(ContractRules.Rows, property,
+                    $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
+                    "is a record or a union that implements IOahuKeyed, whose Key tells one row from another.");
+            }
+            else if (written.NullableAnnotation == NullableAnnotation.Annotated)
+            {
+                Problem(ContractRules.Rows, property,
+                    $"Keyed list {property.Name}'s row is nullable. A row is never null: remove the row instead.");
+            }
         }
 
         if (!kept || value is null)

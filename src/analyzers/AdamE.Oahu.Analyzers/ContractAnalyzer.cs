@@ -124,7 +124,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ListItems, "A list's item is not a record that is no bytes", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor RowsRule = new(
-        ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is a row and never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);

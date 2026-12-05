@@ -53,7 +53,7 @@ internal sealed partial class ContractModelBuilder
                 break;
         }
 
-        if (kind != NamedKind.Enum && _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default))
+        if (kind != NamedKind.Enum && IsKeyed(type))
             CheckRow(type);
     }
 
@@ -481,6 +481,10 @@ internal sealed partial class ContractModelBuilder
     private static bool Oblivious(ITypeSymbol type) =>
         type.NullableAnnotation == NullableAnnotation.None ||
         type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious);
+
+    // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
+    private bool IsKeyed(ITypeSymbol type) =>
+        _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
     // The rules of a row, which is a record or a union that implements IOahuKeyed, wherever the contract uses it: it has
     // a positional string Key, which is what IOahuKeyed returns, and no field named Id. A keyed list takes nothing else
