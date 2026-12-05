@@ -673,6 +673,29 @@ public sealed class ExporterMemberTests
         Assert.False(host.Loop.IsFaulted);
     }
 
+    [Fact]
+    public void What_the_callbacks_of_a_source_linked_to_the_screens_token_throw_are_failures_one_for_each_too()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var before = new InvalidOperationException("A callback registered before the link broke.");
+        var inLinked = new InvalidOperationException("A library's callback on the linked token broke.");
+        var after = new ObjectDisposedException("What a callback registered after the link used.");
+        token.Register(() => throw before);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        linked.Token.Register(() => throw inLinked);
+        linked.Token.Register(() => throw new OperationCanceledException(linked.Token));
+        token.Register(() => throw after);
+
+        screen.Exporter.Dispose();
+
+        // The linked source cancels from a callback on the screen's token, and wraps what its own callbacks threw.
+        // Each exception is still a failure of its own, in the order thrown, and the cancellation inside is not one.
+        Assert.Equal([after, inLinked, before], host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData("of the screen's token")]
     [InlineData("of another token")]
