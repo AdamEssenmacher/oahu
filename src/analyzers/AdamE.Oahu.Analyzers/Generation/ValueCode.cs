@@ -119,7 +119,7 @@ internal sealed class ValueCode(ContractModel model)
             case ValueKind.Unit:
                 return [];
             case ValueKind.String:
-                return [$"{writer}.WriteString({NotNull(value, position, present)});"];
+                return [$"{writer}.WriteString({NotNull(type, value, position, present)});"];
             case ValueKind.List:
                 // A list is a struct, so it is never null; its items are checked each at its own position.
                 var number = names.Next();
@@ -128,7 +128,7 @@ internal sealed class ValueCode(ContractModel model)
                     $"{writer}.WriteList<{TypeName(type.Item!)}>({value}, ", $"static (writer{number}, item{number}) =>", item, ");");
             case ValueKind.Named:
                 var named = Named(type);
-                var argument = named.IsValueType ? value : NotNull(value, position, present);
+                var argument = named.IsValueType ? value : NotNull(type, value, position, present);
                 return [$"{WriterCall(named)}({writer}, {argument});"];
             default:
                 return [$"{writer}.{Method("Write", type)}({value});"];
@@ -184,8 +184,8 @@ internal sealed class ValueCode(ContractModel model)
     /// <summary>The lines, one level in.</summary>
     public static IEnumerable<string> Indent(IEnumerable<string> lines) => lines.Select(line => "    " + line);
 
-    private static string NotNull(string value, Position position, bool present) =>
-        present ? value : Refusals.NotNull(value, position);
+    private string NotNull(ValueTypeModel type, string value, Position position, bool present) =>
+        present ? value : Refusals.NotNull(TypeName(type), value, position);
 
     private static string Method(string verb, ValueTypeModel type) => verb + type.Kind switch
     {

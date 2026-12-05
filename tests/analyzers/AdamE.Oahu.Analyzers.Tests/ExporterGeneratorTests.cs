@@ -320,6 +320,22 @@ public sealed class ExporterGeneratorTests
         Assert.Equal("An item of stream Names's value", Position.OfStream("Names").Item().ToString());
     }
 
+    // The pattern that finds a nullable value present gives the value itself, which is not null.
+    [Fact]
+    public void A_value_found_present_is_written_with_no_check_that_it_is_not_null()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n" +
+            "public sealed record Note(string? Text, Note? Next, OahuList<string?> Lines);\n" +
+            "[OahuContract] public interface IScreen { IOahuState<string?> Title { get; } IOahuState<Note?> Note { get; } }");
+
+        var text = Assert.Single(run.Files).Text;
+        Assert.DoesNotContain("NotNull", text, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteString(present1);", text, StringComparison.Ordinal);
+        Assert.Contains("Codec.WriteNote(writer, present1);", text, StringComparison.Ordinal);
+        AssertCompilesClean(run);
+    }
+
     [Fact]
     public void A_contract_with_no_stream_and_no_member_gets_an_exporter_that_compiles()
     {

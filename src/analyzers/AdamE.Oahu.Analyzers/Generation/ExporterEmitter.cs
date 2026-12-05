@@ -298,7 +298,7 @@ internal static class ExporterEmitter
 
         code.Line("default:");
         code.In();
-        code.Lines(Refusals.NotACase(union.Name, "value", "writer", union.Cases.Length));
+        code.Lines(Refusals.NotACase(union.Name, "value"));
         code.Out();
         code.Close();
         code.Line();
@@ -388,7 +388,7 @@ internal static class ExporterEmitter
 
         code.Line("default:");
         code.In();
-        code.Lines(Refusals.UndeclaredEnumValue(@enum.Name, "value"));
+        code.Lines(Refusals.UndeclaredEnumValue(@enum.QualifiedName, @enum.Name, "value"));
         code.Out();
         code.Close();
         code.Line();

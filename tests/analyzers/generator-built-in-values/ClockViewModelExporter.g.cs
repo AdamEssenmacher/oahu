@@ -30,7 +30,7 @@ namespace App.Screens
                         static (writer, value) => writer.WriteInt(value));
                 case 1: // Title
                     return Forward<string>(stream, _viewModel.Title,
-                        static (writer, value) => writer.WriteString(value));
+                        static (writer, value) => writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value, "Stream Title's value")));
                 case 2: // Refreshed
                     return Forward<global::AdamE.Oahu.OahuUnit>(stream, _viewModel.Refreshed,
                         static (writer, value) => { });
@@ -54,7 +54,7 @@ namespace App.Screens
                         static (writer, value) => writer.WriteColor(value));
                 case 9: // Messages
                     return Forward<string>(stream, _viewModel.Messages,
-                        static (writer, value) => writer.WriteString(value));
+                        static (writer, value) => writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value, "Stream Messages's value")));
                 default:
                     return null;
             }

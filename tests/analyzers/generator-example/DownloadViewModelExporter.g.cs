@@ -27,13 +27,13 @@ namespace App.Screens
             {
                 case 0: // Status
                     return Forward<global::App.Screens.DownloadStatus>(stream, _viewModel.Status,
-                        static (writer, value) => Codec.WriteDownloadStatus(writer, value));
+                        static (writer, value) => Codec.WriteDownloadStatus(writer, global::AdamE.Oahu.Wire.OahuWriter.NotNull<global::App.Screens.DownloadStatus>(value, "Stream Status's value")));
                 case 1: // FileName
                     return Forward<string>(stream, _viewModel.FileName,
-                        static (writer, value) => writer.WriteString(value));
+                        static (writer, value) => writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value, "Stream FileName's value")));
                 case 2: // Messages
                     return Forward<string>(stream, _viewModel.Messages,
-                        static (writer, value) => writer.WriteString(value));
+                        static (writer, value) => writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value, "Stream Messages's value")));
                 case 3: // Parts
                     return ForwardList<global::App.Screens.PartRow>(stream, _viewModel.Parts, Codec.WritePartRow);
                 default:
@@ -84,8 +84,8 @@ namespace App.Screens
                         WriteCase2(writer, case2);
                         break;
                     default:
-                        writer.WriteIndex(-1, 3);
-                        break;
+                        global::AdamE.Oahu.Wire.OahuWriter.ThrowNotACase("DownloadStatus", value.GetType());
+                        return;
                 }
 
                 writer.ExitNested();
@@ -97,17 +97,17 @@ namespace App.Screens
 
                 static void WriteCase2(global::AdamE.Oahu.Wire.OahuWriter writer, global::App.Screens.DownloadStatus.Failed value)
                 {
-                    writer.WriteString(value.Reason);
+                    writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value.Reason, "DownloadStatus.Failed.Reason"));
                 }
             }
 
             public static void WritePartRow(global::AdamE.Oahu.Wire.OahuWriter writer, global::App.Screens.PartRow value)
             {
                 writer.EnterNested();
-                writer.WriteString(value.Key);
-                writer.WriteString(value.Name);
+                writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value.Key, "PartRow.Key"));
+                writer.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(value.Name, "PartRow.Name"));
                 Codec.WritePriority(writer, value.Priority);
-                writer.WriteList<string>(value.Tags, static (writer1, item1) => writer1.WriteString(item1));
+                writer.WriteList<string>(value.Tags, static (writer1, item1) => writer1.WriteString(global::AdamE.Oahu.Wire.OahuWriter.NotNull<string>(item1, "An item of PartRow.Tags")));
                 writer.ExitNested();
             }
 
@@ -126,8 +126,8 @@ namespace App.Screens
                         index = 2;
                         break;
                     default:
-                        index = -1;
-                        break;
+                        global::AdamE.Oahu.Wire.OahuWriter.ThrowUndeclaredEnumValue<global::App.Screens.Priority>("Priority", value);
+                        return;
                 }
 
                 writer.WriteIndex(index, 3);

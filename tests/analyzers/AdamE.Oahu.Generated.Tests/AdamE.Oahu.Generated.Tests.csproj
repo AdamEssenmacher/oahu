@@ -34,9 +34,11 @@
     </ItemGroup>
 
     <!-- The tests' view models are made by DispatchProxy, whose proxies are in an assembly of this name and implement
-         the internal contracts here. -->
+         the internal contracts here. The second assembly is one a test makes as it runs, to hold a type that derives
+         from a union here and is none of its cases. -->
     <ItemGroup>
         <InternalsVisibleTo Include="ProxyBuilder" />
+        <InternalsVisibleTo Include="AdamE.Oahu.Generated.Tests.Outside" />
     </ItemGroup>
 
 </Project>
