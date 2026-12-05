@@ -3,6 +3,7 @@ using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Emit;
 using Xunit;
@@ -454,6 +455,59 @@ public sealed class ValueDeclarationTests
         Assert.Equal("OAHU028 Item", Described(diagnostic));
         Assert.StartsWith("Item has no accessible constructor that takes its fields, (Length).",
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Generated code builds a record by position, each argument of exactly its field's type, so a record may declare
+    // other constructors beside its primary one: none of them takes the call. Each record here keeps the rules, and the
+    // call that generated code writes binds to the primary constructor, in source and over a compiled assembly.
+    [Theory]
+    [InlineData("public Item(int N, string Name) : this(Name, N) { }")]
+    [InlineData("public Item(string Name, long N) : this(Name, (int)N) { }")]
+    [InlineData("public Item(object Name, int N) : this(Name.ToString()!, N) { }")]
+    [InlineData("public Item(string Name, int N, int Extra = 0) : this(Name, N) { }")]
+    [InlineData("public Item(string Name, params int[] N) : this(Name, N.Length) { }")]
+    [InlineData("public Item(in string Name, in int N, bool Twice = false) : this(Name, N) { }")]
+    public async Task A_record_with_other_constructors_is_built_by_its_primary_one(string constructor)
+    {
+        var record = $$"""
+            namespace Referenced;
+
+            public sealed record Item(string Name, int N)
+            {
+                {{constructor}}
+            }
+            """;
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """;
+        const string generated = """
+
+            internal static class Generated
+            {
+                internal static object Build() => new global::Referenced.Item(default(string)!, default(int));
+            }
+            """;
+
+        foreach (var (inSource, values) in new[] { (true, (MetadataReference?)null), (false, Library(record, false)), (false, Library(record, true)) })
+        {
+            var source = inSource ? contract + "\n" + record.Replace("namespace Referenced;", "namespace Referenced\n{", StringComparison.Ordinal) + "\n}" : contract;
+            Assert.Empty(await Diagnostics(source, values is null ? [] : [values]));
+
+            var compilation = Compile(source + generated, values is null ? [] : [values]);
+            Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+            var tree = compilation.SyntaxTrees.Single();
+            var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+            var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+            Assert.Equal(["string Name", "int N"], bound.Parameters.Select(parameter => $"{parameter.Type} {parameter.Name}"));
+            Assert.All(bound.Parameters, parameter => Assert.Equal(RefKind.None, parameter.RefKind));
+        }
     }
 
     // The mark is an attribute, which an author can put on a Deconstruct of a record with no parameter list. The one the
