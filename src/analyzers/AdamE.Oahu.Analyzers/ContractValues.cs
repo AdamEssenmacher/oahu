@@ -13,6 +13,7 @@ internal sealed class ContractValues
     private readonly INamedTypeSymbol _list;
     private readonly INamedTypeSymbol? _equatable;
     private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
+    private readonly Compilation _compilation;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, INamedTypeSymbol? equatable,
         ImmutableHashSet<INamedTypeSymbol> streams, IAssemblySymbol core, Compilation compilation)
@@ -21,6 +22,7 @@ internal sealed class ContractValues
         _list = list;
         _equatable = equatable;
         _streams = streams;
+        _compilation = compilation;
         State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
         Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
@@ -36,11 +38,19 @@ internal sealed class ContractValues
 
     // The framework's own types are looked up in the assembly that defines object. A compilation looks a name up in
     // its own assembly first, so a type the contract's assembly declares under a framework type's name would otherwise
-    // be taken for the framework's in source, and not in a compiled assembly.
+    // be taken for the framework's.
     private static IAssemblySymbol Framework(Compilation compilation) =>
         compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
 
     internal INamedTypeSymbol List => _list;
+
+    /// <summary>
+    /// Whether the compilation being read declares a type. A type of a referenced project has syntax too, in that
+    /// project's compilation, so this asks for the assembly and not for syntax. The compilation being read is the one
+    /// these values were made from: a type of the same source in a later compilation is not declared by it.
+    /// </summary>
+    internal bool Declares(INamedTypeSymbol type) =>
+        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
 
     internal INamedTypeSymbol? State { get; }
 

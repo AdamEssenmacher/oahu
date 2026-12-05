@@ -3,14 +3,15 @@ using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Emit;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// The contract model, its canonical signature and its hash: the vectors in tests/conformance/contract-model, read
-/// from source and from a compiled assembly, and what the signature covers and leaves out.
+/// The contract model, its canonical signature and its hash: the vectors in tests/conformance/contract-model, each
+/// read with the types it uses in source and in a compiled assembly, and what the signature covers and leaves out.
 /// </summary>
 public sealed class ContractModelTests
 {
@@ -28,7 +29,7 @@ public sealed class ContractModelTests
 
     [Theory]
     [MemberData(nameof(Vectors))]
-    public void Each_vectors_contract_has_its_signature_and_hash_in_source_and_in_a_compiled_assembly(string vector)
+    public void Each_vectors_contract_has_its_signature_and_hash_over_types_in_source_and_in_a_compiled_assembly(string vector)
     {
         var directory = Path.Combine(VectorsDirectory, vector);
         var source = File.ReadAllText(Path.Combine(directory, "Contract.cs"));
@@ -36,7 +37,7 @@ public sealed class ContractModelTests
         var signature = File.ReadAllText(Path.Combine(directory, "signature.txt")).TrimEnd('\n');
         var hash = File.ReadAllText(Path.Combine(directory, "hash.txt")).Trim();
 
-        foreach (var model in new[] { FromSource(source), FromMetadata(source) })
+        foreach (var model in Readings(source))
         {
             Assert.Equal(signature, model.Signature);
             Assert.Equal(hash, ContractSignature.HashText(model.Hash));
@@ -211,28 +212,68 @@ public sealed class ContractModelTests
             Assert.Single(problems).Message);
     }
 
-    // What is a problem in source is one in the compiled assembly too, where a referenced assembly shows it.
-    [Theory]
-    [InlineData("void Step() { }")]
-    [InlineData("void Step(ref int count);")]
-    [InlineData("void Step(int count = 3);")]
-    [InlineData("void Step(params OahuList<int> counts);")]
-    public void A_problem_in_source_is_the_same_problem_in_a_compiled_assembly(string member)
+    // The values a contract is read with are made from the compilation the contract is taken from. An editor makes a
+    // new compilation at every keystroke, and values kept from the one before know none of its symbols, so a contract
+    // read with them would be read wrongly without a word. It is refused instead.
+    [Fact]
+    public void A_contract_is_not_read_with_the_values_of_another_compilation_of_the_same_source()
     {
-        var compiled = Compile(Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal));
-        using var stream = new MemoryStream();
-        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var referencing = CSharpCompilation.Create(
+        var before = Compile(Base);
+        var after = before.AddSyntaxTrees(
+            CSharpSyntaxTree.ParseText("// A keystroke.", cancellationToken: TestContext.Current.CancellationToken));
+        var contract = after.GetTypeByMetadataName("Base.IScreen")!;
+
+        Assert.Throws<ArgumentException>(
+            "contract",
+            () => ContractModelBuilder.Build(contract, ContractValues.Create(before)!, TestContext.Current.CancellationToken));
+        Assert.NotNull(ContractModelBuilder.Build(contract, ContractValues.Create(after)!, TestContext.Current.CancellationToken).Model);
+    }
+
+    // The half of each test that reads compiled types reads every type from the assembly, and none from source. A
+    // reference assembly says that it is one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Over_compiled_types_only_the_contract_is_in_source(bool reference)
+    {
+        var over = OverCompiledTypes(Base, reference);
+
+        Assert.Equal(["IScreen"], over.SourceModule.GlobalNamespace.GetMembersRecursive().Select(type => type.Name));
+        Assert.False(over.GetTypeByMetadataName("Base.IScreen")!.DeclaringSyntaxReferences.IsEmpty);
+        Assert.Equal(
+            reference,
+            over.GetTypeByMetadataName("Base.Person")!.ContainingAssembly.GetAttributes()
+                .Any(attribute => attribute.AttributeClass?.Name == "ReferenceAssemblyAttribute"));
+        Assert.Equal(["Person", "Mood", "Pet", "Query"], FromSource(Base).Types.Select(type => type.Name));
+        Assert.All(
+            FromSource(Base).Types,
+            type => Assert.True(over.GetTypeByMetadataName("Base." + type.Name)!.Locations.All(location => location.IsInMetadata)));
+    }
+
+    // Only the compilation that declares a contract reads it. A compiled assembly does not show a private member of an
+    // interface to another assembly, so a contract read from one could be numbered otherwise than it was in source. A
+    // referenced project's contract is another compilation's too, though it has syntax, as it does in an editor.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_contract_of_another_assembly_is_not_read(bool asProject)
+    {
+        var declaring = Compile(Base);
+        using var image = new MemoryStream();
+        Assert.True(declaring.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var referencing = Compile(
             "Referencing",
-            [],
-            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            [.. References, asProject ? declaring.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray())]);
+        Assert.Equal(asProject, !referencing.GetTypeByMetadataName("Base.IScreen")!.DeclaringSyntaxReferences.IsEmpty);
 
-        var (_, inSource) = Build(compiled, "Base.IScreen");
-        var (model, inCompiled) = Build(referencing, "Base.IScreen");
+        var refused = Assert.Throws<ArgumentException>("contract", () => Build(referencing, "Base.IScreen"));
 
-        Assert.Null(model);
-        Assert.Equal(Assert.Single(inSource).Message, Assert.Single(inCompiled).Message);
+        Assert.StartsWith(
+            "Contract Base.IScreen is declared in the assembly Contracts, not in the compilation being read. A contract " +
+            "is read in the compilation that declares it.",
+            refused.Message,
+            StringComparison.Ordinal);
+        Assert.NotNull(Build(declaring, "Base.IScreen").Model);
     }
 
     // One type for each link, numbered by {0}, whose field is of the next, numbered by {1}, and its line in the signature.
@@ -255,7 +296,7 @@ public sealed class ContractModelTests
     // overflow" and the run ends with an exit code and fewer tests than it has, so look here when it does.
     [Theory]
     [MemberData(nameof(Chains))]
-    public void A_chain_of_types_too_long_for_the_stack_is_read_in_source_and_in_a_compiled_assembly(
+    public void A_chain_of_types_too_long_for_the_stack_is_read_in_source_and_from_a_compiled_assembly(
         string chain, string link, string line)
     {
         const int Length = 1_500;
@@ -272,17 +313,8 @@ public sealed class ContractModelTests
         source.Append(culture, $"public sealed record T{Length}(int End);\n");
         signature.Append(culture, $"type T{Length} = record {{End: int}}");
 
-        var compiled = Compile(source.ToString());
-        using var stream = new MemoryStream();
-        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var referencing = CSharpCompilation.Create(
-            "Referencing",
-            [],
-            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
         Assert.NotEmpty(chain);
-        foreach (var compilation in new Compilation[] { compiled, referencing })
+        foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
             var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
 
@@ -467,7 +499,7 @@ public sealed class ContractModelTests
         var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
         var model = FromSource(source);
 
-        foreach (var again in new[] { FromSource(source), FromMetadata(source) })
+        foreach (var again in Readings(source))
         {
             Assert.NotSame(model, again);
             Assert.True(model.Equals(again));
@@ -517,7 +549,7 @@ public sealed class ContractModelTests
             }
             """;
 
-        foreach (var model in new[] { FromSource(Source), FromMetadata(Source) })
+        foreach (var model in Readings(Source))
         {
             Assert.Equal("global::IGlobal", model.QualifiedName);
             Assert.Equal("", model.Namespace);
@@ -548,36 +580,16 @@ public sealed class ContractModelTests
     public void A_contract_has_its_namespace_as_generated_CSharp_writes_it_and_whether_it_is_public(
         string declaration, string space, bool isPublic)
     {
-        var compiled = Compile("using AdamE.Oahu;\n" + declaration);
-        using var stream = new MemoryStream();
-        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var reference = MetadataReference.CreateFromImage(stream.ToArray());
-        var referencing = CSharpCompilation.Create(
-            "Referencing",
-            [],
-            [.. References, reference],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var model = FromSource("using AdamE.Oahu;\n" + declaration);
 
-        // Found by walking, not by name: a nested type and a keyword have other names in metadata.
-        foreach (var (compilation, assembly) in new (Compilation, IAssemblySymbol)[]
-        {
-            (compiled, compiled.Assembly),
-            (referencing, (IAssemblySymbol)referencing.GetAssemblyOrModuleSymbol(reference)!),
-        })
-        {
-            var contract = assembly.GlobalNamespace.GetMembersRecursive().Single(type => type.Name == "IScreen");
-            var (model, problems) = ContractModelBuilder.Build(
-                contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
-
-            Assert.Empty(problems);
-            Assert.Equal(space, model!.Namespace);
-            Assert.Equal(isPublic, model.IsPublic);
-            Assert.Equal("Screen", model.NativeName);
-        }
+        Assert.Equal(space, model.Namespace);
+        Assert.Equal(isPublic, model.IsPublic);
+        Assert.Equal("Screen", model.NativeName);
     }
 
-    // A type the contract's own assembly declares under a framework type's name is that assembly's record. The model
-    // looks the framework's types up in the framework, so source and a compiled assembly give one signature.
+    // A type declared under a framework type's name, beside the contract or in an assembly it refers to, is a record.
+    // The model looks the framework's types up in the framework: a compilation looks a name up in its own assembly
+    // first.
     public static TheoryData<string, string, string> Shadows => new()
     {
         {
@@ -611,7 +623,7 @@ public sealed class ContractModelTests
 
     [Theory]
     [MemberData(nameof(Shadows))]
-    public void A_record_named_like_a_framework_type_is_a_record_in_source_and_in_a_compiled_assembly(
+    public void A_record_named_like_a_framework_type_is_a_record_in_source_and_from_a_compiled_assembly(
         string space, string name, string signature)
     {
         var source = $$"""
@@ -636,13 +648,16 @@ public sealed class ContractModelTests
             """;
 
         Assert.Equal(signature, FromSource(source).Signature);
-        Assert.Equal(signature, FromMetadata(source).Signature);
+
+        // The contract itself names CancellationToken, and source that names a type two references declare does not
+        // compile. The other two are reached through Lap, which names its own assembly's type.
+        if (name != "CancellationToken")
+            Assert.Equal(signature, FromCompiledTypes(source).Signature);
     }
 
-    // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task,
-    // in source as in a compiled assembly.
+    // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task.
     [Fact]
-    public void A_record_named_Task_is_not_a_task_in_source_or_in_a_compiled_assembly()
+    public void A_record_named_Task_is_not_a_task()
     {
         const string source = """
             using AdamE.Oahu;
@@ -661,26 +676,13 @@ public sealed class ContractModelTests
                 public sealed record Task(string Label);
             }
             """;
-        var compiled = Compile(source);
-        using var image = new MemoryStream();
-        Assert.True(compiled.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var referencing = CSharpCompilation.Create(
-            "Referencing",
-            [],
-            [.. References, MetadataReference.CreateFromImage(image.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var (model, problems) = Build(Compile(source), "Shadow.IClock");
 
-        var (inSource, sourceProblems) = Build(compiled, "Shadow.IClock");
-        var (compiledModel, compiledProblems) = Build(referencing, "Shadow.IClock");
-
-        Assert.Null(inSource);
-        Assert.Null(compiledModel);
-        var problem = Assert.Single(sourceProblems);
-        Assert.Equal("Wait", problem.Symbol.Name);
-        Assert.Equal([problem.Message], compiledProblems.Select(compiledProblem => compiledProblem.Message));
+        Assert.Null(model);
+        Assert.Equal("Wait", Assert.Single(problems).Symbol.Name);
     }
 
-    // In source, a record struct with no fields is a record with no fields.
+    // A record struct with no fields is a record with no fields, in source and from this compiler's assembly.
     [Fact]
     public void A_record_struct_with_no_fields_is_a_record_with_no_fields()
     {
@@ -702,7 +704,7 @@ public sealed class ContractModelTests
             """;
 
         Assert.Equal(signature, FromSource(source).Signature);
-        Assert.Equal(signature, FromMetadata(source).Signature);
+        Assert.Equal(signature, FromCompiledTypes(source).Signature);
     }
 
     // Roslyn 4.0 and 4.1, the first C# 10 compilers, mark none of a record struct's own members, and a record struct
@@ -745,32 +747,59 @@ public sealed class ContractModelTests
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
 
-    private static ContractModel FromSource(string source)
+    private static ContractModel FromSource(string source) => Model(Compile(source));
+
+    private static ContractModel FromCompiledTypes(string source, bool reference = false) =>
+        Model(OverCompiledTypes(source, reference));
+
+    // A contract's readings: over the types it uses in source, over the same types in a compiled assembly, and over
+    // them in its reference assembly, which is what a build hands the compiler for a referenced project.
+    private static ContractModel[] Readings(string source) =>
+        [FromSource(source), FromCompiledTypes(source), FromCompiledTypes(source, reference: true)];
+
+    // A contract where the analyzer and the C# generator read one: the interface in source, in a compilation that
+    // refers to an assembly compiled from every other type the source declares, or to that assembly's reference
+    // assembly. A contract is not read from a compiled assembly; the records, unions and enums it uses are. A contract
+    // nested in a type cannot be split from it this way.
+    internal static CSharpCompilation OverCompiledTypes(string source, bool reference = false)
     {
-        var compilation = Compile(source);
+        var root = CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)
+            .GetCompilationUnitRoot(TestContext.Current.CancellationToken);
+        var declared = root.DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
+            .Where(node => node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
+            .ToArray();
+        var contracts = declared.OfType<InterfaceDeclarationSyntax>()
+            .Where(type => type.AttributeLists.SelectMany(list => list.Attributes).Any(attribute => attribute.Name.ToString() == "OahuContract"))
+            .ToArray();
+        Assert.NotEmpty(contracts);
+
+        var types = Compile("Types", References, root.RemoveNodes(contracts, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
+        using var image = new MemoryStream();
+        var emitted = types.Emit(
+            image,
+            options: new EmitOptions(metadataOnly: reference, includePrivateMembers: !reference),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+
+        var over = Compile(
+            "Contracts",
+            [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+            root.RemoveNodes(declared.Except(contracts), SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
+
+        // What this is for: the contracts are all that is in source, so every type they reach is read from the assembly.
+        Assert.Equal(
+            contracts.Select(contract => contract.Identifier.ValueText),
+            over.SourceModule.GlobalNamespace.GetMembersRecursive().Where(type => type.ContainingType is null).Select(type => type.Name));
+        return over;
+    }
+
+    private static ContractModel Model(Compilation compilation)
+    {
         var contract = compilation.SourceModule.GlobalNamespace.GetMembersRecursive()
             .Single(type => type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
                 attribute.AttributeClass?.Name == nameof(OahuContractAttribute)));
-        var (model, problems) = Build(compilation, contract.ToDisplayString());
-        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
-        return model!;
-    }
-
-    private static ContractModel FromMetadata(string source)
-    {
-        var compiled = Compile(source);
-        var contract = compiled.SourceModule.GlobalNamespace.GetMembersRecursive()
-            .Single(type => type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
-                attribute.AttributeClass?.Name == nameof(OahuContractAttribute)));
-        using var stream = new MemoryStream();
-        var emitted = compiled.Emit(stream);
-        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        var referencing = CSharpCompilation.Create(
-            "Referencing",
-            [],
-            [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var (model, problems) = Build(referencing, contract.ToDisplayString());
+        var (model, problems) = ContractModelBuilder.Build(
+            contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
         Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
         return model!;
     }
@@ -783,12 +812,14 @@ public sealed class ContractModelTests
         return ContractModelBuilder.Build(type, values, TestContext.Current.CancellationToken);
     }
 
-    private static CSharpCompilation Compile(params string[] sources)
+    private static CSharpCompilation Compile(params string[] sources) => Compile("Contracts", References, sources);
+
+    private static CSharpCompilation Compile(string name, MetadataReference[] references, params string[] sources)
     {
         var compilation = CSharpCompilation.Create(
-            "Contracts",
+            name,
             sources.Select(source => CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)),
-            References,
+            references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();

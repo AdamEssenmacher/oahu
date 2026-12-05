@@ -11,9 +11,10 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(ISymbol Symbol, string Message);
 
 /// <summary>
-/// Reads the model of a contract from its symbols, in source or in a referenced assembly alike. It reads a contract's
-/// shape only: what the model cannot represent is a problem, and then there is no model. The rules a contract follows
-/// beyond that are the analyzer's to check.
+/// Reads the model of a contract from its symbols, in the compilation that declares the contract. The records, unions
+/// and enums the contract uses are read from source or from a referenced assembly alike. It reads a contract's shape
+/// only: what the model cannot represent is a problem, and then there is no model. The rules a contract follows beyond
+/// that are the analyzer's to check.
 /// </summary>
 internal sealed class ContractModelBuilder
 {
@@ -37,10 +38,24 @@ internal sealed class ContractModelBuilder
         _cancellationToken = cancellationToken;
     }
 
-    /// <summary>Reads a contract. Returns its model, or null and the problems that prevented one.</summary>
+    /// <summary>
+    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that prevented one.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The compilation does not declare the contract. Only the compilation that declares a contract reads it: what else
+    /// needs the contract reads its signature.
+    /// </exception>
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
+        if (!values.Declares(contract))
+        {
+            throw new ArgumentException(
+                $"Contract {contract.ToDisplayString()} is declared in the assembly {contract.ContainingAssembly?.Name}, " +
+                "not in the compilation being read. A contract is read in the compilation that declares it.",
+                nameof(contract));
+        }
+
         var builder = new ContractModelBuilder(values, cancellationToken);
         var model = builder.Read(contract);
         return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, builder._problems.ToImmutableArray());
@@ -72,15 +87,13 @@ internal sealed class ContractModelBuilder
         }
 
         // Declaration order across properties and methods is the order of the methods, a property's getter at its
-        // place: in a referenced assembly, properties and methods are listed apart, and the methods in declaration
-        // order. Read from source the same way, so that both give one numbering.
+        // place.
         foreach (var member in contract.GetMembers())
         {
             _cancellationToken.ThrowIfCancellationRequested();
             switch (member)
             {
-                // A member with a body is not the view model's to implement, and a private one is not read from a
-                // referenced assembly at all, so it would be numbered in source only.
+                // A member with a body is not the view model's to implement.
                 case IMethodSymbol { MethodKind: MethodKind.PropertyGet, IsStatic: false, IsAbstract: false, AssociatedSymbol: { } bodied }:
                     Problem(bodied, $"Property {bodied.Name} has a body. A contract's members have none.");
                     break;

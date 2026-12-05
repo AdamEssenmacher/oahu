@@ -1,8 +1,8 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). The analyzer's diagnostics and the C# generator that read the model are milestone 6. The native code generator reads it on the build machine in milestone 10.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). The analyzer's diagnostics and the C# generator that read the model are milestone 6. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
-The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
+The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
 The model reads a contract's shape only. What it cannot represent is a problem, and then there is no model: a contract that extends an interface, a member that is neither a stream nor a method, a member with a body, a method that returns a value or takes two, a parameter with a modifier or a default value, a type that is not a contract value, a union's case used on its own, or two types the contract uses with one name. The rules a contract follows beyond its shape, such as those of [Names](contracts.md#names) and [What is not allowed](contracts.md#what-is-not-allowed), are the analyzer's to check.
 
@@ -16,8 +16,6 @@ Two contracts with one native name, compared ignoring ASCII letter case and unde
 
 - **Streams** are numbered in the order they are declared, from 0.
 - **Members** are numbered in the order they are declared, from 0, apart from the streams. A member is a method, or an editable's edit. An editable is a stream, and its edit is a member at the editable's place: a contract that declares `Save()`, then an editable `Title`, then `Load()` has the members `Save` 0, `Title`'s edit 1 and `Load` 2.
-
-In a compiled assembly a type's properties and its methods are listed apart, and the methods in the order they were declared, a property's getter at the property's place. The model reads the order from the methods, in source too, so that both give one numbering.
 
 ## Values
 
@@ -77,7 +75,7 @@ The native code generator and the C# generator read one model. The C# generator 
 
 Names that the signature has, such as a field's or a method's, are the identifiers as the compiler knows them, without an `@`. The C# generator escapes one that is a keyword when it writes it.
 
-The model holds no symbol of the compiler, and two models read from the same contract are equal, in source or from a compiled assembly: each fact is text, a number, a flag, one of the model's own records, or an array of those that equals another array with equal items in the same order. An incremental generator keeps the model from one run to the next and generates again only when it is not equal to the last one.
+The model holds no symbol of the compiler, and two models read from the same contract are equal, whether the types it uses are in source or in a compiled assembly: each fact is text, a number, a flag, one of the model's own records, or an array of those that equals another array with equal items in the same order. An incremental generator keeps the model from one run to the next and generates again only when it is not equal to the last one.
 
 ## The contract hash
 
@@ -85,4 +83,4 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, read from source and from a compiled assembly, the signature from the model, and the hash from the signature.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature.
