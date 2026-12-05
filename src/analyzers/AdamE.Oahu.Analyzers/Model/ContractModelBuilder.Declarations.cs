@@ -303,15 +303,33 @@ internal sealed partial class ContractModelBuilder
         CheckDeconstruct(record, positional);
         CheckAnnotations(record, positional.Select(parameter => ((ISymbol)parameter, parameter.Type)));
 
+        // A positional parameter has no modifier, as a method's parameter has none. The compiler copies the argument into
+        // the field whatever the modifier, so in and ref readonly give a record nothing, and generated code passes each
+        // field as a plain argument. In source the parameter says how it is taken. A compiled assembly gives the fields
+        // from Deconstruct, so there the constructor that takes them says it: the one a plain argument would choose.
+        bool Takes(IMethodSymbol constructor) =>
+            constructor.Parameters.Length == positional.Length &&
+            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+        var taken = !record.DeclaringSyntaxReferences.IsEmpty
+            ? positional
+            : record.InstanceConstructors.Where(Takes)
+                .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
+                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, input,
+                $"Field {record.Name}.{input.Name} is taken by {(input.RefKind == RefKind.In ? "in" : "ref readonly")}. A " +
+                "record's positional parameter has no modifier: the argument is copied into the field either way, and " +
+                "generated code passes it as it is.");
+        }
+
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
         // itself is reported as that.
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
-            constructor.Parameters.Length == positional.Length &&
-            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
-                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
-                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same) &&
-            _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
             Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
                 ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +

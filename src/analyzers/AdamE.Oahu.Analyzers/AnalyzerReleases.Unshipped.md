@@ -29,7 +29,7 @@ OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a typ
 OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, such as a stored property, a field or a field-like event, or redeclares a positional property.
 OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.
 OAHU027 | Contracts | Error | A contract record derives from a record other than its union, a record class other than a union is not sealed, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits.
-OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields.
+OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly.
 OAHU029 | Contracts | Error | A contract record has a required member.
 OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or another type in the union's assembly or the contract's derives from the union.
 OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.

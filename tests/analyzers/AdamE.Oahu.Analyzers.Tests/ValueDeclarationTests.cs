@@ -100,6 +100,14 @@ public sealed class ValueDeclarationTests
         { "a copy constructor of its own", ["public bool Big => Count > 10;", "private Order(Order other) { Id = other.Id; Count = other.Count; }"], ["OAHU026 Order"] },
         { "a constructor that takes the record by reference, which is allowed", ["public bool Big => Count > 10;", "public Order(ref Order other) : this(other.Id, other.Count) { }"], [] },
         { "a constructor that takes the record by in, which is allowed", ["public bool Big => Count > 10;", "public Order(in Order other) : this(other.Id, other.Count) { }"], [] },
+        { "a positional parameter taken by in", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, in int Count)"], ["OAHU028 Count"] },
+        { "a positional parameter taken by ref readonly", ["public sealed record Order(string Id, int Count)", "public sealed record Order(ref readonly string Id, int Count)"], ["OAHU028 Id"] },
+        { "a positional parameter taken by scoped in", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, scoped in int Count)"], ["OAHU028 Count"] },
+        { "two positional parameters with modifiers", ["public sealed record Order(string Id, int Count)", "public sealed record Order(in string Id, ref readonly int Count)"], ["OAHU028 Count", "OAHU028 Id"] },
+        { "a union's positional parameter taken by in", ["public abstract record Shape(string Label)", "public abstract record Shape(in string Label)"], ["OAHU028 Label"] },
+        { "a case's positional parameter taken by in", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, in double Radius) : Shape(Label)"], ["OAHU028 Radius"] },
+        { "a record struct's positional parameter taken by in", ["public sealed record Order(string Id, int Count)", "public readonly record struct Order(string Id, in int Count)"], ["OAHU028 Count"] },
+        { "another constructor that takes the fields by in, which is allowed", ["public bool Big => Count > 10;", "public Order(in string Id, in int Count, bool other) : this(Id, Count) { }"], [] },
         { "a field-like event", ["public bool Big => Count > 10;", "public event Action? Changed;"], ["OAHU025 Changed"] },
         { "an event with accessors, which is allowed", ["public bool Big => Count > 10;", "public event Action? Changed { add { } remove { } }"], [] },
         { "a stored EqualityContract", ["public bool Big => Count > 10;", "private Type EqualityContract { get; } = typeof(Order);"], ["OAHU025 EqualityContract"] },
@@ -333,6 +341,51 @@ public sealed class ValueDeclarationTests
         Assert.Equal("OAHU025 Item", Described(Assert.Single(diagnostics)));
     }
 
+    // A compiled assembly gives a record's fields from its Deconstruct, so the constructor that takes them says how each
+    // is taken. A referenced record whose field is taken by in or ref readonly is reported on the stream that uses it.
+    // With a second constructor that takes the fields plainly, a plain argument chooses that one, and nothing is wrong.
+    [Theory]
+    [InlineData("in int Count", null, "is taken by in", false)]
+    [InlineData("in int Count", null, "is taken by in", true)]
+    [InlineData("ref readonly int Count", null, "is taken by ref readonly", false)]
+    [InlineData("ref readonly int Count", null, "is taken by ref readonly", true)]
+    [InlineData("int Count", null, null, false)]
+    [InlineData("in int Count", "public Item(string Id, int Count, bool plain = false) : this(Id, in Count) { }", "is taken by in", true)]
+    [InlineData("in int Count", "public Item(string Id, int Count) : this(Id, in Count) { _ = 0; }", null, false)]
+    [InlineData("in int Count", "public Item(string Id, int Count) : this(Id, in Count) { _ = 0; }", null, true)]
+    public async Task A_referenced_record_whose_field_is_taken_with_a_modifier_is_reported_on_the_stream(
+        string parameter, string? other, string? expected, bool referenceOnly)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            public sealed record Item(string Id, {{parameter}})
+            {
+                {{other}}
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        if (expected is null)
+        {
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith($"Field Item.Count {expected}.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
     // name and type. One whose only marked Deconstruct gives a field no constructor takes is refused.
     [Theory]
@@ -447,7 +500,7 @@ public sealed class ValueDeclarationTests
     }
 
     // Nothing the model does for a type with a problem goes back to a call for each type. A chain too long for the
-    // thread's stack, with a problem in every record, is read from source and from a compiled assembly, and the uses of
+    // thread's stack, with a problem in every record, is read over source and over a compiled assembly, and the uses of
     // the deepest problem are all there: from the field that holds its record up to the contract's stream. If one of
     // these goes wrong the test host dies with "Stack overflow", as ContractModelTests says of its own chains.
     [Fact]
@@ -460,14 +513,7 @@ public sealed class ValueDeclarationTests
             source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
         source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
 
-        var compiled = Compile(source.ToString());
-        using var stream = new MemoryStream();
-        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var referencing = CSharpCompilation.Create(
-            "Referencing", [], [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
-        foreach (var compilation in new Compilation[] { compiled, referencing })
+        foreach (var compilation in new Compilation[] { Compile(source.ToString()), ContractModelTests.OverCompiledTypes(source.ToString()) })
         {
             var (problems, uses) = ContractModelTests.OnASmallStack(() =>
             {
