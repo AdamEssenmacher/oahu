@@ -482,6 +482,65 @@ public sealed class ValueCodeTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData("the codec")]
+    [InlineData("the sink")]
+    public void A_message_that_throws_after_a_turn_waited_is_a_fault_before_the_dispatcher_is_given_anything(string thrower)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Subscribe(Count);
+        screen.ViewModel.Count.Set(2);
+        var log = new List<string>();
+        var armed = false;
+        host.Dispatcher.BeforePost = () =>
+        {
+            if (!armed)
+                return;
+
+            // A dispatcher whose TryPost is code of the app: this one has the screen call in, and that call drains.
+            armed = false;
+            log.Add("the dispatcher is given a post");
+            screen.Exporter.Run(Take, IntBytes(7));
+        };
+        var broken = new InvalidOperationException("The message broke.");
+        if (thrower == "the codec")
+        {
+            screen.Exporter.Writing = Once(() =>
+            {
+                // The turn for the count arrives in the codec, and waits. Then the codec fails.
+                host.Dispatcher.RunPosted();
+                armed = true;
+                throw broken;
+            });
+        }
+        else
+        {
+            screen.Sink.OnReceive = Once(() =>
+            {
+                // The screen calls in as it receives, and the turn arrives in that call's reader, and waits. Then
+                // the screen fails.
+                screen.Exporter.Reading = Once(host.Dispatcher.RunPosted);
+                screen.Exporter.Run(Take, IntBytes(7));
+                armed = true;
+                throw broken;
+            });
+        }
+
+        host.Sink.Handling = () => log.Add("the sink has the fault");
+
+        screen.ViewModel.Stream.Send(3);
+
+        // The fault is raised while the message is still in progress, so its end finds the loop faulted and drops
+        // what waited. Nothing is posted, and nothing more reaches the screen before the app ends.
+        Assert.Equal(["the sink has the fault"], log);
+        Assert.Same(broken, Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Equal(0, host.Loop.QueuedCount);
+    }
+
     [Fact]
     public void A_turn_that_a_reader_reaches_while_the_screen_receives_a_message_sent_outside_any_turn_is_posted_again()
     {

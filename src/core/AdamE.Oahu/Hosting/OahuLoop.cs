@@ -56,10 +56,11 @@ namespace AdamE.Oahu.Hosting;
 /// the work does not run. The limits on delivery turns can also raise faults as described above.
 /// The loop hands each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, by calling
 /// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
-/// of the fault's own. In an app that call ends the process there and then, and does not return. Nothing is posted
-/// and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code that
-/// called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type and
-/// what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
+/// of the fault's own. The thread is a foreground thread during that call, so the app's main thread returning does
+/// not end the process first. In an app that call ends the process there and then, and does not return. Nothing is
+/// posted and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code
+/// that called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type
+/// and what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
 /// process.
 /// </para>
 /// <para>
@@ -371,6 +372,12 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
+    /// Whether the loop was disposed or has stopped: it delivers nothing more, and a turn that is running ends after
+    /// the entry it is running. A loop that is only faulted is neither. Any thread.
+    /// </summary>
+    internal bool IsDisposedOrStopped => Is(Disposed | Stopped);
+
+    /// <summary>
     /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
     /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
     /// was called.
@@ -588,6 +595,11 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
     /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// </para>
+    /// <para>
+    /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
+    /// to wait for, and the loop must not keep what they belong to. An action that runs looks for itself whether the
+    /// loop still takes work.
     /// </para>
     /// </remarks>
     internal void WhenDelivered(Action action)
@@ -853,8 +865,9 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The loop's thread only, on a loop that takes no more work. It is what that thread does wherever it finds the
-    // loop ended: it drops the waiting work and the queue, and has Oahu's own sources drop what they hold for the
-    // loop. A run in progress on a loop that is only faulted keeps the queue, which RunTurn still finishes.
+    // loop ended: it drops the waiting work, the queue and what waits for a delivery to reach the screen, and has
+    // Oahu's own sources drop what they hold for the loop. A run in progress on a loop that is only faulted keeps the
+    // queue, which RunTurn still finishes, and what waits for the end of that run.
     //
     // It runs none of the app's code, and no code of a state that is not Oahu's own, so it is safe inside a turn, a
     // source's operation or a source's binding lock.
@@ -862,7 +875,13 @@ public sealed class OahuLoop : IDisposable
     {
         _waiting.Clear();
         if (!_turnRunning || Is(Disposed | Stopped))
+        {
             DropEntries();
+
+            // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
+            // has ended must not keep them.
+            _whenDelivered = null;
+        }
 
         if (_dropOnEnd is { } drops)
         {
@@ -879,6 +898,15 @@ public sealed class OahuLoop : IDisposable
         if (ReferenceEquals(t_current, this))
             DropWork();
 
+        // The runtime ends the process, as if the app had ended well, once no foreground thread is left, and does
+        // not wait for a background thread. So the thread is a foreground thread for as long as the sink has the
+        // fault: the app's main thread may return meanwhile, and the sink still ends the process. Only a test's sink
+        // returns, and the thread is then what it was.
+        var thread = Thread.CurrentThread;
+        var background = thread.IsBackground;
+        if (background)
+            thread.IsBackground = false;
+
         // The sink has the fault before anything of the fault's own is read: its Message and ToString are the app's
         // code, and can raise another fault.
         try
@@ -892,6 +920,9 @@ public sealed class OahuLoop : IDisposable
             // that would run the app's code.
             FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
+
+        if (background)
+            thread.IsBackground = true;
     }
 
     private void RunPostedTurn()
