@@ -827,8 +827,8 @@ public sealed class OahuLoop : IDisposable
 
         // The runtime ends the process, as if the app had ended well, once no foreground thread is left, and does
         // not wait for a background thread. So the thread is a foreground thread for as long as the sink has the
-        // fault: the app's main thread may return meanwhile, and the sink still ends the process. Only a test's sink
-        // returns, and the thread is then what it was.
+        // fault: the app's main thread may return meanwhile, and the sink still ends the process. Only in a test does
+        // the report end, with a sink that returns or an exception that leaves it: the thread is then what it was.
         var thread = Thread.CurrentThread;
         var background = thread.IsBackground;
         if (background)
@@ -847,9 +847,11 @@ public sealed class OahuLoop : IDisposable
             // that would run the app's code.
             FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
-
-        if (background)
-            thread.IsBackground = true;
+        finally
+        {
+            if (background)
+                thread.IsBackground = true;
+        }
     }
 
     private void RunPostedTurn()
