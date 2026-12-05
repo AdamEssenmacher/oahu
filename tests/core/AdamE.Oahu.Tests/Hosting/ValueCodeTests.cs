@@ -238,6 +238,8 @@ public sealed class ValueCodeTests
         using var host = new LoopHarness();
         var screen = new Screen();
 
+        // Value code runs inside a turn or a native call: here, a message handed out.
+        host.Loop.EnterNativeCall();
         using (host.Loop.EnterValueCode())
         {
             using (host.Loop.EnterValueCode())
@@ -250,6 +252,7 @@ public sealed class ValueCodeTests
             Assert.Equal(Refused, Assert.Single(host.Sink.Faults).Message);
         }
 
+        host.Loop.ExitNativeCall(drain: false);
         screen.Exporter.Run(Plain, NoValue);
         Assert.Equal(["Plain"], screen.ViewModel.Calls);
         Assert.Single(host.Sink.Faults);
@@ -372,7 +375,8 @@ public sealed class ValueCodeTests
         // The stream is not Oahu's own: it delivers here, where no turn runs and no call is in progress.
         screen.ViewModel.Stream.Send(3);
 
-        // Neither the turn nor the work ran inside the codec. The message is handed over, and both are posted again.
+        // Neither the turn nor the work ran inside the codec. The message is handed over, and then both are posted
+        // again: the codec is part of the message, and it is the end of the message that posts them.
         Assert.False(ranInside);
         Assert.Equal([1], sentInside);
         Assert.Equal([3], screen.Sink.Ints(Inline));
@@ -406,7 +410,7 @@ public sealed class ValueCodeTests
         screen.ViewModel.Stream.Send(3);
 
         // What the codec threw is the fault. A loop that has faulted delivers nothing and runs no posted work, so what
-        // waited is dropped: the turn and the work that the end of the codec posted again find the loop ended.
+        // waited is dropped: the turn and the work that the end of the message posted again find the loop ended.
         Assert.Same(thrown, Assert.Single(host.Sink.Faults));
         host.Dispatcher.RunPosted();
         Assert.False(ran);
@@ -415,6 +419,67 @@ public sealed class ValueCodeTests
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Single(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("disposes the exporter")]
+    [InlineData("unsubscribes the stream")]
+    [InlineData("has the stream send a newer value")]
+    public void A_dispatcher_that_uses_the_exporter_as_it_takes_what_a_codec_made_wait_does_so_after_the_message(string does)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        host.Loop.Post(() => { });
+        var log = new List<string>();
+        var armed = false;
+        host.Dispatcher.BeforePost = () =>
+        {
+            if (!armed)
+                return;
+
+            armed = false;
+            log.Add(does);
+            switch (does)
+            {
+                case "disposes the exporter":
+                    screen.Exporter.Dispose();
+                    break;
+                case "unsubscribes the stream":
+                    screen.Exporter.Unsubscribe(Inline);
+                    break;
+                default:
+                    screen.ViewModel.Stream.Send(4);
+                    break;
+            }
+        };
+        screen.Exporter.Writing = Once(() =>
+        {
+            // The posted work arrives and waits. The loop posts it again, and the dispatcher's TryPost is code of the
+            // app: this one uses the exporter whose message is in progress.
+            host.Dispatcher.RunPosted();
+            armed = true;
+        });
+        screen.Sink.OnReceive = () => log.Add("received");
+
+        screen.ViewModel.Stream.Send(3);
+
+        // Nothing of the app runs between the codec and the screen: the post comes once the screen has the message.
+        // So the screen receives no message of a stream it has closed, and no value after a newer one.
+        Assert.Equal("received", log[0]);
+        Assert.Equal(does, log[1]);
+        if (does == "has the stream send a newer value")
+        {
+            Assert.Equal([3, 4], screen.Sink.Ints(Inline));
+        }
+        else
+        {
+            Assert.Equal(2, log.Count);
+            Assert.Equal([3], screen.Sink.Ints(Inline));
+            Assert.False(screen.ViewModel.Stream.IsObserved);
+        }
+
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -441,7 +506,7 @@ public sealed class ValueCodeTests
     }
 
     [Fact]
-    public void Only_the_end_of_the_outermost_value_code_posts_again_what_waited()
+    public void Value_code_posts_nothing_again_and_the_end_of_the_message_it_is_part_of_does()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
@@ -451,19 +516,22 @@ public sealed class ValueCodeTests
         var ran = false;
         host.Loop.Post(() => ran = true);
 
+        // A message handed out, as Send brackets it: the codec first, then the screen.
+        host.Loop.EnterNativeCall();
         using (host.Loop.EnterValueCode())
         {
             using (host.Loop.EnterValueCode())
-            {
                 host.Dispatcher.RunPosted();
-                Assert.Equal(0, host.Dispatcher.PostedCount);
-            }
 
-            // The inner one has ended, and value code is still running: nothing is posted again yet.
             Assert.Equal(0, host.Dispatcher.PostedCount);
-            host.Dispatcher.RunPosted();
         }
 
+        // The value code has ended and the message has not: the end of value code releases nothing.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.False(ran);
+        Assert.Equal([1], observer.Values);
+
+        host.Loop.ExitNativeCall(drain: false);
         Assert.Equal(2, host.Dispatcher.PostedCount);
         Assert.False(ran);
         Assert.Equal([1], observer.Values);
@@ -475,21 +543,25 @@ public sealed class ValueCodeTests
     }
 
     [Fact]
-    public void The_end_of_value_code_on_a_loop_that_another_thread_ended_posts_nothing_and_drops_what_is_queued()
+    public void The_end_of_a_message_on_a_loop_that_another_thread_ended_in_its_value_code_posts_nothing_and_drops_what_is_queued()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
         using var subscription = source.Subscribe(new RecordingObserver<int>());
         source.Set(2);
 
+        host.Loop.EnterNativeCall();
         using (host.Loop.EnterValueCode())
         {
             // The posted turn arrives and waits, and then a worker ends the loop.
             host.Dispatcher.RunPosted();
             OtherThread.Run(host.Loop.Dispose);
-            Assert.Equal(1, host.Loop.QueuedCount);
         }
 
+        // The end of value code does nothing but end it.
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        host.Loop.ExitNativeCall(drain: false);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
