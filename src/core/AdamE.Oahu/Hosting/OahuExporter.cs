@@ -14,12 +14,17 @@ namespace AdamE.Oahu.Hosting;
 /// member's number names and how its argument is read, in <see cref="CallMember"/>. This class holds the rules.
 /// </para>
 /// <para>
-/// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
-/// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>
-/// or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule the exporter checks itself
-/// is reported as an <see cref="OahuFaultException"/> whose message says which rule was broken. A method that throws,
-/// or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its <see cref="IOahuFailureSink"/>,
-/// and the app goes on.
+/// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
+/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/> and
+/// <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
+/// <see cref="ContractName"/> and <see cref="ContractHash"/> never change, and may be read on any thread.
+/// </para>
+/// <para>
+/// No call the native side makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/>,
+/// <see cref="Unsubscribe"/> or <see cref="Run"/> is a fault, reported through the loop, and the call returns. A rule
+/// the exporter checks itself is reported as an <see cref="OahuFaultException"/> whose message says which rule was
+/// broken. A method that throws, or whose <see cref="Task"/> fails, is a failure instead: the loop reports it to its
+/// <see cref="IOahuFailureSink"/>, and the app goes on.
 /// </para>
 /// <para>
 /// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
