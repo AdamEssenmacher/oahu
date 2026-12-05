@@ -13,12 +13,22 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <param name="Members">The members, by number: methods and edits in declaration order, an edit at its editable's place.</param>
 /// <param name="Types">Every record, union and enum the contract reaches, in the order they are first reached.</param>
 /// <param name="QualifiedName">The interface as generated C# writes it, such as <c>global::App.IDownloadViewModel</c>.</param>
+/// <param name="Namespace">
+/// The namespace the interface is in, as generated C# writes it after <c>namespace</c>: its names joined by dots, a
+/// name that is a C# keyword escaped, and no <c>global::</c>. Empty for the global namespace. The types the interface
+/// is nested in are not part of it.
+/// </param>
+/// <param name="IsPublic">
+/// Whether the interface and every type it is nested in are public, so that code generated beside it may be public too.
+/// </param>
 internal sealed record ContractModel(
     string NativeName,
     EquatableArray<StreamModel> Streams,
     EquatableArray<MemberModel> Members,
     EquatableArray<NamedTypeModel> Types,
-    [property: CSharpOnly] string QualifiedName)
+    [property: CSharpOnly] string QualifiedName,
+    [property: CSharpOnly] string Namespace,
+    [property: CSharpOnly] bool IsPublic)
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);
