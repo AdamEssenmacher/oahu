@@ -309,10 +309,10 @@ public sealed class NoExporterTests
                 .Select(error => error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan)));
     }
 
-    // The error of a contract with a model is placed by the contract's name, and each of two contracts with one
-    // name gets its own, which names the other.
+    // The error of a contract with a model is placed by the contract's name, and each contract of a clash gets its
+    // own, which quotes the builder's problem: it names another contract of the clash and counts the rest.
     [Fact]
-    public void Each_contract_of_a_clash_gets_the_error_on_itself_naming_the_others()
+    public void Each_contract_of_a_clash_gets_the_error_on_itself_naming_another_and_counting_the_rest()
     {
         var run = Generated.Run(
             Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }",
@@ -324,11 +324,11 @@ public sealed class NoExporterTests
         Assert.Equal(["Source0.cs", "Source1.cs", "Source2.cs"], errors.Select(error => error.Location.SourceTree!.FilePath));
         var texts = errors.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains("contract A.IScreen, so the type ScreenExporter does not exist", texts[0]);
-        Assert.Contains("has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so does B.IS_creen, C.Screen, compared", texts[0]);
+        Assert.Contains("has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so do B.IS_creen and 1 other contract, compared", texts[0]);
         Assert.Contains("contract B.IS_creen, so the type S_creenExporter does not exist", texts[1]);
-        Assert.Contains("OAHU043 on interface B.IS_creen at Source1.cs(6,33): Contract B.IS_creen has the native name S_creen, and so does A.IScreen, C.Screen, compared", texts[1]);
+        Assert.Contains("OAHU043 on interface B.IS_creen at Source1.cs(6,33): Contract B.IS_creen has the native name S_creen, and so do A.IScreen and 1 other contract, compared", texts[1]);
         Assert.Contains("contract C.Screen, so the type ScreenExporter does not exist", texts[2]);
-        Assert.Contains("has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so does A.IScreen, B.IS_creen, compared", texts[2]);
+        Assert.Contains("has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so do A.IScreen and 1 other contract, compared", texts[2]);
         Assert.Contains(" Problem 2 of 2: OAHU012 on method C.Screen.Broken() at Source2.cs(6,46): ", texts[2]);
     }
 
