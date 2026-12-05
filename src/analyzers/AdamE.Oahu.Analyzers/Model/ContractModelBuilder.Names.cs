@@ -71,7 +71,7 @@ internal sealed partial class ContractModelBuilder
     private void CheckCaseNames(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
         var fields = new HashSet<string>(
-            ContractValues.PositionalParameters(union, _cancellationToken).Select(field => ContractNames.Key(field.Name)));
+            _values.PositionalParameters(union, _cancellationToken).Select(field => ContractNames.Key(field.Name)));
         var named = new Dictionary<string, INamedTypeSymbol>();
         foreach (var @case in cases)
         {

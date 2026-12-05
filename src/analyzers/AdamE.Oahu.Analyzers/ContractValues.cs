@@ -94,16 +94,74 @@ internal sealed class ContractValues
         return new ContractValues(attribute, list, core, compilation);
     }
 
+    /// <summary>
+    /// The members of a type as the compilation being read is given them by a build. A type it declares has all of its
+    /// own. Any other is read as its reference assembly shows it, which is what a build hands the compiler for a
+    /// referenced project: an editor hands it the project itself, with every member and its syntax, and the two must
+    /// find the same rules broken, since the build decides whether a contract has an exporter.
+    /// </summary>
+    internal IEnumerable<ISymbol> Members(INamedTypeSymbol type) =>
+        Declares(type) ? type.GetMembers() : type.GetMembers().Where(Shows);
+
+    /// <summary>The property's get accessor, if the compilation being read is shown it, as <see cref="Members"/> says.</summary>
+    internal IMethodSymbol? Getter(IPropertySymbol property) => Shown(property.GetMethod);
+
+    /// <summary>The property's set or init accessor, if the compilation being read is shown it.</summary>
+    internal IMethodSymbol? Setter(IPropertySymbol property) => Shown(property.SetMethod);
+
+    private IMethodSymbol? Shown(IMethodSymbol? accessor) =>
+        accessor is not null && (Declares(accessor.ContainingType) || Shows(accessor)) ? accessor : null;
+
+    /// <summary>
+    /// Whether a compiled assembly shows the compilation being read a member of a type it does not declare. It shows
+    /// what the compilation's code could use: what is public or protected, and what is internal where the member's
+    /// assembly names the compilation's a friend. It also shows two things that are private: the instance fields of a
+    /// struct, and the members that implement an interface's explicitly.
+    /// </summary>
+    internal bool Shows(ISymbol member) =>
+        member is IFieldSymbol { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct }
+            or IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false } ||
+        member.DeclaredAccessibility switch
+        {
+            Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
+            Accessibility.Internal or Accessibility.ProtectedAndInternal => member.ContainingAssembly.GivesAccessTo(_compilation.Assembly),
+            _ => false,
+        };
+
+    /// <summary>
+    /// Whether a compiled assembly marks the symbol as written by the compiler, with [CompilerGenerated]. A symbol read
+    /// from an assembly has the mark. A referenced project's symbol does not have it yet, so it is asked what the
+    /// compiler will mark: what it declares itself, and an accessor with no body of a property that has storage.
+    /// </summary>
+    internal bool Marks(ISymbol? symbol, CancellationToken cancellationToken) =>
+        symbol is not null && (symbol.IsImplicitlyDeclared || IsCompilerGenerated(symbol) || IsAutoAccessor(symbol, cancellationToken));
+
+    // The symbol does not say that an accessor has no body, so its syntax is asked. A partial property's accessors are
+    // written in its implementation.
+    private static bool IsAutoAccessor(ISymbol symbol, CancellationToken cancellationToken)
+    {
+        if (symbol is not IMethodSymbol { AssociatedSymbol: IPropertySymbol { IsAbstract: false, IsExtern: false } property } accessor)
+            return false;
+
+        if (property.PartialImplementationPart is { } implementation)
+            accessor = (accessor.MethodKind == MethodKind.PropertyGet ? implementation.GetMethod : implementation.SetMethod) ?? accessor;
+        return accessor.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(cancellationToken) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null });
+    }
+
     internal bool IsContract(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
 
-    // A record's fields. In source, the parameters of its primary constructor. In a compiled assembly, which does not
-    // mark that constructor, the parameters of the Deconstruct the compiler wrote, which it marks as its own: a record
-    // with no fields has none. A record whose fields cannot be read so has none here, and is refused, as Unreadable says.
-    internal static ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
+    // A record's fields. Of a record the compilation declares, the parameters of its primary constructor. Of any other,
+    // read as a compiled assembly shows it, which does not mark that constructor, the parameters of the Deconstruct the
+    // compiler wrote, which it marks as its own: a record with no fields has none. A record whose fields cannot be read
+    // so has none here, and is refused, as Unreadable says.
+    internal ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
     {
-        if (!record.DeclaringSyntaxReferences.IsEmpty)
+        if (Declares(record))
         {
             foreach (var constructor in record.InstanceConstructors)
             {
@@ -117,20 +175,21 @@ internal sealed class ContractValues
             return ImmutableArray<IParameterSymbol>.Empty;
         }
 
-        return Unreadable(record) is null && MarkedDeconstructs(record).FirstOrDefault() is { } written
+        return Unreadable(record, cancellationToken) is null && MarkedDeconstructs(record, cancellationToken).FirstOrDefault() is { } written
             ? written.Parameters
             : ImmutableArray<IParameterSymbol>.Empty;
     }
 
-    // Why the fields of a record of a compiled assembly cannot be read, or null when they can. In source they always can.
-    internal static string? Unreadable(INamedTypeSymbol record)
+    // Why the fields of a record the compilation does not declare cannot be read, or null when they can. Those of a
+    // record it declares always can.
+    internal string? Unreadable(INamedTypeSymbol record, CancellationToken cancellationToken)
     {
-        if (!record.DeclaringSyntaxReferences.IsEmpty)
+        if (Declares(record))
             return null;
 
         // Roslyn 4.2 is the first compiler to mark the members it writes for a record. Every record has an equality
         // operator, which only the compiler writes.
-        if (EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality))
+        if (EqualityOperator(record) is { } equality && !Marks(equality, cancellationToken))
         {
             var assembly = record.ContainingAssembly.Name;
             return $"The assembly {assembly} was compiled before Roslyn 4.2, the compiler of the .NET 6.0.300 SDK, which " +
@@ -139,7 +198,7 @@ internal sealed class ContractValues
                 "recompile it with a later compiler.";
         }
 
-        if (MarkedDeconstructs(record).Skip(1).Any())
+        if (MarkedDeconstructs(record, cancellationToken).Skip(1).Any())
         {
             return $"{record.ToDisplayString()} has more than one Deconstruct marked [CompilerGenerated], so its fields " +
                 "cannot be read. Generated code reads a record's fields from the Deconstruct the compiler writes and " +
@@ -149,25 +208,26 @@ internal sealed class ContractValues
         return null;
     }
 
-    // The Deconstruct methods of a record of a compiled assembly that are marked as the compiler's.
-    private static IEnumerable<IMethodSymbol> MarkedDeconstructs(INamedTypeSymbol record) =>
-        record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method => !method.IsStatic && IsCompilerGenerated(method));
+    // The Deconstruct methods of a record the compilation does not declare that are marked as the compiler's.
+    private IEnumerable<IMethodSymbol> MarkedDeconstructs(INamedTypeSymbol record, CancellationToken cancellationToken) =>
+        record.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+            .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
-    // Whether a property of a record of a compiled assembly has the shape of the one the compiler generates from a
-    // positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a struct that
-    // is not readonly, and nothing a parameter cannot give its property.
-    internal static bool HasPositionalPropertyShape(IPropertySymbol property) =>
+    // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
+    // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
+    // struct that is not readonly, and nothing a parameter cannot give its property.
+    internal bool HasPositionalPropertyShape(IPropertySymbol property, CancellationToken cancellationToken) =>
         !property.IsStatic && !property.IsIndexer && !property.IsVirtual && !property.IsRequired &&
-        property.SetMethod?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
-        IsPublicGeneratedAccessor(property.GetMethod) && IsPublicGeneratedAccessor(property.SetMethod);
+        Setter(property)?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
+        IsPublicGeneratedAccessor(Getter(property), cancellationToken) && IsPublicGeneratedAccessor(Setter(property), cancellationToken);
 
-    private static bool IsPublicGeneratedAccessor(IMethodSymbol? accessor) =>
+    private bool IsPublicGeneratedAccessor(IMethodSymbol? accessor, CancellationToken cancellationToken) =>
         // A positional parameter can mark its property obsolete. Marking an individual
         // accessor obsolete requires an accessor declaration, even on an auto-property.
-        accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
+        accessor is { DeclaredAccessibility: Accessibility.Public } && Marks(accessor, cancellationToken) &&
         !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
 
     private static IMethodSymbol? EqualityOperator(INamedTypeSymbol type) =>
@@ -180,9 +240,9 @@ internal sealed class ContractValues
     // tells a record struct in source only: in a compiled assembly it is a struct with the equality operator the compiler
     // writes and marks for a record. A record struct compiled before Roslyn 4.2 has no mark, and is not told from an
     // ordinary struct.
-    internal static bool IsRecord(INamedTypeSymbol type) =>
-        type.IsRecord || type.TypeKind == TypeKind.Struct && type.DeclaringSyntaxReferences.IsEmpty &&
-            EqualityOperator(type) is { } equality && IsCompilerGenerated(equality);
+    internal bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken) =>
+        type.IsRecord || type.TypeKind == TypeKind.Struct && !Declares(type) &&
+            EqualityOperator(type) is { } equality && Marks(equality, cancellationToken);
 
     // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
     // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.
