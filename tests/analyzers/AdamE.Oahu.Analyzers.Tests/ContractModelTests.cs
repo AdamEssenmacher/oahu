@@ -185,8 +185,8 @@ public sealed class ContractModelTests
         { "ref Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
         { "ref readonly Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
         { "Task? Refresh();", "Method Refresh returns System.Threading.Tasks.Task?. A contract's method returns void or Task." },
-        { "IOahuState<int>? Count { get; }", "Stream Count is nullable. A stream is never null: make its value nullable instead, such as IOahuState<T?>." },
-        { "IOahuEvents<Person?>? Count { get; }", "Stream Count is nullable. A stream is never null: make its value nullable instead, such as IOahuState<T?>." },
+        { "void Refresh(__arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
+        { "Task Refresh(Query query, __arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
         { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
         { "event System.Action Changed { add { } remove { } }", "Changed is not a stream or a method. A contract declares streams and methods only." },
         { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
@@ -207,6 +207,62 @@ public sealed class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+    }
+
+    // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
+    public static TheoryData<string, string, string, string?> NullableStreams => new()
+    {
+        {
+            "IOahuState<int>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuState<T?>.",
+            "IOahuState<int?> Shown { get; }", null
+        },
+        {
+            "IOahuEditable<string>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.",
+            "IOahuEditable<string?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<Row?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
+            "IOahuEvents<Row?> Shown { get; }", null
+        },
+        {
+            "IOahuKeyedList<Row>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`.",
+            "IOahuKeyedList<Row> Shown { get; }", "IOahuKeyedList<Row?> Shown { get; }"
+        },
+    };
+
+    // The message says what to write, so what it says is checked to be a stream: it compiles with no warning and the
+    // model reads it. A keyed list's row with the `?` in the stream's place is what the compiler warns of in the last
+    // column, so that message does not say to move it there.
+    [Theory]
+    [MemberData(nameof(NullableStreams))]
+    public void A_nullable_stream_is_a_problem_and_what_its_message_says_to_write_is_a_stream(
+        string stream, string message, string written, string? notWritten)
+    {
+        string Source(string member) =>
+            "using AdamE.Oahu;\nnamespace Rows;\n[OahuContract]\npublic interface IScreen { " + member + " }\n" +
+            "public sealed record Row(string Key) : IOahuKeyed;\n";
+
+        var (model, problems) = Build(Compile(Source(stream)), "Rows.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(message, Assert.Single(problems).Message);
+
+        var corrected = Compile(Source(written));
+        Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
+        var (read, none) = Build(corrected, "Rows.IScreen");
+        Assert.Empty(none);
+        Assert.Equal("Shown", Assert.Single(read!.Streams).Name);
+
+        if (notWritten is not null)
+        {
+            Assert.Contains(
+                Compile(Source(notWritten)).GetDiagnostics(TestContext.Current.CancellationToken),
+                diagnostic => diagnostic.Id == "CS8631");
+        }
     }
 
     [Fact]
@@ -263,19 +319,31 @@ public sealed class ContractModelTests
 
     // Only the compilation that declares a contract reads it. A compiled assembly does not show a private member of an
     // interface to another assembly, so a contract read from one could be numbered otherwise than it was in source. A
-    // referenced project's contract is another compilation's too, though it has syntax, as it does in an editor.
+    // referenced project's contract is another compilation's too, though it has syntax, as it does in an editor. A
+    // reference assembly, which is what a build hands the compiler for a referenced project, is refused as the
+    // assembly it stands for is.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_contract_of_another_assembly_is_not_read(bool asProject)
+    [InlineData("project")]
+    [InlineData("assembly")]
+    [InlineData("reference assembly")]
+    public void A_contract_of_another_assembly_is_not_read(string referenced)
     {
+        var asProject = referenced == "project";
+        var reference = referenced == "reference assembly";
         var declaring = Compile(Base);
         using var image = new MemoryStream();
-        Assert.True(declaring.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        Assert.True(declaring.Emit(
+            image,
+            options: new EmitOptions(metadataOnly: reference, includePrivateMembers: !reference),
+            cancellationToken: TestContext.Current.CancellationToken).Success);
         var referencing = Compile(
             "Referencing",
             [.. References, asProject ? declaring.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray())]);
         Assert.Equal(asProject, !referencing.GetTypeByMetadataName("Base.IScreen")!.DeclaringSyntaxReferences.IsEmpty);
+        Assert.Equal(
+            reference,
+            referencing.GetTypeByMetadataName("Base.IScreen")!.ContainingAssembly.GetAttributes().Any(attribute =>
+                attribute.AttributeClass?.Name == nameof(System.Runtime.CompilerServices.ReferenceAssemblyAttribute)));
 
         var refused = Assert.Throws<ArgumentException>("contract", () => Build(referencing, "Base.IScreen"));
 

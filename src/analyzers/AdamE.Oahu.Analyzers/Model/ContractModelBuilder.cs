@@ -186,8 +186,11 @@ internal sealed class ContractModelBuilder
         // does not look at.
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: make its value nullable " +
-                "instead, such as IOahuState<T?>.");
+            // What to write in its place has to be a stream. A keyed list's value is its row, which is never null, so
+            // there the `?` has nowhere to go.
+            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: " + (kind == StreamKind.KeyedList
+                ? $"write {definition.Name}<T>, without the `?`."
+                : $"for a value that may be absent, make the value nullable, as in {definition.Name}<T?>."));
             return null;
         }
 
@@ -216,6 +219,14 @@ internal sealed class ContractModelBuilder
         {
             Problem(method, $"Method {method.Name} returns {(byReference ? "by reference" : method.ReturnType.ToDisplayString())}. " +
                 "A contract's method returns void or Task.");
+            return;
+        }
+
+        // A variable argument list is on the method and is none of its parameters, so they alone would pass it.
+        if (method.IsVararg)
+        {
+            Problem(method, $"Method {method.Name} takes a variable argument list. A method's parameters are the ones it " +
+                "declares, each with no modifier.");
             return;
         }
 
