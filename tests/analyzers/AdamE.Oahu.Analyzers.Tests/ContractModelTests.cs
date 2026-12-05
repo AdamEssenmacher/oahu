@@ -88,6 +88,30 @@ public sealed class ContractModelTests
         }
     }
 
+    // Every contract's native model is in one generated module, so two contracts of one native name cannot be generated
+    // together, and one type's name there is one type. A generator's tests generate every vector, so the set is held to
+    // what one app is: each contract has a native name of its own, and a type listed by two vectors has one line in both.
+    // Two contracts' names are one when they are equal ignoring letter case and underscores, as the contracts page says.
+    [Fact]
+    public void The_vectors_can_be_generated_together()
+    {
+        const string Starts = "oahu 1 contract ";
+        var signatures = Directory.GetDirectories(VectorsDirectory)
+            .Select(vector => File.ReadAllText(Path.Combine(vector, "signature.txt")).TrimEnd('\n').Split('\n'))
+            .ToArray();
+
+        Assert.All(signatures, lines => Assert.StartsWith(Starts, lines[0], StringComparison.Ordinal));
+        var contracts = signatures.Select(lines => lines[0][Starts.Length..].Replace("_", "", StringComparison.Ordinal).ToLowerInvariant());
+        Assert.Equal(signatures.Length, contracts.Distinct(StringComparer.Ordinal).Count());
+
+        var types = signatures.SelectMany(lines => lines.Where(line => line.StartsWith("type ", StringComparison.Ordinal)))
+            .Distinct(StringComparer.Ordinal)
+            .Select(line => line.Split(' ')[1])
+            .ToArray();
+        Assert.NotEmpty(types);
+        Assert.Equal(types.Length, types.Distinct(StringComparer.Ordinal).Count());
+    }
+
     [Theory]
     [MemberData(nameof(Vectors))]
     public void Each_vectors_signature_hashes_to_its_hash(string vector)
@@ -190,7 +214,6 @@ public sealed class ContractModelTests
         { "a case's name", "public sealed record Dog(string Name) : Pet;", "public sealed record Hound(string Name) : Pet;" },
         { "two cases' order", "public sealed record Cat(string Name) : Pet;\npublic sealed record Dog(string Name) : Pet;", "public sealed record Dog(string Name) : Pet;\npublic sealed record Cat(string Name) : Pet;" },
         { "a list instead of a value", "public sealed record Query(string Text);", "public sealed record Query(OahuList<string> Text);" },
-        { "a record that is a row", "public sealed record Query(string Text);", "public sealed record Query(string Text) : IOahuKeyed { public string Key => Text; }" },
     };
 
     [Theory]
@@ -204,6 +227,21 @@ public sealed class ContractModelTests
 
         Assert.NotEqual(FromSource(Base).Signature, FromSource(changed).Signature);
         Assert.NotEqual(FromSource(Base).Hash, FromSource(changed).Hash);
+    }
+
+    // Whether a record is a row changes the signature. A row's key is a positional parameter, so the record has one on
+    // both sides, and the two differ in being a row alone.
+    [Fact]
+    public void A_record_that_is_a_row_has_another_signature_than_the_same_record_that_is_not()
+    {
+        var plain = FromSource(Base.Replace("Query(string Text);", "Query(string Key);", StringComparison.Ordinal));
+        var row = FromSource(Base.Replace("Query(string Text);", "Query(string Key) : IOahuKeyed;", StringComparison.Ordinal));
+
+        Assert.False(Assert.Single(plain.Types, type => type.Name == "Query").IsKeyed);
+        Assert.True(Assert.Single(row.Types, type => type.Name == "Query").IsKeyed);
+        Assert.NotEqual(plain.Signature, row.Signature);
+        Assert.NotEqual(plain.Hash, row.Hash);
+        Assert.Equal(plain.Signature.Replace("type Query = record", "type Query = keyed record", StringComparison.Ordinal), row.Signature);
     }
 
     public static TheoryData<string, string, string> Problems => new()
@@ -274,6 +312,11 @@ public sealed class ContractModelTests
             "IOahuEvents<Row?>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
             "IOahuEvents<Row?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<OahuUnit>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<OahuUnit>, without the `?`.",
+            "IOahuEvents<OahuUnit> Shown { get; }", null
         },
         {
             "IOahuKeyedList<Row>? Shown { get; }",
@@ -385,30 +428,23 @@ public sealed class ContractModelTests
         }
     }
 
-    // The pair the vectors keep of that: one record as a state's value, a row in one folder and not in the other. The
-    // two signatures differ in the type's line and nowhere else, and so do the hashes.
+    // The vector the set keeps of that: one record twice as a state's value, a row the second time. The two types'
+    // lines are one under the other and differ in the type's name and the word keyed, and in nothing else.
     [Fact]
-    public void The_paired_vectors_differ_in_the_one_line_that_says_the_record_is_a_row()
+    public void The_vector_of_a_record_and_a_row_has_two_lines_that_differ_in_the_name_and_the_word_keyed()
     {
-        static string[] Lines(string vector, string file) =>
-            File.ReadAllText(Path.Combine(VectorsDirectory, vector, file)).TrimEnd('\n').Split('\n');
+        static string[] Lines(string file) =>
+            File.ReadAllText(Path.Combine(VectorsDirectory, "states-of-a-record-and-a-row", file)).TrimEnd('\n').Split('\n');
 
-        var plain = Lines("state-of-a-record", "signature.txt");
-        var keyed = Lines("state-of-a-keyed-record", "signature.txt");
+        var signature = Lines("signature.txt");
 
-        Assert.Equal(plain.Length, keyed.Length);
-        Assert.Equal([2], Enumerable.Range(0, plain.Length).Where(line => plain[line] != keyed[line]));
-        Assert.Equal("type Item = record {Key: string}", plain[2]);
-        Assert.Equal("type Item = keyed record {Key: string}", keyed[2]);
-        Assert.NotEqual(Lines("state-of-a-record", "hash.txt"), Lines("state-of-a-keyed-record", "hash.txt"));
+        Assert.Equal("type Item = record {Key: string}", signature[^2]);
+        Assert.Equal("type ItemRow = keyed record {Key: string}", signature[^1]);
+        Assert.Equal(signature[^1], signature[^2].Replace("Item = record", "ItemRow = keyed record", StringComparison.Ordinal));
 
-        // In C# too the two differ in what the record implements, and in the namespace and the comment that tell the
-        // folders apart.
-        var declared = Lines("state-of-a-record", "Contract.cs").Zip(Lines("state-of-a-keyed-record", "Contract.cs"))
-            .Where(pair => pair.First != pair.Second && !pair.First.StartsWith("//", StringComparison.Ordinal)
-                && !pair.First.StartsWith("namespace ", StringComparison.Ordinal))
-            .ToArray();
-        Assert.Equal(("public sealed record Item(string Key);", "public sealed record Item(string Key) : IOahuKeyed;"), Assert.Single(declared));
+        // In C# too the two records differ in the name and in what the second implements.
+        var declared = Lines("Contract.cs").Where(line => line.StartsWith("public sealed record ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(["public sealed record Item(string Key);", "public sealed record ItemRow(string Key) : IOahuKeyed;"], declared);
     }
 
     [Fact]

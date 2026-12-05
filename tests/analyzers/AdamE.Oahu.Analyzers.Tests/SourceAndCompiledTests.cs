@@ -78,9 +78,9 @@ public sealed class SourceAndCompiledTests
     // The contract's assembly has to be a friend of the types' assembly for these to compile.
     private static readonly string[] OverAFriend = ["a record nested as protected internal"];
 
-    // Every broken contract of the analyzer's tests, by what it breaks.
+    // Every broken contract of the rules' tests, by what it breaks.
     internal static IEnumerable<(string What, string Source)> All =>
-        ContractAnalyzerTests.BrokenSources.Concat(ValueDeclarationTests.BrokenSources);
+        ContractRulesTests.BrokenSources.Concat(ValueDeclarationTests.BrokenSources);
 
     public static TheoryData<string, string> Broken =>
         new(All.Where(broken => !NestedInAType.Contains(broken.What)).Select(broken => (broken.What, broken.Source)));
