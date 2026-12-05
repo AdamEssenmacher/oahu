@@ -8,7 +8,8 @@ namespace AdamE.Oahu.Tests.Hosting;
 
 /// <summary>
 /// Value code only reads: while an exporter runs code that reads or writes a value, a method's argument reader or a
-/// stream's codec, every way into an exporter of the loop is a fault and does nothing.
+/// stream's codec, every way into an exporter of the loop is a fault and does nothing. So is every way in from inside
+/// the dispatcher's TryPost, which only queues.
 /// </summary>
 public sealed class ValueCodeTests
 {
@@ -28,7 +29,16 @@ public sealed class ValueCodeTests
         "An exporter was used while Oahu was running code that reads or writes a value. That code only reads: it " +
         "must not use Oahu, and must not run a nested run loop.";
 
+    private const string RefusedInsideTryPost =
+        "An exporter was used from inside IOahuDispatcher.TryPost. TryPost only queues the action: on the " +
+        "dispatcher's thread it must not call into an exporter, or run the run loop. A dispatcher that closes its " +
+        "screens as it stops taking work returns false first and disposes their exporters once TryPost has returned, " +
+        "or disposes the loop, which it may do inside TryPost.";
+
     private static readonly byte[] NoValue = [];
+
+    private static readonly string[] Entries =
+        ["connects", "subscribes", "unsubscribes", "runs a member", "disposes", "delivers a value"];
 
     public static TheoryData<string, string, string> Calls()
     {
@@ -37,8 +47,7 @@ public sealed class ValueCodeTests
         {
             foreach (var whose in new[] { Own, Another })
             {
-                foreach (var entry in new[]
-                    { "connects", "subscribes", "unsubscribes", "runs a member", "disposes", "delivers a value" })
+                foreach (var entry in Entries)
                 {
                     // A codec runs only for an exporter that has its sink, and a second sink is another fault.
                     if (entry == "connects" && site == Codec && whose == Own)
@@ -60,8 +69,97 @@ public sealed class ValueCodeTests
         var connects = entry == "connects";
         var own = new Screen(connect: !(connects && whose == Own));
         var target = whose == Own ? own : new Screen(connect: !connects);
+        var (attempt, nothingHappened, afterwards) = Attempt(host, target, entry);
 
-        // What the value code attempts, and how the test sees afterwards that it did nothing.
+        if (site == Codec && own.Exporter.SubscribedCount == 0)
+            own.Exporter.Subscribe(Inline);
+        var subscribed = target.Exporter.SubscribedCount;
+        var escaped = Record.Exception(() => RunValueCode(own, site, attempt));
+
+        // The fault is raised where the call was made, and nothing is thrown to the value code or to its caller.
+        Assert.Null(escaped);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(Refused, fault.Message);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Equal(subscribed, target.Exporter.SubscribedCount);
+        nothingHappened();
+
+        // The value code ended, so the same exporter is called again without a fault.
+        own.Exporter.Run(Plain, NoValue);
+        Assert.Contains("Plain", own.ViewModel.Calls);
+        Assert.Single(host.Sink.Faults);
+        afterwards();
+    }
+
+    public static TheoryData<string, string, string> CallsInsideTryPost()
+    {
+        var calls = new TheoryData<string, string, string>();
+        foreach (var entry in Entries)
+        {
+            foreach (var posted in new[] { "a turn", "work" })
+            {
+                foreach (var then in new[] { nameof(PostMode.Queues), nameof(PostMode.Refuses), nameof(PostMode.Throws) })
+                    calls.Add(entry, posted, then);
+            }
+        }
+
+        return calls;
+    }
+
+    [Theory]
+    [MemberData(nameof(CallsInsideTryPost))]
+    public void A_call_into_an_exporter_from_inside_the_dispatchers_TryPost_is_a_fault_and_does_nothing(
+        string entry,
+        string posted,
+        string then)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: entry != "connects");
+        var (attempt, nothingHappened, afterwards) = Attempt(host, screen, entry);
+        var log = new List<string>();
+
+        // The dispatcher's TryPost calls into the exporter, and then queues the action, refuses it, or throws.
+        host.Dispatcher.Mode = Enum.Parse<PostMode>(then);
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            attempt();
+        };
+        var subscribed = screen.Exporter.SubscribedCount;
+        var escaped = Record.Exception(() =>
+        {
+            if (posted == "a turn")
+                host.Loop.Enqueue(new LoggingEntry("entry", log));
+            else
+                host.Loop.Post(() => log.Add("work"));
+        });
+
+        // The fault is raised where the call was made, and nothing is thrown to the dispatcher or to what posted.
+        Assert.Null(escaped);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(RefusedInsideTryPost, fault.Message);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Equal(subscribed, screen.Exporter.SubscribedCount);
+        nothingHappened();
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal(then != nameof(PostMode.Queues), host.Loop.IsStopped);
+        host.Dispatcher.RunPosted();
+        Assert.Empty(log);
+
+        // TryPost has returned, so the same exporter is called again without a fault.
+        screen.Exporter.Run(Plain, NoValue);
+        Assert.Contains("Plain", screen.ViewModel.Calls);
+        Assert.Single(host.Sink.Faults);
+        afterwards();
+    }
+
+    // What a call into an exporter attempts, how the test sees afterwards that it did nothing, and what the test checks
+    // once the call is allowed again.
+    private static (Action Attempt, Action NothingHappened, Action Afterwards) Attempt(
+        LoopHarness host,
+        Screen target,
+        string entry)
+    {
         Action attempt;
         Action nothingHappened;
         Action afterwards = () => { };
@@ -124,24 +222,7 @@ public sealed class ValueCodeTests
                 throw new ArgumentOutOfRangeException(nameof(entry));
         }
 
-        if (site == Codec && own.Exporter.SubscribedCount == 0)
-            own.Exporter.Subscribe(Inline);
-        var subscribed = target.Exporter.SubscribedCount;
-        var escaped = Record.Exception(() => RunValueCode(own, site, attempt));
-
-        // The fault is raised where the call was made, and nothing is thrown to the value code or to its caller.
-        Assert.Null(escaped);
-        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Equal(Refused, fault.Message);
-        Assert.Empty(host.Failures.Failures);
-        Assert.Equal(subscribed, target.Exporter.SubscribedCount);
-        nothingHappened();
-
-        // The value code ended, so the same exporter is called again without a fault.
-        own.Exporter.Run(Plain, NoValue);
-        Assert.Contains("Plain", own.ViewModel.Calls);
-        Assert.Single(host.Sink.Faults);
-        afterwards();
+        return (attempt, nothingHappened, afterwards);
     }
 
     [Theory]
@@ -270,6 +351,25 @@ public sealed class ValueCodeTests
         RunValueCode(screen, site, () => OtherThread.Run(() => screen.Exporter.Run(Plain, NoValue)));
 
         // The thread is checked first: the mark of value code is the loop thread's, and no other thread reads it.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith("An exporter was used on a thread other than its loop's.", fault.Message);
+        Assert.DoesNotContain("Plain", screen.ViewModel.Calls);
+    }
+
+    [Fact]
+    public void A_call_from_another_thread_while_the_loops_thread_is_inside_TryPost_is_the_fault_of_the_thread()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        host.Dispatcher.BeforePost = () =>
+        {
+            host.Dispatcher.BeforePost = null;
+            OtherThread.Run(() => screen.Exporter.Run(Plain, NoValue));
+        };
+
+        host.Loop.Post(() => { });
+
+        // The thread is checked first: the flag for TryPost is the loop thread's, and no other thread reads it.
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.StartsWith("An exporter was used on a thread other than its loop's.", fault.Message);
         Assert.DoesNotContain("Plain", screen.ViewModel.Calls);
@@ -425,11 +525,13 @@ public sealed class ValueCodeTests
     [InlineData("disposes the exporter")]
     [InlineData("unsubscribes the stream")]
     [InlineData("has the stream send a newer value")]
-    public void A_dispatcher_that_uses_the_exporter_as_it_takes_what_a_codec_made_wait_does_so_after_the_message(string does)
+    [InlineData("sets a state the screen watches")]
+    public void A_dispatcher_given_what_a_codec_made_wait_is_given_it_after_the_message_and_may_change_only_a_source(string does)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
         screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Subscribe(Count);
         host.Loop.Post(() => { });
         var log = new List<string>();
         var armed = false;
@@ -448,15 +550,19 @@ public sealed class ValueCodeTests
                 case "unsubscribes the stream":
                     screen.Exporter.Unsubscribe(Inline);
                     break;
-                default:
+                case "has the stream send a newer value":
+                    // The stream is not Oahu's own: it delivers to the exporter during the call that sends.
                     screen.ViewModel.Stream.Send(4);
+                    break;
+                default:
+                    screen.ViewModel.Count.Set(2);
                     break;
             }
         };
         screen.Exporter.Writing = Once(() =>
         {
             // The posted work arrives and waits. The loop posts it again, and the dispatcher's TryPost is code of the
-            // app: this one uses the exporter whose message is in progress.
+            // app: this one changes the screen whose message is in progress.
             host.Dispatcher.RunPosted();
             armed = true;
         });
@@ -465,21 +571,25 @@ public sealed class ValueCodeTests
         screen.ViewModel.Stream.Send(3);
 
         // Nothing of the app runs between the codec and the screen: the post comes once the screen has the message.
-        // So the screen receives no message of a stream it has closed, and no value after a newer one.
-        Assert.Equal("received", log[0]);
-        Assert.Equal(does, log[1]);
-        if (does == "has the stream send a newer value")
+        Assert.Equal(["received", does], log);
+        Assert.Equal([3], screen.Sink.Ints(Inline));
+        if (does == "sets a state the screen watches")
         {
-            Assert.Equal([3, 4], screen.Sink.Ints(Inline));
-        }
-        else
-        {
-            Assert.Equal(2, log.Count);
-            Assert.Equal([3], screen.Sink.Ints(Inline));
-            Assert.False(screen.ViewModel.Stream.IsObserved);
+            // A source changed inside TryPost queues, and the screen has the value in a later turn.
+            Assert.Empty(host.Sink.Faults);
+            host.Dispatcher.RunPosted();
+            Assert.Equal([1, 2], screen.Sink.Ints(Count));
+            Assert.Empty(host.Sink.Faults);
+            return;
         }
 
-        Assert.Empty(host.Sink.Faults);
+        // TryPost only queues: a call into an exporter from inside it is a fault, made where the call was, and does
+        // nothing. The stream is still subscribed, and the value sent there did not reach the screen.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(RefusedInsideTryPost, fault.Message);
+        Assert.True(screen.ViewModel.Stream.IsObserved);
+        Assert.Equal(2, screen.Exporter.SubscribedCount);
+        Assert.Empty(host.Failures.Failures);
     }
 
     [Theory]
