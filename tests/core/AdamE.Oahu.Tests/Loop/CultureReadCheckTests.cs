@@ -1,6 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Text;
 using AdamE.Oahu.Tests.Sources;
 using Xunit;
 using Xunit.v3;
@@ -9,7 +13,30 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class CultureReadCheckTests
 {
+    private const string App = "the app's";
+    private const string Oahu = "Oahu's";
+    private const string PassedOver = "passed over";
+
     private static readonly Assembly s_tests = typeof(CultureReadCheckTests).Assembly;
+
+    private static readonly Func<object, string> s_toString =
+        typeof(object).GetMethod(nameof(ToString))!.CreateDelegate<Func<object, string>>();
+
+    private static readonly Expression<Func<int, string>> s_compiled =
+        static value => value.ToString(CultureInfo.CurrentCulture).Trim();
+
+    private static readonly Func<Hides, string> s_hidesToString =
+        typeof(Hides).GetMethod(nameof(ToString), BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)!
+            .CreateDelegate<Func<Hides, string>>();
+
+    private static readonly MethodInfo s_convertToString =
+        typeof(Convert).GetMethod(nameof(Convert.ToString), [typeof(int)])!;
+
+    private static readonly MethodInfo s_formats =
+        typeof(CultureReadCheckTests).GetMethod(nameof(Formats), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    private static readonly MethodInfo s_stack =
+        typeof(CultureReadCheckTests).GetMethod(nameof(Stack), BindingFlags.Static | BindingFlags.NonPublic)!;
 
     [Fact]
     public void A_read_that_Oahus_code_asked_the_runtime_for_is_found()
@@ -93,30 +120,140 @@ public sealed class CultureReadCheckTests
         Assert.Empty(CultureReads.Take(id));
     }
 
-    [Fact]
-    public void A_method_that_only_has_the_name_of_a_records_is_judged_as_any_other()
+    [Theory]
+    [InlineData("a method of the tests", App, "its module is in the tests' assembly")]
+    [InlineData("a lambda of the tests", App, "the compiler puts it in a class of the tests' assembly")]
+    [InlineData(
+        "a method of the tests in a namespace named as the runtime's are",
+        App,
+        "its module is in the tests' assembly, whatever its namespace is called")]
+    [InlineData("a method of the runtime's", PassedOver, "its module is in an assembly of the runtime's folder")]
+    [InlineData("a compiled expression", App, "it has no type, and its module is in an assembly made as the app runs")]
+    [InlineData("a dynamic method owned by no type", App, "its module is in an assembly made as the app runs")]
+    [InlineData("a dynamic method owned by a type of the tests", App, "it has no type, and its module is the tests'")]
+    [InlineData("a dynamic method owned by a type of Oahu's", Oahu, "it has no type, and its module is Oahu's")]
+    [InlineData(
+        "a method of the runtime's called through reflection",
+        PassedOver,
+        "the method called, the runtime's reflection and the method it makes for the call are all in its modules")]
+    [InlineData(
+        "a method of the tests called through reflection",
+        App,
+        "the method called is nearer the read than the runtime's reflection, and its module is the tests'")]
+    [InlineData("an override of ToString", PassedOver, "it answers ToString")]
+    [InlineData("a method named ToString that overrides nothing", App, "it does not answer object's ToString")]
+    [InlineData("an override of Equals", App, "of object's methods only ToString asks for a value's text")]
+    [InlineData("a record", PassedOver, "the compiler wrote its member writer and its ToString")]
+    [InlineData("a record struct", PassedOver, "the compiler wrote its member writer and its ToString")]
+    [InlineData(
+        "a record whose author wrote the member writer",
+        PassedOver,
+        "the compiler wrote the ToString of the record the member writer is in")]
+    [InlineData(
+        "a record struct whose author wrote the member writer",
+        PassedOver,
+        "the compiler wrote the ToString of the record the member writer is in")]
+    [InlineData(
+        "a record whose author wrote ToString",
+        PassedOver,
+        "the compiler wrote the member writer, and the author's ToString is an override")]
+    [InlineData(
+        "a method of the member writer's name in a record, taking something else",
+        App,
+        "a member writer takes the builder, so this is a method of the tests like any other")]
+    [InlineData(
+        "a method of the member writer's name and parameter in a class that is no record",
+        App,
+        "the compiler wrote neither it nor the ToString of its class")]
+    [InlineData(
+        "a static method of the member writer's name and parameter, given as the callback",
+        App,
+        "the compiler wrote neither it nor a ToString of its class")]
+    public void Each_kind_of_frame_is_whose_the_model_says(string frame, string whose, string why)
     {
-        // The tests' own assembly stands in for Oahu's. This method writes no record's members, so it is the reader.
-        CultureReads.Watch("a test that does not exist", s_tests);
-        Assert.Equal("-1", PrintMembers(-1));
-        var found = CultureReads.Unwatch("a test that does not exist");
+        // Oahu's derived state calls the frame, and the frame formats a negative number with the thread's culture. So
+        // the frame is the nearest to the read that is not plainly the runtime's, and Oahu's own is the next one out.
+        var text = frame switch
+        {
+            "a method of the tests" => Derived(-1, Formats),
+            "a lambda of the tests" => Derived(-1, static value => value.ToString(CultureInfo.CurrentCulture).Trim()),
+            "a method of the tests in a namespace named as the runtime's are" =>
+                Derived(-1, Systematic.App.Formats.WithTheCultureOfTheThread),
+            "a method of the runtime's" => Derived(-1, (Func<int, string>)Convert.ToString),
+            "a compiled expression" => Derived(-1, s_compiled.Compile()),
+            "a dynamic method owned by no type" => Derived(-1, Generated(owner: null)),
+            "a dynamic method owned by a type of the tests" => Derived(-1, Generated(typeof(CultureReadCheckTests))),
+            "a dynamic method owned by a type of Oahu's" => Derived(-1, Generated(typeof(OahuState))),
+            "a method of the runtime's called through reflection" => CalledThroughReflection(s_convertToString),
+            "a method of the tests called through reflection" => CalledThroughReflection(s_formats),
+            "an override of ToString" => Printed(new Minus()),
+            "a method named ToString that overrides nothing" => Derived(new Hides(), s_hidesToString),
+            "an override of Equals" => Compared(),
+            "a record" => Printed(new Written(-1)),
+            "a record struct" => Printed(new WrittenStruct(-1)),
+            "a record whose author wrote the member writer" => Printed(new WriterByHand(-1)),
+            "a record struct whose author wrote the member writer" => Printed(new WriterByHandStruct(-1)),
+            "a record whose author wrote ToString" => Printed(new TextByHand(-1)),
+            "a method of the member writer's name in a record, taking something else" => Printed(new Helped(-1)),
+            "a method of the member writer's name and parameter in a class that is no record" =>
+                Printed(new NoRecord(-1)),
+            "a static method of the member writer's name and parameter, given as the callback" =>
+                Derived(new StringBuilder(), PrintMembers),
+            _ => throw new ArgumentException($"No frame is known as {frame}.", nameof(frame)),
+        };
+        Assert.Contains("-1", text, StringComparison.Ordinal);
 
-        Assert.Equal(
-            ["AdamE.Oahu.Tests.Loop.CultureReadCheckTests.PrintMembers read the culture's number format"],
-            found.Where(static read => read.EndsWith("number format", StringComparison.Ordinal)));
+        var found = CultureReads.Take(TestContext.Current.Test!.UniqueID)
+            .Where(static read => read.EndsWith(" read the culture's number format", StringComparison.Ordinal))
+            .ToArray();
+        var says = $"{frame} is {whose}: {why}";
+        switch (whose)
+        {
+            case App:
+                // It decides, and it is not Oahu's.
+                Assert.True(found.Length == 0, $"{says}. Found: {string.Join("; ", found)}");
+                break;
+            case PassedOver:
+                // The next frame out decides, and that is the derived state's, which called it. It is not named
+                // here: the lambda that calls the callback ends in that call, and compiled with a tail call it is no
+                // frame, so the method of the derived state that called the lambda is found in its place.
+                Assert.True(
+                    found is [var read] &&
+                        read.StartsWith("AdamE.Oahu.", StringComparison.Ordinal) &&
+                        !read.StartsWith("AdamE.Oahu.Tests.", StringComparison.Ordinal),
+                    $"{says}. Found: {string.Join("; ", found)}");
+                break;
+            case Oahu:
+                // It decides, and it is found by its own name.
+                Assert.True(
+                    found is ["Formats, a method with no type in AdamE.Oahu, read the culture's number format"],
+                    $"{says}. Found: {string.Join("; ", found)}");
+                break;
+            default:
+                Assert.Fail($"No frame is {whose}.");
+                break;
+        }
     }
 
     [Fact]
-    public void Code_of_the_apps_is_the_apps_whatever_its_namespace_is_called()
+    public void The_method_the_runtime_makes_for_a_call_through_reflection_is_the_runtimes()
     {
-        using var host = new LoopHarness();
-        var source = new StateSource<int>(-1);
+        // The row of the table above passes whether or not the runtime made a method for the call: it calls a method
+        // through its own code the first times. So this looks at the frame itself. Each stack starts at the caller of
+        // the method called, and the tests' assembly stands in for Oahu's.
+        StackTrace? made = null;
+        for (var call = 0; call < 16 && made is null; call++)
+        {
+            var stack = CallsThroughReflection();
+            if (stack.GetFrame(0)?.GetMethod() is { DeclaringType: null })
+                made = stack;
+        }
 
-        // The namespace begins as the runtime's namespaces do. What decides is whose assembly the code is in.
-        var text = OahuState.Derive(source, Systematic.App.Formats.WithTheCultureOfTheThread);
-        Assert.Equal("-1", text.Current);
-
-        Assert.Empty(CultureReads.Take(TestContext.Current.Test!.UniqueID));
+        Assert.NotNull(made);
+        Assert.Same(typeof(object).Assembly, made.GetFrame(0)!.GetMethod()!.Module.Assembly);
+        Assert.Equal(
+            "AdamE.Oahu.Tests.Loop.CultureReadCheckTests.CallsThroughReflection",
+            CultureReads.Reader(made, s_tests));
     }
 
     [Theory]
@@ -279,8 +416,74 @@ public sealed class CultureReadCheckTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
 
+    // Oahu calls the callback itself: no frame of the tests is between the derived state's and the callback's.
+    private static string Derived<T>(T value, Func<T, string> callback)
+    {
+        using var host = new LoopHarness();
+        return OahuState.Derive(new StateSource<T>(value), callback).Current;
+    }
+
+    // Oahu calls the value's ToString itself. The delegate is object's ToString, which C# cannot write as a method
+    // group for a parameter, so the override is the callback.
+    private static string Printed(object value) => Derived(value, s_toString);
+
+    // Oahu compares the value it is given with the one it holds, through the runtime's comparer.
+    private static string Compared()
+    {
+        using var host = new LoopHarness();
+        var asked = new StrongBox<string>("It was not compared.");
+        var source = new StateSource<Weighed>(new Weighed(asked));
+        source.Set(new Weighed(asked));
+        return asked.Value!;
+    }
+
+    // Oahu calls the runtime's reflection itself, which calls the method. More than once, so that the runtime has
+    // made a method for the call if it makes one.
+    private static string CalledThroughReflection(MethodInfo method)
+    {
+        using var host = new LoopHarness();
+        var value = new StateSource<object?>(null);
+        var arguments = new StateSource<object?[]?>([1]);
+        var text = OahuState.Derive(value, arguments, method.Invoke);
+        for (var argument = 2; argument < 8; argument++)
+        {
+            Assert.NotNull(text.Current);
+            arguments.Set([argument]);
+        }
+
+        arguments.Set([-1]);
+        return (string)text.Current!;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static string PrintMembers(int value) => value.ToString(CultureInfo.CurrentCulture);
+    private static StackTrace CallsThroughReflection() => (StackTrace)s_stack.Invoke(null, null)!;
+
+    // The stack from the caller of this method outwards.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static StackTrace Stack() => new(skipFrames: 1, fNeedFileInfo: false);
+
+    // The number is formatted before the method's last call, here and in the other frames of the table that decide:
+    // a method that ended in the call that reads the culture could be left with a tail call, and be no frame.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Formats(int value) => value.ToString(CultureInfo.CurrentCulture).Trim();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string PrintMembers(StringBuilder builder) =>
+        builder.Append((-1).ToString(CultureInfo.CurrentCulture)).ToString();
+
+    // A method made as the app runs, which formats its argument with the thread's culture.
+    private static Func<int, string> Generated(Type? owner)
+    {
+        var method = owner is null
+            ? new DynamicMethod("Formats", typeof(string), [typeof(int)])
+            : new DynamicMethod("Formats", typeof(string), [typeof(int)], owner, skipVisibility: true);
+        var code = method.GetILGenerator();
+        code.Emit(OpCodes.Ldarga_S, (byte)0);
+        code.Emit(OpCodes.Call, typeof(int).GetMethod(nameof(ToString), Type.EmptyTypes)!);
+        code.Emit(OpCodes.Callvirt, typeof(string).GetMethod(nameof(string.Trim), Type.EmptyTypes)!);
+        code.Emit(OpCodes.Ret);
+        return method.CreateDelegate<Func<int, string>>();
+    }
 
     private static void Read(string what)
     {
@@ -303,6 +506,91 @@ public sealed class CultureReadCheckTests
             default:
                 Assert.Fail($"No read is known for {what}.");
                 break;
+        }
+    }
+
+    private sealed class Minus
+    {
+        public override string ToString() => (-1).ToString(CultureInfo.CurrentCulture).Trim();
+    }
+
+    private sealed class Hides
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public new string ToString() => (-1).ToString(CultureInfo.CurrentCulture).Trim();
+    }
+
+    private sealed class Weighed(StrongBox<string> asked)
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override bool Equals(object? obj)
+        {
+            asked.Value = (-1).ToString(CultureInfo.CurrentCulture);
+            return ReferenceEquals(this, obj);
+        }
+
+        public override int GetHashCode() => 0;
+    }
+
+    private record Written(int Value);
+
+    private readonly record struct WrittenStruct(int Value);
+
+    private record WriterByHand(int Value)
+    {
+        protected virtual bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(Value.ToString(CultureInfo.CurrentCulture));
+            return true;
+        }
+    }
+
+    private readonly record struct WriterByHandStruct(int Value)
+    {
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(Value.ToString(CultureInfo.CurrentCulture));
+            return true;
+        }
+    }
+
+    private sealed record TextByHand(int Value)
+    {
+        public override string ToString()
+        {
+            var text = new StringBuilder();
+            PrintMembers(text);
+            return text.ToString();
+        }
+    }
+
+    // A record whose member writer has a helper of its own name.
+    private sealed record Helped(int Value)
+    {
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(PrintMembers(Value));
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static string PrintMembers(int value) => value.ToString(CultureInfo.CurrentCulture).Trim();
+    }
+
+    private sealed class NoRecord(int value)
+    {
+        public override string ToString()
+        {
+            var text = new StringBuilder();
+            PrintMembers(text);
+            return text.ToString();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(value.ToString(CultureInfo.CurrentCulture));
+            return builder.Length > 0;
         }
     }
 }
