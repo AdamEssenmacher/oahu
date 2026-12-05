@@ -17,6 +17,10 @@ public sealed class ExporterTests
     private const int Other = 6;
     private const int Custom = 7;
     private const int Replays = 8;
+    private const int NoSource = 9;
+    private const int NoList = 10;
+    private const int NoWriter = 11;
+    private const int NoRowWriter = 12;
 
     [Fact]
     public void Subscribing_to_a_state_sends_its_value_before_the_call_returns()
@@ -439,6 +443,10 @@ public sealed class ExporterTests
     [InlineData("twice")]
     [InlineData("unknown")]
     [InlineData("null")]
+    [InlineData("no source")]
+    [InlineData("no list")]
+    [InlineData("no writer")]
+    [InlineData("no row writer")]
     [InlineData("before connect")]
     [InlineData("after dispose")]
     [InlineData("connect twice")]
@@ -461,6 +469,18 @@ public sealed class ExporterTests
                 break;
             case "null":
                 screen.Exporter.Subscribe(Null);
+                break;
+            case "no source":
+                screen.Exporter.Subscribe(NoSource);
+                break;
+            case "no list":
+                screen.Exporter.Subscribe(NoList);
+                break;
+            case "no writer":
+                screen.Exporter.Subscribe(NoWriter);
+                break;
+            case "no row writer":
+                screen.Exporter.Subscribe(NoRowWriter);
                 break;
             case "before connect":
                 screen.Exporter.Subscribe(Count);
@@ -498,6 +518,12 @@ public sealed class ExporterTests
                 "exporter opened nothing for it.",
             "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
                 "the exporter opened nothing for it.",
+            "no source" => $"Stream {NoSource} has no source: the view model's stream is null. A stream of a contract " +
+                "is never null.",
+            "no list" => $"Stream {NoList} has no source: the view model's keyed list is null. A stream of a contract " +
+                "is never null.",
+            "no writer" => $"Stream {NoWriter} has no writer: the exporter gave Forward a null one.",
+            "no row writer" => $"Stream {NoRowWriter} has no writer: the exporter gave ForwardList a null one.",
             "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
             "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
             "connect twice" => "The exporter already has its sink. A screen has one sink.",
@@ -506,6 +532,29 @@ public sealed class ExporterTests
             _ => throw new ArgumentOutOfRangeException(nameof(rule)),
         };
         Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Forwarding_outside_OpenStream_is_thrown_to_the_code_that_called_and_is_no_fault(bool withSource)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // No call from the native side is in progress to end, so nothing would raise a fault thrown here: the caller
+        // is told, whatever else is wrong with what it passed.
+        var forward = Record.Exception(() => screen.Exporter.ForwardOutsideOpenStream(withSource));
+        var forwardList = Record.Exception(() => screen.Exporter.ForwardListOutsideOpenStream(withSource));
+
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forward).Message);
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forwardList).Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
     }
 
     [Fact]
@@ -789,8 +838,18 @@ public sealed class ExporterTests
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
             Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteCount(value)),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
+            NoSource => Forward<int>(stream, null!, static (writer, value) => writer.WriteInt(value)),
+            NoList => ForwardList<Row>(stream, null!, WriteRow),
+            NoWriter => Forward(stream, viewModel.Count, null!),
+            NoRowWriter => ForwardList(stream, viewModel.Rows, null!),
             _ => null,
         };
+
+        public IDisposable ForwardOutsideOpenStream(bool withSource) =>
+            Forward(Count, withSource ? viewModel.Count : null!, static (writer, value) => writer.WriteInt(value));
+
+        public IDisposable ForwardListOutsideOpenStream(bool withList) =>
+            ForwardList(Rows, withList ? viewModel.Rows : null!, WriteRow);
 
         // Members are tested in ExporterMemberTests.
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)

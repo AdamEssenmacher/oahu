@@ -333,7 +333,10 @@ public abstract class OahuExporter : IDisposable
     protected abstract IDisposable? OpenStream(int stream);
 
     /// <summary>Subscribes to a state, an editable or events, and sends each value it delivers to the sink.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="source"/> or <paramref name="write"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The stream's value type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="source">The view model's stream.</param>
@@ -341,13 +344,22 @@ public abstract class OahuExporter : IDisposable
     /// <returns>The subscription, for <see cref="OpenStream"/> to return.</returns>
     protected IDisposable Forward<T>(int stream, IObservable<T> source, Action<OahuWriter, T> write)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(write);
-        return source.Subscribe(new ValueObserver<T>(this, Opening(), stream, write));
+        // First, so that outside OpenStream the caller is told that: no call from the native side is in progress there
+        // to raise a fault thrown here.
+        var subscription = Opening();
+        if (source is null)
+            throw NoSource(stream, "stream");
+        if (write is null)
+            throw NoWriter(stream, nameof(Forward));
+
+        return source.Subscribe(new ValueObserver<T>(this, subscription, stream, write));
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="list"/> or <paramref name="writeRow"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The list's row type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="list">The view model's keyed list.</param>
@@ -356,9 +368,13 @@ public abstract class OahuExporter : IDisposable
     protected IDisposable ForwardList<T>(int stream, IOahuKeyedList<T> list, Action<OahuWriter, T> writeRow)
         where T : IOahuKeyed
     {
-        ArgumentNullException.ThrowIfNull(list);
-        ArgumentNullException.ThrowIfNull(writeRow);
-        return list.Subscribe(new BatchObserver<T>(this, Opening(), stream, writeRow));
+        var subscription = Opening();
+        if (list is null)
+            throw NoSource(stream, "keyed list");
+        if (writeRow is null)
+            throw NoWriter(stream, nameof(ForwardList));
+
+        return list.Subscribe(new BatchObserver<T>(this, subscription, stream, writeRow));
     }
 
     /// <summary>Calls the method a member's number names, with <c>Call</c> or <c>CallTask</c>.</summary>
@@ -667,6 +683,15 @@ public abstract class OahuExporter : IDisposable
 
     private Subscription Opening() =>
         _opening ?? throw new InvalidOperationException("Forward and ForwardList are called from OpenStream only.");
+
+    // The faults for a null given to Forward or ForwardList. They are thrown inside OpenStream, where Subscribe raises
+    // whatever is thrown, and only a fault of Oahu's own type has its message printed when the app ends: the type of
+    // an ArgumentNullException alone says neither the rule nor the stream.
+    private static OahuFaultException NoSource(int stream, string kind) =>
+        new($"Stream {stream} has no source: the view model's {kind} is null. A stream of a contract is never null.");
+
+    private static OahuFaultException NoWriter(int stream, string method) =>
+        new($"Stream {stream} has no writer: the exporter gave {method} a null one.");
 
     // Checks the caller and marks the start of a call from the native side. False when the caller is on another
     // thread, or is code that reads or writes a value: the check reported that fault, and the call does nothing.
