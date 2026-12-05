@@ -63,7 +63,28 @@ public sealed class SourceAndCompiledTests
         // struct's private field is refused there as in source. Its private stored property is not shown, and the field
         // behind it is the compiler's.
         ["a private stored property of a record struct"] = NoProblem,
+        ["a private setter on a record struct"] = NoProblem,
+        ["a private field-like event"] = NoProblem,
+        ["an indexer with a private setter"] = NoProblem,
         ["a partial property that stores through the field keyword"] = NoProblem,
+
+        // What is internal or private protected is shown no more than what is private, without friend access.
+        ["an internal field"] = NoProblem,
+        ["an internal stored property"] = NoProblem,
+        ["a private protected field of a union"] = NoProblem,
+        ["a redeclared positional property that is internal"] = NoProblem,
+        ["a case parameter named like an internal property it inherits"] = NoProblem,
+
+        // Of a property with one accessor that is not shown, the other is: a getter the compiler wrote is storage, and
+        // an init accessor the record declares is one.
+        ["a stored property with an internal init accessor"] = ["IScreen: OAHU025"],
+        ["a stored property with an internal getter"] = ["IScreen: OAHU002"],
+
+        // A member that implements an interface's explicitly is private.
+        ["a setter that implements an interface's explicitly"] = NoProblem,
+
+        // A Deconstruct that is not shown is not one a reader could take for the compiler's.
+        ["a private Deconstruct marked as the compiler's"] = NoProblem,
         ["a stored EqualityContract"] = NoProblem,
         ["a copy constructor of its own"] = NoProblem,
         ["a property that stores through the field keyword"] = NoProblem,
@@ -80,6 +101,20 @@ public sealed class SourceAndCompiledTests
         ["a Deconstruct with renamed parameters"] = ["IScreen: OAHU002 OAHU025 OAHU028"],
         ["a Deconstruct that differs in nullability"] = ["IScreen: OAHU002 OAHU025 OAHU028"],
     };
+
+    // What is internal to the types' assembly, or private protected, is shown to a friend of it. So with friend access
+    // each of these is read over a compiled assembly as it is in source.
+    private static readonly string[] ShownToAFriend =
+    [
+        "an internal setter",
+        "an internal field",
+        "an internal stored property",
+        "a private protected field of a union",
+        "a redeclared positional property that is internal",
+        "a case parameter named like an internal property it inherits",
+        "a stored property with an internal init accessor",
+        "a stored property with an internal getter",
+    ];
 
     // The contract's assembly has to be a friend of the types' assembly for these to compile.
     private static readonly string[] OverAFriend = ["a record nested as protected internal"];
@@ -102,6 +137,53 @@ public sealed class SourceAndCompiledTests
             Assert.Equal(expected, Rules(Over(what, source, reference)));
     }
 
+    // An editor hands the compiler a referenced project itself, with its syntax and every member, where a build hands
+    // it the project's reference assembly. A type the compilation does not declare is read as the reference assembly
+    // shows it, however it comes, so that an editor and a build find the same rules broken: what decides whether a
+    // contract has an exporter is the build. So over a referenced project a contract has the problems it has over the
+    // reference assembly, each with the same rule and message in the same place, and the same model. With friend access
+    // the reference assembly shows what is internal too, and so does the reading of the project.
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public void A_contract_has_the_same_problems_over_a_referenced_project_as_over_its_reference_assembly(string what, string source)
+    {
+        foreach (var friend in new[] { false, true }.Where(friend => friend || !OverAFriend.Contains(what)))
+        {
+            var overReference = Problems(ContractModelTests.OverCompiledTypes(source, reference: true, friend, Parse));
+
+            Assert.Equal(overReference, Problems(ContractModelTests.OverCompiledTypes(source, reference: false, friend, Parse)));
+            Assert.Equal(overReference, Problems(ContractModelTests.OverCompiledTypes(source, reference: false, friend, Parse, project: true)));
+        }
+    }
+
+    [Fact]
+    public void What_is_internal_is_read_over_a_friend_as_it_is_in_source()
+    {
+        foreach (var what in ShownToAFriend)
+        {
+            var source = All.Single(broken => broken.What == what).Source;
+            var inSource = Rules(Compile(source));
+            Assert.NotEqual(inSource, InCompiledOnly[what]);
+
+            foreach (var reference in new[] { false, true })
+                Assert.Equal(inSource, Rules(ContractModelTests.OverCompiledTypes(source, reference, friend: true, Parse)));
+            Assert.Equal(inSource, Rules(ContractModelTests.OverCompiledTypes(source, reference: false, friend: true, Parse, project: true)));
+        }
+    }
+
+    // Each contract's signature, or else its problems: rule, place in the contract's source, and message.
+    private static string[] Problems(Compilation compilation)
+    {
+        var values = ContractValues.Create(compilation)!;
+        return [.. values.Contracts(TestContext.Current.CancellationToken).SelectMany(contract =>
+        {
+            var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+            return problems
+                .Select(problem => $"{contract.Name}: {problem.Rule} at {problem.Place(contract, compilation).Location.SourceSpan}: {problem.Message}")
+                .Append($"{contract.Name}: {model?.Signature}");
+        }).Order(StringComparer.Ordinal)];
+    }
+
     [Fact]
     public void The_sources_left_out_are_those_whose_contract_is_nested_in_a_type()
     {
@@ -116,7 +198,8 @@ public sealed class SourceAndCompiledTests
     }
 
     // A broken source's readings: all of it in source and, unless its contract is nested in a type, the contract in
-    // source over the rest compiled, as an assembly and as a reference assembly.
+    // source over the rest compiled, as an assembly and as a reference assembly, and over the rest as a referenced
+    // project.
     internal static IEnumerable<CSharpCompilation> Readings(string what, string source)
     {
         yield return Compile(source);
@@ -125,6 +208,7 @@ public sealed class SourceAndCompiledTests
 
         yield return Over(what, source, reference: false);
         yield return Over(what, source, reference: true);
+        yield return ContractModelTests.OverCompiledTypes(source, reference: false, OverAFriend.Contains(what), Parse, project: true);
     }
 
     private static CSharpCompilation Over(string what, string source, bool reference) =>

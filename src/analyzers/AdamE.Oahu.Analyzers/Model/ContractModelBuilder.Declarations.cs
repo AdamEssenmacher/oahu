@@ -10,7 +10,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>
 /// The rules for the declarations of the records, unions and enums a contract uses: each is checked once, when it is
-/// first reached. Some can be checked in source only, as a compiled assembly does not record what they are about.
+/// first reached. Some are checked only on a type the compilation declares, as a compiled assembly does not record
+/// what they are about, and any other type is read as a compiled assembly shows it.
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
@@ -19,7 +20,7 @@ internal sealed partial class ContractModelBuilder
         CheckAccessible(type);
 
         // The other rules of a record or a union whose fields cannot be read wait until they can be.
-        if (kind != NamedKind.Enum && ContractValues.Unreadable(type) is { } unreadable)
+        if (kind != NamedKind.Enum && _values.Unreadable(type, _cancellationToken) is { } unreadable)
         {
             Problem(ContractRules.OnePrimaryConstructor, type, unreadable);
             return;
@@ -152,11 +153,14 @@ internal sealed partial class ContractModelBuilder
         CheckCaseOrder(union, cases);
     }
 
-    // From source only: a compiled assembly does not record in which declaration of a partial union a case was, or that
-    // a case was partial. The cases belong in the union's declaration with its parameter list, or else in the one with
-    // the most cases: a case anywhere else is the one in the wrong place.
+    // Of a union the compilation declares only: a compiled assembly does not record in which declaration of a partial
+    // union a case was, or that a case was partial. The cases belong in the union's declaration with its parameter list,
+    // or else in the one with the most cases: a case anywhere else is the one in the wrong place.
     private void CheckCaseOrder(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
+        if (!_values.Declares(union))
+            return;
+
         foreach (var @case in cases.Where(@case => @case.DeclaringSyntaxReferences.Length > 1))
         {
             Problem(ContractRules.CaseOrder, @case,
@@ -188,16 +192,16 @@ internal sealed partial class ContractModelBuilder
     // The rules of a record's own declaration: a record, a union's abstract record or a union's case.
     private void CheckRecord(INamedTypeSymbol record, INamedTypeSymbol? union)
     {
-        if (ContractValues.Unreadable(record) is { } unreadable)
+        if (_values.Unreadable(record, _cancellationToken) is { } unreadable)
         {
             Problem(ContractRules.OnePrimaryConstructor, record, unreadable);
             return;
         }
 
-        var positional = ContractValues.PositionalParameters(record, _cancellationToken);
+        var positional = _values.PositionalParameters(record, _cancellationToken);
         var unionPositional = union is null
             ? ImmutableArray<IParameterSymbol>.Empty
-            : ContractValues.PositionalParameters(union, _cancellationToken);
+            : _values.PositionalParameters(union, _cancellationToken);
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
 
         // The compiler writes a set accessor for each field of a record struct that is not readonly, and this covers them.
@@ -208,7 +212,7 @@ internal sealed partial class ContractModelBuilder
                 "changes once it is built: declare it a readonly record struct.");
         }
 
-        foreach (var member in record.GetMembers())
+        foreach (var member in _values.Members(record))
         {
             if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
             {
@@ -220,7 +224,7 @@ internal sealed partial class ContractModelBuilder
             if (member.IsStatic)
                 continue;
 
-            if (member is IPropertySymbol { SetMethod: { } setter } settable && !IsGenerated(settable, positional))
+            if (member is IPropertySymbol settable && _values.Setter(settable) is { } setter && !IsGenerated(settable, positional))
             {
                 var name = settable.IsIndexer ? $"The indexer of {record.Name}" : $"{record.Name}.{settable.Name}";
                 if (setter.IsInitOnly)
@@ -244,7 +248,7 @@ internal sealed partial class ContractModelBuilder
                         $"{record.Name} declares the field {field.Name}. All of a record's state is in its primary " +
                         "constructor's parameters: compute anything else with a property that has a body.");
                     break;
-                case IEventSymbol { IsAbstract: false, AddMethod: { } add } @event when add.IsImplicitlyDeclared || IsCompilerGenerated(add):
+                case IEventSymbol { IsAbstract: false, AddMethod: { } add } @event when _values.Marks(add, _cancellationToken):
                     Problem(ContractRules.RecordState, @event,
                         $"{record.Name} declares the field-like event {@event.Name}, which keeps its handlers in a field " +
                         "that record equality compares. All of a record's state is in its primary constructor's parameters.");
@@ -271,13 +275,13 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        // From source only, as a compiled assembly may omit a private constructor: the compiler writes the copy
-        // constructor that `with` uses unless the record declares one, which takes its own type by value. One that takes
-        // it by reference is another overload, and the compiler still writes its own.
-        if (record.TypeKind == TypeKind.Class)
+        // Of a record the compilation declares only, as a compiled assembly may omit a private constructor: the compiler
+        // writes the copy constructor that `with` uses unless the record declares one, which takes its own type by value.
+        // One that takes it by reference is another overload, and the compiler still writes its own.
+        if (record.TypeKind == TypeKind.Class && _values.Declares(record))
         {
             foreach (var copy in record.InstanceConstructors.Where(constructor =>
-                !constructor.IsImplicitlyDeclared && !constructor.DeclaringSyntaxReferences.IsEmpty &&
+                !constructor.IsImplicitlyDeclared &&
                 constructor.Parameters.Length == 1 && constructor.Parameters[0].RefKind == RefKind.None &&
                 Is(constructor.Parameters[0].Type, record)))
             {
@@ -291,16 +295,17 @@ internal sealed partial class ContractModelBuilder
 
         // A positional parameter has no modifier, as a method's parameter has none. The compiler copies the argument into
         // the field whatever the modifier, so in and ref readonly give a record nothing, and generated code passes each
-        // field as a plain argument. In source the parameter says how it is taken. A compiled assembly gives the fields
-        // from Deconstruct, so there the constructor that takes them says it: the one a plain argument would choose.
+        // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
+        // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
+        // would choose.
         bool Takes(IMethodSymbol constructor) =>
             constructor.Parameters.Length == positional.Length &&
             constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
                 input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
                 SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
-        var taken = !record.DeclaringSyntaxReferences.IsEmpty
+        var taken = _values.Declares(record)
             ? positional
-            : record.InstanceConstructors.Where(Takes)
+            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
                 .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
@@ -339,16 +344,16 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // Whether the property is the one the compiler generated from one of the record's positional parameters. In source,
-    // the parameter declares it. In a compiled assembly it has the shape of one, as ContractValues says, and the name and
-    // type of a field; a case's is its own only if it inherits no property of that name, or overrides an abstract one.
-    // One an author declared with that same shape is not told apart there.
+    // Whether the property is the one the compiler generated from one of the record's positional parameters. In a
+    // record the compilation declares, the parameter declares it. In any other it has the shape of one, as
+    // ContractValues says, and the name and type of a field; a case's is its own only if it inherits no property of that
+    // name, or overrides an abstract one. One an author declared with that same shape is not told apart there.
     private bool IsGenerated(IPropertySymbol property, ImmutableArray<IParameterSymbol> positional)
     {
-        if (!property.DeclaringSyntaxReferences.IsEmpty)
+        if (_values.Declares(property.ContainingType))
             return property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(_cancellationToken) is ParameterSyntax);
 
-        if (!ContractValues.HasPositionalPropertyShape(property))
+        if (!_values.HasPositionalPropertyShape(property, _cancellationToken))
             return false;
 
         for (var parent = property.ContainingType.BaseType; parent is { IsRecord: true }; parent = parent.BaseType)
@@ -366,13 +371,13 @@ internal sealed partial class ContractModelBuilder
             SymbolEqualityComparer.IncludeNullability.Equals(parameter.Type, property.Type));
     }
 
-    // Whether a property has storage of its own. In source: an accessor without a body, or the field keyword, which an
-    // initializer needs too. In a compiled assembly: a generated getter. A consumer does not see the private backing field, so there a
-    // property that stores through the field keyword looks computed.
+    // Whether a property has storage of its own. In a record the compilation declares: an accessor without a body, or
+    // the field keyword, which an initializer needs too. In any other: a getter the compiler wrote. A consumer does not
+    // see the private backing field, so there a property that stores through the field keyword looks computed.
     private bool HasStorage(IPropertySymbol property)
     {
-        if (property.DeclaringSyntaxReferences.IsEmpty)
-            return IsCompilerGenerated(property.GetMethod);
+        if (!_values.Declares(property.ContainingType))
+            return _values.Marks(_values.Getter(property), _cancellationToken);
 
         // A partial property's accessors are written in its implementation: its other declaration has none with a body.
         return (property.PartialImplementationPart ?? property).DeclaringSyntaxReferences.Any(reference =>
@@ -386,12 +391,12 @@ internal sealed partial class ContractModelBuilder
         symbol is not null && symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 
-    // From source only. Compiled code tells a record's fields by the Deconstruct the compiler writes for a record with
-    // fields, and marks [CompilerGenerated]. The compiler writes none when the record declares one with the same types,
-    // whatever its parameters are named, and no Deconstruct of the author's may carry the mark.
+    // Of a record the compilation declares only. Compiled code tells a record's fields by the Deconstruct the compiler
+    // writes for a record with fields, and marks [CompilerGenerated]. The compiler writes none when the record declares
+    // one with the same types, whatever its parameters are named, and no Deconstruct of the author's may carry the mark.
     private void CheckDeconstruct(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional)
     {
-        if (record.DeclaringSyntaxReferences.IsEmpty)
+        if (!_values.Declares(record))
             return;
 
         var deconstructs = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method => !method.IsStatic).ToArray();
@@ -413,15 +418,15 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // The property the compiler writes for a record class's equality, which has no storage: implicitly declared in
-    // source, and marked in a compiled assembly. A record struct has none, and a property of that name declared on a
-    // record is checked like any other.
-    private static bool IsCompilersEqualityContract(IPropertySymbol property) =>
+    // The property the compiler writes for a record class's equality, which has no storage: implicitly declared in a
+    // record the compilation declares, and marked in any other. A record struct has none, and a property of that name
+    // declared on a record is checked like any other.
+    private bool IsCompilersEqualityContract(IPropertySymbol property) =>
         property.Name == "EqualityContract" &&
-        (property.IsImplicitlyDeclared || property.DeclaringSyntaxReferences.IsEmpty && IsCompilerGenerated(property));
+        (_values.Declares(property.ContainingType) ? property.IsImplicitlyDeclared : _values.Marks(property, _cancellationToken));
 
     // A case takes each of its union's parameters, with its name and type, and passes exactly that parameter. Whether it
-    // passes it is seen in source only.
+    // passes it is seen only in a case the compilation declares.
     private void CheckCaseParameters(
         INamedTypeSymbol union,
         ImmutableArray<IParameterSymbol> unionPositional,
@@ -443,7 +448,7 @@ internal sealed partial class ContractModelBuilder
         foreach (var parameter in casePositional.Where(own => !unionPositional.Any(inherited => inherited.Name == own.Name)))
         {
             // An abstract one is overridden by the parameter's property, or the case does not compile.
-            if (union.GetMembers(parameter.Name).Any(member => !member.IsStatic && !member.IsAbstract &&
+            if (_values.Members(union).Any(member => member.Name == parameter.Name && !member.IsStatic && !member.IsAbstract &&
                 member is IPropertySymbol or IFieldSymbol && member.DeclaredAccessibility is not Accessibility.Private))
             {
                 Problem(ContractRules.DerivedRecords, parameter,
@@ -452,7 +457,7 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (unionPositional.IsEmpty)
+        if (unionPositional.IsEmpty || !_values.Declares(@case))
             return;
 
         foreach (var reference in @case.DeclaringSyntaxReferences)

@@ -595,7 +595,7 @@ internal sealed partial class ContractModelBuilder
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
             kind = NamedKind.Enum;
-        else if (ContractValues.IsRecord(type))
+        else if (_values.IsRecord(type, _cancellationToken))
         {
             if (type.IsGenericType)
             {
@@ -638,7 +638,7 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type)));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -667,7 +667,7 @@ internal sealed partial class ContractModelBuilder
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed)
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -691,7 +691,7 @@ internal sealed partial class ContractModelBuilder
                 {
                     if (_read.Count == _holders.Length)
                         return null;
-                    _parameters = ContractValues.PositionalParameters(_holders[_read.Count], cancellationToken);
+                    _parameters = values.PositionalParameters(_holders[_read.Count], cancellationToken);
                     _next = 0;
                 }
 

@@ -1111,18 +1111,24 @@ public sealed class ContractModelTests
     private static ContractModel FromCompiledTypes(string source, bool reference = false) =>
         Model(OverCompiledTypes(source, reference));
 
-    // A contract's readings: over the types it uses in source, over the same types in a compiled assembly, and over
-    // them in its reference assembly, which is what a build hands the compiler for a referenced project.
+    // A contract's readings: over the types it uses in source, over the same types in a compiled assembly, over them
+    // in its reference assembly, which is what a build hands the compiler for a referenced project, and over them in
+    // that project itself, which is what an editor hands it.
     private static ContractModel[] Readings(string source) =>
-        [FromSource(source), FromCompiledTypes(source), FromCompiledTypes(source, reference: true)];
+    [
+        FromSource(source), FromCompiledTypes(source), FromCompiledTypes(source, reference: true),
+        Model(OverCompiledTypes(source, project: true)),
+    ];
 
     // A contract where the analyzer and the C# generator read one: the interface in source, in a compilation that
     // refers to an assembly compiled from every other type the source declares, or to that assembly's reference
     // assembly. A contract is not read from a compiled assembly; the records, unions and enums it uses are. A contract
     // nested in a type cannot be split from it this way. With friend, the assembly gives the contract's assembly access
-    // to what is internal to it, as InternalsVisibleTo does.
+    // to what is internal to it, as InternalsVisibleTo does. With project, the compilation refers to the types'
+    // compilation itself and not to an assembly emitted from it, as an editor's does for a referenced project: the types
+    // then come with their syntax and with every member.
     internal static CSharpCompilation OverCompiledTypes(
-        string source, bool reference = false, bool friend = false, CSharpParseOptions? parse = null)
+        string source, bool reference = false, bool friend = false, CSharpParseOptions? parse = null, bool project = false)
     {
         var root = CSharpSyntaxTree.ParseText(source, parse, cancellationToken: TestContext.Current.CancellationToken)
             .GetCompilationUnitRoot(TestContext.Current.CancellationToken);
@@ -1149,7 +1155,7 @@ public sealed class ContractModelTests
 
         var over = Compile(
             "Contracts",
-            [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+            [.. References, project ? types.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray())],
             parse,
             root.RemoveNodes(declared.Except(contracts), SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
 
