@@ -36,6 +36,8 @@ A value's type is one of these, written in the signature as the second column sh
 | `OahuList<T>` | `list<T>` |
 | An enum, a record or a union | its name |
 
+Each word the signature writes for a built-in value, from `bool` to `list`, starts with a lower-case letter, and the name of an enum, a record or a union starts with an upper-case one, as `OAHU041` checks. So a name in the signature is never one of those words: a record named `unit`, or `@int`, has no model, and is not written as the value it is named after.
+
 A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same in the signature; the model keeps which it is for the C# generator, as [What only the C# generator reads](#what-only-the-c-generator-reads) says. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
 
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
@@ -129,7 +131,7 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU034` | A union that holds itself has a case that can be built. |
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
-| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is never nullable. |
+| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 | `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
 | `OAHU040` | A name in a contract starts with a letter. |

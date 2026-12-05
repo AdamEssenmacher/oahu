@@ -1,6 +1,7 @@
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -133,6 +134,121 @@ public sealed class ValueGraphTests
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    // A keyed list's row is a row. The keyed list's own constraint says so to the compiler, so source that breaks this
+    // does not compile, and the compiler's error is on the constraint. The model is read from such source too, by an
+    // editor's analysis and by a generator, and gives no model of a keyed list whose rows have no key.
+    [Theory]
+    [InlineData("string", "is string, which is not a row")]
+    [InlineData("string?", "is string, which is not a row")]
+    [InlineData("int", "is int, which is not a row")]
+    [InlineData("int?", "is int, which is not a row")]
+    [InlineData("System.DateTimeOffset", "is System.DateTimeOffset, which is not a row")]
+    [InlineData("Level", "is Level, which is not a row")]
+    [InlineData("Plain", "is Plain, which is not a row")]
+    [InlineData("Plain?", "is Plain, which is not a row")]
+    [InlineData("Pet", "is Pet, which is not a row")]
+    [InlineData("OahuList<Plain>", "is AdamE.Oahu.OahuList<Plain>, which is not a row")]
+    [InlineData("OahuList<Row>", "is AdamE.Oahu.OahuList<Row>, which is not a row")]
+    [InlineData("Row", null)]
+    [InlineData("Row?", "is nullable")]
+    [InlineData("Cell", null)]
+    [InlineData("Cell?", "is nullable")]
+    [InlineData("Line", null)]
+    public async Task A_keyed_list_takes_nothing_but_a_row(string row, string? expected)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText($$"""
+                using AdamE.Oahu;
+
+                [OahuContract]
+                public interface IBoard
+                {
+                    IOahuKeyedList<{{row}}> Rows { get; }
+                }
+
+                public enum Level { Low, High }
+
+                public sealed record Plain(int N);
+
+                public abstract record Pet
+                {
+                    public sealed record Cat(int Lives) : Pet;
+                }
+
+                public sealed record Row(string Key, int N) : IOahuKeyed;
+
+                public readonly record struct Cell(string Key, int N) : IOahuKeyed;
+
+                public abstract record Line(string Key) : IOahuKeyed
+                {
+                    public sealed record Solid(string Key, int Width) : Line(Key);
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        // What the compiler says of it is only that the constraint is broken: CS0311 and CS0315 of a type that is not
+        // keyed, and CS0313 of a nullable struct.
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id).ToArray();
+        Assert.All(errors, error => Assert.Contains(error, new[] { "CS0311", "CS0313", "CS0315" }));
+        Assert.Equal(expected is null || row is "Row?", errors.Length == 0);
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        if (expected is null)
+        {
+            Assert.NotNull(model);
+            Assert.Empty(problems);
+            Assert.Empty(diagnostics);
+            return;
+        }
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal($"{ContractRules.Rows} Rows", $"{problem.Rule} {problem.Symbol.Name}");
+        Assert.Contains($"Keyed list Rows's row {expected}", problem.Message, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal(
+            $"{ContractRules.Rows} Rows",
+            $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}");
+    }
+
+    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row.
+    [Theory]
+    [InlineData("object", "OAHU019")]
+    [InlineData("IOahuKeyed", "OAHU019")]
+    [InlineData("Row[]", "OAHU019")]
+    [InlineData("OahuUnit", "OAHU021")]
+    public void A_keyed_list_of_what_is_no_value_is_one_problem(string row, string rule)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText($$"""
+                using AdamE.Oahu;
+
+                [OahuContract]
+                public interface IBoard
+                {
+                    IOahuKeyedList<{{row}}> Rows { get; }
+                }
+
+                public sealed record Row(string Key, int N) : IOahuKeyed;
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal([$"{rule} Rows"], problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
     }
 
     [Fact]
