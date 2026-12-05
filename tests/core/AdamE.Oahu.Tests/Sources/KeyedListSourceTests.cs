@@ -497,7 +497,7 @@ public sealed class KeyedListSourceTests
         Assert.Empty(second.Items);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("1,000,000 keyed-list operations", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
@@ -538,7 +538,7 @@ public sealed class KeyedListSourceTests
         Assert.Equal(0, source.PendingCount);
         Assert.Equal(0, other.PendingCount);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -810,7 +810,7 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_during_Subscribe_goes_out_of_it_and_subscribes_nothing()
+    public void A_nested_run_loop_during_Subscribe_on_a_faulted_loop_meets_nothing_and_the_observer_is_subscribed()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
@@ -818,11 +818,12 @@ public sealed class KeyedListSourceTests
         host.Loop.RaiseFault(fault);
         var modal = new RecordingObserver<Batch>(then: _ => host.Dispatcher.RunPosted());
 
-        var end = Assert.Throws<OahuFaultException>(() => source.Subscribe(modal));
+        using var subscription = source.Subscribe(modal);
 
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Single(modal.Values);
-        Assert.Equal(0, source.ObserverCount);
+        Assert.Equal(1, source.ObserverCount);
     }
 
     [Fact]

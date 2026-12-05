@@ -1,0 +1,335 @@
+using System.Globalization;
+using System.Runtime.ExceptionServices;
+using AdamE.Oahu;
+using AdamE.Oahu.Hosting;
+
+// Runs a fault to its real end. The default IOahuFaultSink.HandleFatalFault and OahuLoop.EndProcess end the process
+// they are called in, so no test can call them in the test run: the core's tests start this app instead, with the name
+// of a scenario, and read what it wrote and how it ended. It uses the public API only, as a host and an app do.
+//
+// It should never return. If the fault does not end the process, it says so and exits with 0. It is also published with
+// NativeAOT, and the tests run that build too when they are given it.
+var scenario = args.Length == 1 ? args[0] : "";
+var dispatcher = new Dispatcher();
+var reports = new ReportCount();
+IOahuFaultSink sink = scenario switch
+{
+    "the default sink" => new DefaultSink(),
+    "a sink that reads the fault's text once" => new ReadingSink(),
+    "a sink that throws" => new ThrowingSink(),
+    _ => new ReportingSink(reports),
+};
+using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
+var textLock = new object();
+var source = new StateSource<int>(0);
+using var subscription = source.Subscribe(new Observer(value =>
+{
+    if (value == 1)
+        throw new InvalidOperationException("The observer broke.");
+    if (value == 7)
+        throw new FaultNeedingLock(textLock);
+    if (value == 9)
+    {
+        // Its text raises another fault: an observer of another source that throws.
+        throw new FaultWithText(() => new StateSource<int>(0).Subscribe(
+            new Observer(_ => throw new InvalidOperationException("Raised as the text was read."))));
+    }
+
+    if (value == 10)
+        throw new FaultReadOnce();
+}));
+
+// The app's crash handler. A fault runs no handlers, so it never says anything.
+AppDomain.CurrentDomain.UnhandledException += (_, e) => Output.Say("HANDLER " + e.ExceptionObject.GetType().Name);
+
+switch (scenario)
+{
+    case "a turn":
+    case "the default sink":
+    case "a sink that throws":
+        source.Set(1);
+        dispatcher.RunPosted();
+        break;
+    case "an app that marks exceptions handled":
+        ExceptionHandling.SetUnhandledExceptionHandler(static _ => true);
+        source.Set(1);
+        dispatcher.RunPosted();
+        break;
+    case "another thread":
+        OnThreads(1, _ => source.Set(2));
+        break;
+    case "two threads at once":
+        OnThreads(2, number => source.Set(2 + number));
+        break;
+    case "a fault whose text raises another":
+        source.Set(9);
+        dispatcher.RunPosted();
+        break;
+    case "a fault whose text blocks":
+        // A thread of the app's holds the lock the fault's text needs, and keeps it.
+        using (var taken = new ManualResetEventSlim())
+        {
+            new Thread(() =>
+            {
+                lock (textLock)
+                {
+                    taken.Set();
+                    Thread.Sleep(Timeout.Infinite);
+                }
+            })
+            {
+                IsBackground = true,
+            }.Start();
+            taken.Wait();
+        }
+
+        Output.Say("TEXT LOCK TAKEN");
+        source.Set(7);
+        dispatcher.RunPosted();
+        break;
+    case "a sink that reads the fault's text once":
+        source.Set(10);
+        dispatcher.RunPosted();
+        break;
+    case "a culture that blocks":
+        // Every culture of the app's blocks once the turn is running, as one whose data comes from code that has hung.
+        CultureInfo.DefaultThreadCurrentCulture = CultureInfo.DefaultThreadCurrentUICulture = new BlockingCulture();
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new BlockingCulture();
+        Output.Say("CULTURE SET");
+        source.Set(1);
+        BlockingCulture.Blocks = true;
+        dispatcher.RunPosted();
+        break;
+    default:
+        Output.Say("UNKNOWN SCENARIO");
+        break;
+}
+
+Output.Say("RETURNED");
+return 0;
+
+// Each thread sets the source off its loop's thread, which is a fault, at the same moment.
+static void OnThreads(int count, Action<int> act)
+{
+    using var go = new ManualResetEventSlim();
+    var threads = Enumerable.Range(0, count).Select(number => new Thread(() =>
+    {
+        go.Wait();
+        try
+        {
+            act(number);
+        }
+        catch (OahuFaultException)
+        {
+            // Thrown to the caller as well, where the fault did not end the process.
+        }
+
+        Output.Say("A THREAD WENT ON");
+    })).ToArray();
+    foreach (var thread in threads)
+        thread.Start();
+    go.Set();
+    foreach (var thread in threads)
+        thread.Join();
+}
+
+internal static class Output
+{
+    public static void Say(string line)
+    {
+        Console.Out.WriteLine(line);
+        Console.Out.Flush();
+    }
+}
+
+// The run loop of the thread that creates it: it queues what is posted, and runs it when asked.
+internal sealed class Dispatcher : IOahuDispatcher
+{
+    private readonly int _thread = Environment.CurrentManagedThreadId;
+    private readonly Queue<Action> _posted = new();
+
+    public bool IsOnThread => Environment.CurrentManagedThreadId == _thread;
+
+    public bool TryPost(Action action)
+    {
+        lock (_posted)
+            _posted.Enqueue(action);
+        return true;
+    }
+
+    public void RunPosted()
+    {
+        while (true)
+        {
+            Action next;
+            lock (_posted)
+            {
+                if (!_posted.TryDequeue(out next!))
+                    return;
+            }
+
+            next();
+        }
+    }
+}
+
+internal sealed class Observer(Action<int> onNext) : IObserver<int>
+{
+    public void OnNext(int value) => onNext(value);
+
+    public void OnCompleted()
+    {
+    }
+
+    public void OnError(Exception error)
+    {
+    }
+}
+
+// A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but
+// its type.
+// Failures do not come up here: no method is called.
+internal sealed class FailureLog : IOahuFailureSink
+{
+    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
+}
+
+internal sealed class ReportingSink(ReportCount reports) : IOahuFaultSink
+{
+    public void HandleFatalFault(Exception cause)
+    {
+        Output.Say("REPORTED " + cause.GetType().Name);
+        reports.Add();
+        OahuLoop.EndProcess(cause);
+    }
+}
+
+// A sink that implements nothing: the interface's own HandleFatalFault ends the process.
+internal sealed class DefaultSink : IOahuFaultSink;
+
+// A host's sink that writes the fault's message to its log first, then ends the process the default way.
+internal sealed class ReadingSink : IOahuFaultSink
+{
+    public void HandleFatalFault(Exception cause)
+    {
+        Output.Say("REPORTED " + cause.GetType().Name + ": " + cause.Message);
+        OahuLoop.EndProcess(cause);
+    }
+}
+
+// A sink that breaks its rule: it throws.
+internal sealed class ThrowingSink : IOahuFaultSink
+{
+    public void HandleFatalFault(Exception cause)
+    {
+        Output.Say("REPORTED " + cause.GetType().Name);
+        throw new InvalidOperationException("The crash reporter is gone.");
+    }
+}
+
+internal sealed class ReportCount
+{
+    private int _count;
+
+    // Set once a second fault has been reported.
+    public ManualResetEventSlim Second { get; } = new();
+
+    public void Add()
+    {
+        if (Interlocked.Increment(ref _count) == 2)
+            Second.Set();
+    }
+}
+
+// A fault whose own text runs the app's code, once.
+internal sealed class FaultWithText(Action reading) : Exception
+{
+    private int _reads;
+
+    public override string Message => Read("Read.");
+
+    public override string ToString() => Read("Its text.");
+
+    private string Read(string text)
+    {
+        if (Interlocked.Increment(ref _reads) == 1)
+            reading();
+        return text;
+    }
+}
+
+// A fault whose message can be read once: every later read blocks.
+internal sealed class FaultReadOnce : Exception
+{
+    private int _reads;
+
+    public override string Message
+    {
+        get
+        {
+            if (Interlocked.Increment(ref _reads) > 1)
+                Thread.Sleep(Timeout.Infinite);
+            return "Read once.";
+        }
+    }
+
+    public override string ToString() => Message;
+}
+
+// A culture whose formats, calendar and name block while Blocks is set.
+internal sealed class BlockingCulture() : CultureInfo("")
+{
+    public static volatile bool Blocks;
+
+    public override NumberFormatInfo NumberFormat
+    {
+        get => Block(base.NumberFormat);
+        set => base.NumberFormat = value;
+    }
+
+    public override DateTimeFormatInfo DateTimeFormat
+    {
+        get => Block(base.DateTimeFormat);
+        set => base.DateTimeFormat = value;
+    }
+
+    public override TextInfo TextInfo => Block(base.TextInfo);
+
+    public override CompareInfo CompareInfo => Block(base.CompareInfo);
+
+    public override Calendar Calendar => Block(base.Calendar);
+
+    public override string Name => Block(base.Name);
+
+    public override string DisplayName => Block(base.DisplayName);
+
+    public override string EnglishName => Block(base.EnglishName);
+
+    public override string NativeName => Block(base.NativeName);
+
+    private static T Block<T>(T value)
+    {
+        if (Blocks)
+            Thread.Sleep(Timeout.Infinite);
+        return value;
+    }
+}
+
+// A fault whose own text needs a lock of the app's.
+internal sealed class FaultNeedingLock(object gate) : Exception
+{
+    public override string Message
+    {
+        get
+        {
+            lock (gate)
+                return "Locked.";
+        }
+    }
+
+    public override string ToString()
+    {
+        lock (gate)
+            return "Locked.";
+    }
+}

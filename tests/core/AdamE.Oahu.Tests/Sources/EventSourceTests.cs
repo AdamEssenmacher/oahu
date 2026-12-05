@@ -259,7 +259,7 @@ public sealed class EventSourceTests
     }
 
     [Fact]
-    public void The_end_of_the_app_run_by_a_nested_run_loop_in_an_observer_goes_out_of_the_turn()
+    public void A_fault_from_an_observer_followed_by_a_nested_run_loop_unwinds_nothing_and_the_others_receive_the_occurrence()
     {
         using var host = new LoopHarness();
         var source = new EventSource<int>();
@@ -269,10 +269,10 @@ public sealed class EventSourceTests
         using var third = source.Subscribe(new RecordingObserver<int>("after", _log));
 
         source.Publish(1);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+        host.Dispatcher.RunNext();
 
-        Assert.Same(fault, end.InnerException);
-        Assert.Equal(["throws:1", "modal:1"], _log);
+        Assert.Same(fault, host.Sink.TakeEnd());
+        Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
     }
 

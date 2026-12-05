@@ -9,7 +9,7 @@ namespace AdamE.Oahu.Testing;
 /// </summary>
 /// <remarks>
 /// Creating one makes the calling thread the UI thread: it creates that thread's <see cref="OahuLoop"/>, with itself as
-/// the loop's dispatcher and fault sink. Work posted from any thread waits for a run, which runs it on this thread in
+/// the loop's dispatcher, fault sink and failure sink. Work posted from any thread waits for a run, which runs it on this thread in
 /// the order posted. During a run the thread's <see cref="SynchronizationContext"/> is one that posts to the test loop,
 /// so the code after an <see langword="await"/> inside a run resumes in it; outside a run the thread keeps its own
 /// context. A run throws what the work throws. The test loop ends if a run times out, queued work throws, or this
@@ -18,6 +18,12 @@ namespace AdamE.Oahu.Testing;
 /// <see cref="OahuLoop"/> before returning control to the test. Posting may happen on any thread. Call the other
 /// operations on this thread outside a run.
 /// <see cref="Dispose"/> can also end the test loop from another thread.
+/// <para>
+/// A failure, a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/> failed,
+/// does not end a run:
+/// the test loop records it, and the test takes it with <see cref="TakeFailures"/> to assert on it.
+/// <see cref="Finish"/> throws if a failure was never taken.
+/// </para>
 /// </remarks>
 public sealed class OahuTestLoop : IDisposable
 {
@@ -41,7 +47,7 @@ public sealed class OahuTestLoop : IDisposable
     public OahuTestLoop()
     {
         _host = new Host(this);
-        Loop = new OahuLoop(_host, _host);
+        Loop = new OahuLoop(_host, _host, _host);
     }
 
     /// <summary>The loop of the test loop's thread, which sources on that thread bind to.</summary>
@@ -65,14 +71,20 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void RunPosted() => Run(() => { });
 
     /// <summary>Calls <paramref name="action"/> as the UI thread, then runs queued work until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -99,7 +111,10 @@ public sealed class OahuTestLoop : IDisposable
     /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
     /// the task itself running.
     /// </remarks>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -137,12 +152,25 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>
+    /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
+    /// </summary>
+    /// <remarks>
+    /// A failure is a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/>
+    /// failed or was cancelled, as <see cref="IOahuFailureSink"/> describes. Each is what the method threw, or what awaiting its
+    /// <see cref="Task"/> throws. Any thread, at any time.
+    /// </remarks>
+    /// <returns>The failures, oldest first. Empty if there are none.</returns>
+    public IReadOnlyList<Exception> TakeFailures() => _host.TakeFailures();
+
+    /// <summary>
     /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
-    /// throws if work was still queued. It runs no queued work.
+    /// throws if a failure was never taken, or if work was still queued. It runs no queued work.
     /// </summary>
     /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Work was queued and never run; or it was called on another thread, or inside a run.
+    /// A failure was recorded and <see cref="TakeFailures"/> never took it: the failure is the inner exception, or an
+    /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or it was
+    /// called on another thread, or inside a run.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
     public void Finish()
@@ -165,6 +193,17 @@ public sealed class OahuTestLoop : IDisposable
 
         if (!_faultThrown && Loop.GetFirstFault() is { } first)
             throw first;
+
+        var failures = TakeFailures();
+        if (failures.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"The test loop finished with {failures.Count} failure(s) the test never took: a method or an edit " +
+                "called through an exporter threw, or a method's task failed or was cancelled. The inner exception " +
+                "is what it threw. Fix it, or call TakeFailures and assert on the failure the test expects.",
+                failures.Count == 1 ? failures[0] : new AggregateException(failures));
+        }
+
         if (left)
         {
             throw new InvalidOperationException(
@@ -329,9 +368,11 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
-    private sealed class Host(OahuTestLoop owner) : SynchronizationContext, IOahuDispatcher, IOahuFaultSink
+    private sealed class Host(OahuTestLoop owner)
+        : SynchronizationContext, IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
     {
         private readonly Thread _thread = Thread.CurrentThread;
+        private readonly List<Exception> _failures = [];
         private volatile OahuTestLoop? _owner = owner;
 
         public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
@@ -339,22 +380,41 @@ public sealed class OahuTestLoop : IDisposable
         // An incomplete await can retain this context after Finish or Dispose.
         public void Detach() => _owner = null;
 
-        // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
-        // thread, right after the sink returns.
-        [ThreadStatic]
-        private static bool t_endOfAppIsNext;
-
-        // Always true, and never throws, so that the loop never ends the process: after the end, the work is dropped.
+        // Always true, and never throws: after the end, the work is dropped.
         public bool TryPost(Action action)
         {
-            var endOfApp = t_endOfAppIsNext;
-            t_endOfAppIsNext = false;
-            var testLoop = _owner;
-            testLoop?.Enqueue(endOfApp ? testLoop.ThrowFirstFault : action);
+            _owner?.Enqueue(action);
             return true;
         }
 
-        public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
+        // A test's process goes on after a fault. The end of the app is queued instead, behind the work already
+        // queued, and the run that reaches it throws the loop's first fault to the test, from the run and never
+        // through the code that raised the fault.
+        public void HandleFatalFault(Exception cause)
+        {
+            var testLoop = _owner;
+            testLoop?.Enqueue(testLoop.ThrowFirstFault);
+        }
+
+        // Recorded also after the end: a test may still take it.
+        public void ReportFailure(Exception exception)
+        {
+            lock (_failures)
+                _failures.Add(exception);
+        }
+
+        public IReadOnlyList<Exception> TakeFailures()
+        {
+            lock (_failures)
+            {
+                if (_failures.Count == 0)
+                    return [];
+
+                var taken = _failures.ToArray();
+                _failures.Clear();
+                return taken;
+            }
+        }
 
         public override void Post(SendOrPostCallback d, object? state) => _owner?.Enqueue(() => d(state));
 

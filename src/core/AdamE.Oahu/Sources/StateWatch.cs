@@ -60,11 +60,8 @@ internal interface IOahuReleasing
     /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
     void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
 
-    /// <summary>
-    /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
-    /// of the app interrupted it and what was not released stays watched.
-    /// </summary>
-    void Released(bool completed);
+    /// <summary>The release is over: every input has been released.</summary>
+    void Released();
 }
 
 /// <summary>What watching a state of Oahu's own, or subscribing to one, returned.</summary>
@@ -157,35 +154,24 @@ internal static class StateWatch
         var releasing = t_releasing ??= [];
         var outer = releasing.Count;
         releasing.Add(new Releasing(state, inputs));
-        try
-        {
-            while (releasing.Count > outer)
-            {
-                var innermost = releasing[^1];
-                if (innermost.Next == innermost.Inputs.Length)
-                {
-                    releasing.RemoveAt(releasing.Count - 1);
-                    innermost.State.Released(completed: true);
-                    continue;
-                }
 
-                var index = innermost.Next;
-                releasing[^1] = innermost with { Next = index + 1 };
-                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
-                if (next is not null)
-                    releasing.Add(new Releasing(next, nextInputs!));
-            }
-        }
-        finally
+        // Nothing leaves this loop by an exception: what an input's own code throws is a fault, raised where it is
+        // caught, and a fault unwinds nothing.
+        while (releasing.Count > outer)
         {
-            // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
-            // released.
-            while (releasing.Count > outer)
+            var innermost = releasing[^1];
+            if (innermost.Next == innermost.Inputs.Length)
             {
-                var interrupted = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
-                interrupted.State.Released(completed: false);
+                innermost.State.Released();
+                continue;
             }
+
+            var index = innermost.Next;
+            releasing[^1] = innermost with { Next = index + 1 };
+            innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
+            if (next is not null)
+                releasing.Add(new Releasing(next, nextInputs!));
         }
     }
 

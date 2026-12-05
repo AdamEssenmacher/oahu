@@ -315,16 +315,22 @@ public sealed class ExporterTests
     }
 
     [Fact]
-    public void A_codec_that_unsubscribes_its_stream_sends_nothing_of_the_value_it_was_writing()
+    public void A_call_into_an_exporter_is_where_the_loops_thread_finds_that_another_thread_ended_the_loop()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
-        screen.Exporter.Subscribe(Custom);
+        var source = new StateSource<int>(1);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        source.Set(2);
 
-        screen.ViewModel.Custom.Send(SampleExporter.UnsubscribesWhileWriting);
+        // Another thread ends the loop. What is queued is left for the loop's thread to drop.
+        OtherThread.Run(host.Loop.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
 
-        Assert.Empty(screen.Sink.Messages);
-        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        // The exporter has no stream to end, so only its check of the caller can find the loop ended.
+        screen.Exporter.Dispose();
+
+        Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -476,12 +482,49 @@ public sealed class ExporterTests
                 break;
         }
 
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.Single(host.Sink.Faults);
         if (rule != "twice")
         {
             Assert.Equal(0, screen.Exporter.SubscribedCount);
             Assert.Empty(screen.Sink.Messages);
         }
+
+        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number the
+        // contract's exporter does not know, and a stream it opens nothing for, are both a null from OpenStream.
+        var expected = rule switch
+        {
+            "twice" => $"Stream {Count} is subscribed already.",
+            "unknown" => "OpenStream returned null for stream 99: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
+                "the exporter opened nothing for it.",
+            "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
+            "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
+            "connect twice" => "The exporter already has its sink. A screen has one sink.",
+            "connect null" => "The exporter was connected with a null sink. A screen has one sink.",
+            "connect after dispose" => "The exporter was connected after it was disposed.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
+    }
+
+    [Fact]
+    public void A_rule_the_exporter_checks_ends_the_app_with_the_message_Oahu_wrote()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // A sink that throws has the loop end the process itself, with the message the default end gives the fault.
+        host.Sink.Throws = true;
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Equal(
+            [
+                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} is subscribed already. " +
+                "The fault sink threw System.InvalidOperationException as it handled it.",
+            ],
+            host.FailFasts);
     }
 
     [Fact]
@@ -733,28 +776,27 @@ public sealed class ExporterTests
         }
     }
 
-    private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
+    private sealed class SampleExporter(SampleViewModel viewModel)
+        : OahuExporter("SampleViewModel", 0x53414D504C45564DUL)
     {
-        public const int UnsubscribesWhileWriting = 77;
-
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteString(value)),
             Rows => ForwardList(stream, viewModel.Rows, WriteRow),
             Held => Forward(stream, viewModel.Held, static (writer, value) => writer.WriteString(value)),
-            Null => null!,
+            Null => null,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
-            Custom => Forward(stream, viewModel.Custom, (writer, value) =>
-            {
-                if (value == UnsubscribesWhileWriting)
-                    Unsubscribe(Custom);
-                writer.WriteCount(value);
-            }),
+            Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteCount(value)),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
-            _ => throw UnknownStream(stream),
+            _ => null,
         };
+
+        // Members are tested in ExporterMemberTests.
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
     }
 
     private sealed class RecordingSink : IOahuSink
