@@ -89,6 +89,18 @@ public sealed class LoopConcurrencyTests
         new HookSink().HandleFatalFault(wrong);
 
         Assert.Single(RuleFaults.Take(TestContext.Current.Test!.UniqueID));
+
+        // And for the test that made the sink, when the thread that raises the fault carries none.
+        var sink = new HookSink();
+        using (ExecutionContext.SuppressFlow())
+        {
+            var worker = new Thread(() => sink.HandleFatalFault(wrong));
+            worker.Start();
+            worker.Join();
+        }
+
+        Assert.Empty(RuleFaults.Take("another test"));
+        Assert.Single(RuleFaults.Take(TestContext.Current.Test!.UniqueID));
     }
 
     private static OahuLoop CreateLoop(
@@ -230,6 +242,8 @@ public sealed class LoopConcurrencyTests
     /// </summary>
     private sealed class HookSink : IOahuFaultSink
     {
+        private readonly string? _test = RuleFaults.CurrentTest;
+
         public ConcurrentQueue<Exception> Faults { get; } = new();
 
         public Action<Exception>? Handling { get; set; }
@@ -237,7 +251,7 @@ public sealed class LoopConcurrencyTests
         public void HandleFatalFault(Exception cause)
         {
             Faults.Enqueue(cause);
-            RuleFaults.Check(cause);
+            RuleFaults.Check(cause, _test);
             Handling?.Invoke(cause);
         }
     }

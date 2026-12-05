@@ -21,8 +21,13 @@ public sealed class ExporterMemberTests
     private const int CallsNothing = 6;
     private const int CallsTwice = 7;
     private const int AddAfterACall = 8;
+    private const int NegativeAdd = -9;
+    private const int NegativeUnknown = -8;
 
     private static readonly byte[] NoValue = [];
+
+    // An async local of the app, as a host or a logging scope has them.
+    private static readonly AsyncLocal<object?> Ambient = new();
 
     [Fact]
     public void A_method_runs_inside_the_call_and_what_it_changed_reaches_the_screen_before_the_call_returns()
@@ -497,6 +502,56 @@ public sealed class ExporterMemberTests
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
 
+    // Nor does it hold the execution context of the call that started it: what an async local of the app held then,
+    // here the screen's exporter, is as free as the screen.
+    [Theory]
+    [InlineData(Save)]
+    [InlineData(Refresh)]
+    public void A_method_still_running_does_not_keep_what_an_async_local_held_when_it_was_called(int member)
+    {
+        using var host = new LoopHarness();
+        var pending = new TaskCompletionSource();
+        var closed = RunAndClose(member, pending.Task, ambient: true);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(closed.IsAlive, "What the async local held when the method was called is still reachable.");
+        var broken = new InvalidOperationException("Broken after the close.");
+        pending.SetException(broken);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
+    [Fact]
+    public void A_methods_outcome_reaches_the_loop_without_the_synchronization_context_of_the_call()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        var context = new CountingContext();
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        try
+        {
+            screen.Exporter.Run(Save, NoValue);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+
+        var broken = new InvalidOperationException("Broken later.");
+        pending.SetException(broken);
+
+        // The loop's dispatcher is the one way to its thread: a context of the app's is not kept or used for it.
+        Assert.Equal(0, context.Posts);
+        host.Dispatcher.RunPosted();
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+    }
+
     [Theory]
     [InlineData("disposed")]
     [InlineData("stopped")]
@@ -575,6 +630,47 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(Add, IntBytes(1));
         Assert.Equal([1, 12, 13], screen.Sink.Ints(Count));
         AssertNothingWentWrong(host);
+    }
+
+    // A member's number comes from the native side as a stream's does, so it can be negative too.
+    [Theory]
+    [InlineData("after dispose")]
+    [InlineData("unknown")]
+    [InlineData("an argument that does not read")]
+    public void A_fault_that_names_a_negative_member_is_written_without_reading_the_apps_culture(string rule)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        if (rule == "after dispose")
+            screen.Exporter.Dispose();
+
+        var escaped = UnreadableCulture.Run(() =>
+        {
+            if (rule == "unknown")
+                screen.Exporter.Run(NegativeUnknown, NoValue);
+            else
+                screen.Exporter.Run(NegativeAdd, NoValue);
+        });
+
+        Assert.Null(escaped);
+        var message = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message;
+        switch (rule)
+        {
+            case "after dispose":
+                Assert.Equal("Member -9 was run after the exporter was disposed.", message);
+                break;
+            case "unknown":
+                Assert.Equal(
+                    "CallMember called no method for member -8: the contract has no member with that number, or the " +
+                    "exporter called nothing for it.",
+                    message);
+                break;
+            default:
+                Assert.StartsWith("Member -9's argument is not its value in the wire format: The input ends ", message);
+                break;
+        }
+
+        Assert.Empty(screen.ViewModel.Calls);
     }
 
     [Fact]
@@ -693,6 +789,27 @@ public sealed class ExporterMemberTests
         // The linked source cancels from a callback on the screen's token, and wraps what its own callbacks threw.
         // Each exception is still a failure of its own, in the order thrown, and the cancellation inside is not one.
         Assert.Equal([after, inLinked, before], host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("the screen's token")]
+    [InlineData("a source linked to the screen's token")]
+    public void An_aggregate_with_nothing_inside_that_a_token_callback_throws_is_a_failure_itself(string on)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var empty = new AggregateException("A callback broke, and wrapped nothing.");
+        var broke = new InvalidOperationException("Another callback broke.");
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
+        (on == "the screen's token" ? token : linked.Token).Register(() => throw empty);
+        token.Register(() => throw broke);
+
+        screen.Exporter.Dispose();
+
+        // There is nothing inside to report in its place, so it is the report: a callback that threw is never lost.
+        Assert.Equal([broke, empty], host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -896,12 +1013,16 @@ public sealed class ExporterMemberTests
     // Opens a screen, calls the member, whose method returns the task, and closes the screen. Only a weak reference to
     // its exporter is left.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference RunAndClose(int member, Task task)
+    private static WeakReference RunAndClose(int member, Task task, bool ambient = false)
     {
         var screen = new Screen();
         screen.ViewModel.SaveTask = () => task;
         screen.ViewModel.RefreshTask = _ => task;
+
+        // The async local holds the exporter for the call only.
+        Ambient.Value = ambient ? screen.Exporter : null;
         screen.Exporter.Run(member, NoValue);
+        Ambient.Value = null;
         screen.Exporter.Dispose();
         return new WeakReference(screen.Exporter);
     }
@@ -925,6 +1046,25 @@ public sealed class ExporterMemberTests
 
     private static byte[] StringBytes(string value) =>
         new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
+
+    private sealed class CountingContext : SynchronizationContext
+    {
+        private int _posts;
+
+        public int Posts => Volatile.Read(ref _posts);
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref _posts);
+            base.Post(d, state);
+        }
+
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref _posts);
+            base.Send(d, state);
+        }
+    }
 
     private sealed class Screen
     {
@@ -1033,6 +1173,9 @@ public sealed class ExporterMemberTests
                 case AddAfterACall:
                     // An exporter that runs another member itself before it calls this member's method.
                     Run(Increment, NoValue);
+                    Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
+                    break;
+                case NegativeAdd:
                     Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
                     break;
                 default:
