@@ -272,6 +272,50 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(["OAHU019 Contracts.cs Stacked"], Described(await InDocument(analyzed, consumers)));
     }
 
+    // The analyzer reads the contracts its compilation declares, and no other. A contract of a referenced project or
+    // assembly is that project's to report. Here it breaks a rule there, and has the native name of a contract here,
+    // and nothing is reported here.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_contract_outside_the_compilation_is_not_read(bool projectReference)
+    {
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<float> Ratio { get; }
+            }
+            """, path: "Library.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        Assert.Equal(
+            ["OAHU019 Library.cs Ratio"],
+            Described(await library.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+
+        var contracts = CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            namespace Here;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<int> Count { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [contracts])
+            .AddReferences(projectReference ? library.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray()))
+            .WithAnalyzers([new ContractAnalyzer()]);
+
+        Assert.Empty(Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Empty(Described(await InDocument(analyzed, contracts)));
+    }
+
     // The record with a problem, as a project of the same solution or as a compiled assembly.
     private static MetadataReference Library(bool projectReference)
     {
