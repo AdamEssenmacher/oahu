@@ -10,7 +10,7 @@ OAHU005 | Contracts | Error | A contract, or a type it is nested in, is not publ
 OAHU006 | Contracts | Error | A contract declares a nested type.
 OAHU007 | Contracts | Error | A contract is partial or extends an interface.
 OAHU008 | Contracts | Error | A contract declares something other than streams and methods.
-OAHU009 | Contracts | Error | A stream has a setter or an init accessor, has no getter, or is nullable.
+OAHU009 | Contracts | Error | A stream has a setter or an init accessor, has no getter, is nullable, or returns by reference.
 OAHU010 | Contracts | Error | A contract's member has a default implementation.
 OAHU011 | Contracts | Error | A contract's member is not public, internal or protected internal.
 OAHU012 | Contracts | Error | A contract's method returns something other than void or Task.
