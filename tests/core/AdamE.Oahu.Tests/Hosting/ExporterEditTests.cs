@@ -302,9 +302,6 @@ public sealed class ExporterEditTests
         "a loop the edit disposes",
         "a loop a worker disposes during the edit",
         "a loop the edit faults",
-        "a stream the editable's Current unsubscribes as it is checked",
-        "a stream the editable's Current subscribes again as it is checked",
-        "an exporter the editable's Current disposes as it is checked",
         "a loop the editable's Current disposes as it is checked",
         "a loop a worker disposes as it is checked",
         "a loop the editable's Current faults as it is checked",
@@ -341,18 +338,6 @@ public sealed class ExporterEditTests
             checking = false;
             switch (where)
             {
-                case "a stream the editable's Current unsubscribes as it is checked":
-                    screen.Exporter.Unsubscribe(Custom);
-                    break;
-                case "a stream the editable's Current subscribes again as it is checked":
-                    // The new subscription has been sent nothing yet.
-                    screen.Exporter.Unsubscribe(Custom);
-                    screen.ViewModel.Custom.ReplaysNothing = true;
-                    screen.Exporter.Subscribe(Custom);
-                    break;
-                case "an exporter the editable's Current disposes as it is checked":
-                    screen.Exporter.Dispose();
-                    break;
                 case "a loop the editable's Current disposes as it is checked":
                     host.Loop.Dispose();
                     break;
@@ -376,9 +361,7 @@ public sealed class ExporterEditTests
     [Theory]
     [InlineData("disposes the loop")]
     [InlineData("faults the loop")]
-    [InlineData("disposes the exporter")]
-    [InlineData("unsubscribes the stream")]
-    public void A_comparison_that_ends_what_it_compares_for_reports_no_mismatch(string what)
+    public void A_comparison_that_ends_the_loop_reports_no_mismatch(string what)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -403,16 +386,10 @@ public sealed class ExporterEditTests
                 case "faults the loop":
                     host.Loop.RaiseFault(new InvalidOperationException("A fault."));
                     break;
-                case "disposes the exporter":
-                    screen.Exporter.Dispose();
-                    break;
-                case "unsubscribes the stream":
-                    screen.Exporter.Unsubscribe(Touchies);
-                    break;
             }
         };
 
-        // 6 is not the value last sent, but the comparison ended what the check would report on.
+        // 6 is not the value last sent, but the comparison ended the loop, and nothing is delivered then either.
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
         Assert.False(checking);
@@ -559,33 +536,84 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
+    public static TheoryData<string, string> CallsFromTheCheck()
+    {
+        var calls = new TheoryData<string, string>();
+        foreach (var site in new[] { "the editable's Current", "the value's comparison" })
+        {
+            foreach (var entry in new[]
+                { "unsubscribes the stream", "subscribes another stream", "makes another edit", "disposes the exporter" })
+            {
+                calls.Add(site, entry);
+            }
+        }
+
+        return calls;
+    }
+
     [Theory]
-    [InlineData("the outermost call")]
-    [InlineData("the turn")]
-    public void An_edit_made_during_the_check_is_checked_after_a_later_turn(string exit)
+    [MemberData(nameof(CallsFromTheCheck))]
+    public void A_call_into_the_exporter_from_the_check_of_a_settlement_is_a_fault_and_does_nothing(string site, string entry)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
-        screen.Exporter.Subscribe(Title);
-        screen.Exporter.Subscribe(Custom);
-        screen.Exporter.Subscribe(Touchies);
+        var current = site == "the editable's Current";
+        var (stream, member) = current ? (Custom, EditCustom) : (Touchies, EditTouchies);
+        screen.Exporter.Subscribe(stream);
+
+        // Delivered at once, so that the value last sent is one whose comparison runs the test's code.
+        screen.Exporter.Run(member, IntBytes(5));
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
         screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        var edits = (screen.ViewModel.Custom.Edits, screen.ViewModel.Touchies.Edits);
+
+        // The check reads Current and compares after the edit has returned, and only then.
         var checking = false;
-        screen.ViewModel.Custom.Edited = () => checking = true;
-        screen.ViewModel.Custom.Reading = () =>
+        Action call = () =>
         {
             if (!checking)
                 return;
 
             checking = false;
-            screen.Exporter.Run(EditTouchies, IntBytes(3));
+            switch (entry)
+            {
+                case "unsubscribes the stream":
+                    screen.Exporter.Unsubscribe(stream);
+                    break;
+                case "subscribes another stream":
+                    screen.Exporter.Subscribe(Title);
+                    break;
+                case "makes another edit":
+                    screen.Exporter.Run(current ? EditTouchies : EditCustom, IntBytes(9));
+                    break;
+                case "disposes the exporter":
+                    screen.Exporter.Dispose();
+                    break;
+            }
         };
+        if (current)
+        {
+            screen.ViewModel.Custom.Edited = () => checking = true;
+            screen.ViewModel.Custom.Reading = call;
+        }
+        else
+        {
+            screen.ViewModel.Touchies.Edited = () => checking = true;
+            screen.ViewModel.Comparing = call;
+        }
 
-        EditAt(exit, host, screen, EditCustom, IntBytes(5));
-        host.Dispatcher.RunPosted();
+        screen.Exporter.Run(member, IntBytes(6));
 
-        Assert.Equal(1, screen.ViewModel.Touchies.Edits);
-        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+        // Current and the comparison are code that only reads, as a codec is: the call is refused where it is made.
+        Assert.False(checking);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith("An exporter was used while Oahu was running code that reads or writes a value.", fault.Message);
+        Assert.Equal(1, screen.Exporter.SubscribedCount);
+        Assert.Empty(screen.Sink.Strings(Title));
+        Assert.Equal(
+            current ? (edits.Item1 + 1, edits.Item2) : (edits.Item1, edits.Item2 + 1),
+            (screen.ViewModel.Custom.Edits, screen.ViewModel.Touchies.Edits));
+        Assert.Empty(host.Failures.Failures);
     }
 
     [Fact]

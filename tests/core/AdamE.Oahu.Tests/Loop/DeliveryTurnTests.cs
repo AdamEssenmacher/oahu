@@ -8,6 +8,41 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class DeliveryTurnTests
 {
+    [Theory]
+    [InlineData("the outermost native call")]
+    [InlineData("the turn")]
+    public void An_action_given_while_the_last_phase_of_a_delivery_runs_waits_for_the_end_of_the_turn_then_posted(string exit)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        void First()
+        {
+            log.Add("first");
+            host.Loop.WhenDelivered(() => log.Add("second"));
+        }
+
+        if (exit == "the turn")
+        {
+            // Posted work is a run, as a turn is.
+            host.Loop.Post(() => host.Loop.WhenDelivered(First));
+            host.Dispatcher.RunNext();
+        }
+        else
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            host.Loop.WhenDelivered(First);
+            host.Loop.ExitNativeCall(outermost);
+        }
+
+        // The second waits for the next such point, and the loop posts the turn that reaches it.
+        Assert.Equal(["first"], log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["first", "second"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     private readonly List<string> _log = [];
 
     [Fact]

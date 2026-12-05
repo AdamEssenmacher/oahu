@@ -21,7 +21,8 @@ namespace AdamE.Oahu.Hosting;
 /// and the app goes on.
 /// </para>
 /// <para>
-/// The code an exporter runs to read or write a value only reads: a method's argument reader, and a stream's codec.
+/// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
+/// an editable's <see cref="IOahuState{T}.Current"/> and its value's comparison as an edit's settlement is checked.
 /// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="Connect"/>,
 /// <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
 /// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
@@ -554,8 +555,8 @@ public abstract class OahuExporter : IDisposable
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
     /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
     /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
-    /// ended, as nothing is delivered then. If reading <see cref="IOahuState{T}.Current"/> or comparing the values
-    /// unsubscribes the stream, disposes the exporter or ends the loop, nothing is reported.
+    /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
+    /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The editable's value type.</typeparam>
@@ -620,10 +621,14 @@ public abstract class OahuExporter : IDisposable
         if (!sender.HasSent)
             return;
 
-        // Current and the comparison are the view model's code, which may end the subscription, the exporter or the
-        // loop. Then nothing is reported: the screen no longer shows what the check compares with.
-        var settled = EqualityComparer<T>.Default.Equals(sender.Last, editable.Current);
-        if (settled || !IsLive(subscription))
+        // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
+        // is still subscribed afterwards. They can still end the loop. Then nothing is reported, as nothing is
+        // delivered either.
+        bool settled;
+        using (_loop.EnterValueCode())
+            settled = EqualityComparer<T>.Default.Equals(sender.Last, editable.Current);
+
+        if (settled || !_loop.TakesWork)
             return;
 
         throw new OahuFaultException(
@@ -632,11 +637,6 @@ public abstract class OahuExporter : IDisposable
             "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +
             "order: not after an await, a timer or a posted callback, and not an older value after a newer one.");
     }
-
-    // Whether a settlement check on the subscription still has something to report on: the subscription and the loop
-    // are both still live. Unsubscribing stops the subscription, and so does disposing the exporter, so a stream
-    // subscribed again has a new one.
-    private bool IsLive(Subscription subscription) => !subscription.Stopped && _loop.TakesWork;
 
     // Checks that a method is called from CallMember, once, and that a method that takes no value was sent none.
     private void StartCall(ReadOnlySpan<byte> argument)
