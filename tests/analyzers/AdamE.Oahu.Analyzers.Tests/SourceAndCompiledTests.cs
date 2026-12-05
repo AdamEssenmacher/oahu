@@ -73,8 +73,11 @@ public sealed class SourceAndCompiledTests
         ["an internal field"] = NoProblem,
         ["an internal stored property"] = NoProblem,
         ["a private protected field of a union"] = NoProblem,
-        ["a redeclared positional property that is internal"] = NoProblem,
-        ["a case parameter named like an internal property it inherits"] = NoProblem,
+
+        // A field whose property is not shown is one generated code could not read: the compiler's Deconstruct gives
+        // it, and the record has no member of its name to read it by.
+        ["a redeclared positional property that is internal"] = ["IScreen: OAHU028"],
+        ["a case parameter named like an internal property it inherits"] = ["IScreen: OAHU028"],
 
         // Of a property with one accessor that is not shown, the other is: a getter the compiler wrote is storage, and
         // an init accessor the record declares is one.

@@ -123,13 +123,13 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |
 | `OAHU026` | A record class does not declare its own copy constructor, which takes the record by value. |
 | `OAHU027` | A record derives from no record, except a union's case from its union, and a record class other than a union is sealed. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
-| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark. A record has an accessible constructor that takes its fields, none of them by `in` or `ref readonly`; for one with no parameter list, the one without parameters. |
+| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark, is public, returns nothing and gives each field `out`, and each field is a property or field of the record by its name and type that generated code can read. A record has an accessible constructor that takes its fields, none of them by `in` or `ref readonly`; for one with no parameter list, the one without parameters. |
 | `OAHU029` | A record has no `required` member. |
 | `OAHU030` | A union has at least one case, each case is sealed, and no other type in the union's assembly or the contract's derives from the union. |
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
-| `OAHU034` | A union that holds itself has a case that can be built. |
+| `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |

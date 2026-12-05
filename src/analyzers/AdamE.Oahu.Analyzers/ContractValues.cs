@@ -205,7 +205,57 @@ internal sealed class ContractValues
                 "marks, and no other Deconstruct has that mark.";
         }
 
+        // The mark is an attribute, which any method can carry. The Deconstruct the compiler writes is public, returns
+        // nothing and gives each positional parameter out, and each of those is a member of that name and type that the
+        // record has or inherits. A marked one that is not so tells no fields that generated code could read.
+        if (MarkedDeconstructs(record, cancellationToken).FirstOrDefault() is { } written)
+        {
+            if (written is not { DeclaredAccessibility: Accessibility.Public, ReturnsVoid: true, IsGenericMethod: false } ||
+                written.Parameters.Any(parameter => parameter.RefKind != RefKind.Out))
+            {
+                return $"{record.ToDisplayString()} has a Deconstruct marked [CompilerGenerated] that is not the one the " +
+                    "compiler writes for a record: that one is public, returns nothing, and gives each field as an out " +
+                    "parameter. Generated code reads a record's fields from the Deconstruct the compiler writes and marks, " +
+                    "and no other Deconstruct has that mark.";
+            }
+
+            if (written.Parameters.FirstOrDefault(parameter => !Reads(record, parameter)) is { } unread)
+            {
+                return $"{record.ToDisplayString()} has a Deconstruct marked [CompilerGenerated] that gives {unread.Name}, " +
+                    $"and no member {unread.Name} of that type that generated code can read. Generated code reads a " +
+                    "record's fields from the Deconstruct the compiler writes and marks, and each field by its name: no " +
+                    "other Deconstruct has that mark.";
+            }
+        }
+
         return null;
+    }
+
+    // Whether generated code can read the field a Deconstruct gives, as a member of the record: the nearest instance
+    // member of the field's name that the record has or inherits is a property or a field of the field's type that the
+    // contract's assembly can read. A record the contract's assembly cannot name is refused as that, and nothing of it
+    // is accessible, so its members are not asked.
+    private bool Reads(INamedTypeSymbol record, IParameterSymbol field)
+    {
+        var named = _compilation.IsSymbolAccessibleWithin(record, _compilation.Assembly);
+        for (var type = record; type is not null; type = type.BaseType)
+        {
+            if (Members(type).FirstOrDefault(member => member.Name == field.Name && !member.IsStatic) is { } member)
+            {
+                return member switch
+                {
+                    IPropertySymbol property => Same(property.Type) && Getter(property) is { } getter && Accessible(getter),
+                    IFieldSymbol stored => Same(stored.Type) && Accessible(stored),
+                    _ => false,
+                };
+            }
+        }
+
+        return false;
+
+        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type);
+
+        bool Accessible(ISymbol member) => !named || _compilation.IsSymbolAccessibleWithin(member, _compilation.Assembly);
     }
 
     // The Deconstruct methods of a record the compilation does not declare that are marked as the compiler's.

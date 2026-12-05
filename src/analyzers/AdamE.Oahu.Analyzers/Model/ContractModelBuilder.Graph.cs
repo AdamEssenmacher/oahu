@@ -57,7 +57,9 @@ internal sealed partial class ContractModelBuilder
             if (built.Contains(type) || !type.IsAbstract)
                 continue;
 
-            if (PathBack(type, parts, recordsOnly: false) is not null)
+            // A way back through a type that can be built is broken there: that type has a case that ends it. So only a
+            // way back through types that cannot be built makes the union a cause, and not only a type that holds one.
+            if (PathBack(type, parts, recordsOnly: false, past: built) is not null)
             {
                 var blocked = parts[type].Select(part =>
                     $"{part.Owner.Name}.{part.Fields.First(field => field.Type is { } held && !built.Contains(held)).Field.Name}");
@@ -151,9 +153,10 @@ internal sealed partial class ContractModelBuilder
     }
 
     // The shortest way from a type back to itself through the fields that hold records and unions, or through records
-    // alone; or null when there is none.
+    // alone, and never through a type it is told to go past; or null when there is none.
     private static List<(Part Part, Holding Holding)>? PathBack(
-        INamedTypeSymbol start, Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, bool recordsOnly)
+        INamedTypeSymbol start, Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, bool recordsOnly,
+        HashSet<INamedTypeSymbol>? past = null)
     {
         var cameFrom = new Dictionary<INamedTypeSymbol, (INamedTypeSymbol From, Part Part, Holding Holding)>(
             SymbolEqualityComparer.Default);
@@ -166,7 +169,8 @@ internal sealed partial class ContractModelBuilder
             {
                 foreach (var holding in part.Fields)
                 {
-                    if (holding.Type is not { } held || recordsOnly && held.IsAbstract || cameFrom.ContainsKey(held))
+                    if (holding.Type is not { } held || recordsOnly && held.IsAbstract || past?.Contains(held) == true ||
+                        cameFrom.ContainsKey(held))
                         continue;
 
                     cameFrom[held] = (type, part, holding);
