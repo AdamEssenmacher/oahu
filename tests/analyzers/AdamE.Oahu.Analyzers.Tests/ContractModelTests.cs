@@ -44,6 +44,30 @@ public sealed partial class ContractModelTests
         }
     }
 
+    // Every contract's native model is in one generated module, so two contracts of one native name cannot be generated
+    // together, and one type's name there is one type. A generator's tests generate every vector, so the set is held to
+    // what one app is: each contract has a native name of its own, and a type listed by two vectors has one line in both.
+    // Two contracts' names are one when they are equal ignoring letter case and underscores, as the contracts page says.
+    [Fact]
+    public void The_vectors_can_be_generated_together()
+    {
+        const string Starts = "oahu 1 contract ";
+        var signatures = Directory.GetDirectories(VectorsDirectory)
+            .Select(vector => File.ReadAllText(Path.Combine(vector, "signature.txt")).TrimEnd('\n').Split('\n'))
+            .ToArray();
+
+        Assert.All(signatures, lines => Assert.StartsWith(Starts, lines[0], StringComparison.Ordinal));
+        var contracts = signatures.Select(lines => lines[0][Starts.Length..].Replace("_", "", StringComparison.Ordinal).ToLowerInvariant());
+        Assert.Equal(signatures.Length, contracts.Distinct(StringComparer.Ordinal).Count());
+
+        var types = signatures.SelectMany(lines => lines.Where(line => line.StartsWith("type ", StringComparison.Ordinal)))
+            .Distinct(StringComparer.Ordinal)
+            .Select(line => line.Split(' ')[1])
+            .ToArray();
+        Assert.NotEmpty(types);
+        Assert.Equal(types.Length, types.Distinct(StringComparer.Ordinal).Count());
+    }
+
     [Theory]
     [MemberData(nameof(Vectors))]
     public void Each_vectors_signature_hashes_to_its_hash(string vector)
@@ -161,6 +185,21 @@ public sealed partial class ContractModelTests
         Assert.NotEqual(FromSource(Base).Hash, FromSource(changed).Hash);
     }
 
+    // Whether a record is a row changes the signature. A row's key is a positional parameter, so the record has one on
+    // both sides, and the two differ in being a row alone.
+    [Fact]
+    public void A_record_that_is_a_row_has_another_signature_than_the_same_record_that_is_not()
+    {
+        var plain = FromSource(Base.Replace("Query(string Text);", "Query(string Key);", StringComparison.Ordinal));
+        var row = FromSource(Base.Replace("Query(string Text);", "Query(string Key) : IOahuKeyed;", StringComparison.Ordinal));
+
+        Assert.False(Assert.Single(plain.Types, type => type.Name == "Query").IsKeyed);
+        Assert.True(Assert.Single(row.Types, type => type.Name == "Query").IsKeyed);
+        Assert.NotEqual(plain.Signature, row.Signature);
+        Assert.NotEqual(plain.Hash, row.Hash);
+        Assert.Equal(plain.Signature.Replace("type Query = record", "type Query = keyed record", StringComparison.Ordinal), row.Signature);
+    }
+
     public static TheoryData<string, string> Problems => new()
     {
         { "Task<int> Count();", "Method Count returns System.Threading.Tasks.Task<int>. A contract's method returns void or Task." },
@@ -185,8 +224,8 @@ public sealed partial class ContractModelTests
         { "ref Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
         { "ref readonly Task Refresh();", "Method Refresh returns by reference. A contract's method returns void or Task." },
         { "Task? Refresh();", "Method Refresh returns System.Threading.Tasks.Task?. A contract's method returns void or Task." },
-        { "IOahuState<int>? Count { get; }", "Stream Count is nullable. A stream is never null: make its value nullable instead, such as IOahuState<T?>." },
-        { "IOahuEvents<Person?>? Count { get; }", "Stream Count is nullable. A stream is never null: make its value nullable instead, such as IOahuState<T?>." },
+        { "void Refresh(__arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
+        { "Task Refresh(Query query, __arglist);", "Method Refresh takes a variable argument list. A method's parameters are the ones it declares, each with no modifier." },
         { "event System.Action Changed;", "Changed is not a stream or a method. A contract declares streams and methods only." },
         { "event System.Action Changed { add { } remove { } }", "Changed is not a stream or a method. A contract declares streams and methods only." },
         { "IOahuState<float> Ratio { get; }", "float is not a type a contract value may have." },
@@ -207,6 +246,153 @@ public sealed partial class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+    }
+
+    // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
+    public static TheoryData<string, string, string, string?> NullableStreams => new()
+    {
+        {
+            "IOahuState<int>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuState<T?>.",
+            "IOahuState<int?> Shown { get; }", null
+        },
+        {
+            "IOahuEditable<string>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.",
+            "IOahuEditable<string?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<Row?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
+            "IOahuEvents<Row?> Shown { get; }", null
+        },
+        {
+            "IOahuKeyedList<Row>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`.",
+            "IOahuKeyedList<Row> Shown { get; }", "IOahuKeyedList<Row?> Shown { get; }"
+        },
+    };
+
+    // The message says what to write, so what it says is checked to be a stream: it compiles with no warning and the
+    // model reads it. A keyed list's row with the `?` in the stream's place is what the compiler warns of in the last
+    // column, so that message does not say to move it there.
+    [Theory]
+    [MemberData(nameof(NullableStreams))]
+    public void A_nullable_stream_is_a_problem_and_what_its_message_says_to_write_is_a_stream(
+        string stream, string message, string written, string? notWritten)
+    {
+        string Source(string member) =>
+            "using AdamE.Oahu;\nnamespace Rows;\n[OahuContract]\npublic interface IScreen { " + member + " }\n" +
+            "public sealed record Row(string Key) : IOahuKeyed;\n";
+
+        var (model, problems) = Build(Compile(Source(stream)), "Rows.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(message, Assert.Single(problems).Message);
+
+        var corrected = Compile(Source(written));
+        Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
+        var (read, none) = Build(corrected, "Rows.IScreen");
+        Assert.Empty(none);
+        Assert.Equal("Shown", Assert.Single(read!.Streams).Name);
+
+        if (notWritten is not null)
+        {
+            Assert.Contains(
+                Compile(Source(notWritten)).GetDiagnostics(TestContext.Current.CancellationToken),
+                diagnostic => diagnostic.Id == "CS8631");
+        }
+    }
+
+    // A row is a record or a union that implements IOahuKeyed, and it is one whatever uses it: native code gives a row
+    // its identity from its key, and a type has one native declaration. So its line says keyed where the row is only a
+    // state's value, an events stream's, a list's item or a method's, and where it implements the interface through
+    // another. The line of a type that is no row does not: a record with a Key that does not implement the interface,
+    // a union of which only a case does, and an enum.
+    [Fact]
+    public void A_record_or_union_that_implements_IOahuKeyed_is_keyed_in_its_line_whatever_uses_it()
+    {
+        const string Source = """
+            using AdamE.Oahu;
+
+            namespace Rows;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Plain> Plain { get; }
+                IOahuState<Row> Row { get; }
+                IOahuEvents<Small?> Small { get; }
+                void Pick(Choice choice);
+                IOahuState<Loose> Loose { get; }
+                IOahuState<Mood> Mood { get; }
+                IOahuKeyedList<Row> Rows { get; }
+            }
+
+            public sealed record Plain(string Key);
+
+            public sealed record Row(string Key, OahuList<Small> Smalls) : IOahuKeyed;
+
+            public interface IHasKey : IOahuKeyed;
+
+            public readonly record struct Small(string Key) : IHasKey;
+
+            public abstract record Choice(string Key) : IOahuKeyed
+            {
+                public sealed record One(string Key) : Choice(Key);
+                public sealed record Two(string Key, int Count) : Choice(Key);
+            }
+
+            public abstract record Loose
+            {
+                public sealed record Only(string Key) : Loose, IOahuKeyed;
+            }
+
+            public enum Mood { Calm }
+            """;
+        const string Signature = """
+            oahu 1 contract Screen
+            stream 0 state Plain: Plain
+            stream 1 state Row: Row
+            stream 2 events Small: Small?
+            stream 3 state Loose: Loose
+            stream 4 state Mood: Mood
+            stream 5 list Rows: Row
+            member 0 method Pick(choice: Choice)
+            type Plain = record {Key: string}
+            type Row = keyed record {Key: string, Smalls: list<Small>}
+            type Small = keyed record {Key: string}
+            type Loose = union {Only {Key: string}}
+            type Mood = enum {Calm}
+            type Choice = keyed union {One {Key: string}, Two {Key: string, Count: int}}
+            """;
+
+        foreach (var model in Readings(Source))
+        {
+            Assert.Equal(Signature, model.Signature);
+            Assert.Equal(
+                [("Plain", false), ("Row", true), ("Small", true), ("Loose", false), ("Mood", false), ("Choice", true)],
+                model.Types.Select(type => (type.Name, type.IsKeyed)));
+        }
+    }
+
+    // The vector the set keeps of that: one record twice as a state's value, a row the second time. The two types'
+    // lines are one under the other and differ in the type's name and the word keyed, and in nothing else.
+    [Fact]
+    public void The_vector_of_a_record_and_a_row_has_two_lines_that_differ_in_the_name_and_the_word_keyed()
+    {
+        static string[] Lines(string file) =>
+            File.ReadAllText(Path.Combine(VectorsDirectory, "states-of-a-record-and-a-row", file)).TrimEnd('\n').Split('\n');
+
+        var signature = Lines("signature.txt");
+
+        Assert.Equal("type Item = record {Key: string}", signature[^2]);
+        Assert.Equal("type ItemRow = keyed record {Key: string}", signature[^1]);
+        Assert.Equal(signature[^1], signature[^2].Replace("Item = record", "ItemRow = keyed record", StringComparison.Ordinal));
+
+        // In C# too the two records differ in the name and in what the second implements.
+        var declared = Lines("Contract.cs").Where(line => line.StartsWith("public sealed record ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(["public sealed record Item(string Key);", "public sealed record ItemRow(string Key) : IOahuKeyed;"], declared);
     }
 
     [Fact]
@@ -263,19 +449,31 @@ public sealed partial class ContractModelTests
 
     // Only the compilation that declares a contract reads it. A compiled assembly does not show a private member of an
     // interface to another assembly, so a contract read from one could be numbered otherwise than it was in source. A
-    // referenced project's contract is another compilation's too, though it has syntax, as it does in an editor.
+    // referenced project's contract is another compilation's too, though it has syntax, as it does in an editor. A
+    // reference assembly, which is what a build hands the compiler for a referenced project, is refused as the
+    // assembly it stands for is.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_contract_of_another_assembly_is_not_read(bool asProject)
+    [InlineData("project")]
+    [InlineData("assembly")]
+    [InlineData("reference assembly")]
+    public void A_contract_of_another_assembly_is_not_read(string referenced)
     {
+        var asProject = referenced == "project";
+        var reference = referenced == "reference assembly";
         var declaring = Compile(Base);
         using var image = new MemoryStream();
-        Assert.True(declaring.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        Assert.True(declaring.Emit(
+            image,
+            options: new EmitOptions(metadataOnly: reference, includePrivateMembers: !reference),
+            cancellationToken: TestContext.Current.CancellationToken).Success);
         var referencing = Compile(
             "Referencing",
             [.. References, asProject ? declaring.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray())]);
         Assert.Equal(asProject, !referencing.GetTypeByMetadataName("Base.IScreen")!.DeclaringSyntaxReferences.IsEmpty);
+        Assert.Equal(
+            reference,
+            referencing.GetTypeByMetadataName("Base.IScreen")!.ContainingAssembly.GetAttributes().Any(attribute =>
+                attribute.AttributeClass?.Name == nameof(System.Runtime.CompilerServices.ReferenceAssemblyAttribute)));
 
         var refused = Assert.Throws<ArgumentException>("contract", () => Build(referencing, "Base.IScreen"));
 

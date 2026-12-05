@@ -186,8 +186,11 @@ internal sealed class ContractModelBuilder
         // does not look at.
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: make its value nullable " +
-                "instead, such as IOahuState<T?>.");
+            // What to write in its place has to be a stream. A keyed list's value is its row, which is never null, so
+            // there the `?` has nowhere to go.
+            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: " + (kind == StreamKind.KeyedList
+                ? $"write {definition.Name}<T>, without the `?`."
+                : $"for a value that may be absent, make the value nullable, as in {definition.Name}<T?>."));
             return null;
         }
 
@@ -216,6 +219,14 @@ internal sealed class ContractModelBuilder
         {
             Problem(method, $"Method {method.Name} returns {(byReference ? "by reference" : method.ReturnType.ToDisplayString())}. " +
                 "A contract's method returns void or Task.");
+            return;
+        }
+
+        // A variable argument list is on the method and is none of its parameters, so they alone would pass it.
+        if (method.IsVararg)
+        {
+            Problem(method, $"Method {method.Name} takes a variable argument list. A method's parameters are the ones it " +
+                "declares, each with no modifier.");
             return;
         }
 
@@ -363,13 +374,13 @@ internal sealed class ContractModelBuilder
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
                 type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).Select(field => field.Name)
                     .ToImmutableArray(),
-                QualifiedName(type), IsValueType: true);
+                IsKeyed: false, QualifiedName(type), IsValueType: true);
             return type.Name;
         }
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind));
+        _reading.Push(new Reading(type, kind, IsKeyed(type)));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -398,7 +409,7 @@ internal sealed class ContractModelBuilder
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind)
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -441,10 +452,14 @@ internal sealed class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                QualifiedName(type), type.IsValueType)
+                keyed, QualifiedName(type), type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                QualifiedName(type), type.IsValueType);
+                keyed, QualifiedName(type), type.IsValueType);
     }
+
+    // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
+    private bool IsKeyed(ITypeSymbol type) =>
+        _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
     private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

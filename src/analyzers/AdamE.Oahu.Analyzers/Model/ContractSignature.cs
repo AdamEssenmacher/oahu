@@ -22,6 +22,9 @@ internal static partial class ContractSignature
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
     internal const int Version = 1;
 
+    /// <summary>The word before <c>record</c> or <c>union</c> in the line of a type that is a row.</summary>
+    internal const string KeyedWord = "keyed";
+
     private const string ListWord = "list";
 
     // The word for each value that is not a list or a named type. Each starts with a lower-case letter, as "list" does,
@@ -76,7 +79,7 @@ internal static partial class ContractSignature
         }
 
         foreach (var type in contract.Types)
-            lines.Add($"type {type.Name} = {Body(type)}");
+            lines.Add($"type {type.Name} = {(type.IsKeyed ? KeyedWord + " " : "")}{Body(type)}");
 
         return string.Join("\n", lines);
     }
