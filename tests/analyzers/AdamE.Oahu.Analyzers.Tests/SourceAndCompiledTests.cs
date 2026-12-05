@@ -65,6 +65,7 @@ public sealed class SourceAndCompiledTests
         ["a private stored property of a record struct"] = NoProblem,
         ["a private setter on a record struct"] = NoProblem,
         ["a private field-like event"] = NoProblem,
+        ["a field-like event that is private, beside one that implements an interface's explicitly"] = NoProblem,
         ["an indexer with a private setter"] = NoProblem,
         ["a partial property that stores through the field keyword"] = NoProblem,
 
@@ -79,9 +80,6 @@ public sealed class SourceAndCompiledTests
         // an init accessor the record declares is one.
         ["a stored property with an internal init accessor"] = ["IScreen: OAHU025"],
         ["a stored property with an internal getter"] = ["IScreen: OAHU002"],
-
-        // A member that implements an interface's explicitly is private.
-        ["a setter that implements an interface's explicitly"] = NoProblem,
 
         // A Deconstruct that is not shown is not one a reader could take for the compiler's.
         ["a private Deconstruct marked as the compiler's"] = NoProblem,

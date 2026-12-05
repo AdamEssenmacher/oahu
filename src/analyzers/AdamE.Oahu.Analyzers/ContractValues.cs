@@ -115,11 +115,14 @@ internal sealed class ContractValues
     /// <summary>
     /// Whether a compiled assembly shows the compilation being read a member of a type it does not declare. It shows
     /// what the compilation's code could use: what is public or protected, and what is internal where the member's
-    /// assembly names the compilation's a friend. It also shows the instance fields of a struct, whatever their access.
-    /// A member that implements an interface's explicitly is private, and is not shown.
+    /// assembly names the compilation's a friend. It also shows two things that are private: the instance fields of a
+    /// struct, and the members that implement an interface's explicitly.
     /// </summary>
     internal bool Shows(ISymbol member) =>
-        member is IFieldSymbol { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct } ||
+        member is IFieldSymbol { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct }
+            or IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false } ||
         member.DeclaredAccessibility switch
         {
             Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
