@@ -284,6 +284,68 @@ public sealed class LoopFaultTests
         }
     }
 
+    // The runtime ends the process without waiting for a background thread, so the thread that raises a fault is a
+    // foreground thread for as long as the sink has it. Only a test's sink returns, or throws to a fail-fast that
+    // returns.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void The_thread_that_raises_a_fault_is_a_foreground_thread_while_the_sink_has_it_and_what_it_was_afterwards(
+        bool background, bool sinkThrows)
+    {
+        using var host = new LoopHarness();
+        bool? whileHandling = null;
+        bool? afterwards = null;
+        host.Sink.Handling = () => whileHandling = Thread.CurrentThread.IsBackground;
+        host.Sink.Throws = sinkThrows;
+
+        var thread = new Thread(() =>
+        {
+            host.Loop.RaiseFault(new FormatException("Broken."));
+            afterwards = Thread.CurrentThread.IsBackground;
+        })
+        {
+            IsBackground = background,
+        };
+        thread.Start();
+        thread.Join();
+
+        Assert.False(whileHandling);
+        Assert.Equal(background, afterwards);
+        Assert.Equal(sinkThrows ? 1 : 0, host.FailFasts.Count);
+    }
+
+    [Fact]
+    public void A_fault_the_sink_raises_on_a_background_thread_leaves_it_a_foreground_thread_for_the_rest_of_the_first()
+    {
+        using var host = new LoopHarness();
+        var whileHandling = new List<bool>();
+        bool? afterwards = null;
+        host.Sink.Handling = () =>
+        {
+            if (host.Sink.Faults.Count == 1)
+                host.Loop.RaiseFault(new FormatException("Raised as the first was handled."));
+            whileHandling.Add(Thread.CurrentThread.IsBackground);
+        };
+
+        var thread = new Thread(() =>
+        {
+            host.Loop.RaiseFault(new FormatException("Broken."));
+            afterwards = Thread.CurrentThread.IsBackground;
+        })
+        {
+            IsBackground = true,
+        };
+        thread.Start();
+        thread.Join();
+
+        // In the sink for the second, then in the sink for the first once the second's has returned.
+        Assert.Equal([false, false], whileHandling);
+        Assert.True(afterwards);
+    }
+
     [Fact]
     public void A_sink_that_throws_has_the_loop_fail_fast_naming_the_fault_and_what_the_sink_threw_and_reading_neither()
     {
