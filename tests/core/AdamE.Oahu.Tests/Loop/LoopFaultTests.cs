@@ -238,6 +238,8 @@ public sealed class LoopFaultTests
     [InlineData("the dispatcher runs a turn inside TryPost", "before IOahuDispatcher.TryPost returned")]
     [InlineData("posted work runs off the loop's thread", "off the loop's thread")]
     [InlineData("the dispatcher runs posted work inside TryPost", "before IOahuDispatcher.TryPost returned")]
+    [InlineData("the dispatcher runs older work inside TryPost", "before IOahuDispatcher.TryPost returned")]
+    [InlineData("the dispatcher calls into an exporter inside TryPost", "An exporter was used from inside IOahuDispatcher.TryPost")]
     [InlineData("a turn does not settle in its rounds", "100 rounds")]
     public void A_fault_the_loop_finds_reaches_the_sink_before_a_UI_culture_that_cannot_be_read_is_read(
         string finds, string message)
@@ -278,6 +280,24 @@ public sealed class LoopFaultTests
                 break;
             case "the dispatcher runs posted work inside TryPost":
                 host.Dispatcher.Mode = PostMode.RunsInline;
+                Unnamed(() => host.Loop.Post(() => _log.Add("posted")));
+                break;
+            case "the dispatcher runs older work inside TryPost":
+                host.Loop.Post(() => _log.Add("older"));
+                host.Dispatcher.BeforePost = () =>
+                {
+                    host.Dispatcher.BeforePost = null;
+                    host.Dispatcher.RunNext();
+                };
+                Unnamed(() => host.Loop.Post(() => _log.Add("newer")));
+                break;
+            case "the dispatcher calls into an exporter inside TryPost":
+                // The second fault, thrown to the dispatcher, leaves TryPost, which the loop takes for a refusal.
+                host.Dispatcher.BeforePost = () =>
+                {
+                    host.Dispatcher.BeforePost = null;
+                    host.Loop.CheckExporterCall("Not raised: the caller is on the loop's thread.");
+                };
                 Unnamed(() => host.Loop.Post(() => _log.Add("posted")));
                 break;
             default:
