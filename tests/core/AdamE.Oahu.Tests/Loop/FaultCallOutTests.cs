@@ -76,6 +76,7 @@ public sealed class FaultCallOutTests
         "the failure sink as a token's callback fails in an exporter's dispose",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
+        "the dispatcher's TryPost as the end of value code posts a turn again",
         "the dispatcher's IsOnThread");
 
     public static TheoryData<string, Raised> SinkSites => Cross(
@@ -753,6 +754,31 @@ public sealed class FaultCallOutTests
                         Assert.Equal(2, source.Current);
 
                         // The post was taken, so the loop did not stop.
+                        Assert.False(host.Loop.IsStopped);
+                        host.Dispatcher.RunPosted();
+                        Assert.Equal(Then([1], 2), observer.Values);
+                    };
+                    break;
+                }
+
+            case "the dispatcher's TryPost as the end of value code posts a turn again":
+                {
+                    var observer = new RecordingObserver<int>();
+                    other = source.Subscribe(observer);
+                    source.Set(2);
+                    operation = () =>
+                    {
+                        using (host.Loop.EnterValueCode())
+                        {
+                            // The posted turn arrives and waits. No turn and no call is in progress, so the end of
+                            // the value code posts one again.
+                            host.Dispatcher.RunPosted();
+                            host.Dispatcher.BeforePost = scene.FaultAndPump;
+                        }
+                    };
+                    finished = () =>
+                    {
+                        host.Dispatcher.BeforePost = null;
                         Assert.False(host.Loop.IsStopped);
                         host.Dispatcher.RunPosted();
                         Assert.Equal(Then([1], 2), observer.Values);
