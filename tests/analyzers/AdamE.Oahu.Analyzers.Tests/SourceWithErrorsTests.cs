@@ -67,7 +67,8 @@ public sealed class SourceWithErrorsTests
             compilation.GetDiagnostics(TestContext.Current.CancellationToken).Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error),
             $"{what}: the source compiles.");
 
-        // The model, read as a generator would read it: a problem or a model, and never an exception.
+        // The model, read as a generator would read it: a problem or a model, never an exception, and no problem twice,
+        // though such source can declare one type twice.
         var values = ContractValues.Create(compilation)!;
         var contracts = compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type, TestContext.Current.CancellationToken)
             .OfType<INamedTypeSymbol>().Where(values.IsContract).ToArray();
@@ -76,6 +77,7 @@ public sealed class SourceWithErrorsTests
         {
             var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
             Assert.Equal(model is null, problems.Length > 0);
+            PlacementTests.AssertEachOnce(problems);
         }
 
         // The analyzer: an exception in it is reported by the compiler as AD0001, in the analyzer's name.
