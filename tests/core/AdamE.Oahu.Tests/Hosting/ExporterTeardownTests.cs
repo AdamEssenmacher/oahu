@@ -78,13 +78,16 @@ public sealed class ExporterTeardownTests
     }
 
     // The one case in which an ended loop keeps what was queued: no thread but its own may touch its queue, so a loop
-    // disposed on another thread drops it when its own thread next reaches the loop. If that thread never does, the
+    // that ends on another thread drops it when its own thread next reaches the loop. If that thread never does, the
     // loop keeps it for as long as the loop itself is held.
-    [Fact]
-    public void A_loop_disposed_on_another_thread_keeps_what_was_queued_until_its_own_thread_reaches_it()
+    [Theory]
+    [InlineData("disposed")]
+    [InlineData("stopped, by a dispatcher that refuses a post made there")]
+    [InlineData("faulted")]
+    public void A_loop_ended_on_another_thread_keeps_what_was_queued_until_its_own_thread_reaches_it(string ended)
     {
         using var host = new LoopHarness();
-        var left = QueueAndDisposeOnAnotherThread(host);
+        var left = QueueAndEndOnAnotherThread(host, ended);
 
         Assert.NotEmpty(Survivors(host, left));
 
@@ -92,7 +95,7 @@ public sealed class ExporterTeardownTests
         host.Dispatcher.RunPosted();
 
         Assert.Empty(Survivors(host, left));
-        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(ended == "faulted" ? 1 : 0, host.Sink.Faults.Count);
     }
 
     // What must be gone and is not, each with the path by which it is still reached, where reflection finds one.
@@ -297,13 +300,32 @@ public sealed class ExporterTeardownTests
     // A change is queued for a turn, and the loop is disposed on another thread. The screen is not disposed: that
     // would bring the loop's own thread to the loop. Only the loop is kept.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Left QueueAndDisposeOnAnotherThread(LoopHarness host)
+    private static Left QueueAndEndOnAnotherThread(LoopHarness host, string ended)
     {
         var screen = new Screen();
         var left = new Left();
         screen.OpenAndShow(host);
         screen.ViewModel.Title.Set(screen.Shows("the title still queued"));
-        OtherThread.Run(host.Loop.Dispose);
+        OtherThread.Run(() =>
+        {
+            switch (ended)
+            {
+                case "disposed":
+                    host.Loop.Dispose();
+                    break;
+                case "faulted":
+                    host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                    break;
+                default:
+                    // As when a task a method returned ends on a worker, and the post that would observe it on the
+                    // loop's thread is refused.
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(static () => { });
+                    host.Dispatcher.Mode = PostMode.Queues;
+                    break;
+            }
+        });
+        Assert.True(host.Loop.IsDisposedOrStopped || host.Loop.IsFaulted);
         screen.MustGo(left);
         return left;
     }
