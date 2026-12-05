@@ -186,11 +186,16 @@ internal sealed class ContractModelBuilder
         // does not look at.
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            // What to write in its place has to be a stream. A keyed list's value is its row, which is never null, so
-            // there the `?` has nowhere to go.
-            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: " + (kind == StreamKind.KeyedList
-                ? $"write {definition.Name}<T>, without the `?`."
-                : $"for a value that may be absent, make the value nullable, as in {definition.Name}<T?>."));
+            // What to write in its place has to be a stream, so the message says to make the value nullable only where
+            // that gives one. It does not for a keyed list, whose value is its row and never null, nor for OahuUnit,
+            // which is never nullable, and where the value is nullable already there is nothing to make.
+            var of = type.TypeArguments[0];
+            var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+                (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
+            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: " +
+                (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
+                    ? $"write {definition.Name}<T>, without the `?`."
+                    : $"for a value that may be absent, make the value nullable, as in {definition.Name}<T?>."));
             return null;
         }
 
