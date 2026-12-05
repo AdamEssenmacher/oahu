@@ -15,24 +15,31 @@ namespace AdamE.Oahu.Tests.Loop;
 /// </summary>
 /// <remarks>
 /// Every fault a test's sink handles passes through <see cref="Check"/>. A fault of another type that code in
-/// <c>AdamE.Oahu.Hosting</c> threw is recorded for the test that raised it, and
-/// <see cref="RuleFaultsAreOahusAttribute"/> fails that test when it ends. A fault that was never thrown has no stack
+/// <c>AdamE.Oahu.Hosting</c> threw is recorded for the test that made the sink, and
+/// <see cref="RuleFaultsAreOahusAttribute"/> fails that test when it ends. The sink says which test that is, as it
+/// read it when it was made: the thread that raises a fault may carry no test, and tests run in parallel, so what
+/// is recorded for no test in particular could be taken by any of them. A fault that was never thrown has no stack
 /// trace and is not judged: the tests raise those themselves.
 /// </remarks>
 internal static class RuleFaults
 {
     private const string HostingNamespace = "AdamE.Oahu.Hosting";
 
-    // Where a fault is recorded when the thread that raised it carries no test.
+    // Where a fault is recorded when its sink was made where no test was known.
     private const string NoTest = "";
 
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<string>> s_found = new();
 
-    /// <summary>Records the fault for the running test if it breaks the rule.</summary>
-    public static void Check(Exception fault)
+    /// <summary>The test running on the calling thread, for a sink to read when it is made.</summary>
+    public static string? CurrentTest => TestContext.Current.Test?.UniqueID;
+
+    /// <summary>Records the fault for the test that made the sink, if it breaks the rule.</summary>
+    /// <param name="fault">The fault the sink was handed.</param>
+    /// <param name="test">What <see cref="CurrentTest"/> was when the sink was made.</param>
+    public static void Check(Exception fault, string? test)
     {
         if (Describe(fault) is { } found)
-            s_found.GetOrAdd(TestContext.Current.Test?.UniqueID ?? NoTest, _ => new()).Enqueue(found);
+            s_found.GetOrAdd(test ?? NoTest, _ => new()).Enqueue(found);
     }
 
     /// <summary>
