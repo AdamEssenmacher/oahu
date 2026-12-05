@@ -76,11 +76,17 @@ jobs:
       - name: Restore
         run: dotnet restore Oahu.slnx
 
-      - name: Verify formatting
-        run: dotnet format Oahu.slnx --verify-no-changes --no-restore
-
       - name: Build
         run: dotnet build Oahu.slnx -c Release --no-restore
+
+      # The format check compiles the solution in memory and builds nothing. A test project takes the source
+      # generator as a project reference, so the check needs the generator's assembly from the build above, and
+      # without it stops on CS0246 for each generated exporter. It reads the Debug configuration unless
+      # Configuration says otherwise.
+      - name: Verify formatting
+        env:
+          Configuration: Release
+        run: dotnet format Oahu.slnx --verify-no-changes --no-restore
 
       - name: Pack
         run: dotnet pack Oahu.slnx -c Release --no-build -o artifacts/packages
