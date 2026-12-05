@@ -419,11 +419,11 @@ public sealed class ContractModelTests
     }
 
     [Fact]
-    public void The_facts_marked_as_the_CSharp_generators_alone_are_a_methods_return_and_token_names_and_value_types() =>
+    public void The_facts_marked_as_the_CSharp_generators_alone_are_the_ones_the_page_lists() =>
         Assert.Equal(
             [
-                "CaseModel.QualifiedName", "ContractModel.QualifiedName", "MemberModel.ReturnsTask", "MemberModel.TakesToken",
-                "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
+                "CaseModel.QualifiedName", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
                 .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
@@ -566,6 +566,8 @@ public sealed class ContractModelTests
         foreach (var model in new[] { FromSource(Source), FromMetadata(Source) })
         {
             Assert.Equal("global::IGlobal", model.QualifiedName);
+            Assert.Equal("", model.Namespace);
+            Assert.True(model.IsPublic);
             Assert.Equal(
                 [
                     ("Top", "global::Top", false),
@@ -578,6 +580,45 @@ public sealed class ContractModelTests
             Assert.Equal(
                 ["global::App.Deep.Shape.Circle", "global::App.Deep.Shape.Nothing"],
                 model.Types[3].Cases.Select(@case => @case.QualifiedName));
+        }
+    }
+
+    [Theory]
+    [InlineData("namespace App.Screens { [OahuContract] public interface IScreen { } }", "App.Screens", true)]
+    [InlineData("namespace App.Screens { [OahuContract] internal interface IScreen { } }", "App.Screens", false)]
+    [InlineData("namespace App { public static class Outer { [OahuContract] public interface IScreen { } } }", "App", true)]
+    [InlineData("namespace App { internal static class Outer { [OahuContract] public interface IScreen { } } }", "App", false)]
+    [InlineData("namespace App { public static class Outer { [OahuContract] internal interface IScreen { } } }", "App", false)]
+    [InlineData("namespace @namespace.Deep.@class { [OahuContract] public interface IScreen { } }", "@namespace.Deep.@class", true)]
+    [InlineData("public static class Outer { [OahuContract] public interface IScreen { } }", "", true)]
+    public void A_contract_has_its_namespace_as_generated_CSharp_writes_it_and_whether_it_is_public(
+        string declaration, string space, bool isPublic)
+    {
+        var compiled = Compile("using AdamE.Oahu;\n" + declaration);
+        using var stream = new MemoryStream();
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var reference = MetadataReference.CreateFromImage(stream.ToArray());
+        var referencing = CSharpCompilation.Create(
+            "Referencing",
+            [],
+            [.. References, reference],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        // Found by walking, not by name: a nested type and a keyword have other names in metadata.
+        foreach (var (compilation, assembly) in new (Compilation, IAssemblySymbol)[]
+        {
+            (compiled, compiled.Assembly),
+            (referencing, (IAssemblySymbol)referencing.GetAssemblyOrModuleSymbol(reference)!),
+        })
+        {
+            var contract = assembly.GlobalNamespace.GetMembersRecursive().Single(type => type.Name == "IScreen");
+            var (model, problems) = ContractModelBuilder.Build(
+                contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+            Assert.Empty(problems);
+            Assert.Equal(space, model!.Namespace);
+            Assert.Equal(isPublic, model.IsPublic);
+            Assert.Equal("Screen", model.NativeName);
         }
     }
 
