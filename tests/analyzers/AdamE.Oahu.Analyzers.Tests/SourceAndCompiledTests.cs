@@ -63,6 +63,7 @@ public sealed class SourceAndCompiledTests
         // struct's private field is refused there as in source. Its private stored property is not shown, and the field
         // behind it is the compiler's.
         ["a private stored property of a record struct"] = NoProblem,
+        ["a partial property that stores through the field keyword"] = NoProblem,
         ["a stored EqualityContract"] = NoProblem,
         ["a copy constructor of its own"] = NoProblem,
         ["a property that stores through the field keyword"] = NoProblem,

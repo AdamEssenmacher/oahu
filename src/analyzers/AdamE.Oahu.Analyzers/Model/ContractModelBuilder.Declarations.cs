@@ -374,7 +374,8 @@ internal sealed partial class ContractModelBuilder
         if (property.DeclaringSyntaxReferences.IsEmpty)
             return IsCompilerGenerated(property.GetMethod);
 
-        return property.DeclaringSyntaxReferences.Any(reference =>
+        // A partial property's accessors are written in its implementation: its other declaration has none with a body.
+        return (property.PartialImplementationPart ?? property).DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax(_cancellationToken) is PropertyDeclarationSyntax declaration &&
             (declaration.AccessorList is { } accessors &&
                 accessors.Accessors.Any(accessor => accessor.Body is null && accessor.ExpressionBody is null) ||
