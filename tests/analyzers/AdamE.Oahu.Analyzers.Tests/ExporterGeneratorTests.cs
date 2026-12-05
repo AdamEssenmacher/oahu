@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Reflection;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
@@ -16,7 +17,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed class ExporterGeneratorTests
 {
-    private const string Usings = "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing AdamE.Oahu;\n";
+    internal const string Usings = "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing AdamE.Oahu;\n";
 
     private static readonly string BuiltInValuesDirectory = Path.Combine(AppContext.BaseDirectory, "GeneratorBuiltInValues");
 
@@ -91,7 +92,7 @@ public sealed class ExporterGeneratorTests
 
     // ---- The text compiles, with no warning in it, whatever the project.
 
-    private const string EveryShape = """
+    internal const string EveryShape = """
         #nullable enable
         namespace App.Screens
         {
@@ -124,7 +125,7 @@ public sealed class ExporterGeneratorTests
 
     // Records, unions, enums, lists, nullable values and keyed lists, in every place a contract can have one, with
     // names that are keywords and a record named as the class that holds the codecs is. It is C# 9 throughout.
-    private const string ValueShapes = """
+    internal const string ValueShapes = """
         #nullable enable
         namespace App.Screens
         {
@@ -176,7 +177,7 @@ public sealed class ExporterGeneratorTests
         """;
 
     // Record structs, which C# has from version 10: as a value, a nullable value, a list's item and a row.
-    private const string StructShapes = """
+    internal const string StructShapes = """
         #nullable enable
         namespace App.Screens
         {
@@ -201,7 +202,7 @@ public sealed class ExporterGeneratorTests
         """;
 
     // Types of the app's own with the names generated code would otherwise reach for.
-    private const string NamesOfTheApps = """
+    internal const string NamesOfTheApps = """
         namespace App.Screens
         {
             public static class System { }
@@ -267,6 +268,124 @@ public sealed class ExporterGeneratorTests
 
         Assert.Single(run.Files);
         AssertCompilesClean(run);
+    }
+
+    // Records, unions and enums of another assembly, public ones and ones the contract's assembly is let see. The cases
+    // and the enum's members are not in the order of their names or numbers, so an order read wrongly would show.
+    private const string SharedValues = """
+        #nullable enable
+        using AdamE.Oahu;
+
+        [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Contracts")]
+
+        namespace Shared
+        {
+            public abstract record Status
+            {
+                public sealed record Waiting : Status;
+                public sealed record Failed(string Reason, Kind Kind) : Status;
+                public sealed record Active(double Fraction, Place? Place) : Status;
+            }
+
+            public enum Kind { Second = 2, First = 1, Third = 3 }
+
+            public sealed record Place(string Folder, Kind? Kind, string? Note, OahuList<Place> Inside);
+
+            public readonly record struct Point(double X, double Y);
+
+            public sealed record Row(string Key, Point At, Point? Was) : IOahuKeyed;
+
+            internal sealed record Hidden(string Name, Level Level, OahuList<Hidden?> More);
+
+            internal enum Level { Low, High }
+        }
+        """;
+
+    private const string UsesSharedValues = """
+        #nullable enable
+        using AdamE.Oahu;
+        using Shared;
+
+        namespace App.Screens
+        {
+            [OahuContract]
+            public interface IShared
+            {
+                IOahuState<Status> Status { get; }
+                IOahuEditable<Place> Place { get; }
+                IOahuKeyedList<Row> Rows { get; }
+                IOahuEvents<OahuList<Point?>> Points { get; }
+
+                void Pick(Kind kind);
+                void Save(Place? place);
+            }
+
+            [OahuContract]
+            internal interface IHidden
+            {
+                IOahuEditable<Hidden> Hidden { get; }
+
+                void Set(Level level);
+            }
+        }
+        """;
+
+    // The generator reads a value's declaration from a referenced assembly as it reads it from source: from another
+    // project of the solution, which the compiler gives as source, and from a compiled assembly.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Values_of_a_referenced_assembly_get_the_code_they_get_in_the_contracts_own(bool compiled)
+    {
+        var inOne = Generated.Run(UsesSharedValues, SharedValues);
+        inOne.AssertCompilesClean();
+
+        var shared = GeneratorCompilations.Compile(SharedValues).WithAssemblyName("Shared");
+        MetadataReference reference;
+        if (compiled)
+        {
+            using var image = new MemoryStream();
+            Assert.True(shared.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+            reference = MetadataReference.CreateFromImage(image.ToArray());
+        }
+        else
+        {
+            reference = shared.ToMetadataReference();
+        }
+
+        var run = Generated.Run(GeneratorCompilations.Create(UsesSharedValues).AddReferences(reference));
+
+        Assert.Equal(["HiddenExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
+        Assert.Equal(inOne.Files.OrderBy(file => file.HintName), run.Files.OrderBy(file => file.HintName));
+        run.AssertCompilesClean();
+    }
+
+    // The text has numbers and names in it, and none is written or compared as the build machine's culture would: one
+    // that cases letters its own way, two that write numbers their own way, and one with another calendar.
+    [Theory]
+    [InlineData("tr-TR")]
+    [InlineData("ar-SA")]
+    [InlineData("th-TH")]
+    [InlineData("fa-IR")]
+    public void The_text_is_the_same_in_every_culture(string culture)
+    {
+        string[] sources = [EveryShape, ValueShapes, StructShapes, GeneratorExampleTests.ExampleSource];
+        var expected = Generated.Run(sources).Files;
+        var before = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        IReadOnlyList<(string HintName, string Text)> written;
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            Assert.Equal(culture, CultureInfo.CurrentCulture.Name);
+            written = Generated.Run(sources).Files;
+        }
+        finally
+        {
+            (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = before;
+        }
+
+        Assert.Equal(4, written.Count);
+        Assert.Equal(expected, written);
     }
 
     // ---- The codecs.
@@ -340,8 +459,9 @@ public sealed class ExporterGeneratorTests
 
     // ---- The emitter never fails.
 
-    // A generator that throws loses every file it would have written, so one contract would take the others' exporters
-    // with it. The emitter writes a file for any model: every kind of stream and member over every shape of value.
+    // The emitter's own defence: it writes a file for any model, whatever the builder promises of the models it gives.
+    // Here that is every kind of stream and member over every shape of value, a keyed list of a row that is no row
+    // among them. What the builder does give is run through the emitter in EveryModelTests.
     [Fact]
     public void The_emitter_writes_a_file_for_every_kind_of_stream_and_member_over_every_shape_of_value()
     {
@@ -403,39 +523,6 @@ public sealed class ExporterGeneratorTests
 
         Assert.Equal(shapes.Count * Enum.GetValues<StreamKind>().Length, written);
     }
-
-    // Source the compiler rejects still gets a model where the contract's own rules are kept, and the generator writes
-    // from it or writes nothing. It never throws: the compiler's errors are the report.
-    [Theory]
-    [MemberData(nameof(SourceWithErrorsTests.Sources), MemberType = typeof(SourceWithErrorsTests))]
-    [MemberData(nameof(MoreSourcesWithErrors))]
-    public void Source_that_does_not_compile_never_makes_the_generator_fail(string what, string source)
-    {
-        var compilation = GeneratorCompilations.Create(
-            Usings + "namespace A { [OahuContract] public interface IGood { IOahuState<int> Count { get; } void Go(); } }\n",
-            Usings + source);
-        Assert.True(
-            compilation.GetDiagnostics(TestContext.Current.CancellationToken).Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error),
-            $"{what}: the source compiles.");
-
-        // Run asserts that the generator threw nothing.
-        var run = Generated.Run(compilation);
-
-        Assert.Empty(run.Diagnostics);
-        Assert.Contains(run.Files, file => file.HintName == "GoodExporter.g.cs");
-    }
-
-    /// <summary>Source that breaks a constraint of the compiler's and no rule of a contract's.</summary>
-    public static TheoryData<string, string> MoreSourcesWithErrors => new()
-    {
-        { "a keyed list of strings", "[OahuContract] public interface IA { IOahuKeyedList<string> Rows { get; } }" },
-        { "a keyed list of numbers", "[OahuContract] public interface IA { IOahuKeyedList<int> Rows { get; } }" },
-        { "a keyed list of lists", "[OahuContract] public interface IA { IOahuKeyedList<OahuList<R>> Rows { get; } }\npublic sealed record R(string Key) : IOahuKeyed;" },
-        { "a keyed list of nullable strings", "[OahuContract] public interface IA { IOahuKeyedList<string?> Rows { get; } }" },
-        { "a keyed list of no value", "[OahuContract] public interface IA { IOahuKeyedList<OahuUnit> Rows { get; } }" },
-        { "a keyed list of an enum", "[OahuContract] public interface IA { IOahuKeyedList<E> Rows { get; } }\npublic enum E { A }" },
-        { "a keyed list of a record with no key", "[OahuContract] public interface IA { IOahuKeyedList<R> Rows { get; } }\npublic sealed record R(string Name);" },
-    };
 
     [Fact]
     public void A_contract_with_no_stream_and_no_member_gets_an_exporter_that_compiles()
@@ -639,6 +726,38 @@ public sealed class ExporterGeneratorTests
             second.Files.Single(file => file.HintName == "TwoExporter.g.cs"));
     }
 
+    // A contract's model holds what it uses of its values, so an edit to a value in another file is a change to each
+    // contract that uses it and to no other.
+    [Fact]
+    public void An_edit_to_a_record_in_another_file_writes_the_exporter_that_uses_it_again_and_no_other()
+    {
+        const string uses = Usings + "namespace A;\n[OahuContract] public interface IUses { IOahuState<Part> Part { get; } }";
+        const string records = "namespace A;\npublic sealed record Part(string Name);\npublic sealed record Spare(int Size);";
+        var first = Generated.Run(uses, Two, records);
+        Assert.Equal(2, first.Files.Count);
+
+        var used = first.Input.ReplaceSyntaxTree(
+            first.Input.SyntaxTrees[2], Parse(records.Replace("Part(string Name)", "Part(string Name, int Count)"), first.Input.SyntaxTrees[2]));
+        var second = Generated.Run(used, first.Driver);
+
+        Assert.Equal(
+            [IncrementalStepRunReason.Modified, IncrementalStepRunReason.Cached],
+            second.OutputReasons().Order());
+        Assert.Contains("writer.WriteInt(value.Count);", second.Files.Single(file => file.HintName == "UsesExporter.g.cs").Text);
+        Assert.Equal(
+            first.Files.Single(file => file.HintName == "TwoExporter.g.cs"),
+            second.Files.Single(file => file.HintName == "TwoExporter.g.cs"));
+
+        // A record no contract uses is in no model, so an edit to it writes nothing again.
+        var unused = second.Input.ReplaceSyntaxTree(
+            second.Input.SyntaxTrees[2],
+            Parse(records.Replace("Part(string Name)", "Part(string Name, int Count)").Replace("Spare(int Size)", "Spare(int Size, int Weight)"), second.Input.SyntaxTrees[2]));
+        var third = Generated.Run(unused, second.Driver);
+
+        Assert.All(third.OutputReasons(), reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
+        Assert.Equal(second.Files, third.Files);
+    }
+
     [Fact]
     public void A_second_contract_with_one_native_name_takes_both_exporters_away_and_removing_it_brings_them_back()
     {
@@ -690,21 +809,7 @@ public sealed class ExporterGeneratorTests
         return text[..start] + "VERSION" + text[text.IndexOf('"', start)..];
     }
 
-    // The project compiles with the generated files added, and nothing at all is reported in a generated file: no
-    // warning, and nothing a project that treats warnings as errors would stop on.
-    private static void AssertCompilesClean(Generated run)
-    {
-        var diagnostics = run.Output.GetDiagnostics(TestContext.Current.CancellationToken);
-        var errors = diagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
-        Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
-
-        var generated = run.Output.SyntaxTrees.Where(tree => !run.Input.SyntaxTrees.Contains(tree)).ToHashSet();
-        Assert.NotEmpty(generated);
-        var inGenerated = diagnostics
-            .Where(diagnostic => diagnostic.Severity != DiagnosticSeverity.Hidden && diagnostic.Location.SourceTree is { } tree && generated.Contains(tree))
-            .ToArray();
-        Assert.True(inGenerated.Length == 0, string.Join(Environment.NewLine, inGenerated.Select(diagnostic => diagnostic.ToString())));
-    }
+    private static void AssertCompilesClean(Generated run) => run.AssertCompilesClean();
 
     private static void AssertHoldsNothingOfTheCompiler(object? value, string path, HashSet<object> seen)
     {
@@ -772,6 +877,75 @@ internal sealed record Generated(
             diagnostics,
             driver);
     }
+
+    /// <summary>The files the generator added to the compilation.</summary>
+    public IReadOnlyList<SyntaxTree> GeneratedTrees => [.. Output.SyntaxTrees.Where(tree => !Input.SyntaxTrees.Contains(tree))];
+
+    /// <summary>
+    /// The compilation with its generated files, as it is, or with the line that turns warnings off taken out of each
+    /// generated file so that what the line hides can be seen.
+    /// </summary>
+    public CSharpCompilation Compiled(bool warningsOn = false)
+    {
+        if (!warningsOn)
+            return Output;
+
+        var compilation = Output;
+        foreach (var tree in GeneratedTrees)
+        {
+            var text = tree.GetText(TestContext.Current.CancellationToken).ToString();
+            var line = ExporterEmitter.WarningsOff + "\n";
+            var at = text.IndexOf(line, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"{tree.FilePath} has no line that turns warnings off.");
+
+            // The line is left empty, so every later line keeps its number.
+            var without = text[..at] + text[(at + ExporterEmitter.WarningsOff.Length)..];
+            compilation = compilation.ReplaceSyntaxTree(
+                tree,
+                CSharpSyntaxTree.ParseText(
+                    without, (CSharpParseOptions)tree.Options, tree.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+        }
+
+        return compilation;
+    }
+
+    /// <summary>Everything the compiler reports in a generated file, hidden diagnostics aside.</summary>
+    public IReadOnlyList<Diagnostic> InGenerated(bool warningsOn = false)
+    {
+        var compilation = Compiled(warningsOn);
+        var generated = compilation.SyntaxTrees.Where(tree => !Input.SyntaxTrees.Contains(tree)).ToHashSet();
+        Assert.NotEmpty(generated);
+        return
+        [
+            .. compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic =>
+                diagnostic.Severity != DiagnosticSeverity.Hidden && diagnostic.Location.SourceTree is { } tree && generated.Contains(tree)),
+        ];
+    }
+
+    /// <summary>
+    /// The project compiles with the generated files added, and nothing at all is reported in a generated file: no
+    /// warning, and nothing a project that treats warnings as errors would stop on. The files are compiled a second
+    /// time with their warnings on, so a warning that is the emitter's own mistake fails here and never in an app. Pass
+    /// false when the source has something of the app's that warns wherever it is named.
+    /// </summary>
+    public void AssertCompilesClean(bool alsoWithWarningsOn = true)
+    {
+        var errors = Output.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.True(errors.Length == 0, Lines(errors));
+
+        var asWritten = InGenerated();
+        Assert.True(asWritten.Count == 0, Lines(asWritten));
+        if (!alsoWithWarningsOn)
+            return;
+
+        var withWarningsOn = InGenerated(warningsOn: true);
+        Assert.True(withWarningsOn.Count == 0, "With the file's warnings on:" + Environment.NewLine + Lines(withWarningsOn));
+    }
+
+    /// <summary>Diagnostics, one to a line.</summary>
+    public static string Lines(IEnumerable<Diagnostic> diagnostics) =>
+        string.Join(Environment.NewLine, diagnostics.Select(diagnostic => diagnostic.ToString()));
 
     /// <summary>Why each output of a named step was made in this run.</summary>
     public IEnumerable<IncrementalStepRunReason> Reasons(string step) =>

@@ -36,7 +36,15 @@ When a C# project references the `AdamE.Oahu` package, the package's generator w
 var exporter = new DownloadViewModelExporter(viewModel);
 ```
 
-A contract with a problem has no exporter. The analyzer reports the problem as an error, and the generator reports nothing of its own. Turning a rule off does not bring the exporter back: the contract still has the problem, and so it does in a build that runs no analyzers. The build then fails where the app constructs the exporter, with the compiler's error that it cannot find the type. That error names the exporter and does not give the reason, so look for a rule that was turned off for the contract or for one of its values.
+A contract with a problem has no exporter. The analyzer reports the problem as an error, and the generator reports nothing of its own. Turning a rule off does not bring the exporter back: the contract still has the problem, and so it does in a build that runs no analyzers. The build then fails where the app names the exporter, with the compiler's error that it cannot find the type, `CS0246`. That error names the exporter and does not give the reason, so look for a rule that was turned off for the contract or for one of its values.
+
+A command-line build can show `CS0246` alone with every rule on. When the app names the exporter in a declaration, such as the type of a field, the compiler stops at its own error and does not print what the analyzer found. When the app names it only inside a method, the build prints both. An editor shows the analyzer's error on the contract either way.
+
+The generated file compiles with nothing reported in it, whatever the app names its types, namespaces and aliases. The file gives no warning. A warning there would be about something of the app's that the file names, such as a stream marked `[Obsolete]` or a record marked `[Experimental]`, and the app cannot change the file to answer it. Three things do make the compiler report an error in the file:
+
+- **A language version below C# 9.** The file is written in C# 9. In a project whose `LangVersion` is lower, the compiler reports `CS8400` or `CS8370` in the file, and the message names the version to use.
+- **The exporter's name is taken.** A type or a namespace in the contract's namespace with the exporter's name is the compiler's `CS0101` in the file. Rename that type or namespace: the app constructs the exporter by its name, so the generator does not choose another.
+- **Something marked so that nothing may use it.** `[Obsolete("…", error: true)]` on a contract, on one of its streams or methods, or on a record, union, case, enum or enum member the contract uses, is the compiler's `CS0619` in the file. The exporter uses each of those, and no code may use what is marked that way. Remove what is marked, or mark it without `error: true`.
 
 ## State and events
 
