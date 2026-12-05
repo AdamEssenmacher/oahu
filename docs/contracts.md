@@ -2,7 +2,7 @@
 
 A contract is what an app author writes to connect a view model to its native screen. This page describes the vocabulary a contract is written in and the rules a contract follows. The [wire format](wire-format.md) gives the bytes of the values a contract carries, and the [architecture](architecture.md) describes how the rest of Oahu uses a contract.
 
-> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Of the sources that implement the stream interfaces, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, exist, as [the loop](loop.md#sources-and-their-loop) says; the event source cannot yet hold occurrences for its first observer, which arrives in a later change. The analyzer included in `AdamE.Oahu` checks the contract interface, its methods and the values it uses, as [What is not allowed](#what-is-not-allowed) says. The exporter, other contract checks and code generation come in later milestones of the [roadmap](roadmap.md).
+> **Status:** the vocabulary is complete. What exists, in the `AdamE.Oahu` namespace: `[OahuContract]`, the four stream interfaces `IOahuState<T>`, `IOahuEditable<T>`, `IOahuEvents<T>` and `IOahuKeyedList<T>`, the row interface `IOahuKeyed`, the list operations `ListOp<T>`, the no-value type `OahuUnit`, the color type `OahuColor`, and the list type `OahuList<T>`, through which contract values compare by content, as [Equality](#equality) says. The wire format gives the bytes of a keyed list's batch, in [Keyed-list batches](wire-format.md#keyed-list-batches). A contract's methods need no type of their own: they are ordinary methods of the interface, and [Methods](#methods) gives their rules. Of the sources that implement the stream interfaces, the state source, `StateSource<T>`, the editable source, `EditableSource<T>`, the event source, `EventSource<T>`, and the keyed-list source, `KeyedListSource<T>`, exist, as [the loop](loop.md#sources-and-their-loop) says; the event source cannot yet hold occurrences for its first observer, which arrives in a later change. The analyzer included in `AdamE.Oahu` checks the contract interface, its methods and the values it uses, as [What is not allowed](#what-is-not-allowed) says. The generator included in `AdamE.Oahu` writes each contract's exporter, as [The generated exporter](#the-generated-exporter) says. Other contract checks and the generation of native code come in later milestones of the [roadmap](roadmap.md).
 
 ## What a contract is
 
@@ -27,6 +27,16 @@ A member is a [method](#methods) of the contract, or the edit of an [editable va
 A contract's native name is its interface's name without a leading `I` that an upper-case letter follows: `IDownloadViewModel` is `DownloadViewModel`. Two contracts with one native name, compared ignoring letter case and underscores, are an error, as [Native names](contract-model.md#native-names) says.
 
 The vocabulary is in the `AdamE.Oahu` namespace, the one an app author imports. The `AdamE.Oahu.Wire` namespace is for generated code.
+
+### The generated exporter
+
+When a C# project references the `AdamE.Oahu` package, the package's generator writes one class for each contract the project declares: the contract's exporter, which sends the view model's streams to the screen and calls the view model's members for it. The class has the contract's native name with `Exporter` after it, so `IDownloadViewModel` gets `DownloadViewModelExporter`. It is in the contract's namespace. It is `public` when the contract and every type the contract is nested in are `public`, and `internal` otherwise. Its constructor takes the view model:
+
+```csharp
+var exporter = new DownloadViewModelExporter(viewModel);
+```
+
+A contract with a problem has no exporter. The analyzer reports the problem as an error, and the generator reports nothing of its own. Turning a rule off does not bring the exporter back: the contract still has the problem, and so it does in a build that runs no analyzers. The build then fails where the app constructs the exporter, with the compiler's error that it cannot find the type. That error names the exporter and does not give the reason, so look for a rule that was turned off for the contract or for one of its values.
 
 ## State and events
 

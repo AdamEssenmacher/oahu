@@ -1,9 +1,11 @@
 using System.Collections;
+using System.Collections.Immutable;
 using System.Reflection;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -372,6 +374,34 @@ public sealed class ExporterGeneratorTests
         Assert.Empty(run.Diagnostics);
     }
 
+    // The generator reads the contract, not what the analyzer said of it. A rule that is turned off takes the report
+    // away and leaves the problem, so there is still no exporter, and now nothing says why.
+    [Theory]
+    [InlineData("a pragma")]
+    [InlineData("the project's options")]
+    public async Task Turning_a_rule_off_takes_its_report_away_and_does_not_bring_the_exporter_back(string how)
+    {
+        const string source = "namespace A;\n[OahuContract] public interface IScreen { IOahuState<object> Thing { get; } }";
+        var reported = await AnalyzerDiagnostics(GeneratorCompilations.Create(Usings + source));
+        var rules = reported.Select(diagnostic => diagnostic.Id).Distinct().Order(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(rules);
+        Assert.All(reported, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+
+        var compilation = how == "a pragma"
+            ? GeneratorCompilations.Create($"#pragma warning disable {string.Join(", ", rules)}\n" + Usings + source)
+            : GeneratorCompilations.Create(Usings + source);
+        if (how != "a pragma")
+        {
+            compilation = compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+                rules.ToImmutableDictionary(rule => rule, _ => ReportDiagnostic.Suppress)));
+        }
+
+        Assert.Empty(await AnalyzerDiagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Diagnostics);
+    }
+
     [Theory]
     [InlineData("namespace A { [OahuContract] public interface IScreen { void Go(); } } namespace B { [OahuContract] public interface IScreen { void Go(); } }")]
     [InlineData("namespace A { [OahuContract] public interface IScreen { void Go(); } [OahuContract] public interface Screen { void Go(); } }")]
@@ -542,6 +572,10 @@ public sealed class ExporterGeneratorTests
 
     private static readonly IncrementalStepRunReason[] UnchangedOrCached =
         [IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Cached];
+
+    private static async Task<ImmutableArray<Diagnostic>> AnalyzerDiagnostics(CSharpCompilation compilation) =>
+        await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
     private static SyntaxTree Parse(string source, SyntaxTree like) =>
         CSharpSyntaxTree.ParseText(
