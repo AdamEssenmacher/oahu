@@ -87,6 +87,43 @@ namespace AdamE.Oahu.Tests.Loop
         }
 
         [Fact]
+        public void A_fault_raised_on_a_thread_that_carries_no_test_is_recorded_for_the_test_that_made_the_sink()
+        {
+            var sink = new RecordingFaultSink();
+            var id = TestContext.Current.Test!.UniqueID;
+            var wrong = Record.Exception(RuleFaultStandIn.ThrowsAnotherType)!;
+
+            // A thread started while the flow of the execution context is suppressed carries no test. A fault raised
+            // there must not be left where the next test to end, whichever it is, would take it.
+            var carried = "not read";
+            using (ExecutionContext.SuppressFlow())
+            {
+                var worker = new Thread(() =>
+                {
+                    carried = TestContext.Current.Test?.UniqueID;
+                    sink.HandleFatalFault(wrong);
+                });
+                worker.Start();
+                worker.Join();
+            }
+
+            Assert.Null(carried);
+            Assert.Empty(RuleFaults.Take("another test"));
+            Assert.Single(RuleFaults.Take(id));
+        }
+
+        [Fact]
+        public void The_check_records_for_the_test_it_is_given_and_not_for_the_test_of_the_thread_that_calls_it()
+        {
+            var wrong = Record.Exception(RuleFaultStandIn.ThrowsAnotherType)!;
+
+            RuleFaults.Check(wrong, "the test that made the sink");
+
+            Assert.Empty(RuleFaults.Take(TestContext.Current.Test!.UniqueID));
+            Assert.Single(RuleFaults.Take("the test that made the sink"));
+        }
+
+        [Fact]
         public void A_test_in_which_one_was_found_fails_when_it_ends()
         {
             var after = new RuleFaultsAreOahusAttribute();

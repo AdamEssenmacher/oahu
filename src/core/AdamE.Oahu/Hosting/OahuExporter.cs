@@ -1,3 +1,4 @@
+using System.Globalization;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -158,11 +159,11 @@ public abstract class OahuExporter : IDisposable
         try
         {
             if (_disposed)
-                throw new OahuFaultException($"Stream {stream} was subscribed after the exporter was disposed.");
+                throw new OahuFaultException($"Stream {Number(stream)} was subscribed after the exporter was disposed.");
             if (_sink is null)
                 throw new OahuFaultException("The exporter has no sink yet. Connect it before subscribing.");
             if (_subscriptions.ContainsKey(stream))
-                throw new OahuFaultException($"Stream {stream} is subscribed already.");
+                throw new OahuFaultException($"Stream {Number(stream)} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
             var subscription = new Subscription();
@@ -173,8 +174,8 @@ public abstract class OahuExporter : IDisposable
             {
                 var opened = OpenStream(stream)
                     ?? throw new OahuFaultException(
-                        $"OpenStream returned null for stream {stream}: the contract has no stream with that number, " +
-                        "or the exporter opened nothing for it.");
+                        $"OpenStream returned null for stream {Number(stream)}: the contract has no stream with that " +
+                        "number, or the exporter opened nothing for it.");
                 subscription.Opened(opened);
             }
             catch
@@ -259,15 +260,15 @@ public abstract class OahuExporter : IDisposable
             // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
             // the default end of the app prints the message only of such a type.
             if (_disposed)
-                throw new OahuFaultException($"Member {member} was run after the exporter was disposed.");
+                throw new OahuFaultException($"Member {Number(member)} was run after the exporter was disposed.");
 
             (_call, _member) = (CallState.Expected, member);
             CallMember(member, argument);
             if (_call == CallState.Expected)
             {
                 throw new OahuFaultException(
-                    $"CallMember called no method for member {member}: the contract has no member with that number, " +
-                    "or the exporter called nothing for it.");
+                    $"CallMember called no method for member {Number(member)}: the contract has no member with that " +
+                    "number, or the exporter called nothing for it.");
             }
         }
         catch (Exception fault)
@@ -366,12 +367,13 @@ public abstract class OahuExporter : IDisposable
 
     // Reports what a token's callbacks threw, in the order they threw. A token source linked to the screen's token
     // cancels from a callback of its own, and wraps what its callbacks threw once more: those are reported one by
-    // one too, so that a wrapper is never the report, and a cancellation inside one is not reported.
+    // one too, so that a wrapper is never the report, and a cancellation inside one is not reported. An aggregate
+    // with nothing inside wraps nothing: a callback threw it, and it is the report.
     private void ReportEach(AggregateException thrown)
     {
         foreach (var failure in thrown.InnerExceptions)
         {
-            if (failure is AggregateException inside)
+            if (failure is AggregateException { InnerExceptions.Count: > 0 } inside)
                 ReportEach(inside);
             else if (failure is not OperationCanceledException)
                 _loop.ReportFailure(failure);
@@ -387,7 +389,10 @@ public abstract class OahuExporter : IDisposable
     protected abstract IDisposable? OpenStream(int stream);
 
     /// <summary>Subscribes to a state, an editable or events, and sends each value it delivers to the sink.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="source"/> or <paramref name="write"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The stream's value type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="source">The view model's stream.</param>
@@ -395,16 +400,24 @@ public abstract class OahuExporter : IDisposable
     /// <returns>The subscription, for <see cref="OpenStream"/> to return.</returns>
     protected IDisposable Forward<T>(int stream, IObservable<T> source, Action<OahuWriter, T> write)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(write);
+        // First, so that outside OpenStream the caller is told that: no call from the native side is in progress there
+        // to raise a fault thrown here.
         var subscription = Opening();
+        if (source is null)
+            throw NoSource(stream, "stream");
+        if (write is null)
+            throw NoWriter(stream, nameof(Forward));
+
         var observer = new ValueObserver<T>(this, subscription, stream, write, keepsLast: source is IOahuEditable<T>);
         subscription.Sender = observer;
         return source.Subscribe(observer);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="list"/> or <paramref name="writeRow"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The list's row type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="list">The view model's keyed list.</param>
@@ -413,9 +426,12 @@ public abstract class OahuExporter : IDisposable
     protected IDisposable ForwardList<T>(int stream, IOahuKeyedList<T> list, Action<OahuWriter, T> writeRow)
         where T : IOahuKeyed
     {
-        ArgumentNullException.ThrowIfNull(list);
-        ArgumentNullException.ThrowIfNull(writeRow);
         var subscription = Opening();
+        if (list is null)
+            throw NoSource(stream, "keyed list");
+        if (writeRow is null)
+            throw NoWriter(stream, nameof(ForwardList));
+
         var observer = new BatchObserver<T>(this, subscription, stream, writeRow);
         subscription.Sender = observer;
         return list.Subscribe(observer);
@@ -665,7 +681,8 @@ public abstract class OahuExporter : IDisposable
             return;
 
         if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)
-            throw new OahuFaultException($"Stream {stream} is not an editable of {typeof(T)}, so it is not the one edited.");
+            throw new OahuFaultException(
+                $"Stream {Number(stream)} is not an editable of {typeof(T)}, so it is not the one edited.");
 
         if (!sender.HasSent)
             return;
@@ -681,7 +698,7 @@ public abstract class OahuExporter : IDisposable
             return;
 
         throw new OahuFaultException(
-            $"The edit of stream {stream} returned before its value settled: once what the call changed had " +
+            $"The edit of stream {Number(stream)} returned before its value settled: once what the call changed had " +
             "reached the screen, the editable's Current was not the value last sent to the screen. Edit must " +
             "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +
             "order: not after an await, a timer or a posted callback, and not an older value after a newer one.");
@@ -727,7 +744,9 @@ public abstract class OahuExporter : IDisposable
     // The fault for an argument that does not read. The reader's exception says what is wrong with the bytes and
     // where, and only the exporter knows which member they were for, so the fault says both.
     private OahuFaultException NotTheValue(OahuFormatException notTheValue) =>
-        new($"Member {_member}'s argument is not its value in the wire format: {notTheValue.Message}", notTheValue);
+        new(
+            $"Member {Number(_member)}'s argument is not its value in the wire format: {notTheValue.Message}",
+            notTheValue);
 
     private void StartCall()
     {
@@ -761,7 +780,10 @@ public abstract class OahuExporter : IDisposable
 
     // Reports the outcome of a method's task: now if it has ended, or through the loop, on its thread, once it ends.
     // A task still running holds only the loop and the screen's token source, not the exporter: a method can outlive its
-    // screen, and the screen, its sink and its view model are not kept for it.
+    // screen, and the screen, its sink and its view model are not kept for it. Nor is the execution context of the
+    // call that started it, which holds whatever the app's async locals held then: UnsafeOnCompleted captures none,
+    // where ContinueWith and OnCompleted capture it for as long as the task runs. Nothing here needs one: the report
+    // runs on the loop's thread, as the dispatcher runs it.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -773,16 +795,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        task.ContinueWith(
-            static (ended, state) =>
-            {
-                var (loop, closing) = ((OahuLoop, CancellationTokenSource?))state!;
-                loop.Post(() => ReportOutcome(loop, ended, closing));
-            },
-            (_loop, closing),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(new RunningMethod(_loop, task, closing).Ended);
     }
 
     // On the loop's thread. What awaiting the task throws is the failure. Once the screen's token is cancelled, for a
@@ -827,6 +840,21 @@ public abstract class OahuExporter : IDisposable
     private Subscription Opening() =>
         _opening ?? throw new InvalidOperationException("Forward and ForwardList are called from OpenStream only.");
 
+    // The faults for a null given to Forward or ForwardList. They are thrown inside OpenStream, where Subscribe raises
+    // whatever is thrown, and only a fault of Oahu's own type has its message printed when the app ends: the type of
+    // an ArgumentNullException alone says neither the rule nor the stream.
+    private static OahuFaultException NoSource(int stream, string kind) =>
+        new($"Stream {Number(stream)} has no source: the view model's {kind} is null. A stream of a contract is " +
+            "never null.");
+
+    private static OahuFaultException NoWriter(int stream, string method) =>
+        new($"Stream {Number(stream)} has no writer: the exporter gave {method} a null one.");
+
+    // A number as a fault's message shows it, written without the app's culture. The native side sends the number,
+    // so it can be negative, and .NET formats a negative number with the current culture's sign. Reading the culture
+    // is the app's code, which can throw or block: it has no place where a fault is being raised.
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
+
     // Checks the caller and marks the start of a call from the native side. False when the caller is on another
     // thread, or is code that reads or writes a value: the check reported that fault, and the call does nothing.
     private bool TryEnter(out bool outermost)
@@ -858,29 +886,28 @@ public abstract class OahuExporter : IDisposable
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
             var writer = _writers.TryPop(out var pooled) ? pooled : new OahuWriter();
+
+            // The message is one native call from before the codec runs until the sink returns. The codec is value
+            // code: while it runs, nothing gets into an exporter. Its end releases nothing, so no code of the app
+            // runs between it and the sink, and the stream is still subscribed when the sink receives the message.
+            // The sink is not value code: it may call in as it receives. What waited meanwhile is released by the end
+            // of the call, once the sink has returned.
+            _loop.EnterNativeCall();
             try
             {
-                // The codec is value code: while it runs, nothing gets into an exporter, so the stream is still
-                // subscribed when it returns. The sink is not: it may call in as it receives the message.
                 ReadOnlySpan<byte> message;
                 using (_loop.EnterValueCode())
                     message = encoder.Encode(writer, value);
 
                 encoder.Sending(value);
-                _loop.EnterNativeCall();
-                try
-                {
-                    _sink!.Receive(stream, message);
-                }
-                finally
-                {
-                    _loop.ExitNativeCall(drain: false);
-                }
+                _sink!.Receive(stream, message);
             }
             finally
             {
+                // The writer goes back first: the end of the call can call the dispatcher, which is code of the app.
                 writer.Reset();
                 _writers.Push(writer);
+                _loop.ExitNativeCall(drain: false);
             }
         }
         catch (Exception fault)
@@ -892,9 +919,18 @@ public abstract class OahuExporter : IDisposable
     private void StreamEnded(int stream, Exception? error) =>
         _loop.RaiseFault(new OahuFaultException(
             error is null
-                ? $"Stream {stream} completed. A stream of a contract never completes."
-                : $"Stream {stream} failed. A stream of a contract never fails.",
+                ? $"Stream {Number(stream)} completed. A stream of a contract never completes."
+                : $"Stream {Number(stream)} failed. A stream of a contract never fails.",
             error ?? new InvalidOperationException("The stream called OnCompleted.")));
+
+    // What a method's task holds until it ends: the loop and the screen's token source, and nothing of the screen.
+    private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? closing)
+    {
+        // On the thread that ended the task, or a pool thread.
+        public void Ended() => loop.Post(Report);
+
+        private void Report() => ReportOutcome(loop, task, closing);
+    }
 
     // Where a call from the native side is, for the methods CallMember calls.
     private enum CallState

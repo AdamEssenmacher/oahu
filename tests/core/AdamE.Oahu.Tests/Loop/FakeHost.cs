@@ -112,6 +112,9 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
 {
     private readonly Lock _gate = new();
     private readonly List<(Exception Fault, int ThreadId, string? Trace)> _faults = [];
+
+    // The test that made the sink: what the check of each fault is recorded for.
+    private readonly string? _test = RuleFaults.CurrentTest;
     private int _taken;
 
     /// <summary>When set, <see cref="HandleFatalFault"/> records the fault, then throws.</summary>
@@ -170,7 +173,7 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
     {
         lock (_gate)
             _faults.Add((cause, Environment.CurrentManagedThreadId, cause.StackTrace));
-        RuleFaults.Check(cause);
+        RuleFaults.Check(cause, _test);
         Handling?.Invoke();
         if (Throws)
             throw new InvalidOperationException("The crash reporter is gone.");
