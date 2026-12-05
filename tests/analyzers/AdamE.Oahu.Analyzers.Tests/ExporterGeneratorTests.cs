@@ -255,6 +255,52 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // Generated code builds a record or a case by position, with an argument of each field's own type, so the
+    // constructor the fields are declared by is the one called even beside a second constructor that takes them in
+    // another order or in types they convert to. A call by name would be ambiguous for the first record here. The
+    // project the generator runs in calls each of these through its exporter.
+    [Fact]
+    public async Task A_record_or_case_with_a_second_constructor_is_built_by_position_and_nothing_is_reported()
+    {
+        var run = Generated.Run(Usings + """
+            namespace App;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                void Take(Swapped value);
+                void TakeWidened(Widened value);
+                void TakeShape(Shape value);
+            }
+
+            public sealed record Swapped(string Name, int N)
+            {
+                public Swapped(int N, string Name) : this(Name, N) { }
+            }
+
+            public sealed record Widened(int N, int? M, double X)
+            {
+                public Widened(long N, long? M, double X) : this((int)N, (int?)M, X) { }
+            }
+
+            public abstract record Shape
+            {
+                public sealed record Named(string Name, int N) : Shape
+                {
+                    public Named(int N, string Name) : this(Name, N) { }
+                }
+            }
+            """);
+
+        Assert.True(run.Diagnostics.Count == 0, Generated.Lines(run.Diagnostics));
+        var reported = await AnalyzerDiagnostics(run.Input);
+        Assert.True(reported.IsEmpty, Generated.Lines(reported));
+        var text = Assert.Single(run.Files).Text;
+        Assert.Contains("new global::App.Swapped(\n", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Name:", text, StringComparison.Ordinal);
+        AssertCompilesClean(run);
+    }
+
     // The vectors are a set that one module can hold, because the tests of every generator generate all of them into
     // one. So they compile together: each contract gets its exporter, and neither the analyzer nor the generator
     // reports anything. A vector that repeats the native name of another fails here.
