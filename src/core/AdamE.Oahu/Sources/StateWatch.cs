@@ -62,6 +62,12 @@ internal interface IOahuReleasing
 
     /// <summary>The release is over: every input has been released.</summary>
     void Released();
+
+    /// <summary>
+    /// An exception left the release before it was over. The state is no longer releasing, and keeps what it had not
+    /// released, for its next release to go on with. It must not throw.
+    /// </summary>
+    void Abandoned();
 }
 
 /// <summary>What watching a state of Oahu's own, or subscribing to one, returned.</summary>
@@ -181,9 +187,14 @@ internal static class StateWatch
         {
             // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
             // those states and their inputs for as long as the thread lives, and a release this one runs inside would
-            // go on with them as its own. They are not told that their release is over, as it is not.
-            if (releasing.Count > outer)
-                releasing.RemoveRange(outer, releasing.Count - outer);
+            // go on with them as its own. Each is told that its release was left, innermost first, so that it does not
+            // stay busy for good. It is not told that the release is over, as it is not.
+            while (releasing.Count > outer)
+            {
+                var left = releasing[^1];
+                releasing.RemoveAt(releasing.Count - 1);
+                left.State.Abandoned();
+            }
         }
     }
 

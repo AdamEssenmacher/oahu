@@ -121,6 +121,10 @@ internal enum NamedKind
 /// <param name="Fields">A record's fields.</param>
 /// <param name="Cases">A union's cases.</param>
 /// <param name="Members">An enum's members' names.</param>
+/// <param name="IsKeyed">
+/// Whether the record or union is a row: whether it implements <c>IOahuKeyed</c>. It is a fact of the type, whatever
+/// uses it, and native code gives a row its identity from its key. An enum is never one.
+/// </param>
 /// <param name="QualifiedName">
 /// The type as generated C# writes it: <c>global::</c>, its namespaces and the types it is nested in, and its name,
 /// with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global namespace
@@ -136,6 +140,7 @@ internal sealed record NamedTypeModel(
     EquatableArray<FieldModel> Fields,
     EquatableArray<CaseModel> Cases,
     EquatableArray<string> Members,
+    bool IsKeyed,
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] bool IsValueType);
 

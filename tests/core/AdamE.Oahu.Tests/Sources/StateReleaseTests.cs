@@ -43,12 +43,13 @@ public sealed class StateReleaseTests
 
         StateWatch.Release(outer, outer.Inputs);
 
-        // The inner state's second input is not released by the outer release, and the inner state is not told its
-        // release is over: it is not.
+        // The inner state's second input is not released by the outer release. The inner state is told that its
+        // release was left, not that it is over.
         Assert.Equal(
             [
                 "outer releases input 0",
                 "inner releases input 0",
+                "inner is told its release was left",
                 "outer caught it",
                 "outer releases input 1",
                 "outer is released",
@@ -67,7 +68,15 @@ public sealed class StateReleaseTests
 
         Assert.Throws<InvalidOperationException>(() => StateWatch.Release(first, first.Inputs));
 
-        Assert.Equal(["first releases input 0", "second releases input 0"], log);
+        // Each is told, innermost first, so that neither stays busy.
+        Assert.Equal(
+            [
+                "first releases input 0",
+                "second releases input 0",
+                "second is told its release was left",
+                "first is told its release was left",
+            ],
+            log);
         return
         [
             new WeakReference(first),
@@ -106,5 +115,7 @@ public sealed class StateReleaseTests
         }
 
         public void Released() => log.Add($"{name} is released");
+
+        public void Abandoned() => log.Add($"{name} is told its release was left");
     }
 }
