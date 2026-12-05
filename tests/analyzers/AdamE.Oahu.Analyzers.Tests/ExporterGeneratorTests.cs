@@ -194,6 +194,19 @@ public sealed class ExporterGeneratorTests
         Assert.Empty(run.Files);
     }
 
+    // The app declares an attribute with the core's full name. The compiler binds the interface's attribute to the
+    // app's, so the interface is no contract to the analyzer, and it is none here.
+    [Fact]
+    public void An_attribute_with_the_cores_full_name_declared_by_the_app_makes_no_contract()
+    {
+        var run = Generated.Run(
+            "namespace AdamE.Oahu { public sealed class OahuContractAttribute : System.Attribute { } }\n" +
+            "namespace A { [AdamE.Oahu.OahuContract] public interface IScreen { void Go(); } }");
+
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Diagnostics);
+    }
+
     [Fact]
     public void A_project_that_does_not_reference_the_core_gets_nothing()
     {
