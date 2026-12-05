@@ -576,7 +576,7 @@ public abstract class OahuExporter : IDisposable
             return;
 
         if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)
-            throw new InvalidOperationException($"Stream {stream} is not an editable of {typeof(T)}, so it is not the one edited.");
+            throw new OahuFaultException($"Stream {stream} is not an editable of {typeof(T)}, so it is not the one edited.");
 
         if (!sender.HasSent)
             return;
@@ -587,7 +587,7 @@ public abstract class OahuExporter : IDisposable
         if (settled || !IsLive(subscription))
             return;
 
-        throw new InvalidOperationException(
+        throw new OahuFaultException(
             $"The edit of stream {stream} returned before its value settled: once what the call changed had " +
             "reached the screen, the editable's Current was not the value last sent to the screen. Edit must " +
             "accept, change or refuse the proposal before it returns, and the editable must deliver its value in " +

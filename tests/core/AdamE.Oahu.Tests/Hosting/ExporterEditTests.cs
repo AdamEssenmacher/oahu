@@ -139,9 +139,10 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        // Checked once the call had delivered, not inside the edit.
+        // Checked once the call had delivered, not inside the edit. The rule is Oahu's, so the fault is of its type.
         Assert.Equal(0, faultsWhenEditReturned);
-        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
 
@@ -700,9 +701,8 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustomAsPlain, IntBytes(5));
 
-        Assert.Equal(
-            "Stream 3 is not an editable of System.Int32, so it is not the one edited.",
-            Assert.Single(host.Sink.Faults).Message);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("Stream 3 is not an editable of System.Int32, so it is not the one edited.", fault.Message);
     }
 
     [Fact]
