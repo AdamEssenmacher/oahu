@@ -14,12 +14,16 @@ public sealed class ExporterEditTests
     private const int Ratio = 2;
     private const int Plain = 3;
     private const int Touchies = 4;
+    private const int NegativeCustom = -9;
+    private const int NegativePlain = -8;
 
     private const int EditTitle = 0;
     private const int EditCustom = 1;
     private const int EditRatio = 2;
     private const int EditCustomAsPlain = 3;
     private const int EditTouchies = 4;
+    private const int EditNegativeCustom = 5;
+    private const int EditCustomAsNegativePlain = 6;
 
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
@@ -736,6 +740,36 @@ public sealed class ExporterEditTests
         Assert.Equal("Stream 3 is not an editable of System.Int32, so it is not the one edited.", fault.Message);
     }
 
+    // The stream an edit names is written into a fault as every number of Oahu's is: without the app's culture.
+    [Theory]
+    [InlineData("settles late")]
+    [InlineData("is not the editable")]
+    public void A_fault_that_names_the_negative_stream_of_an_edit_is_written_without_reading_the_apps_culture(string rule)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        if (rule == "settles late")
+        {
+            screen.Exporter.Subscribe(NegativeCustom);
+            screen.ViewModel.Custom.Delivers = Delivery.Never;
+        }
+        else
+        {
+            screen.Exporter.Subscribe(NegativePlain);
+        }
+
+        var member = rule == "settles late" ? EditNegativeCustom : EditCustomAsNegativePlain;
+        var argument = IntBytes(5);
+        var escaped = UnreadableCulture.Run(() => screen.Exporter.Run(member, argument));
+
+        Assert.Null(escaped);
+        var message = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message;
+        if (rule == "settles late")
+            Assert.StartsWith("The edit of stream -9 returned before its value settled", message);
+        else
+            Assert.Equal("Stream -8 is not an editable of System.Int32, so it is not the one edited.", message);
+    }
+
     [Fact]
     public void An_edit_before_the_screen_connects_is_proposed_and_checks_nothing()
     {
@@ -971,6 +1005,8 @@ public sealed class ExporterEditTests
             Ratio => Forward(stream, viewModel.Ratio, static (writer, value) => writer.WriteDouble(value)),
             Plain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
             Touchies => Forward(stream, viewModel.Touchies, static (writer, value) => writer.WriteInt(value.Number)),
+            NegativeCustom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
+            NegativePlain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
             _ => null,
         };
 
@@ -996,6 +1032,14 @@ public sealed class ExporterEditTests
                         (ref OahuReader reader) => new Touchy(reader.ReadInt(), () => viewModel.Comparing?.Invoke()),
                         Touchies,
                         viewModel.Touchies);
+                    break;
+                case EditNegativeCustom:
+                    CallEdit(
+                        argument, static (ref OahuReader reader) => reader.ReadInt(), NegativeCustom, viewModel.Custom);
+                    break;
+                case EditCustomAsNegativePlain:
+                    CallEdit(
+                        argument, static (ref OahuReader reader) => reader.ReadInt(), NegativePlain, viewModel.Custom);
                     break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.
