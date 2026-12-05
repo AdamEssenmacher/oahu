@@ -338,8 +338,9 @@ internal sealed partial class ContractModelBuilder
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
             Problem(ContractRules.StreamShape, property,
-                $"Stream {property.Name} is nullable. A stream is never null: make its value nullable instead, such as " +
-                "IOahuState<T?>.");
+                $"Stream {property.Name} is nullable. A stream is never null: " + (kind == StreamKind.KeyedList
+                    ? "write IOahuKeyedList<T>, without the `?`."
+                    : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
             kept = false;
         }
 

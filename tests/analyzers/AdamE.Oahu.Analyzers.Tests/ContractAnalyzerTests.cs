@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Emit;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -110,6 +111,9 @@ public sealed class ContractAnalyzerTests
         { "a type that is not a value", "IOahuState<string> Title { get; }", "IOahuState<float> Title { get; }", ["OAHU019 Title"] },
         { "a nullable token", "Task Find(Query query, CancellationToken cancellation);", "Task Find(CancellationToken? cancellation);", ["OAHU019 cancellation"] },
         { "a union's case on its own", "IOahuState<string> Title { get; }", "IOahuState<Pet.Cat> Title { get; }", ["OAHU020 Title"] },
+        { "a field of a stream's record that is not a value", "public sealed record Row(string Key, string Text) : IOahuKeyed;", "public sealed record Row(string Key, float Text) : IOahuKeyed;", ["OAHU019 Text"] },
+        { "a field of a parameter's record that is not a value", "public sealed record Query(string Text);", "public sealed record Query(float Text);", ["OAHU019 Text"] },
+        { "a field that is not a value, two records in", "public sealed record Query(string Text);", "public sealed record Query(Inner Text);\npublic sealed record Inner(float Ratio);", ["OAHU019 Ratio"] },
         { "OahuUnit as a state", "IOahuState<string> Title { get; }", "IOahuState<OahuUnit> Title { get; }", ["OAHU021 Title"] },
         { "OahuUnit as a parameter", "void Save();", "void Save(OahuUnit nothing);", ["OAHU021 nothing"] },
         { "OahuUnit inside an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuList<OahuUnit>> Pinged { get; }", ["OAHU021 Pinged"] },
@@ -139,6 +143,37 @@ public sealed class ContractAnalyzerTests
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
         Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
+    }
+
+    // What a nullable stream is told to write is a stream. A keyed list's row is never null, so it is not told to make
+    // the row nullable: the compiler refuses that.
+    [Theory]
+    [InlineData("IOahuState<string>? Title", "for a value that may be absent, make the value nullable, as in IOahuState<T?>.", "IOahuState<string?> Title")]
+    [InlineData("IOahuEditable<int>? Title", "for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.", "IOahuEditable<int?> Title")]
+    [InlineData("IOahuEvents<Query>? Title", "for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.", "IOahuEvents<Query?> Title")]
+    [InlineData("IOahuKeyedList<Row>? Title", "write IOahuKeyedList<T>, without the `?`.", "IOahuKeyedList<Row> Title")]
+    public async Task A_nullable_stream_is_told_what_to_write_and_that_is_a_stream(string declared, string told, string written)
+    {
+        var nullable = Valid.Replace("IOahuState<string> Title", declared, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await Diagnostics(nullable));
+        Assert.Equal("OAHU009", diagnostic.Id);
+        Assert.Equal(
+            "Stream Title is nullable. A stream is never null: " + told,
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+
+        var asTold = Valid.Replace("IOahuState<string> Title", written, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Compiled(asTold).GetDiagnostics(TestContext.Current.CancellationToken),
+            compilers => compilers.Severity >= DiagnosticSeverity.Warning);
+        Assert.Empty(await Diagnostics(asTold));
+    }
+
+    [Fact]
+    public void The_compiler_refuses_a_keyed_list_of_a_nullable_row()
+    {
+        var source = Valid.Replace("IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows", StringComparison.Ordinal);
+
+        Assert.Contains(Compiled(source).GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8631");
     }
 
     [Fact]
@@ -214,20 +249,22 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(["OAHU022 Contracts.cs Widget", "OAHU022 Contracts.cs Widget"], Described(await InDocument(analyzed, consumers)));
     }
 
-    // A diagnostic can only be on the compilation's own source. A problem of a record from another project or a compiled
-    // assembly is reported on each stream that uses it, and the contract's own problems are still reported.
+    // A diagnostic can only be on the compilation's own source. A problem of a record from another project, a compiled
+    // assembly or a reference assembly is reported on each stream that uses it, and the contract's own problems are still reported.
     [Theory]
-    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", true)]
-    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", false)]
-    [InlineData("public sealed record Widget(int Café);", "OAHU039", true)]
-    [InlineData("public sealed record Widget(int Café);", "OAHU039", false)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsProject)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsAssembly)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsReferenceAssembly)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsProject)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsAssembly)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsReferenceAssembly)]
     public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_each_stream_that_uses_it(
-        string declarations, string rule, bool projectReference)
+        string declarations, string rule, Referenced how)
     {
         var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget { get; }\n}\n\n[OahuContract]",
             "IOahuState<Widget> Widget { get; }\n    int Save();\n}\n\n[OahuContract]", StringComparison.Ordinal), path: "Contracts.cs",
             cancellationToken: TestContext.Current.CancellationToken);
-        var analyzed = Compile("Contracts", [consumers]).AddReferences(Library(projectReference, declarations)).WithAnalyzers([new ContractAnalyzer()]);
+        var analyzed = Compile("Contracts", [consumers]).AddReferences(Refer(LibraryOf(declarations), how)).WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(
             ["OAHU012 Contracts.cs Save", $"{rule} Contracts.cs Widget", $"{rule} Contracts.cs Widget"],
@@ -237,15 +274,16 @@ public sealed class ContractAnalyzerTests
     // When a record of the compilation has the field that uses it, the problem is on that field: it is the record's,
     // reported once, in the record's own document, however many contracts use the record.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_field_that_uses_it(bool projectReference)
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_the_field_that_uses_it(Referenced how)
     {
         var holder = CSharpSyntaxTree.ParseText("public sealed record Holder(int Count, Widget Held);", path: "Holder.cs",
             cancellationToken: TestContext.Current.CancellationToken);
         var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget", "IOahuState<Holder> Holder", StringComparison.Ordinal),
             path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
-        var analyzed = Compile("Contracts", [holder, consumers]).AddReferences(Library(projectReference)).WithAnalyzers([new ContractAnalyzer()]);
+        var analyzed = Compile("Contracts", [holder, consumers]).AddReferences(Refer(Library, how)).WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(["OAHU019 Holder.cs Held"], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
         Assert.Equal(["OAHU019 Holder.cs Held"], Described(await InDocument(analyzed, holder)));
@@ -255,15 +293,14 @@ public sealed class ContractAnalyzerTests
     // The nearest use may be outside the compilation too: a record there holds the one with the problem. The problem is
     // then on the nearest use that is in the compilation, which is the field of a record here, or else the stream.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_problem_of_a_record_held_outside_the_compilation_is_reported_on_the_nearest_use_inside_it(bool projectReference)
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_problem_of_a_record_held_outside_the_compilation_is_reported_on_the_nearest_use_inside_it(Referenced how)
     {
         var library = Compile("Library", [CSharpSyntaxTree.ParseText(
             Shared + "\npublic sealed record Crate(Widget Inside);\npublic sealed record Pallet(Crate Top);",
             path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
-        using var image = new MemoryStream();
-        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
         var holder = CSharpSyntaxTree.ParseText("public sealed record Holder(int Count, Pallet Held);", path: "Holder.cs",
             cancellationToken: TestContext.Current.CancellationToken);
         var consumers = CSharpSyntaxTree.ParseText(
@@ -283,7 +320,7 @@ public sealed class ContractAnalyzerTests
             }
             """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
         var analyzed = Compile("Contracts", [holder, consumers])
-            .AddReferences(projectReference ? library.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray()))
+            .AddReferences(Refer(library, how))
             .WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(
@@ -297,9 +334,10 @@ public sealed class ContractAnalyzerTests
     // assembly is that project's to report. Here it breaks a rule there, and has the native name of a contract here,
     // and nothing is reported here.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_contract_outside_the_compilation_is_not_read(bool projectReference)
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_contract_outside_the_compilation_is_not_read(Referenced how)
     {
         var library = Compile("Library", [CSharpSyntaxTree.ParseText(
             """
@@ -314,8 +352,6 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(
             ["OAHU019 Library.cs Ratio"],
             Described(await library.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
-        using var image = new MemoryStream();
-        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
 
         var contracts = CSharpSyntaxTree.ParseText(
             """
@@ -330,24 +366,44 @@ public sealed class ContractAnalyzerTests
             }
             """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
         var analyzed = Compile("Contracts", [contracts])
-            .AddReferences(projectReference ? library.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray()))
+            .AddReferences(Refer(library, how))
             .WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Empty(Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
         Assert.Empty(Described(await InDocument(analyzed, contracts)));
     }
 
-    // The record with a problem, as a project of the same solution or as a compiled assembly.
-    private static MetadataReference Library(bool projectReference, string declarations = "public sealed record Widget(float Ratio);")
+    /// <summary>
+    /// How a compilation is given what it refers to: as a project of the same solution, which an editor hands over with
+    /// its source; as a compiled assembly; or as a reference assembly, which a build hands the compiler.
+    /// </summary>
+    public enum Referenced
     {
-        var library = Compile("Library", [CSharpSyntaxTree.ParseText(
+        AsProject,
+        AsAssembly,
+        AsReferenceAssembly,
+    }
+
+    // The record with a problem, in a library of its own.
+    private static CSharpCompilation Library => LibraryOf("public sealed record Widget(float Ratio);");
+
+    private static CSharpCompilation LibraryOf(string declarations) =>
+        Compile("Library", [CSharpSyntaxTree.ParseText(
             Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
             path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
-        if (projectReference)
+
+    private static MetadataReference Refer(CSharpCompilation library, Referenced how)
+    {
+        if (how == Referenced.AsProject)
             return library.ToMetadataReference();
 
         using var image = new MemoryStream();
-        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var emitted = library.Emit(
+            image,
+            options: new EmitOptions(
+                metadataOnly: how == Referenced.AsReferenceAssembly, includePrivateMembers: how != Referenced.AsReferenceAssembly),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(image.ToArray());
     }
 
@@ -369,14 +425,13 @@ public sealed class ContractAnalyzerTests
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
 
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source)
-    {
-        var compilation = CSharpCompilation.Create(
+    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source) =>
+        await Compiled(source).WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+    private static CSharpCompilation Compiled(string source) =>
+        CSharpCompilation.Create(
             "Contracts",
             [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
             References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()]);
-        return await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-    }
 }
