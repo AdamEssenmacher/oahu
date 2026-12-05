@@ -22,17 +22,22 @@ internal sealed partial class ContractModelBuilder
             .GroupBy(contract => ContractNames.Key(NativeName(contract.Name)), System.StringComparer.Ordinal)
             .Where(group => group.Count() > 1))
         {
-            var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
-            foreach (var contract in clashing)
+            // Each problem names one other contract, the first of the rest in order, and counts the others, so that its
+            // message is the same size however many contracts clash.
+            var clashing = group.Select(contract => (Contract: contract, Name: contract.ToDisplayString()))
+                .OrderBy(contract => contract.Name, System.StringComparer.Ordinal).ToArray();
+            for (var i = 0; i < clashing.Length; i++)
             {
-                var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
-                    .Select(other => other.ToDisplayString()));
+                var (contract, name) = clashing[i];
+                var other = clashing[i == 0 ? 1 : 0].Name;
+                var more = clashing.Length - 2;
                 yield return new ModelProblem(
                     ContractRules.NativeNames,
                     contract,
-                    $"Contract {contract.ToDisplayString()} has the native name {NativeName(contract.Name)}, and so does " +
-                    $"{others}, compared ignoring letter case and underscores. Every contract's native model is in one " +
-                    "generated module: rename one of the interfaces.",
+                    $"Contract {name} has the native name {NativeName(contract.Name)}, and so " +
+                    (more == 0 ? $"does {other}" : $"do {other} and {more} other contract{(more == 1 ? "" : "s")}") +
+                    ", compared ignoring letter case and underscores. Every contract's native model is in one generated " +
+                    "module: rename all but one of the interfaces.",
                     []);
             }
         }

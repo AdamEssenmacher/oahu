@@ -133,9 +133,13 @@ public sealed class ValueGraphDefinitionTests
         {
         }
 
-        // A union that cannot be built is reported when it holds itself. Any other type that cannot be built holds one.
-        foreach (var type in all.Where(type => types[type].IsUnion && !built.Contains(type) && Reaches(types, type, type, recordsOnly: false)))
+        // A union that cannot be built is reported when it holds itself through types that cannot be built: a way back
+        // through one that can is broken there. Any other type that cannot be built holds such a union.
+        foreach (var type in all.Where(type => types[type].IsUnion && !built.Contains(type) &&
+                     Reaches(types, type, type, recordsOnly: false, past: built)))
+        {
             yield return $"{ContractRules.Buildable} T{type}";
+        }
 
         // A record is no bytes when every field of it holds a record that is no bytes, as one with no fields does.
         var none = new HashSet<int>();
@@ -158,14 +162,16 @@ public sealed class ValueGraphDefinitionTests
     // The records and unions a part holds: its fields that are neither nullable nor lists.
     private static IEnumerable<int> Held(Field[] part) => part.Where(field => field.Kind == Kind.Held).Select(field => field.Type);
 
-    // Whether a way of held fields leads from one type to another, through records and unions or through records alone.
-    private static bool Reaches(Shape[] types, int from, int to, bool recordsOnly)
+    // Whether a way of held fields leads from one type to another, through records and unions or through records alone,
+    // and through none of the types to go past.
+    private static bool Reaches(Shape[] types, int from, int to, bool recordsOnly, HashSet<int>? past = null)
     {
         var seen = new HashSet<int>();
         var next = new Stack<int>([from]);
         while (next.TryPop(out var type))
         {
-            foreach (var held in types[type].Parts.SelectMany(Held).Where(held => !recordsOnly || !types[held].IsUnion))
+            foreach (var held in types[type].Parts.SelectMany(Held)
+                         .Where(held => (!recordsOnly || !types[held].IsUnion) && past?.Contains(held) != true))
             {
                 if (held == to)
                     return true;
