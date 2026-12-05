@@ -38,6 +38,8 @@ A record's fields are its positional parameters, in order: a record with no para
 
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
 
+A value's type has at most 8 lists, one inside another, as [Lists](contracts.md#lists) says: `list<list<int>>` is two. A nullable list is a list, and `?` adds none. A record or a union between two lists is a type of its own, whose lists are counted on their own. The model cannot hold a deeper type, so whatever goes from a list to its item, in the model and in the code generated from it, goes through 8 at most. A contract with a ninth is a problem where the type is, and there is no model of it.
+
 ## The canonical signature
 
 The signature covers everything the native code is generated from, and nothing else. A change to a contract that changes the native code generated from it changes the signature, and so the hash, and no other change to a contract does. A change to a generator is not a change to a contract: it changes the generated code and leaves the signature as it is. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
@@ -75,6 +77,7 @@ Only the text above is read, and nothing near it. Whatever is read writes back t
 - **Numbers.** Streams, and members, are numbered from 0 in order, and a number is written without a `0` before it.
 - **Order of the lines.** Every stream, then every member, then every type.
 - **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
+- **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
 - **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
 - **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
 

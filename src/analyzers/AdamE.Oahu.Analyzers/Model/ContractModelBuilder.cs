@@ -236,15 +236,16 @@ internal sealed class ContractModelBuilder
         members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask, takesToken));
     }
 
-    // The type of a value, or null when it is not one, after reporting why.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where)
+    // The type of a value, or null when it is not one, after reporting why. `lists` is how many lists the type is
+    // inside. One list too many is reported where it is met, and what it holds is not read.
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where), where);
+            return Nullable(Value(nullable.TypeArguments[0], where, lists), where);
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where), where);
+            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, lists), where);
 
         switch (type.SpecialType)
         {
@@ -271,7 +272,18 @@ internal sealed class ContractModelBuilder
             if (Is(named, _values.Unit))
                 return new ValueTypeModel(ValueKind.Unit, false);
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
-                return Value(named.TypeArguments[0], where) is { } item ? new ValueTypeModel(ValueKind.List, false, item) : null;
+            {
+                if (lists == ValueTypeModel.MaxLists)
+                {
+                    Problem(where, ValueTypeModel.ListsRule);
+                    return null;
+                }
+
+                return Value(named.TypeArguments[0], where, lists + 1) is { } item
+                    ? new ValueTypeModel(ValueKind.List, false, item)
+                    : null;
+            }
+
             if (Named(named, where) is { } name)
                 return new ValueTypeModel(ValueKind.Named, false, Name: name);
             return null;

@@ -263,10 +263,10 @@ public sealed partial class ContractModelTests
         Assert.Equal(Enum.GetValues<StreamKind>().Length * 2 * (Enum.GetValues<ValueKind>().Length - 2 + types.Length), streams.Length);
     }
 
-    // The reader walks the types with a stack of its own and counts the lists a value is nested in, as the model's
-    // builder walks them. On a thread with a stack of 128 KiB neither a long chain of types nor a value in many lists
-    // runs it out of stack. A stack overflow cannot be caught: if it comes back, the test host dies with "Stack
-    // overflow", so look here when it does.
+    // The reader walks the types with a stack of its own, as the model's builder walks them. On a thread with a stack
+    // of 128 KiB a long chain of types does not run it out of stack. A stack overflow cannot be caught: if it comes
+    // back, the test host dies with "Stack overflow", so look here when it does. A value's lists are no such chain: a
+    // type has eight at most, as the tests of that rule say.
     [Theory]
     [MemberData(nameof(Chains))]
     public void A_chain_of_types_too_long_for_the_stack_is_read_from_a_signature(string chain, string link, string line)
@@ -284,23 +284,5 @@ public sealed partial class ContractModelTests
         Assert.Null(problem);
         Assert.Equal(Length + 1, model!.Types.Length);
         Assert.Equal(signature.ToString(), model.Signature);
-    }
-
-    [Fact]
-    public void A_value_in_more_lists_than_the_stack_is_deep_is_read_from_a_signature()
-    {
-        const int Lists = 20_000;
-        var signature = "oahu 1 contract Deep\nstream 0 state Top: " +
-            string.Concat(Enumerable.Repeat("list<", Lists)) + "int?" + string.Concat(Enumerable.Repeat(">", Lists));
-
-        var (model, problem) = OnASmallStack(() => ContractSignature.Parse(signature));
-
-        Assert.Null(problem);
-        var value = model!.Streams[0].Type;
-        var lists = 0;
-        for (; value.Kind == ValueKind.List; value = value.Item!)
-            lists++;
-        Assert.Equal(Lists, lists);
-        Assert.Equal(new ValueTypeModel(ValueKind.Int, true), value);
     }
 }

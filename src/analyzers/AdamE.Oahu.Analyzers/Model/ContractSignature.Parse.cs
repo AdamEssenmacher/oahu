@@ -252,12 +252,21 @@ internal static partial class ContractSignature
         }
 
         // A value's type: a word, a named type's name, or "list<", a type and ">", each with "?" after it if it is
-        // nullable. Lists are counted, not read one inside another, so that no nesting is too deep to read.
+        // nullable. Lists are counted as they open, so one list too many is refused where it starts, however many
+        // more there are after it.
         private ValueTypeModel Type()
         {
             var lists = 0;
-            while (Takes(ListWord + "<"))
+            for (var list = _at; Takes(ListWord + "<"); list = _at)
+            {
+                if (lists == ValueTypeModel.MaxLists)
+                {
+                    _at = list;
+                    Fail($"a list is inside {lists.ToString(CultureInfo.InvariantCulture)} others. {ValueTypeModel.ListsRule}");
+                }
+
                 lists++;
+            }
 
             var start = _at;
             var name = Name();

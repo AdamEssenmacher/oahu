@@ -120,6 +120,7 @@ internal static partial class ContractSignature
     private static string Fields(IEnumerable<FieldModel> fields) =>
         string.Join(", ", fields.Select(field => $"{field.Name}: {Type(field.Type)}"));
 
+    // A list is written around its item. A type is at most ValueTypeModel.MaxLists lists, so this goes no deeper.
     private static string Type(ValueTypeModel type)
     {
         var name = type.Kind switch
