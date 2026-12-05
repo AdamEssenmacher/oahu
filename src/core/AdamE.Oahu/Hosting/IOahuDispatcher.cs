@@ -45,12 +45,22 @@ public interface IOahuDispatcher
     /// its delivery turns with it, and other work that must run on the dispatcher's thread.
     /// </para>
     /// <para>
-    /// Always enqueue the action. When called on the dispatcher's thread, return before running it. When called on
-    /// another thread, the dispatcher may dequeue and run the action while the posting thread is still returning.
-    /// Some platform APIs that post to the UI thread run the action at once when they are called on that
-    /// thread, such as MAUI's <c>MainThread.BeginInvokeOnMainThread</c> and Android's <c>Activity.RunOnUiThread</c>,
-    /// so they cannot be used for it. The loop treats a delivery turn or other work run inside <see cref="TryPost"/> on
-    /// the dispatcher's thread as a fault.
+    /// <see cref="TryPost"/> only queues the action. When called on the dispatcher's thread, it returns before the
+    /// action runs, and until it returns it runs nothing of the loop's: no action the loop posted, this one or an
+    /// older one, no pass of the run loop, and no call into an <see cref="OahuExporter"/>. The loop treats a delivery
+    /// turn or other work of its own run inside <see cref="TryPost"/> on the dispatcher's thread as a fault, and does
+    /// not run it there. A call into an exporter from inside it is a fault too, and does nothing. Changing a source
+    /// from inside it only queues, and is allowed, and so is disposing the loop. A dispatcher that closes its screens
+    /// as it stops taking work returns <see langword="false"/> first and disposes their exporters once
+    /// <see cref="TryPost"/> has returned, or disposes the loop, which it may do inside <see cref="TryPost"/>.
+    /// </para>
+    /// <para>
+    /// The platform APIs a dispatcher wraps promise only that the action is queued. That nothing of the loop's runs
+    /// inside the call is Oahu's own rule. Some APIs that post to the UI thread run the action at once when they are
+    /// called on that thread, such as MAUI's <c>MainThread.BeginInvokeOnMainThread</c> and Android's
+    /// <c>Activity.RunOnUiThread</c>, so they cannot be used for it. When called on another thread, the dispatcher
+    /// may dequeue and run the action while the posting thread is still returning: the rule is the dispatcher
+    /// thread's own.
     /// </para>
     /// <para>
     /// The actions the loop posts throw nothing. What the code they run throws is a fault, and a fault ends the app

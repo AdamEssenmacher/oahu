@@ -318,10 +318,11 @@ public abstract class OahuExporter : IDisposable
     /// </para>
     /// <para>
     /// What a callback registered on the token throws is a failure, as it is when a method throws: every callback
-    /// still runs, and then each exception is reported to the loop's <see cref="IOahuFailureSink"/>, in the order they
-    /// were thrown, before this returns. An <see cref="OperationCanceledException"/> among them is expected and is not
-    /// reported. A token source linked to the token wraps what its own callbacks threw in an
-    /// <see cref="AggregateException"/>: each exception inside is reported the same way, and the wrapper is not.
+    /// still runs, and then what each threw is reported to the loop's <see cref="IOahuFailureSink"/>, as it was
+    /// thrown, in the order they threw, before this returns. An <see cref="OperationCanceledException"/> a callback
+    /// throws is expected and is not reported. An <see cref="AggregateException"/> a callback throws is one failure,
+    /// reported whole, whatever it holds. That includes the one a token source linked to the token throws from its own
+    /// cancel when its callbacks throw.
     /// </para>
     /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
@@ -377,10 +378,16 @@ public abstract class OahuExporter : IDisposable
         }
         catch (AggregateException thrown)
         {
-            // What the token's callbacks threw. Every callback has run. A callback is the view model's code, or code it
-            // gave the token to, so what it throws is a failure, as it is when the method itself throws: one for
-            // each, and a cancellation is expected here as it is there.
-            ReportEach(thrown);
+            // The wrapper is the cancel's own, around what each callback threw. Every callback has run. A callback is
+            // the view model's code, or code it gave the token to, so what it threw is a failure as it was thrown, as
+            // it is when a method throws: an aggregate a callback threw is one failure, reported whole, and that
+            // includes the one a linked token source throws from its own cancel. A cancellation is expected here as it
+            // is there.
+            foreach (var failure in thrown.InnerExceptions)
+            {
+                if (failure is not OperationCanceledException)
+                    _loop.ReportFailure(failure);
+            }
         }
     }
 
@@ -400,21 +407,6 @@ public abstract class OahuExporter : IDisposable
         }
 
         return true;
-    }
-
-    // Reports what a token's callbacks threw, in the order they threw. A token source linked to the screen's token
-    // cancels from a callback of its own, and wraps what its callbacks threw once more: those are reported one by
-    // one too, so that a wrapper is never the report, and a cancellation inside one is not reported. An aggregate
-    // with nothing inside wraps nothing: a callback threw it, and it is the report.
-    private void ReportEach(AggregateException thrown)
-    {
-        foreach (var failure in thrown.InnerExceptions)
-        {
-            if (failure is AggregateException { InnerExceptions.Count: > 0 } inside)
-                ReportEach(inside);
-            else if (failure is not OperationCanceledException)
-                _loop.ReportFailure(failure);
-        }
     }
 
     /// <summary>Opens the stream a number names, with <see cref="Forward"/> or <see cref="ForwardList"/>.</summary>
