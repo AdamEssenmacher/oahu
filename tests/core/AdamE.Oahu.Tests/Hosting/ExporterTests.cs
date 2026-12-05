@@ -1,3 +1,4 @@
+using System.Globalization;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -534,6 +535,78 @@ public sealed class ExporterTests
         Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
     }
 
+    // A stream's number comes from the native side, so it can be negative, and .NET formats a negative number with
+    // the current culture's sign. Reading the culture is the app's code: here it throws, as it could block.
+    [Theory]
+    [InlineData("twice", "a stream")]
+    [InlineData("unknown", "nothing")]
+    [InlineData("no source", "no source")]
+    [InlineData("no list", "no list")]
+    [InlineData("no writer", "no writer")]
+    [InlineData("no row writer", "no row writer")]
+    [InlineData("after dispose", "a stream")]
+    [InlineData("completes", "a stream")]
+    [InlineData("fails", "a stream")]
+    public void A_fault_that_names_a_negative_stream_is_written_without_reading_the_apps_culture(string rule, string opens)
+    {
+        using var host = new LoopHarness();
+        var stream = new InlineStream();
+        var exporter = new AnyNumberExporter(opens, stream);
+        exporter.Connect(new RecordingSink());
+        if (rule is "twice" or "completes" or "fails")
+            exporter.Subscribe(-9);
+        if (rule == "after dispose")
+            exporter.Dispose();
+
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentCulture = new UnreadableCulture();
+        CultureInfo.CurrentUICulture = new UnreadableCulture();
+        Exception? escaped;
+        try
+        {
+            escaped = Record.Exception(() =>
+            {
+                switch (rule)
+                {
+                    case "completes":
+                        stream.Complete();
+                        break;
+                    case "fails":
+                        stream.Fail(new InvalidOperationException("The stream broke."));
+                        break;
+                    default:
+                        exporter.Subscribe(-9);
+                        break;
+                }
+            });
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
+
+        Assert.Null(escaped);
+        var expected = rule switch
+        {
+            "twice" => "Stream -9 is subscribed already.",
+            "unknown" => "OpenStream returned null for stream -9: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "no source" => "Stream -9 has no source: the view model's stream is null. A stream of a contract is never " +
+                "null.",
+            "no list" => "Stream -9 has no source: the view model's keyed list is null. A stream of a contract is " +
+                "never null.",
+            "no writer" => "Stream -9 has no writer: the exporter gave Forward a null one.",
+            "no row writer" => "Stream -9 has no writer: the exporter gave ForwardList a null one.",
+            "after dispose" => "Stream -9 was subscribed after the exporter was disposed.",
+            "completes" => "Stream -9 completed. A stream of a contract never completes.",
+            "fails" => "Stream -9 failed. A stream of a contract never fails.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -855,6 +928,39 @@ public sealed class ExporterTests
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)
         {
         }
+    }
+
+    // Opens any number it is asked for, a negative one too, as the one thing it is made to open.
+    private sealed class AnyNumberExporter(string opens, InlineStream source) : OahuExporter
+    {
+        protected override IDisposable? OpenStream(int stream) => opens switch
+        {
+            "a stream" => Forward(stream, source, WriteInt),
+            "no source" => Forward<int>(stream, null!, WriteInt),
+            "no list" => ForwardList<Row>(stream, null!, WriteRow),
+            "no writer" => Forward(stream, source, null!),
+            "no row writer" => ForwardList(stream, new KeyedListSource<Row>(), null!),
+            _ => null,
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
+
+        private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
+    }
+
+    // A culture of the app's whose number format cannot be read.
+    private sealed class UnreadableCulture() : CultureInfo(string.Empty)
+    {
+        public override NumberFormatInfo NumberFormat
+        {
+            get => throw new InvalidOperationException("The culture's number format was read.");
+            set => throw new InvalidOperationException("The culture's number format was set.");
+        }
+
+        public override object? GetFormat(Type? formatType) =>
+            throw new InvalidOperationException("The culture's format was read.");
     }
 
     private sealed class RecordingSink : IOahuSink
