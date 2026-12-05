@@ -597,17 +597,17 @@ internal sealed class ContractModelBuilder
             kind = NamedKind.Enum;
         else if (!type.IsGenericType && _values.IsRecord(type, _cancellationToken))
         {
-            if (type.IsAbstract)
-                kind = NamedKind.Union;
-            else if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
+            // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
+            // same, and read as a union of its own it would be a type that its own field reaches.
+            if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
             {
                 Problem(ContractRules.CaseAlone, where,
                     $"{type.ToDisplayString()} is a case of the union {union.Name}. A case is never used on its own: use " +
                     "the union, or a separate record with the same fields.");
                 return null;
             }
-            else
-                kind = NamedKind.Record;
+
+            kind = type.IsAbstract ? NamedKind.Union : NamedKind.Record;
         }
         else
         {
