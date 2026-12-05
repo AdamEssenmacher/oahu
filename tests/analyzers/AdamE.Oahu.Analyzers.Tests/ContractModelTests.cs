@@ -265,14 +265,29 @@ public sealed class ContractModelTests
             "IOahuEditable<string?> Shown { get; }", null
         },
         {
-            "IOahuEvents<Row?>? Shown { get; }",
+            "IOahuEvents<Row>? Shown { get; }",
             "Stream Shown is nullable. A stream is never null: for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.",
             "IOahuEvents<Row?> Shown { get; }", null
         },
         {
             "IOahuEvents<OahuUnit>? Shown { get; }",
-            "Stream Shown is nullable. A stream is never null: write IOahuEvents<OahuUnit>, without the `?`.",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
             "IOahuEvents<OahuUnit> Shown { get; }", null
+        },
+        {
+            "IOahuState<int?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuState<T>, without the `?`.",
+            "IOahuState<int?> Shown { get; }", null
+        },
+        {
+            "IOahuEditable<string?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEditable<T>, without the `?`.",
+            "IOahuEditable<string?> Shown { get; }", null
+        },
+        {
+            "IOahuEvents<Row?>? Shown { get; }",
+            "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
+            "IOahuEvents<Row?> Shown { get; }", null
         },
         {
             "IOahuKeyedList<Row>? Shown { get; }",
@@ -297,6 +312,10 @@ public sealed class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
+
+        // A message that does not say to make the value nullable says to write the stream as it was, without the `?`.
+        if (!message.Contains("<T?>", StringComparison.Ordinal))
+            Assert.Equal(stream.Replace(">? ", "> ", StringComparison.Ordinal), written);
 
         var corrected = Compile(Source(written));
         Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
