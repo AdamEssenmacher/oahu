@@ -27,7 +27,7 @@ public sealed partial class ContractModelTests
         type Person = record {First: string, Mood: Mood, Pet: Pet?}
         type Mood = enum {Calm, Busy}
         type Pet = union {Cat {Name: string}, Dog {}}
-        type Row = record {Key: string, Tags: list<string?>?}
+        type Row = keyed record {Key: string, Tags: list<string?>?}
         type Query = record {Text: string}
         """;
 
@@ -175,11 +175,22 @@ public sealed partial class ContractModelTests
         { "a type that nothing reaches", "type Query = record {Text: string}", "type Query = record {Text: string}\ntype Spare = enum {}", 15, "Type Spare is listed, and nothing in the contract reaches it." },
         { "a type named in lower case", "type Mood =", "type mood =", 11, "At column 6, `mood` starts with a lower-case letter. The name of a contract, a type or a case starts with an upper-case letter." },
         { "a case named in lower case", "Dog {}", "dog {}", 12, "At column 39, `dog` starts with a lower-case letter. The name of a contract, a type or a case starts with an upper-case letter." },
-        { "a value that is no built-in", "Key: string", "Key: text", 13, "At column 25, `text` is not a value a signature has. A named type's name starts with an upper-case letter." },
-        { "a list of nothing", "list<string?>?", "list", 13, "At column 39, `list` is not a value a signature has. A named type's name starts with an upper-case letter." },
-        { "a list that is not closed", "list<string?>?", "list<string?", 13, "At column 51, `>` comes here." },
+        { "a value that is no built-in", "Key: string", "Key: text", 13, "At column 31, `text` is not a value a signature has. A named type's name starts with an upper-case letter." },
+        { "a list of nothing", "list<string?>?", "list", 13, "At column 45, `list` is not a value a signature has. A named type's name starts with an upper-case letter." },
+        { "a list that is not closed", "list<string?>?", "list<string?", 13, "At column 57, `>` comes here." },
         { "a nullable value that is nullable again", "Pet: Pet?", "Pet: Pet??", 10, "At column 59, `}` comes here." },
-        { "a type that is none of the three", "= enum {", "= flags {", 11, "At column 13, a type is `record {`, `union {` or `enum {`, and what it holds." },
+        { "a type that is none of the three", "= enum {", "= flags {", 11, "At column 13, a type is `record {`, `union {` or `enum {`, and what it holds, with `keyed ` first if it is a row." },
+        { "a keyed enum", "= enum {", "= keyed enum {", 11, "At column 19, `keyed ` is before `record {` or `union {`. A row is a record or a union." },
+        { "keyed and nothing a type is", "= keyed record {", "= keyed flags {", 13, "At column 18, `keyed ` is before `record {` or `union {`. A row is a record or a union." },
+        { "keyed twice", "= keyed record {", "= keyed keyed record {", 13, "At column 18, `keyed ` is before `record {` or `union {`. A row is a record or a union." },
+        { "keyed with two spaces after it", "= keyed record {", "= keyed  record {", 13, "At column 18, `keyed ` is before `record {` or `union {`. A row is a record or a union." },
+        { "keyed in upper case", "= keyed record {", "= Keyed record {", 13, "At column 12, a type is `record {`, `union {` or `enum {`, and what it holds, with `keyed ` first if it is a row." },
+        { "keyed after the kind", "= keyed record {", "= record keyed {", 13, "At column 12, a type is `record {`, `union {` or `enum {`, and what it holds, with `keyed ` first if it is a row." },
+        { "a list of a record that is no row", "= keyed record {", "= record {", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
+        { "a list of a union that is no row", "list Rows: Row", "list Rows: Pet", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
+        { "a list of an enum", "list Rows: Row", "list Rows: Mood", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
+        { "a list of a built-in value", "list Rows: Row", "list Rows: string", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
+        { "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
         { "a field with no type", "{Text: string}", "{Text}", 14, "At column 26, `: ` comes here." },
         { "a comma with nothing after it", "{Calm, Busy}", "{Calm, }", 11, "At column 25, a name comes here: a letter, then letters, digits and underscores." },
         { "a record that is not closed", "{Text: string}", "{Text: string", 14, "At column 34, `}` comes here." },
@@ -220,29 +231,42 @@ public sealed partial class ContractModelTests
     }
 
     // Every kind the model has is written and read back, found from the enums, so a kind added later with no word, or
-    // with a word the reader does not know, fails here.
+    // with a word the reader does not know, fails here. A record and a union are each there as a row and as no row,
+    // and a keyed list's value is each row, nullable and not, since only a row can be one.
     [Fact]
     public void Every_kind_of_value_stream_and_type_is_read_back_as_it_was_written()
     {
         var number = new ValueTypeModel(ValueKind.Int, false);
+        NamedTypeModel Record(string name, bool keyed) =>
+            new(NamedKind.Record, name, ImmutableArray.Create(new FieldModel("Field", number)),
+                ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty, keyed, "", false);
+        NamedTypeModel Union(string name, bool keyed) =>
+            new(NamedKind.Union, name, ImmutableArray<FieldModel>.Empty,
+                ImmutableArray.Create(new CaseModel("Case", ImmutableArray.Create(new FieldModel("Field", number)), "")),
+                ImmutableArray<string>.Empty, keyed, "", false);
         NamedTypeModel[] types =
         [
-            new(NamedKind.Record, "ARecord", ImmutableArray.Create(new FieldModel("Field", number)),
-                ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty, "", false),
-            new(NamedKind.Union, "AUnion", ImmutableArray<FieldModel>.Empty,
-                ImmutableArray.Create(new CaseModel("Case", ImmutableArray.Create(new FieldModel("Field", number)), "")),
-                ImmutableArray<string>.Empty, "", false),
+            Record("ARecord", false),
+            Union("AUnion", false),
             new(NamedKind.Enum, "AnEnum", ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
-                ImmutableArray.Create("Member"), "", false),
+                ImmutableArray.Create("Member"), false, "", false),
+            Record("ARow", true),
+            Union("ARowUnion", true),
         ];
-        Assert.Equal(Enum.GetValues<NamedKind>(), types.Select(type => type.Kind));
+        Assert.Equal(Enum.GetValues<NamedKind>(), types.Select(type => type.Kind).Distinct());
+        Assert.Equal(
+            [(NamedKind.Record, false), (NamedKind.Record, true), (NamedKind.Union, false), (NamedKind.Union, true)],
+            types.Where(type => type.Kind != NamedKind.Enum).Select(type => (type.Kind, type.IsKeyed)).Order());
         var values = Enum.GetValues<ValueKind>().Where(kind => kind is not (ValueKind.Named or ValueKind.List))
             .Select(kind => new ValueTypeModel(kind, kind == ValueKind.Int))
             .Concat(types.Select(type => new ValueTypeModel(ValueKind.Named, type.Kind == NamedKind.Enum, Name: type.Name)))
             .ToArray();
         values = [.. values, .. values.Select(value => new ValueTypeModel(ValueKind.List, !value.IsNullable, value))];
+        var rows = types.Where(type => type.IsKeyed)
+            .SelectMany(type => new[] { false, true }, (type, nullable) => new ValueTypeModel(ValueKind.Named, nullable, Name: type.Name))
+            .ToArray();
         var streams = Enum.GetValues<StreamKind>()
-            .SelectMany(_ => values, (kind, value) => (Kind: kind, Value: value))
+            .SelectMany(kind => kind == StreamKind.KeyedList ? rows : values, (kind, value) => (Kind: kind, Value: value))
             .Select((stream, index) => new StreamModel(index, stream.Kind, $"S{index}", stream.Value))
             .ToImmutableArray();
         var model = new ContractModel(
@@ -260,7 +284,10 @@ public sealed partial class ContractModelTests
 
         Assert.Null(problem);
         Assert.Equal(model, read);
-        Assert.Equal(Enum.GetValues<StreamKind>().Length * 2 * (Enum.GetValues<ValueKind>().Length - 2 + types.Length), streams.Length);
+        Assert.Equal(
+            ((Enum.GetValues<StreamKind>().Length - 1) * 2 * (Enum.GetValues<ValueKind>().Length - 2 + types.Length)) + 4,
+            streams.Length);
+        Assert.Equal(4, streams.Count(stream => stream.Kind == StreamKind.KeyedList));
     }
 
     // The reader walks the types with a stack of its own, as the model's builder walks them. On a thread with a stack

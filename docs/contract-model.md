@@ -81,6 +81,7 @@ Only the text above is read, and nothing near it. Whatever is read writes back t
 - **Order of the lines.** Every stream, then every member, then every type.
 - **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
 - **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
+- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`.
 - **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
 - **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
 

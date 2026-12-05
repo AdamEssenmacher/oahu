@@ -94,6 +94,7 @@ internal static partial class ContractSignature
                     Refuse(line, $"Type {used} is used, and no line lists it.");
             }
 
+            Rows(streams, listed);
             Order(streams, members, types, listed);
             return new ContractModel(name, streams.ToImmutable(), members.ToImmutable(), types.ToImmutable(), "", "", false);
         }
@@ -179,17 +180,19 @@ internal static partial class ContractSignature
             throw new InvalidOperationException();
         }
 
-        // After "type ": its name, " = ", and a record's fields, a union's cases or an enum's members in braces.
+        // After "type ": its name, " = ", "keyed " if it is a row, and a record's fields, a union's cases or an enum's
+        // members in braces. A row is a record or a union, so "keyed " is refused before anything else.
         private NamedTypeModel NamedType()
         {
             var name = TypeName();
             Expect(" = ");
+            var keyed = Takes(KeyedWord + " ");
             if (Takes("record {"))
             {
                 var fields = Fields();
                 Expect("}");
                 return new NamedTypeModel(
-                    NamedKind.Record, name, fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty, "", false);
+                    NamedKind.Record, name, fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty, keyed, "", false);
             }
 
             if (Takes("union {"))
@@ -210,8 +213,11 @@ internal static partial class ContractSignature
                 }
 
                 return new NamedTypeModel(
-                    NamedKind.Union, name, ImmutableArray<FieldModel>.Empty, cases.ToImmutable(), ImmutableArray<string>.Empty, "", false);
+                    NamedKind.Union, name, ImmutableArray<FieldModel>.Empty, cases.ToImmutable(), ImmutableArray<string>.Empty, keyed, "", false);
             }
+
+            if (keyed)
+                Fail($"`{KeyedWord} ` is before `record {{` or `union {{`. A row is a record or a union.");
 
             if (Takes("enum {"))
             {
@@ -227,10 +233,11 @@ internal static partial class ContractSignature
                 }
 
                 return new NamedTypeModel(
-                    NamedKind.Enum, name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty, members.ToImmutable(), "", false);
+                    NamedKind.Enum, name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty, members.ToImmutable(),
+                    false, "", false);
             }
 
-            Fail("a type is `record {`, `union {` or `enum {`, and what it holds.");
+            Fail($"a type is `record {{`, `union {{` or `enum {{`, and what it holds, with `{KeyedWord} ` first if it is a row.");
             throw new InvalidOperationException();
         }
 
@@ -332,6 +339,20 @@ internal static partial class ContractSignature
             {
                 var editable = editables[edits];
                 Refuse(1 + editable.Number, $"Stream {editable.Number} is an editable, and no member is its edit.");
+            }
+        }
+
+        // A keyed list's value is a row: a record or a union whose line says it is keyed. A contract cannot be written
+        // with any other, since IOahuKeyedList<T> takes a T that implements IOahuKeyed.
+        private static void Rows(IReadOnlyList<StreamModel> streams, Dictionary<string, NamedTypeModel> listed)
+        {
+            foreach (var stream in streams.Where(stream => stream.Kind == StreamKind.KeyedList))
+            {
+                if (stream.Type.Kind != ValueKind.Named || !listed[stream.Type.Name!].IsKeyed)
+                {
+                    Refuse(1 + stream.Number, $"Stream {stream.Number} is a list, and its value is not a row. A row is " +
+                        $"a record or a union whose line says `{KeyedWord}`.");
+                }
             }
         }
 
