@@ -90,7 +90,7 @@ internal sealed partial class ContractModelBuilder
     {
         var owners = type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type };
         return owners.Select(owner => new Part(owner,
-                ContractValues.PositionalParameters(owner, _cancellationToken)
+                _values.PositionalParameters(owner, _cancellationToken)
                     .Select(field => new Holding(field, Held(field.Type))).ToImmutableArray()))
             .ToImmutableArray();
     }
