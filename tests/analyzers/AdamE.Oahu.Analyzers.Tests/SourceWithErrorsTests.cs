@@ -48,6 +48,10 @@ public sealed class SourceWithErrorsTests
         { "an attribute that is not closed", "[OahuContract public interface IA { IOahuState<int> S { get; }" },
         { "a record with a base that does not exist", "[OahuContract] public interface IA { IOahuState<R> S { get; } }\npublic sealed record R(int X) : IOahuKeyed, Missing, System.IDisposable;" },
         { "a case named as its union", "[OahuContract] public interface IA { IOahuState<U> S { get; } }\npublic abstract record U { public sealed record U : U; public record V : U.U; }" },
+        { "a keyed list of a string", "[OahuContract] public interface IA { IOahuKeyedList<string> S { get; } }" },
+        { "a keyed list of an int", "[OahuContract] public interface IA { IOahuKeyedList<int> S { get; } }" },
+        { "a keyed list of a list", "[OahuContract] public interface IA { IOahuKeyedList<OahuList<R>> S { get; } }\npublic sealed record R(int X);" },
+        { "keyed lists of an enum, a record and a union that are not rows", "[OahuContract] public interface IA { IOahuKeyedList<E> S { get; } IOahuKeyedList<R> T { get; } IOahuKeyedList<U> V { get; } }\npublic enum E { A }\npublic sealed record R(int X);\npublic abstract record U { public sealed record C(int X) : U; }" },
     };
 
     [Theory]
