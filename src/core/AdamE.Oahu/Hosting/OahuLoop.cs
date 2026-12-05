@@ -432,6 +432,12 @@ public sealed class OahuLoop : IDisposable
         }
 
         _queue.Enqueue(entry);
+        PostTurn();
+    }
+
+    // Posts a delivery turn, unless one is posted or running already.
+    private void PostTurn()
+    {
         if (_turnPosted || _turnRunning)
             return;
 
@@ -532,7 +538,7 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     /// <remarks>
     /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
-    /// pass: none of it ran inside the call.
+    /// pass: none of it ran inside the call. A turn is posted too, if entries are still queued.
     /// </remarks>
     /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
@@ -545,8 +551,21 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             if (--_nativeCalls == 0 && !_turnRunning)
-                PostWaiting();
+                ReleaseDeferred();
         }
+    }
+
+    // Once the last native call, or the outermost value code, has ended outside a run: posts a turn for entries still
+    // queued, as a posted turn that arrived while value code ran delivered none of them, then posts again the work
+    // the dispatcher reached meanwhile. On a loop that has ended, drops them all.
+    private void ReleaseDeferred()
+    {
+        if (DropWorkIfEnded())
+            return;
+
+        if (_queue.Count > 0)
+            PostTurn();
+        PostWaiting();
     }
 
     private void PostWaiting()
@@ -560,9 +579,16 @@ public sealed class OahuLoop : IDisposable
     /// reader or a stream's codec. The loop's thread only.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// Until what it returns is disposed, <see cref="CheckExporterCall"/> refuses every call. Value code only reads:
     /// it must not use Oahu. Disposing puts back what was there, so value code that starts inside value code does
     /// not end it early.
+    /// </para>
+    /// <para>
+    /// Value code is a run in one sense: a delivery turn or posted work that the dispatcher reaches while it runs, as
+    /// in a nested run loop the code pumps, waits. Inside a turn or a native call it waits for that to end, as it
+    /// does there anyway. Where neither is in progress, the end of the outermost value code posts it again.
+    /// </para>
     /// </remarks>
     /// <returns>The end of the value code, to dispose on every way out of it.</returns>
     internal ValueCode EnterValueCode()
@@ -571,6 +597,16 @@ public sealed class OahuLoop : IDisposable
         var outer = _valueCode;
         _valueCode = true;
         return new ValueCode(this, outer);
+    }
+
+    private void ExitValueCode(bool outer)
+    {
+        _valueCode = outer;
+
+        // Inside a turn or a native call, its end releases what waited. Where neither is in progress, nothing else
+        // will: a stream that is not Oahu's own can deliver a value, and so run a codec, outside both.
+        if (!outer && !_turnRunning && _nativeCalls == 0)
+            ReleaseDeferred();
     }
 
     /// <summary>
@@ -824,8 +860,10 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
+        // Not inside a run, which delivers what is queued itself, and not while value code runs, which only reads:
+        // what is queued then waits for the end of the native call or the value code it is inside.
         _turnPosted = false;
-        if (_turnRunning)
+        if (_turnRunning || _valueCode)
             return;
         if (!TakesWork)
         {
@@ -878,8 +916,8 @@ public sealed class OahuLoop : IDisposable
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
         // waits and is posted again when that run ends. Nor does it run while a native call is in progress, as when
         // the native side pumps a nested run loop inside its call: it waits for the outermost call to return.
-        // Otherwise it starts a run of its own.
-        if (_turnRunning || _nativeCalls > 0)
+        // Nor while value code runs, which only reads. Otherwise it starts a run of its own.
+        if (_turnRunning || _nativeCalls > 0 || _valueCode)
         {
             _waiting.Enqueue(action);
             return;
@@ -976,7 +1014,7 @@ public sealed class OahuLoop : IDisposable
     internal readonly ref struct ValueCode(OahuLoop loop, bool outer)
     {
         /// <summary>Ends the value code: the loop is as it was when this one started.</summary>
-        public void Dispose() => loop._valueCode = outer;
+        public void Dispose() => loop.ExitValueCode(outer);
     }
 
     // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a

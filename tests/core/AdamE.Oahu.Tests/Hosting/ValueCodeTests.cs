@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Wire;
 using Xunit;
 
@@ -286,10 +287,15 @@ public sealed class ValueCodeTests
             host.Dispatcher.RunPosted();
             ranInside = ran;
         });
+        int? postedAsReceived = null;
+        screen.Sink.OnReceive = Once(() => postedAsReceived = host.Dispatcher.PostedCount);
 
         host.Dispatcher.RunPosted();
 
-        // A pump is judged by what it lets in. Posted work is not let in: it waits, as it does for any pump in a turn.
+        // The end of the codec posted nothing again: the turn it is inside has not ended.
+        Assert.Equal(0, postedAsReceived);
+
+        // Value code is a run: what the dispatcher reaches while it runs waits, as it does for any pump in a turn.
         Assert.False(ranInside);
         Assert.True(ran);
         Assert.Equal([1, 2], screen.Sink.Ints(Count));
@@ -297,21 +303,225 @@ public sealed class ValueCodeTests
     }
 
     [Fact]
-    public void A_turn_that_a_reader_lets_in_by_pumping_the_run_loop_sends_nothing_and_is_a_fault()
+    public void A_turn_that_a_reader_reaches_by_pumping_the_run_loop_waits_and_is_delivered_before_the_call_returns()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
         screen.Exporter.Subscribe(Count);
         screen.ViewModel.Count.Set(2);
-        screen.Exporter.Reading = Once(host.Dispatcher.RunPosted);
+        List<int>? sentInside = null;
+        screen.Exporter.Reading = Once(() =>
+        {
+            host.Dispatcher.RunPosted();
+            sentInside = screen.Sink.Ints(Count);
+        });
 
         screen.Exporter.Run(Take, IntBytes(3));
 
-        // The call from the native side is not a turn, so the posted turn runs inside the reader, and what it
-        // delivers is a way into the exporter like any other.
-        Assert.Equal(Refused, Assert.Single(host.Sink.Faults).Message);
-        Assert.Equal([1], screen.Sink.Ints(Count));
+        // The posted turn delivers nothing inside the reader. The call's drain delivers it.
+        Assert.Equal([1], sentInside);
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
         Assert.Equal(["Take:3"], screen.ViewModel.Calls);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_turn_that_a_codec_reaches_by_pumping_in_a_replay_waits_for_the_drain_of_the_call_that_subscribes()
+    {
+        using var host = new LoopHarness();
+        var other = new Screen();
+        other.Exporter.Subscribe(Count);
+        var screen = new Screen();
+
+        // Changed after every call that would drain it, so its turn is still posted when the codec pumps.
+        other.ViewModel.Count.Set(2);
+        List<int>? sentInside = null;
+        screen.Exporter.Writing = Once(() =>
+        {
+            host.Dispatcher.RunPosted();
+            sentInside = other.Sink.Ints(Count);
+        });
+
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Equal([1], sentInside);
+        Assert.Equal([1, 2], other.Sink.Ints(Count));
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void What_a_codec_reaches_by_pumping_outside_any_turn_or_call_waits_and_is_posted_again()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Subscribe(Count);
+        screen.ViewModel.Count.Set(2);
+        var ran = false;
+        host.Loop.Post(() => ran = true);
+        bool? ranInside = null;
+        List<int>? sentInside = null;
+        screen.Exporter.Writing = Once(() =>
+        {
+            host.Dispatcher.RunPosted();
+            ranInside = ran;
+            sentInside = screen.Sink.Ints(Count);
+        });
+
+        // The stream is not Oahu's own: it delivers here, where no turn runs and no call is in progress.
+        screen.ViewModel.Stream.Send(3);
+
+        // Neither the turn nor the work ran inside the codec. The message is handed over, and both are posted again.
+        Assert.False(ranInside);
+        Assert.Equal([1], sentInside);
+        Assert.Equal([3], screen.Sink.Ints(Inline));
+        Assert.False(ran);
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.True(ran);
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_codec_that_pumps_outside_any_turn_or_call_and_then_throws_leaves_nothing_to_run()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Subscribe(Count);
+        screen.ViewModel.Count.Set(2);
+        var ran = false;
+        host.Loop.Post(() => ran = true);
+        var thrown = new InvalidOperationException("The codec broke.");
+        screen.Exporter.Writing = Once(() =>
+        {
+            host.Dispatcher.RunPosted();
+            throw thrown;
+        });
+
+        screen.ViewModel.Stream.Send(3);
+
+        // What the codec threw is the fault. A loop that has faulted delivers nothing and runs no posted work, so what
+        // waited is dropped: the turn and the work that the end of the codec posted again find the loop ended.
+        Assert.Same(thrown, Assert.Single(host.Sink.Faults));
+        host.Dispatcher.RunPosted();
+        Assert.False(ran);
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Empty(screen.Sink.Ints(Inline));
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Single(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_turn_that_a_reader_reaches_while_the_screen_receives_a_message_sent_outside_any_turn_is_posted_again()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Subscribe(Count);
+        screen.ViewModel.Count.Set(2);
+        screen.Exporter.Reading = Once(host.Dispatcher.RunPosted);
+        screen.Sink.OnReceive = Once(() => screen.Exporter.Run(Take, IntBytes(7)));
+
+        screen.ViewModel.Stream.Send(3);
+
+        // A message handed over outside a run has no drain after it, so the turn is posted again when its call ends.
+        Assert.Equal(["Take:7"], screen.ViewModel.Calls);
+        Assert.Equal([1], screen.Sink.Ints(Count));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal([1, 2], screen.Sink.Ints(Count));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Only_the_end_of_the_outermost_value_code_posts_again_what_waited()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+        source.Set(2);
+        var ran = false;
+        host.Loop.Post(() => ran = true);
+
+        using (host.Loop.EnterValueCode())
+        {
+            using (host.Loop.EnterValueCode())
+            {
+                host.Dispatcher.RunPosted();
+                Assert.Equal(0, host.Dispatcher.PostedCount);
+            }
+
+            // The inner one has ended, and value code is still running: nothing is posted again yet.
+            Assert.Equal(0, host.Dispatcher.PostedCount);
+            host.Dispatcher.RunPosted();
+        }
+
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+        Assert.False(ran);
+        Assert.Equal([1], observer.Values);
+
+        host.Dispatcher.RunPosted();
+        Assert.True(ran);
+        Assert.Equal([1, 2], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void The_end_of_value_code_on_a_loop_that_another_thread_ended_posts_nothing_and_drops_what_is_queued()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        source.Set(2);
+
+        using (host.Loop.EnterValueCode())
+        {
+            // The posted turn arrives and waits, and then a worker ends the loop.
+            host.Dispatcher.RunPosted();
+            OtherThread.Run(host.Loop.Dispose);
+            Assert.Equal(1, host.Loop.QueuedCount);
+        }
+
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void The_end_of_value_code_inside_a_native_call_leaves_what_waited_to_the_end_of_the_call()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
+        source.Set(2);
+        var ran = false;
+        host.Loop.Post(() => ran = true);
+
+        var outermost = host.Loop.EnterNativeCall();
+        using (host.Loop.EnterValueCode())
+            host.Dispatcher.RunPosted();
+
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal([1], observer.Values);
+
+        // The call's drain delivers what the turn would have, and the work is posted again.
+        host.Loop.ExitNativeCall(outermost);
+        Assert.Equal([1, 2], observer.Values);
+        Assert.False(ran);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.True(ran);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Theory]
