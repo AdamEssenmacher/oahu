@@ -1,61 +1,40 @@
-using System.Collections.Immutable;
-using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// A problem is in one place, whoever reports it: where its own <see cref="ModelProblem.Place"/> says. The analyzer
-/// reports there, and so does anything else that tells a user of a contract's problems.
+/// A problem is in one place, whoever reports it: where its own <see cref="ModelProblem.Place"/> says. That is on what
+/// breaks the rule when the contract's compilation declares it, and otherwise on the nearest use of it there.
 /// </summary>
 public sealed class PlacementTests
 {
     public static TheoryData<string, string> Broken =>
         new(SourceAndCompiledTests.All.Select(broken => (broken.What, broken.Source)));
 
-    // Over every broken contract, with its types in source and in a compiled assembly, where a problem of a compiled
-    // type is placed on the nearest use of it in source.
-    [Theory]
-    [MemberData(nameof(Broken))]
-    public async Task The_analyzer_reports_each_problem_where_it_is_placed(string what, string source)
-    {
-        foreach (var compilation in SourceAndCompiledTests.Readings(what, source))
-        {
-            var reported = (await compilation.WithAnalyzers([new ContractAnalyzer()])
-                    .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
-                .Select(diagnostic => Line(diagnostic.Id, diagnostic.Location, diagnostic.GetMessage(CultureInfo.InvariantCulture)))
-                .Order(StringComparer.Ordinal);
-
-            Assert.Equal(Placed(compilation), reported);
-        }
-    }
-
-    // Written apart from Place. Over compiled types only the contracts are in source, so a problem is inside a
-    // contract's declaration. One that is the contract's own in source is on the same member here. One that is on a
-    // type's declaration in source is here on a stream or a method of the contract whose value reaches that type.
+    // Where Place puts a problem, held to what is written here apart from it. Over compiled types only the contracts
+    // are in source, so a problem is inside a contract's declaration. One that is the contract's own in source is on the
+    // same member here. One that is on a type's declaration in source is here on a stream or a method of the contract
+    // whose value reaches that type.
     [Theory]
     [MemberData(nameof(SourceAndCompiledTests.Broken), MemberType = typeof(SourceAndCompiledTests))]
-    public async Task Over_compiled_types_a_problem_is_on_the_member_of_the_contract_that_uses_its_type(string what, string source)
+    public void Over_compiled_types_a_problem_is_on_the_member_of_the_contract_that_uses_its_type(string what, string source)
     {
         var readings = SourceAndCompiledTests.Readings(what, source).ToArray();
         var inSource = readings[0];
-        var ofSource = (await Reported(inSource)).ToLookup(
-            diagnostic => (diagnostic.Id, diagnostic.GetMessage(CultureInfo.InvariantCulture)),
-            diagnostic => At(inSource, diagnostic));
+        var ofSource = Placed(inSource).ToLookup(placed => (placed.Rule, placed.Message), placed => At(inSource, placed));
 
         foreach (var compilation in readings.Skip(1))
         {
-            foreach (var diagnostic in await Reported(compilation))
+            foreach (var problem in Placed(compilation))
             {
-                var (contract, member, text, _) = At(compilation, diagnostic);
-                Assert.True(contract is not null, $"{diagnostic} is not inside a contract's declaration.");
+                var (contract, member, text, _) = At(compilation, problem);
+                Assert.True(contract is not null, $"{problem} is not inside a contract's declaration.");
 
-                var same = ofSource[(diagnostic.Id, diagnostic.GetMessage(CultureInfo.InvariantCulture))].ToArray();
+                var same = ofSource[(problem.Rule, problem.Message)].ToArray();
                 if (same.Length == 0)
                     continue;
 
@@ -67,7 +46,7 @@ public sealed class PlacementTests
                 }
 
                 // A type's: on a member whose value reaches the type that has the problem in source.
-                Assert.True(member is not null, $"{diagnostic} is on the contract and not on a member of it.");
+                Assert.True(member is not null, $"{problem} is on the contract and not on a member of it.");
                 var members = inSource.Assembly.GlobalNamespace.GetMembersRecursive()
                     .Single(type => type.ToDisplayString() == contract).GetMembers(member!);
                 Assert.Contains(same, there => members.Any(used => Reached(used).Contains(there.Type!)));
@@ -111,31 +90,29 @@ public sealed class PlacementTests
         Assert.NotNull(problem.Place(contract, compilation).Location.SourceTree);
     }
 
-    // Every problem of every contract the compilation declares, a clash of native names included, where it is placed,
-    // each once.
-    private static IEnumerable<string> Placed(Compilation compilation)
+    // Every problem of every contract the compilation declares, a clash of native names included, where it is placed.
+    // A problem that more than one contract has, at one place with one message, is given once, as whatever reports the
+    // problems gives it.
+    internal static IEnumerable<(string Rule, Location Location, string Message)> Placed(Compilation compilation)
     {
         var values = ContractValues.Create(compilation)!;
         var contracts = values.Contracts(TestContext.Current.CancellationToken).ToArray();
         return ContractModelBuilder.NativeNameClashes(contracts)
-            .Select(clash => Line(clash.Rule, clash.Place((INamedTypeSymbol)clash.Symbol, compilation).Location, clash.Message))
+            .Select(clash => (clash.Rule, clash.Place((INamedTypeSymbol)clash.Symbol, compilation).Location, clash.Message))
             .Concat(contracts.SelectMany(contract => ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Problems
-                .Select(problem => Line(problem.Rule, problem.Place(contract, compilation).Location, problem.Message))))
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal);
+                .Select(problem => (problem.Rule, problem.Place(contract, compilation).Location, problem.Message))))
+            .Distinct();
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> Reported(Compilation compilation) =>
-        await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-
-    // Where a diagnostic is: the contract whose declaration it is inside and the member of that contract, if any; the
+    // Where a problem is: the contract whose declaration it is inside and the member of that contract, if any; the
     // text it is on; and the type whose declaration it is inside.
-    private static (string? Contract, string? Member, string Text, INamedTypeSymbol? Type) At(Compilation compilation, Diagnostic diagnostic)
+    private static (string? Contract, string? Member, string Text, INamedTypeSymbol? Type) At(
+        Compilation compilation, (string Rule, Location Location, string Message) placed)
     {
-        var tree = diagnostic.Location.SourceTree;
-        Assert.True(tree is not null && compilation.ContainsSyntaxTree(tree), $"{diagnostic} is not in the compilation.");
+        var tree = placed.Location.SourceTree;
+        Assert.True(tree is not null && compilation.ContainsSyntaxTree(tree), $"{placed} is not in the compilation.");
         var model = compilation.GetSemanticModel(tree);
-        var node = tree.GetRoot(TestContext.Current.CancellationToken).FindNode(diagnostic.Location.SourceSpan);
+        var node = tree.GetRoot(TestContext.Current.CancellationToken).FindNode(placed.Location.SourceSpan);
         var type = node.AncestorsAndSelf().OfType<BaseTypeDeclarationSyntax>().FirstOrDefault() is { } declaration
             ? model.GetDeclaredSymbol(declaration, TestContext.Current.CancellationToken)
             : null;
@@ -146,7 +123,7 @@ public sealed class PlacementTests
         return (
             contract is null ? null : model.GetDeclaredSymbol(contract, TestContext.Current.CancellationToken)!.ToDisplayString(),
             member is null ? null : model.GetDeclaredSymbol(member, TestContext.Current.CancellationToken)?.Name,
-            tree.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan),
+            tree.GetText(TestContext.Current.CancellationToken).ToString(placed.Location.SourceSpan),
             type);
     }
 
@@ -207,6 +184,4 @@ public sealed class PlacementTests
         return reached;
     }
 
-    private static string Line(string rule, Location location, string message) =>
-        $"{rule} {location.GetLineSpan().Span} {message}";
 }
