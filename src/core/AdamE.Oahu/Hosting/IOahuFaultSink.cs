@@ -37,7 +37,9 @@ public interface IOahuFaultSink
     /// </para>
     /// <para>
     /// The host of a unit test implements it to record the fault and return, so that the test can fail with it. The
-    /// loop is faulted then, and delivers nothing more.
+    /// loop is faulted then: it takes no more work and starts no new turn. A turn that is running when the sink
+    /// returns still goes on with the entries already queued, so observers later in it receive their values, unless
+    /// the fault was one of the turn's delivery limits, which drops them.
     /// </para>
     /// <para>
     /// It must not throw. If it throws, the loop ends the process itself, with a fail-fast whose message names the

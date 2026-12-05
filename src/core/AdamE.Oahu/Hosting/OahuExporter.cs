@@ -1,3 +1,4 @@
+using System.Globalization;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -100,11 +101,11 @@ public abstract class OahuExporter : IDisposable
         try
         {
             if (_disposed)
-                throw new OahuFaultException($"Stream {stream} was subscribed after the exporter was disposed.");
+                throw new OahuFaultException($"Stream {Number(stream)} was subscribed after the exporter was disposed.");
             if (_sink is null)
                 throw new OahuFaultException("The exporter has no sink yet. Connect it before subscribing.");
             if (_subscriptions.ContainsKey(stream))
-                throw new OahuFaultException($"Stream {stream} is subscribed already.");
+                throw new OahuFaultException($"Stream {Number(stream)} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
             var subscription = new Subscription();
@@ -115,8 +116,8 @@ public abstract class OahuExporter : IDisposable
             {
                 var opened = OpenStream(stream)
                     ?? throw new OahuFaultException(
-                        $"OpenStream returned null for stream {stream}: the contract has no stream with that number, " +
-                        "or the exporter opened nothing for it.");
+                        $"OpenStream returned null for stream {Number(stream)}: the contract has no stream with that " +
+                        "number, or the exporter opened nothing for it.");
                 subscription.Opened(opened);
             }
             catch
@@ -262,10 +263,16 @@ public abstract class OahuExporter : IDisposable
     // whatever is thrown, and only a fault of Oahu's own type has its message printed when the app ends: the type of
     // an ArgumentNullException alone says neither the rule nor the stream.
     private static OahuFaultException NoSource(int stream, string kind) =>
-        new($"Stream {stream} has no source: the view model's {kind} is null. A stream of a contract is never null.");
+        new($"Stream {Number(stream)} has no source: the view model's {kind} is null. A stream of a contract is " +
+            "never null.");
 
     private static OahuFaultException NoWriter(int stream, string method) =>
-        new($"Stream {stream} has no writer: the exporter gave {method} a null one.");
+        new($"Stream {Number(stream)} has no writer: the exporter gave {method} a null one.");
+
+    // A number as a fault's message shows it, written without the app's culture. The native side sends the number,
+    // so it can be negative, and .NET formats a negative number with the current culture's sign. Reading the culture
+    // is the app's code, which can throw or block: it has no place where a fault is being raised.
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     // Checks the thread and marks the start of a call from the native side. False when the caller is on another
     // thread: the check reported that fault, and the call does nothing.
@@ -330,8 +337,8 @@ public abstract class OahuExporter : IDisposable
     private void StreamEnded(int stream, Exception? error) =>
         _loop.RaiseFault(new OahuFaultException(
             error is null
-                ? $"Stream {stream} completed. A stream of a contract never completes."
-                : $"Stream {stream} failed. A stream of a contract never fails.",
+                ? $"Stream {Number(stream)} completed. A stream of a contract never completes."
+                : $"Stream {Number(stream)} failed. A stream of a contract never fails.",
             error ?? new InvalidOperationException("The stream called OnCompleted.")));
 
     private interface IEncoder<T>
