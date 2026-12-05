@@ -566,6 +566,12 @@ internal sealed class DerivedState<T>
         _inputs = null;
     }
 
+    // The inputs stay as the release left them: those it had finished with are cleared, the others are still watched,
+    // and the next release, when the state is again left unused, goes on with them, starting with the one it was at.
+    // Until then the state does not follow an input that was released. Only something nobody expects, such as running
+    // out of memory, gets here.
+    void IOahuReleasing.Abandoned() => _switching = false;
+
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {
         private bool _disposed;
