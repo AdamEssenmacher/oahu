@@ -424,7 +424,8 @@ public sealed class ValueCodeTests
     [Theory]
     [InlineData("disposes the exporter")]
     [InlineData("unsubscribes the stream")]
-    public void A_dispatcher_that_closes_a_stream_as_it_takes_what_a_codec_made_wait_does_so_after_the_message(string closes)
+    [InlineData("has the stream send a newer value")]
+    public void A_dispatcher_that_uses_the_exporter_as_it_takes_what_a_codec_made_wait_does_so_after_the_message(string does)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -438,16 +439,24 @@ public sealed class ValueCodeTests
                 return;
 
             armed = false;
-            log.Add("closed");
-            if (closes == "disposes the exporter")
-                screen.Exporter.Dispose();
-            else
-                screen.Exporter.Unsubscribe(Inline);
+            log.Add(does);
+            switch (does)
+            {
+                case "disposes the exporter":
+                    screen.Exporter.Dispose();
+                    break;
+                case "unsubscribes the stream":
+                    screen.Exporter.Unsubscribe(Inline);
+                    break;
+                default:
+                    screen.ViewModel.Stream.Send(4);
+                    break;
+            }
         };
         screen.Exporter.Writing = Once(() =>
         {
             // The posted work arrives and waits. The loop posts it again, and the dispatcher's TryPost is code of the
-            // app: this one closes the stream whose message is in progress.
+            // app: this one uses the exporter whose message is in progress.
             host.Dispatcher.RunPosted();
             armed = true;
         });
@@ -455,11 +464,21 @@ public sealed class ValueCodeTests
 
         screen.ViewModel.Stream.Send(3);
 
-        // Nothing of the app runs between the codec and the screen: the post comes once the screen has the message,
-        // so the screen receives no message of a stream it has closed.
-        Assert.Equal(["received", "closed"], log);
-        Assert.Equal([3], screen.Sink.Ints(Inline));
-        Assert.False(screen.ViewModel.Stream.IsObserved);
+        // Nothing of the app runs between the codec and the screen: the post comes once the screen has the message.
+        // So the screen receives no message of a stream it has closed, and no value after a newer one.
+        Assert.Equal("received", log[0]);
+        Assert.Equal(does, log[1]);
+        if (does == "has the stream send a newer value")
+        {
+            Assert.Equal([3, 4], screen.Sink.Ints(Inline));
+        }
+        else
+        {
+            Assert.Equal(2, log.Count);
+            Assert.Equal([3], screen.Sink.Ints(Inline));
+            Assert.False(screen.ViewModel.Stream.IsObserved);
+        }
+
         Assert.Empty(host.Sink.Faults);
     }
 
