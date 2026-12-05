@@ -84,7 +84,7 @@ namespace App.Screens
                         WriteCase2(writer, case2);
                         break;
                     default:
-                        global::AdamE.Oahu.Wire.OahuWriter.ThrowNotACase("DownloadStatus", value.GetType());
+                        global::AdamE.Oahu.Wire.OahuWriter.ThrowNotACase("DownloadStatus", ((object)value).GetType());
                         return;
                 }
 

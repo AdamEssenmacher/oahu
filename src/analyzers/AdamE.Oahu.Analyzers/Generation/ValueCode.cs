@@ -73,13 +73,18 @@ internal sealed class ValueCode(ContractModel model)
     /// </summary>
     /// <param name="type">The value's type.</param>
     /// <param name="position">Where the value is, for a value that must not be null.</param>
-    public List<string> WriteArgument(ValueTypeModel type, Position position)
+    /// <param name="present">
+    /// Whether the caller of the argument never gives it a null: the writer refuses a null row of a keyed list itself,
+    /// before it calls what writes the row.
+    /// </param>
+    public List<string> WriteArgument(ValueTypeModel type, Position position, bool present = false)
     {
-        // A struct or an enum cannot be null, so its method needs nothing put before it.
-        if (type is { Kind: ValueKind.Named, IsNullable: false } && Named(type).IsValueType)
+        // A struct or an enum cannot be null, and neither can a value the caller has checked, so its method needs
+        // nothing put before it.
+        if (type is { Kind: ValueKind.Named, IsNullable: false } && (present || Named(type).IsValueType))
             return [WriterCall(Named(type))];
 
-        var body = Write(type, "value", "writer", position, new Names());
+        var body = Write(type, "value", "writer", position, new Names(), present);
         return Lambda("", "static (writer, value) =>", body, "");
     }
 

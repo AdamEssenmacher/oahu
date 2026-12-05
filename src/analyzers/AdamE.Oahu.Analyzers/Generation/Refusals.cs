@@ -37,10 +37,14 @@ internal static class Refusals
     /// The statements of the <c>default</c> arm of the switch that writes a union's value by its case. No null
     /// reaches the arm: a null is refused where it is read.
     /// </summary>
+    /// <remarks>
+    /// The value's type is asked of it as an object. A union can declare a <c>GetType</c> of its own that hides
+    /// <see cref="object.GetType"/>, and generated code runs none of the app's code to word a refusal.
+    /// </remarks>
     /// <param name="unionName">The union's name, as the contract has it.</param>
     /// <param name="value">The expression that reads the value.</param>
     public static IEnumerable<string> NotACase(string unionName, string value) =>
-        [$"{ValueCode.Writer}.ThrowNotACase({Literal(unionName)}, {value}.GetType());", "return;"];
+        [$"{ValueCode.Writer}.ThrowNotACase({Literal(unionName)}, ((object){value}).GetType());", "return;"];
 
     private static string Literal(string text) => SymbolDisplay.FormatLiteral(text, quote: true);
 }

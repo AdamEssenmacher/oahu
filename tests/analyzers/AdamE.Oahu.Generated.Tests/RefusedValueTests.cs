@@ -74,6 +74,76 @@ public sealed class RefusedValueTests
         Assert.Empty(screen.Sink.Messages);
     }
 
+    // A keyed list's row and its key are checked by the writer itself, before it calls the row's generated method. So
+    // a null row, or a row whose key is null, from a list that is not Oahu's own is refused with the writer's own
+    // exception, whose message the end of the app does not print. KeyedListSource refuses both when it is given them.
+    [Theory]
+    [InlineData("a null row")]
+    [InlineData("a row whose key is null")]
+    public void A_keyed_list_s_null_row_or_null_key_is_refused_by_the_writer_before_the_rows_method_runs(string what)
+    {
+        using var screen = new Sending(nameof(IVectorsViewModel.SendBatchOfTaskRow));
+        var row = what == "a null row" ? null! : new TaskRow(null!, "text", false);
+
+        var thrown = Assert.Throws<OahuFaultException>(
+            () => screen.Send(new List<ListOp<TaskRow>> { new ListOp<TaskRow>.Insert(0, row) }));
+
+        Assert.Equal("An Oahu fault ended the app: System.ArgumentException.", thrown.Message);
+        Assert.IsType<ArgumentException>(thrown.InnerException);
+        Assert.Empty(screen.Sink.Messages);
+    }
+
+    // A union can declare a GetType of its own that hides object's. The refusal names the value's real type and runs
+    // nothing of the union's.
+    [Fact]
+    public void A_union_that_hides_GetType_is_refused_with_the_values_real_type()
+    {
+        using var loop = new OahuTestLoop();
+        var (viewModel, standIn) = StandInViewModel.Of(typeof(IHidingViewModel));
+        var exporter = new HidingViewModelExporter((IHidingViewModel)viewModel);
+        var sink = new RecordingSink();
+        var source = (EventSource<Hiding>)standIn.Stream(typeof(IHidingViewModel).GetProperty(nameof(IHidingViewModel.Sent))!);
+        loop.Run(() =>
+        {
+            exporter.Connect(sink);
+            exporter.Subscribe(0);
+        });
+        var outside = (Hiding)Outside(typeof(Hiding), "App.Screens.Hidden");
+        Assert.Equal(typeof(int), outside.GetType());
+        var asked = Hiding.Asked;
+
+        var thrown = Assert.Throws<OahuFaultException>(() => loop.Run(() => source.Publish(outside)));
+
+        Assert.Equal(
+            "An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Hiding has no case App.Screens.Hidden. A union's value is one of its cases.",
+            thrown.Message);
+        Assert.Equal(asked, Hiding.Asked);
+        Assert.Empty(sink.Messages);
+    }
+
+    // A list in a list: the position says "an item of" once for each list the value is inside.
+    [Fact]
+    public void A_null_in_a_list_of_lists_is_named_as_an_item_of_an_item()
+    {
+        using var loop = new OahuTestLoop();
+        var (viewModel, standIn) = StandInViewModel.Of(typeof(IGridViewModel));
+        var exporter = new GridViewModelExporter((IGridViewModel)viewModel);
+        var sink = new RecordingSink();
+        var source = (EventSource<OahuList<OahuList<string>>>)standIn.Stream(typeof(IGridViewModel).GetProperty(nameof(IGridViewModel.Rows))!);
+        loop.Run(() =>
+        {
+            exporter.Connect(sink);
+            exporter.Subscribe(0);
+        });
+
+        var thrown = Assert.Throws<OahuFaultException>(() => loop.Run(() => source.Publish([["a"], ["b", null!]])));
+
+        Assert.Equal(
+            "An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: An item of an item of stream Rows's value" + NeverNull,
+            thrown.Message);
+        Assert.Empty(sink.Messages);
+    }
+
     // The same streams send a value that has bytes, so each case above fails for its value and not for its stream.
     [Fact]
     public void A_value_that_has_bytes_is_sent_on_each_of_the_cases_streams()
@@ -110,28 +180,41 @@ public sealed class RefusedValueTests
     // A type that derives from the union Screen and is none of its cases, as an assembly that references the union's
     // can declare one. The contract rules refuse such a type in the union's assembly, so it is made here as the
     // program runs, in an assembly this project shows its internals to.
-    private static Screen Paused()
+    private static Screen Paused() => (Screen)Outside(typeof(Screen), "App.Screens.Paused");
+
+    private static readonly Lazy<ModuleBuilder> s_outside = new(() => AssemblyBuilder
+        .DefineDynamicAssembly(new AssemblyName("AdamE.Oahu.Generated.Tests.Outside"), AssemblyBuilderAccess.Run)
+        .DefineDynamicModule("Outside"));
+
+    private static readonly Dictionary<string, Type> s_made = new(StringComparer.Ordinal);
+
+    // A value of a new sealed type that derives from the union and declares nothing but what a record must.
+    private static object Outside(Type union, string name)
     {
-        var module = AssemblyBuilder
-            .DefineDynamicAssembly(new AssemblyName("AdamE.Oahu.Generated.Tests.Outside"), AssemblyBuilderAccess.Run)
-            .DefineDynamicModule("Outside");
-        var type = module.DefineType("App.Screens.Paused", TypeAttributes.Public | TypeAttributes.Sealed, typeof(Screen));
-        const BindingFlags inherited = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        lock (s_made)
+        {
+            if (!s_made.TryGetValue(name, out var made))
+            {
+                var type = s_outside.Value.DefineType(name, TypeAttributes.Public | TypeAttributes.Sealed, union);
+                const BindingFlags inherited = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
 
-        var constructor = type.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes).GetILGenerator();
-        constructor.Emit(OpCodes.Ldarg_0);
-        constructor.Emit(OpCodes.Call, typeof(Screen).GetConstructor(inherited, Type.EmptyTypes)!);
-        constructor.Emit(OpCodes.Ret);
+                var constructor = type.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, Type.EmptyTypes).GetILGenerator();
+                constructor.Emit(OpCodes.Ldarg_0);
+                constructor.Emit(OpCodes.Call, union.GetConstructor(inherited, Type.EmptyTypes)!);
+                constructor.Emit(OpCodes.Ret);
 
-        // An abstract record leaves one method to each record that derives from it: the one that copies it.
-        var copy = typeof(Screen).GetMethod("<Clone>$", inherited)!;
-        var copies = type.DefineMethod(copy.Name, MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig, typeof(Screen), Type.EmptyTypes);
-        var body = copies.GetILGenerator();
-        body.Emit(OpCodes.Ldarg_0);
-        body.Emit(OpCodes.Ret);
-        type.DefineMethodOverride(copies, copy);
+                // An abstract record leaves one method to each record that derives from it: the one that copies it.
+                var copy = union.GetMethod("<Clone>$", inherited)!;
+                var copies = type.DefineMethod(copy.Name, MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig, union, Type.EmptyTypes);
+                var body = copies.GetILGenerator();
+                body.Emit(OpCodes.Ldarg_0);
+                body.Emit(OpCodes.Ret);
+                type.DefineMethodOverride(copies, copy);
+                s_made[name] = made = type.CreateType();
+            }
 
-        return (Screen)Activator.CreateInstance(type.CreateType())!;
+            return Activator.CreateInstance(made)!;
+        }
     }
 
     // A stand-in view model, its generated exporter and a sink, on a test loop, with one stream subscribed.
@@ -162,4 +245,30 @@ public sealed class RefusedValueTests
 
         public void Dispose() => Loop.Dispose();
     }
+}
+
+[OahuContract]
+internal interface IGridViewModel
+{
+    IOahuEvents<OahuList<OahuList<string>>> Rows { get; }
+}
+
+[OahuContract]
+internal interface IHidingViewModel
+{
+    IOahuEvents<Hiding> Sent { get; }
+}
+
+// A union whose GetType is its own. It counts the calls that reach it from anything but the test.
+internal abstract record Hiding
+{
+    public static int Asked { get; private set; }
+
+    public new Type GetType()
+    {
+        Asked++;
+        return typeof(int);
+    }
+
+    public sealed record Only : Hiding;
 }

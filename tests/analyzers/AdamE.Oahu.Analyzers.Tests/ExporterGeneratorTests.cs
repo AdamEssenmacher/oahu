@@ -310,7 +310,7 @@ public sealed class ExporterGeneratorTests
         Assert.DoesNotContain("class Codec", text, StringComparison.Ordinal);
     }
 
-    // The positions are what a refusal would name. Nothing reads them until the open decision on refusals is made.
+    // The positions are what a refusal names: generated code gives each to OahuWriter.NotNull as it reads the value.
     [Fact]
     public void A_written_value_s_position_names_its_stream_or_its_field_and_the_lists_it_is_an_item_of()
     {
@@ -337,6 +337,105 @@ public sealed class ExporterGeneratorTests
         Assert.Contains("Codec.WriteNote(writer, present1);", text, StringComparison.Ordinal);
         AssertCompilesClean(run);
     }
+
+    // ---- The emitter never fails.
+
+    // A generator that throws loses every file it would have written, so one contract would take the others' exporters
+    // with it. The emitter writes a file for any model: every kind of stream and member over every shape of value.
+    [Fact]
+    public void The_emitter_writes_a_file_for_every_kind_of_stream_and_member_over_every_shape_of_value()
+    {
+        var record = new NamedTypeModel(
+            NamedKind.Record, "Row", Of(new FieldModel("Key", new ValueTypeModel(ValueKind.String, false, null, null))), Of<CaseModel>(), Of<string>(), "global::A.Row", false);
+        var structure = new NamedTypeModel(NamedKind.Record, "Point", Of<FieldModel>(), Of<CaseModel>(), Of<string>(), "global::A.Point", true);
+        var union = new NamedTypeModel(
+            NamedKind.Union, "Shape", Of<FieldModel>(), Of(new CaseModel("Dot", Of<FieldModel>(), "global::A.Shape.Dot")), Of<string>(), "global::A.Shape", false);
+        var @enum = new NamedTypeModel(NamedKind.Enum, "Mode", Of<FieldModel>(), Of<CaseModel>(), Of("On"), "global::A.Mode", true);
+        var types = new[] { record, structure, union, @enum };
+
+        var simple = new List<ValueTypeModel>();
+        foreach (var kind in Enum.GetValues<ValueKind>())
+        {
+            if (kind is ValueKind.List or ValueKind.Named)
+                continue;
+            simple.Add(new ValueTypeModel(kind, false, null, null));
+        }
+
+        simple.AddRange(types.Select(type => new ValueTypeModel(ValueKind.Named, false, null, type.Name)));
+        var shapes = new List<ValueTypeModel>();
+        foreach (var value in simple)
+        {
+            var list = new ValueTypeModel(ValueKind.List, false, value, null);
+            shapes.AddRange(
+            [
+                value,
+                value with { IsNullable = true },
+                list,
+                list with { IsNullable = true },
+                new ValueTypeModel(ValueKind.List, false, value with { IsNullable = true }, null),
+                new ValueTypeModel(ValueKind.List, false, list, null),
+            ]);
+        }
+
+        var written = 0;
+        foreach (var shape in shapes)
+        {
+            foreach (var kind in Enum.GetValues<StreamKind>())
+            {
+                var stream = new StreamModel(0, kind, "Thing", shape);
+                var members = new List<MemberModel>
+                {
+                    new(0, MemberKind.Method, "Take", new ParameterModel("value", shape), null, false, false),
+                    new(1, MemberKind.Method, "Find", new ParameterModel("value", shape), null, true, true),
+                    new(2, MemberKind.Method, "Go", null, null, false, false),
+                };
+                if (kind == StreamKind.Editable)
+                    members.Add(new MemberModel(3, MemberKind.Edit, "Thing", null, 0, false, false));
+
+                var model = new ContractModel("Screen", Of(stream), Of(members.ToArray()), Of(types), "global::A.IScreen", "A", true);
+
+                var text = ExporterEmitter.Emit(model);
+
+                Assert.Contains("class ScreenExporter", text, StringComparison.Ordinal);
+                written++;
+            }
+        }
+
+        Assert.Equal(shapes.Count * Enum.GetValues<StreamKind>().Length, written);
+    }
+
+    // Source the compiler rejects still gets a model where the contract's own rules are kept, and the generator writes
+    // from it or writes nothing. It never throws: the compiler's errors are the report.
+    [Theory]
+    [MemberData(nameof(SourceWithErrorsTests.Sources), MemberType = typeof(SourceWithErrorsTests))]
+    [MemberData(nameof(MoreSourcesWithErrors))]
+    public void Source_that_does_not_compile_never_makes_the_generator_fail(string what, string source)
+    {
+        var compilation = GeneratorCompilations.Create(
+            Usings + "namespace A { [OahuContract] public interface IGood { IOahuState<int> Count { get; } void Go(); } }\n",
+            Usings + source);
+        Assert.True(
+            compilation.GetDiagnostics(TestContext.Current.CancellationToken).Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error),
+            $"{what}: the source compiles.");
+
+        // Run asserts that the generator threw nothing.
+        var run = Generated.Run(compilation);
+
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains(run.Files, file => file.HintName == "GoodExporter.g.cs");
+    }
+
+    /// <summary>Source that breaks a constraint of the compiler's and no rule of a contract's.</summary>
+    public static TheoryData<string, string> MoreSourcesWithErrors => new()
+    {
+        { "a keyed list of strings", "[OahuContract] public interface IA { IOahuKeyedList<string> Rows { get; } }" },
+        { "a keyed list of numbers", "[OahuContract] public interface IA { IOahuKeyedList<int> Rows { get; } }" },
+        { "a keyed list of lists", "[OahuContract] public interface IA { IOahuKeyedList<OahuList<R>> Rows { get; } }\npublic sealed record R(string Key) : IOahuKeyed;" },
+        { "a keyed list of nullable strings", "[OahuContract] public interface IA { IOahuKeyedList<string?> Rows { get; } }" },
+        { "a keyed list of no value", "[OahuContract] public interface IA { IOahuKeyedList<OahuUnit> Rows { get; } }" },
+        { "a keyed list of an enum", "[OahuContract] public interface IA { IOahuKeyedList<E> Rows { get; } }\npublic enum E { A }" },
+        { "a keyed list of a record with no key", "[OahuContract] public interface IA { IOahuKeyedList<R> Rows { get; } }\npublic sealed record R(string Name);" },
+    };
 
     [Fact]
     public void A_contract_with_no_stream_and_no_member_gets_an_exporter_that_compiles()
@@ -572,6 +671,9 @@ public sealed class ExporterGeneratorTests
 
     private static readonly IncrementalStepRunReason[] UnchangedOrCached =
         [IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Cached];
+
+    private static EquatableArray<T> Of<T>(params T[] items)
+        where T : IEquatable<T> => ImmutableArray.Create(items);
 
     private static async Task<ImmutableArray<Diagnostic>> AnalyzerDiagnostics(CSharpCompilation compilation) =>
         await compilation.WithAnalyzers([new ContractAnalyzer()])

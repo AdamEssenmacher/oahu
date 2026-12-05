@@ -81,9 +81,23 @@ internal static class ExporterEmitter
             var source = $"_viewModel.{Identifier(stream.Name)}";
             if (stream.Kind == StreamKind.KeyedList)
             {
-                // The writer refuses a null row before it writes one, so a row's method needs nothing put before it.
-                var row = values.Named(stream.Type);
-                code.Line($"return ForwardList<{values.TypeName(stream.Type)}>(stream, {source}, {ValueCode.WriterCall(row)});");
+                // The writer checks a row and its key itself before it calls what writes the row, and refuses a null
+                // one with its own exception. So a row is written with no check put before it, and the check of the
+                // key in the row's method never finds a null for a keyed list. A row is written as any value is: a
+                // contract whose row is no record or union does not compile, and still gets its exporter written.
+                var row = values.WriteArgument(stream.Type, Position.OfStream(stream.Name).Item(), present: true);
+                var call = $"return ForwardList<{values.TypeName(stream.Type)}>(stream, {source},";
+                if (row.Count == 1)
+                {
+                    code.Line($"{call} {row[0]});");
+                }
+                else
+                {
+                    code.Line(call);
+                    code.In();
+                    code.Lines(Closed(row, ");"));
+                    code.Out();
+                }
             }
             else
             {
