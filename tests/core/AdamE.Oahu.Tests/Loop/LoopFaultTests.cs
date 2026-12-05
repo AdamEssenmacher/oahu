@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Sources;
 using AdamE.Oahu.Wire;
 using AdamE.Oahu.Tests.Wire;
 using Xunit;
@@ -224,6 +225,74 @@ public sealed class LoopFaultTests
         Assert.Contains(
             nameof(A_rule_broken_on_a_thread_whose_UI_culture_cannot_be_read_reaches_the_sink_before_the_culture_is_read),
             reported.StackTrace);
+    }
+
+    // Each way the loop finds a fault itself, run on the thread that finds it under a UI culture whose name cannot be
+    // read. The sink has the fault before anything reads that culture: the first to read it is the sink, as it reads
+    // the fault's trace, and that throws, so the loop ends the app itself. The delivery limit is in DeliveryTurnTests,
+    // and a string from the native side that is not well-formed UTF-8 in ExporterMemberTests.
+    [Theory]
+    [InlineData("a source is set off its loop's thread", "off its loop's thread")]
+    [InlineData("value code calls into an exporter", "An exporter was used while Oahu was running code")]
+    [InlineData("a posted turn runs off the loop's thread", "off the loop's thread")]
+    [InlineData("the dispatcher runs a turn inside TryPost", "before IOahuDispatcher.TryPost returned")]
+    [InlineData("posted work runs off the loop's thread", "off the loop's thread")]
+    [InlineData("the dispatcher runs posted work inside TryPost", "before IOahuDispatcher.TryPost returned")]
+    [InlineData("a turn does not settle in its rounds", "100 rounds")]
+    public void A_fault_the_loop_finds_reaches_the_sink_before_a_UI_culture_that_cannot_be_read_is_read(
+        string finds, string message)
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        using var bound = source.Subscribe(new RecordingObserver<int>());
+        Exception? thrown = null;
+        void Unnamed(Action action) => thrown = UnnamedCulture.Run(action);
+
+        switch (finds)
+        {
+            case "a source is set off its loop's thread":
+                OtherThread.Run(() => Unnamed(() => source.Set(1)));
+                Assert.IsType<OahuFaultException>(thrown);
+                break;
+            case "value code calls into an exporter":
+                // Value code runs inside a turn. The second fault, thrown to the code that called, leaves the entry,
+                // and the turn knows it was reported.
+                host.Loop.Enqueue(new LoggingEntry("value code", _log, () =>
+                {
+                    using var valueCode = host.Loop.EnterValueCode();
+                    host.Loop.CheckExporterCall("Not raised: the caller is on the loop's thread.");
+                }));
+                Unnamed(host.Dispatcher.RunNext);
+                break;
+            case "a posted turn runs off the loop's thread":
+                host.Loop.Enqueue(new LoggingEntry("a", _log));
+                OtherThread.Run(() => Unnamed(host.Dispatcher.RunNext));
+                break;
+            case "the dispatcher runs a turn inside TryPost":
+                host.Dispatcher.Mode = PostMode.RunsInline;
+                Unnamed(() => host.Loop.Enqueue(new LoggingEntry("a", _log)));
+                break;
+            case "posted work runs off the loop's thread":
+                host.Loop.Post(() => _log.Add("posted"));
+                OtherThread.Run(() => Unnamed(host.Dispatcher.RunNext));
+                break;
+            case "the dispatcher runs posted work inside TryPost":
+                host.Dispatcher.Mode = PostMode.RunsInline;
+                Unnamed(() => host.Loop.Post(() => _log.Add("posted")));
+                break;
+            default:
+                void Next() => host.Loop.Enqueue(new LoggingEntry("next", _log, Next));
+                host.Loop.Enqueue(new LoggingEntry("first", _log, Next));
+                Unnamed(host.Dispatcher.RunNext);
+                break;
+        }
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains(message, fault.Message, StringComparison.Ordinal);
+        Assert.EndsWith(
+            " The fault sink threw System.InvalidOperationException as it handled it.", Assert.Single(host.FailFasts));
+        if (thrown is not OahuFaultException)
+            Assert.Null(thrown);
     }
 
     [Fact]

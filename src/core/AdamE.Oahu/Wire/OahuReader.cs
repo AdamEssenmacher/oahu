@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
+using System.Text.Unicode;
 
 namespace AdamE.Oahu.Wire;
 
@@ -24,10 +25,8 @@ public ref struct OahuReader
     private const long MinInstantMilliseconds = -62_135_596_800_000;
     private const long MaxInstantMilliseconds = 253_402_300_799_999;
 
-    // Checks a string's bytes as it decodes them, so they are not scanned once more beforehand, and throws instead of
-    // writing U+FFFD. On a throw, ReadString finds the first ill-formed sequence again to name it in its error.
-    private static readonly UTF8Encoding StrictUtf8 =
-        new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    // A string of at most this many bytes is decoded on the stack.
+    private const int StackDecodedBytes = 256;
 
     private readonly ReadOnlySpan<byte> _input;
     private int _offset;
@@ -333,16 +332,31 @@ public ref struct OahuReader
                 start);
         }
 
+        // The bytes are checked as they are decoded, so they are not scanned once more beforehand, and an ill-formed
+        // sequence stops the decoding with a status. The runtime's strict decoder would throw instead, and make that
+        // exception's message from its resources, which reads the thread's UI culture: the app's code, run before the
+        // sink has the format fault. UTF-16 takes no more code units than UTF-8 takes bytes. On a stop, ReadString
+        // finds the first ill-formed sequence again to name it in its error.
         var bytes = _input.Slice(bytesStart, length);
+        char[]? rented = null;
+        var chars = length <= StackDecodedBytes
+            ? stackalloc char[StackDecodedBytes]
+            : rented = ArrayPool<char>.Shared.Rent(length);
         string value;
         try
         {
-            value = StrictUtf8.GetString(bytes);
+            if (Utf8.ToUtf16(bytes, chars, out _, out var written, replaceInvalidSequences: false) != OperationStatus.Done)
+            {
+                _offset = start;
+                throw IllFormedUtf8(start, bytesStart, bytes);
+            }
+
+            value = new string(chars[..written]);
         }
-        catch (DecoderFallbackException)
+        finally
         {
-            _offset = start;
-            throw IllFormedUtf8(start, bytesStart, bytes);
+            if (rented is not null)
+                ArrayPool<char>.Shared.Return(rented);
         }
 
         _offset = bytesStart + length;

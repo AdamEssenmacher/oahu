@@ -79,6 +79,28 @@ public sealed class ExporterMemberTests
         { "no value for a method that takes one", Add, [] },
     };
 
+    [Fact]
+    public void An_argument_that_is_not_well_formed_UTF_8_is_a_fault_the_sink_has_before_the_UI_culture_is_read()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // The string's length, then a byte that starts no UTF-8 sequence. The reader stops on it without asking the
+        // runtime for an exception, whose message the runtime would take from its resources by the UI culture.
+        var thrown = UnnamedCulture.Run(() => screen.Exporter.Run(Search, [1, 0xff]));
+
+        Assert.Null(thrown);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            "The string at byte offset 0 is not well-formed UTF-8: the sequence at byte offset 1 is ill-formed.",
+            Assert.IsType<OahuFormatException>(fault.InnerException).Message);
+        Assert.Empty(screen.ViewModel.Calls);
+
+        // The sink was the first to read the culture, as it read the fault's trace, and that threw.
+        Assert.EndsWith(
+            " The fault sink threw System.InvalidOperationException as it handled it.", Assert.Single(host.FailFasts));
+    }
+
     [Theory]
     [MemberData(nameof(BadArguments))]
     public void An_argument_that_is_not_the_methods_value_is_a_fault_and_calls_nothing(string what, int member, byte[] argument)
