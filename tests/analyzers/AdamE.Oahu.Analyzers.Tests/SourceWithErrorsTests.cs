@@ -13,6 +13,9 @@ public sealed class SourceWithErrorsTests
 {
     private const string Usings = "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing AdamE.Oahu;\n";
 
+    // More uses than any of these sources has between a problem and its contract.
+    private const int WayTooLong = 100;
+
     private static readonly MetadataReference[] References =
     [
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
@@ -51,6 +54,15 @@ public sealed class SourceWithErrorsTests
         { "a keyed list of an int", "[OahuContract] public interface IA { IOahuKeyedList<int> S { get; } }" },
         { "a keyed list of a list", "[OahuContract] public interface IA { IOahuKeyedList<OahuList<R>> S { get; } }\npublic sealed record R(int X);" },
         { "keyed lists of an enum, a record and a union that are not rows", "[OahuContract] public interface IA { IOahuKeyedList<E> S { get; } IOahuKeyedList<R> T { get; } IOahuKeyedList<U> V { get; } }\npublic enum E { A }\npublic sealed record R(int X);\npublic abstract record U { public sealed record C(int X) : U; }" },
+        { "a case that is abstract, on its own", "[OahuContract] public interface IA { IOahuState<Root.Branch> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch : Root { public sealed record Leaf : Branch; } }" },
+        { "a case that is abstract and takes itself, beside a type of its name", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch(Branch? Next, Holder.Branch Twin) : Root { public sealed record Leaf(Branch? Next, Holder.Branch Twin) : Branch(Next, Twin); } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "a case that is abstract, used before its union", "[OahuContract] public interface IA { IOahuState<Root.Branch> S { get; } IOahuState<Root> T { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch(Branch? Next, Holder.Branch Twin) : Root { public sealed record Leaf(Branch? Next, Holder.Branch Twin) : Branch(Next, Twin); } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "abstract cases two deep that take each other", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch(Branch.Twig? Down, Holder.Branch Twin) : Root { public abstract record Twig(Branch? Up, Twig? Next, Holder.Inner Other) : Branch(Next, null!) { public sealed record Leaf(Twig? Last) : Twig(null, Last, null!); } } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "a record inside a case that takes the case, beside a type of its name", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public sealed record Leaf(Leaf.Inner? In) : Root { public sealed record Inner(Leaf? Back, Root? Up, Inner? Next, Holder.Inner Twin); } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "a union inside its own case, with an abstract case that takes itself", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public sealed record Leaf(Leaf.Branch? In) : Root { public abstract record Branch(Branch? Next, Branch.Inner? Deep, Holder.Branch Twin) { public abstract record Inner(Inner? Again, Holder.Inner Twin2) : Branch(null, Again, null!) { public sealed record Last : Inner(null, null!); } } } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "an enum inside an abstract case, beside an enum of its name", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch(Branch.Kind Mine, Holder.Kind Other, Branch? Next) : Root { public enum Kind { A } public sealed record Leaf() : Branch(Kind.A, Holder.Kind.B, null); } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "a contract inside a record it uses, beside a type of its name", "public sealed record Branch(Holder.Branch Twin, Branch.Inner? In) { [OahuContract] public interface IA { IOahuState<Branch> S { get; } IOahuState<Missing> Z { get; } } public sealed record Inner(Branch? Back, Holder.Inner Twin); }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
+        { "a generic case that takes itself, beside a type of its name", "[OahuContract] public interface IA { IOahuState<Root> S { get; } IOahuState<Root.Branch<int>> T { get; } IOahuState<Missing> Z { get; } }\npublic abstract record Root { public abstract record Branch<T>(Branch<T>? Next, T Value, Holder.Branch Twin) : Root { public sealed record Leaf() : Branch<T>(null, default!, null!); } }\npublic static class Holder { public sealed record Branch(int X); public sealed record Inner(int X); public enum Kind { B } }" },
     };
 
     [Theory]
@@ -69,6 +81,14 @@ public sealed class SourceWithErrorsTests
             var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
             Assert.Equal(model is null, problems.Length > 0);
             PlacementTests.AssertEachOnce(problems);
+
+            // The way from each problem to the contract is found when a problem is placed, so it is walked here: it
+            // ends, and the problem has a place.
+            Assert.All(problems, problem =>
+            {
+                Assert.InRange(problem.Uses.Take(WayTooLong).Count(), 0, WayTooLong - 1);
+                Assert.True(compilation.ContainsSyntaxTree(problem.Place(contract, compilation).Location.SourceTree!));
+            });
         }
     }
 

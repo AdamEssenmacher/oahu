@@ -64,8 +64,11 @@ internal sealed partial class ContractModelBuilder
     private readonly List<INamedTypeSymbol> _order = [];
     private readonly Dictionary<INamedTypeSymbol, NamedTypeModel?> _types = new(SymbolEqualityComparer.Default);
 
-    // What each of those types was first reached through: a stream, a method's parameter or a field.
-    private readonly Dictionary<INamedTypeSymbol, ISymbol> _reachedThrough = new(SymbolEqualityComparer.Default);
+    // What each of those types was first reached through: a stream, a method's parameter or a field. With a field, also
+    // the type whose fields were being read, which is always listed before the type it reached. That type is kept here
+    // and not found again from the field, so that the way from a type to the contract ends whatever the symbols are.
+    private readonly Dictionary<INamedTypeSymbol, (ISymbol Through, INamedTypeSymbol? Reader)> _reachedThrough =
+        new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
 
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
@@ -504,15 +507,15 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // The contract's own stream or parameter through which each type is reached. A type is listed after the type whose
-    // field first reached it, so one pass in that order finds them all.
+    // The contract's own stream or parameter through which each type is reached. A type is listed after the type that
+    // was being read when it was first reached, so one pass in that order finds them all.
     private Dictionary<INamedTypeSymbol, ISymbol> ReachedFrom()
     {
         var reachedFrom = new Dictionary<INamedTypeSymbol, ISymbol>(SymbolEqualityComparer.Default);
         foreach (var type in _order)
         {
-            var through = _reachedThrough[type];
-            reachedFrom.Add(type, Reached(through) is { } holder ? reachedFrom[holder] : through);
+            var (through, reader) = _reachedThrough[type];
+            reachedFrom.Add(type, reader is null ? through : reachedFrom[reader]);
         }
 
         return reachedFrom;
@@ -605,17 +608,17 @@ internal sealed partial class ContractModelBuilder
                 return null;
             }
 
-            if (type.IsAbstract)
-                kind = NamedKind.Union;
-            else if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
+            // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
+            // same, and read as a union of its own it would be a type that its own field reaches.
+            if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
             {
                 Problem(ContractRules.CaseAlone, where,
                     $"{type.ToDisplayString()} is a case of the union {union.Name}. A case is never used on its own: use " +
                     "the union, or a separate record with the same fields.");
                 return null;
             }
-            else
-                kind = NamedKind.Record;
+
+            kind = type.IsAbstract ? NamedKind.Union : NamedKind.Record;
         }
         else
         {
@@ -625,7 +628,7 @@ internal sealed partial class ContractModelBuilder
 
         _order.Add(type);
         _types.Add(type, null);
-        _reachedThrough.Add(type, where);
+        _reachedThrough.Add(type, (where, _reading.Count > 0 ? _reading.Peek().Type : null));
         CheckDeclaration(type, kind);
         if (kind == NamedKind.Enum)
         {
@@ -747,7 +750,7 @@ internal sealed partial class ContractModelBuilder
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
-    // through, then what the type that has that field was, and so on to the contract's own stream or parameter.
+    // through, then what the type being read then was, and so on to the contract's own stream or parameter.
     private IEnumerable<ISymbol> Uses(ISymbol symbol)
     {
         // The type is found now, and the way to it when it is asked for: what reached a type never changes.
@@ -757,9 +760,8 @@ internal sealed partial class ContractModelBuilder
         {
             while (type is not null)
             {
-                var through = _reachedThrough[type];
+                (var through, type) = _reachedThrough[type];
                 yield return through;
-                type = Reached(through);
             }
         }
     }
