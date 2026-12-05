@@ -146,7 +146,6 @@ public sealed class ContractModelTests
         { "a case's name", "public sealed record Dog(string Name) : Pet;", "public sealed record Hound(string Name) : Pet;" },
         { "two cases' order", "public sealed record Cat(string Name) : Pet;\npublic sealed record Dog(string Name) : Pet;", "public sealed record Dog(string Name) : Pet;\npublic sealed record Cat(string Name) : Pet;" },
         { "a list instead of a value", "public sealed record Query(string Text);", "public sealed record Query(OahuList<string> Text);" },
-        { "a record that is a row", "public sealed record Query(string Text);", "public sealed record Query(string Text) : IOahuKeyed { public string Key => Text; }" },
     };
 
     [Theory]
@@ -160,6 +159,21 @@ public sealed class ContractModelTests
 
         Assert.NotEqual(FromSource(Base).Signature, FromSource(changed).Signature);
         Assert.NotEqual(FromSource(Base).Hash, FromSource(changed).Hash);
+    }
+
+    // Whether a record is a row changes the signature. A row's key is a positional parameter, so the record has one on
+    // both sides, and the two differ in being a row alone.
+    [Fact]
+    public void A_record_that_is_a_row_has_another_signature_than_the_same_record_that_is_not()
+    {
+        var plain = FromSource(Base.Replace("Query(string Text);", "Query(string Key);", StringComparison.Ordinal));
+        var row = FromSource(Base.Replace("Query(string Text);", "Query(string Key) : IOahuKeyed;", StringComparison.Ordinal));
+
+        Assert.False(Assert.Single(plain.Types, type => type.Name == "Query").IsKeyed);
+        Assert.True(Assert.Single(row.Types, type => type.Name == "Query").IsKeyed);
+        Assert.NotEqual(plain.Signature, row.Signature);
+        Assert.NotEqual(plain.Hash, row.Hash);
+        Assert.Equal(plain.Signature.Replace("type Query = record", "type Query = keyed record", StringComparison.Ordinal), row.Signature);
     }
 
     public static TheoryData<string, string> Problems => new()
