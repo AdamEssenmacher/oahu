@@ -1042,6 +1042,32 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_derived_state_whose_release_an_exception_left_is_not_busy_and_finishes_the_release_the_next_time()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var second = new HandWrittenState<int>(2);
+        var sum = OahuState.Derive(first, second, (a, b) => a + b);
+        var subscription = sum.Subscribe(new RecordingObserver<int>());
+
+        // The first input's dispose throws, which is a fault. The sink throws as it handles it, and the end of the
+        // process, which does not return outside the tests, throws here: that leaves the release.
+        host.Sink.Throws = true;
+        host.Loop.FailFast = _ => throw new TimeoutException("Nothing expects this.");
+        Assert.IsType<TimeoutException>(Record.Exception(subscription.Dispose));
+        Assert.Equal(1, second.Observers);
+
+        // The state is not left busy. The input the release had not reached is still watched, and the next release
+        // reaches it.
+        first.DisposeThrows = false;
+        var observer = new RecordingObserver<int>();
+        var again = sum.Subscribe(observer);
+        Assert.Equal(1, second.Observers);
+        again.Dispose();
+        Assert.Equal(0, second.Observers);
+    }
+
+    [Fact]
     public void An_input_whose_subscription_throws_when_disposed_is_a_fault_and_the_other_inputs_are_still_released()
     {
         using var host = new LoopHarness();
