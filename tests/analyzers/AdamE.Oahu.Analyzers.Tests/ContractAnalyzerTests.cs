@@ -145,6 +145,37 @@ public sealed class ContractAnalyzerTests
         Assert.All(diagnostics, diagnostic => Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity));
     }
 
+    // What a nullable stream is told to write is a stream. A keyed list's row is never null, so it is not told to make
+    // the row nullable: the compiler refuses that.
+    [Theory]
+    [InlineData("IOahuState<string>? Title", "for a value that may be absent, make the value nullable, as in IOahuState<T?>.", "IOahuState<string?> Title")]
+    [InlineData("IOahuEditable<int>? Title", "for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.", "IOahuEditable<int?> Title")]
+    [InlineData("IOahuEvents<Query>? Title", "for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.", "IOahuEvents<Query?> Title")]
+    [InlineData("IOahuKeyedList<Row>? Title", "write IOahuKeyedList<T>, without the `?`.", "IOahuKeyedList<Row> Title")]
+    public async Task A_nullable_stream_is_told_what_to_write_and_that_is_a_stream(string declared, string told, string written)
+    {
+        var nullable = Valid.Replace("IOahuState<string> Title", declared, StringComparison.Ordinal);
+        var diagnostic = Assert.Single(await Diagnostics(nullable));
+        Assert.Equal("OAHU009", diagnostic.Id);
+        Assert.Equal(
+            "Stream Title is nullable. A stream is never null: " + told,
+            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+
+        var asTold = Valid.Replace("IOahuState<string> Title", written, StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            Compiled(asTold).GetDiagnostics(TestContext.Current.CancellationToken),
+            compilers => compilers.Severity >= DiagnosticSeverity.Warning);
+        Assert.Empty(await Diagnostics(asTold));
+    }
+
+    [Fact]
+    public void The_compiler_refuses_a_keyed_list_of_a_nullable_row()
+    {
+        var source = Valid.Replace("IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows", StringComparison.Ordinal);
+
+        Assert.Contains(Compiled(source).GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8631");
+    }
+
     [Fact]
     public void Every_rule_has_a_diagnostic_with_its_own_ID()
     {
@@ -380,14 +411,13 @@ public sealed class ContractAnalyzerTests
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
 
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source)
-    {
-        var compilation = CSharpCompilation.Create(
+    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source) =>
+        await Compiled(source).WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+    private static CSharpCompilation Compiled(string source) =>
+        CSharpCompilation.Create(
             "Contracts",
             [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
             References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()]);
-        return await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-    }
 }
