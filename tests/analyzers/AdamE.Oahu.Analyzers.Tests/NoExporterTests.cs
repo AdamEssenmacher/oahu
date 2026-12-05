@@ -338,6 +338,50 @@ public sealed class NoExporterTests
             errors[1].GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // Two files can have one path, and an interface's name at the same place in each. The error is on the contract
+    // that has no exporter, in that contract's file, whichever of the two the compilation has first: a #pragma in
+    // the other file, before the other contract, does not reach it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_error_is_on_its_own_contract_when_two_files_have_one_path_and_a_name_at_the_same_place(bool brokenFirst)
+    {
+        var pragma = $"#pragma warning disable {NoExporter.Id}";
+        var valid = pragma + "\n" + Usings + "namespace A;\n[OahuContract] public interface IAlpha { void Go(); }";
+        var broken = "//".PadRight(pragma.Length) + "\n" + Usings + "namespace A;\n[OahuContract] public interface IBravo { int Count(); }";
+        var compilation = WithOnePath(brokenFirst ? [broken, valid] : [valid, broken]);
+        var brokenTree = compilation.SyntaxTrees[brokenFirst ? 0 : 1];
+
+        var run = Generated.Run(compilation);
+
+        Assert.Equal("AlphaExporter.g.cs", Assert.Single(run.Files).HintName);
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Contains("No exporter is generated for contract A.IBravo,", error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Same(brokenTree, error.Location.SourceTree);
+        Assert.Equal("IBravo", brokenTree.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.False(error.IsSuppressed);
+    }
+
+    // The same with two contracts of one name, in two namespaces, and a problem in each: the name at that place is
+    // the same word in both files, and each contract has its error in its own file.
+    [Fact]
+    public void Contracts_of_one_name_in_two_files_of_one_path_each_get_the_error_in_their_own_file()
+    {
+        var compilation = WithOnePath(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { int Count(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IScreen { int Count(); }");
+
+        var run = Generated.Run(compilation);
+
+        Assert.Empty(run.Files);
+        Assert.Equal(2, run.Diagnostics.Count);
+        foreach (var (tree, contract) in new[] { (compilation.SyntaxTrees[0], "A.IScreen"), (compilation.SyntaxTrees[1], "B.IScreen") })
+        {
+            var error = Assert.Single(run.Diagnostics, error => ReferenceEquals(error.Location.SourceTree, tree));
+            Assert.Contains($"No exporter is generated for contract {contract},", error.GetMessage(CultureInfo.InvariantCulture));
+        }
+    }
+
     // An interface declared twice, or a partial one with the attribute on two of its parts, is one contract with a
     // compiler's error. It is read once: it is not two contracts with one native name.
     [Theory]
@@ -705,6 +749,17 @@ public sealed class NoExporterTests
 
         Assert.ThrowsAny<OperationCanceledException>(() =>
             NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));
+    }
+
+    // A compilation of the sources in which every file has one path, as files of one name in two folders have when
+    // a build gives paths that way.
+    private static CSharpCompilation WithOnePath(params string[] sources)
+    {
+        var compilation = GeneratorCompilations.Create(sources);
+        foreach (var tree in compilation.SyntaxTrees)
+            compilation = compilation.ReplaceSyntaxTree(tree, tree.WithFilePath("Contract.cs"));
+
+        return compilation;
     }
 
     private static Generated RunWith(ExporterGenerator generator, params string[] sources)

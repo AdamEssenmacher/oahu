@@ -320,7 +320,9 @@ internal static class NoExporter
     };
 
     // Where a contract with no model has its name, in the compilation's own tree. The reading says where it read the
-    // name. More than one tree can have one path, so the name is looked for.
+    // name. More than one tree can have one path, and two of them can have an interface's name at the same place, so
+    // the interface found there is asked whether it is the contract: the error is on no other one, and a #pragma
+    // before another one does not reach it.
     private static Location Find(Refusal refusal, Compilation compilation, CancellationToken cancellation)
     {
         var span = new TextSpan(refusal.Start, refusal.Length);
@@ -330,8 +332,11 @@ internal static class NoExporter
                 continue;
 
             var token = tree.GetRoot(cancellation).FindToken(span.Start);
-            if (token.Span == span && token.Parent is InterfaceDeclarationSyntax declaration && declaration.Identifier == token)
+            if (token.Span == span && token.Parent is InterfaceDeclarationSyntax declaration && declaration.Identifier == token &&
+                compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, cancellation)?.ToDisplayString() == refusal.Contract)
+            {
                 return token.GetLocation();
+            }
         }
 
         return Location.None;
