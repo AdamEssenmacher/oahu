@@ -237,36 +237,24 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // Every problem of every contract in the compilation, as a diagnostic, by the type that owns it, each once. A
     // problem is on what breaks the rule, and is the record's, union's or enum's that is or has it, or else the
-    // contract's. A diagnostic can only be on the compilation's own source, so a problem of something outside it, in a
-    // referenced assembly or project, is on the nearest use of it in the compilation: the field of a record here, or
-    // the contract's stream or parameter.
+    // contract's. A problem of something outside the compilation, in a referenced assembly or project, is on the nearest
+    // use of it in the compilation, as the problem's own Place says.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, CancellationToken cancellationToken)
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
-        var contracts = compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
-            .OfType<INamedTypeSymbol>().Where(values.IsContract).ToArray();
+        var contracts = values.Contracts(cancellationToken).ToArray();
 
         // Every contract's native model lands in one generated module, so no two contracts of the compilation have one
-        // native name. The model reads one contract, so the clash is found here, and each contract of it owns its
-        // diagnostic. The native code generator compares the contracts of an app's assemblies.
-        foreach (var group in contracts
-            .GroupBy(contract => ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)), System.StringComparer.Ordinal)
-            .Where(group => group.Count() > 1))
+        // native name. The model reads one contract, so the clash is asked for here, with all of them, and each
+        // contract of it owns its diagnostic. The native code generator compares the contracts of an app's assemblies.
+        foreach (var clash in ContractModelBuilder.NativeNameClashes(contracts))
         {
-            var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
-            foreach (var contract in clashing)
-            {
-                var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
-                    .Select(other => other.ToDisplayString()));
-                if (!owned.TryGetValue(contract, out var diagnostics))
-                    owned.Add(contract, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(NativeNamesRule, contract.Locations.First(location => location.IsInSource),
-                    $"Contract {contract.ToDisplayString()} has the native name {ContractModelBuilder.NativeName(contract.Name)}, " +
-                    $"and so does {others}, compared ignoring letter case and underscores. Every contract's native model " +
-                    "is in one generated module: rename one of the interfaces."));
-            }
+            var contract = (INamedTypeSymbol)clash.Symbol;
+            if (!owned.TryGetValue(contract, out var diagnostics))
+                owned.Add(contract, diagnostics = []);
+            diagnostics.Add(Diagnostic.Create(NativeNamesRule, clash.Place(contract, compilation).Location, clash.Message));
         }
 
         foreach (var contract in contracts)
@@ -274,17 +262,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
             foreach (var problem in problems)
             {
-                var (on, location) = problem.Uses.Prepend(problem.Symbol).Append(contract)
-                    .Select(symbol => (symbol, Location: symbol.Locations.FirstOrDefault(candidate =>
-                        candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))))
-                    .First(candidate => candidate.Location is not null);
+                var (on, location) = problem.Place(contract, compilation);
                 var owner = Owner(on, contract);
-                if (!reported.Add((problem.Rule, location!, problem.Message)))
+                if (!reported.Add((problem.Rule, location, problem.Message)))
                     continue;
 
                 if (!owned.TryGetValue(owner, out var diagnostics))
                     owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location!, problem.Message));
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
             }
         }
 

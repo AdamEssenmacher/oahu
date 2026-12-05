@@ -11,6 +11,33 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
+    /// <summary>
+    /// The problem of each contract that has the native name of another, compared ignoring letter case and underscores,
+    /// on that contract. The model reads one contract, so no contract's own problems have it: what reads the contracts
+    /// of a compilation asks here, with all of them.
+    /// </summary>
+    internal static IEnumerable<ModelProblem> NativeNameClashes(IEnumerable<INamedTypeSymbol> contracts)
+    {
+        foreach (var group in contracts
+            .GroupBy(contract => ContractNames.Key(NativeName(contract.Name)), System.StringComparer.Ordinal)
+            .Where(group => group.Count() > 1))
+        {
+            var clashing = group.OrderBy(contract => contract.ToDisplayString(), System.StringComparer.Ordinal).ToArray();
+            foreach (var contract in clashing)
+            {
+                var others = string.Join(", ", clashing.Where(other => !SymbolEqualityComparer.Default.Equals(other, contract))
+                    .Select(other => other.ToDisplayString()));
+                yield return new ModelProblem(
+                    ContractRules.NativeNames,
+                    contract,
+                    $"Contract {contract.ToDisplayString()} has the native name {NativeName(contract.Name)}, and so does " +
+                    $"{others}, compared ignoring letter case and underscores. Every contract's native model is in one " +
+                    "generated module: rename one of the interfaces.",
+                    []);
+            }
+        }
+    }
+
     // The first of the rules a name breaks: ASCII, then how it starts, then, for a type, its first letter's case.
     // The signature leans on the last one: it writes a built-in value by a word that starts with a lower-case letter
     // and a type by its name, so a type named unit or @int would be written as the built-in value.
