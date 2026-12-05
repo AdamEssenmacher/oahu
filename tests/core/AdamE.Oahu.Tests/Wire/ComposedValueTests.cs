@@ -352,15 +352,15 @@ public sealed class ComposedValueTests
     }
 
     [Theory]
-    [InlineData(8, "8 is not a declared Priority.")]
-    [InlineData((int)(Priority.High | Priority.Low), "15 is not a declared Priority.")]
+    [InlineData(8, "Priority has no member with the number 8. An enum's value is one of its members.")]
+    [InlineData((int)(Priority.High | Priority.Low), "Priority has no member with the number 15. An enum's value is one of its members.")]
     public void An_enum_value_that_is_not_exactly_one_declared_value_is_refused_and_nothing_is_written(
         int number, string message)
     {
         var writer = new OahuWriter();
         PriorityCodec.Write(writer, Priority.Low);
 
-        var exception = Assert.Throws<InvalidOperationException>(() => PriorityCodec.Write(writer, (Priority)number));
+        var exception = Assert.Throws<OahuFaultException>(() => PriorityCodec.Write(writer, (Priority)number));
 
         Assert.Equal(message, exception.Message);
         Assert.Equal("01", Hex.Of(writer.WrittenSpan));
@@ -528,15 +528,27 @@ public sealed class ComposedValueTests
     {
         private const int ValueCount = 3;
 
-        public static void Write(OahuWriter writer, Priority value) => writer.WriteIndex(
-            value switch
+        public static void Write(OahuWriter writer, Priority value)
+        {
+            int index;
+            switch (value)
             {
-                Priority.High => 0,
-                Priority.Low => 1,
-                Priority.Normal => 2,
-                _ => throw new InvalidOperationException($"{value} is not a declared Priority."),
-            },
-            ValueCount);
+                case Priority.High:
+                    index = 0;
+                    break;
+                case Priority.Low:
+                    index = 1;
+                    break;
+                case Priority.Normal:
+                    index = 2;
+                    break;
+                default:
+                    OahuWriter.ThrowUndeclaredEnumValue("Priority", value);
+                    return;
+            }
+
+            writer.WriteIndex(index, ValueCount);
+        }
 
         public static Priority Read(ref OahuReader reader) => reader.ReadIndex(ValueCount) switch
         {
@@ -662,7 +674,8 @@ public sealed class ComposedValueTests
                     writer.WriteInt(only.Value);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(wrapper), wrapper, "The case is not declared.");
+                    OahuWriter.ThrowNotACase("Wrapper", wrapper.GetType());
+                    return;
             }
 
             writer.ExitNested();
@@ -705,7 +718,8 @@ public sealed class ComposedValueTests
                     writer.WriteString(line.Text);
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(row), row, "The case is not declared.");
+                    OahuWriter.ThrowNotACase("Row", row.GetType());
+                    return;
             }
 
             writer.ExitNested();
@@ -779,7 +793,8 @@ public sealed class ComposedValueTests
                     writer.WriteList(ready.Values, static (w, value) => w.WriteInt(value));
                     break;
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(screen), screen, "The case is not declared.");
+                    OahuWriter.ThrowNotACase("Screen", screen.GetType());
+                    return;
             }
 
             writer.ExitNested();

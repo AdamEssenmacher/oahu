@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -240,6 +241,118 @@ public sealed class OahuWriter
         }
 
         _depth--;
+    }
+
+    /// <summary>
+    /// Returns a value whose type has no <c>?</c>, and refuses it when it is null.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// C# does not keep a reference whose type has no <c>?</c> from being null when the program runs, and the wire
+    /// format has no byte for such a null: only a nullable value has a presence byte. A codec, generated or written by
+    /// hand, calls this where it reads a string, a record or a union out of the value it writes, and writes what the
+    /// call returns: <c>writer.WriteString(OahuWriter.NotNull(row.Name, "PartRow.Name"))</c>. A list, a record struct
+    /// and an enum are never null, and need no call.
+    /// </para>
+    /// <para>
+    /// The refusal's message is "<paramref name="position"/> is null. A value whose type has no ? is never null." It
+    /// holds nothing of the app's but the position, which the codec wrote. Because the refusal is an
+    /// <see cref="OahuFaultException"/>, the end of the app prints the message, so the app's author is told which
+    /// value to fix.
+    /// </para>
+    /// <para>
+    /// Nothing has reported the refusal when it is thrown. The exporter reports it, as it reports anything a codec
+    /// lets go. Thrown where no exporter called the codec, it is an exception like any other. It is a method of the
+    /// type and not of a writer, so it does not itself mark a writer: <see cref="WriteMessage{T}"/>,
+    /// <see cref="WriteList{T}"/> and <see cref="WriteBatch{T}"/> refuse their bytes when their codec throws, and a
+    /// codec called outside them leaves what it wrote before the refusal. The call allocates nothing unless it refuses.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="T">The value's type: a string, a record class or a union.</typeparam>
+    /// <param name="value">The value as the codec read it.</param>
+    /// <param name="position">
+    /// Where the value is, as the start of a sentence: a record's field, as <c>PartRow.Name</c>; a field of a union's
+    /// case, as <c>DownloadStatus.Failed.Reason</c>; a stream's value, as <c>Stream FileName's value</c>; or an item
+    /// of a list at one of those, as <c>An item of PartRow.Tags</c>.
+    /// </param>
+    /// <returns><paramref name="value"/>.</returns>
+    /// <exception cref="OahuFaultException"><paramref name="value"/> is null.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="position"/> is null.</exception>
+    public static T NotNull<T>([NotNull] T? value, string position)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(position);
+        if (value is null)
+            throw new OahuFaultException($"{position} is null. A value whose type has no ? is never null.");
+
+        return value;
+    }
+
+    /// <summary>
+    /// Refuses an enum value that is none of its enum's declared values. It always throws.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// An enum is written as the position of its value among the enum's declared values, so a value that was cast from
+    /// a number the enum does not declare, or made of two values together, has no index. An enum's codec calls this
+    /// for the value its switch has no label for, in the place of <see cref="WriteIndex"/>.
+    /// </para>
+    /// <para>
+    /// The refusal's message is "<paramref name="enumName"/> has no member with the number N. An enum's value is one
+    /// of its members.", where N is the value's number in decimal, written the same way in every culture. Making it runs
+    /// none of the app's code. The refusal
+    /// is thrown and reported as <see cref="NotNull{T}"/> says.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TEnum">The enum.</typeparam>
+    /// <param name="enumName">The enum's name, as the contract has it.</param>
+    /// <param name="value">The value the enum does not declare.</param>
+    /// <exception cref="OahuFaultException">Always.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="enumName"/> is null.</exception>
+    [DoesNotReturn]
+    public static void ThrowUndeclaredEnumValue<TEnum>(string enumName, TEnum value)
+        where TEnum : struct, Enum
+    {
+        ArgumentNullException.ThrowIfNull(enumName);
+
+        // The number is written the same way whatever the thread's culture is: an enum's own formatting takes its
+        // minus sign from the culture.
+        var number = Type.GetTypeCode(typeof(TEnum)) == TypeCode.UInt64
+            ? Convert.ToUInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture)
+            : Convert.ToInt64(value, CultureInfo.InvariantCulture).ToString(CultureInfo.InvariantCulture);
+        throw new OahuFaultException(
+            $"{enumName} has no member with the number {number}. An enum's value is one of its members.");
+    }
+
+    /// <summary>
+    /// Refuses a union value that is none of its union's cases. It always throws.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A union is written as the index of its case, so a value of a type the union does not declare as a case has no
+    /// index. The contract rules allow no such type where the analyzer can see it, in the union's assembly or the
+    /// contract's; one declared in another assembly is found only here. A union's codec calls this for the value its
+    /// switch has no case for, with the value's own type.
+    /// </para>
+    /// <para>
+    /// The refusal's message is "<paramref name="unionName"/> has no case T. A union's value is one of its cases.",
+    /// where T is the full name of <paramref name="actual"/>. Making it runs none of the app's code. The refusal is
+    /// thrown and reported as <see cref="NotNull{T}"/> says.
+    /// </para>
+    /// </remarks>
+    /// <param name="unionName">The union's name, as the contract has it.</param>
+    /// <param name="actual">The type of the value, from <see cref="object.GetType"/>.</param>
+    /// <exception cref="OahuFaultException">Always.</exception>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="unionName"/> or <paramref name="actual"/> is null.
+    /// </exception>
+    [DoesNotReturn]
+    public static void ThrowNotACase(string unionName, Type actual)
+    {
+        ArgumentNullException.ThrowIfNull(unionName);
+        ArgumentNullException.ThrowIfNull(actual);
+        throw new OahuFaultException(
+            $"{unionName} has no case {actual.FullName ?? actual.Name}. A union's value is one of its cases.");
     }
 
     /// <summary>

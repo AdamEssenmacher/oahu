@@ -45,3 +45,4 @@ OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.
 OAHU042 | Contracts | Error | A union's case has its union's name, the name of one of its union's fields, or another case's name.
 OAHU043 | Contracts | Error | Two contracts in one assembly have one native name.
+OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.

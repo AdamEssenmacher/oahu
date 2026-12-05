@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The generator runs in this project's own build, as it does in an app: the exporters these tests construct are
+         the ones it wrote here. The project uses the public surface only, so generated code is shown to need no more. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+        <ProjectReference Include="../AdamE.Oahu.Generated.Example/AdamE.Oahu.Generated.Example.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <!-- The contract the analyzers' tests hold the expected exporter text for, compiled here so that the same exporter
+         is run. The example contract, which they hold the text for as well, is run from its own assembly. -->
+    <ItemGroup>
+        <Compile Include="../generator-built-in-values/Contract.cs" Link="Contracts/BuiltInValues.cs" />
+    </ItemGroup>
+
+    <!-- The contract model's vectors, each compiled here with the exporter the generator writes for it, and the wire
+         format's vectors, which the exporter of this project's vectors contract writes and reads. -->
+    <ItemGroup>
+        <Compile Include="../../conformance/contract-model/*/Contract.cs" Link="ContractModel/%(RecursiveDir)Contract.cs" />
+        <None Include="../../conformance/contract-model/**/*.txt" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../conformance/wire-format/vectors.json" Link="WireFormat/vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <!-- The tests' view models are made by DispatchProxy, whose proxies are in an assembly of this name and implement
+         the internal contracts here. The second assembly is one a test makes as it runs, to hold a type that derives
+         from a union here and is none of its cases. -->
+    <ItemGroup>
+        <InternalsVisibleTo Include="ProxyBuilder" />
+        <InternalsVisibleTo Include="AdamE.Oahu.Generated.Tests.Outside" />
+    </ItemGroup>
+
+</Project>

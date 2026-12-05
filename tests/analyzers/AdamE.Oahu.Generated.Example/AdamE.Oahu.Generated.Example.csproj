@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The example contract, built as an assembly of its own: the contract whose exporter the analyzers' tests hold
+         written out. The generator runs in this project's build, and the tests of generated code construct the public
+         exporter it wrote here from another assembly. It is apart from those tests because one of the contract
+         model's vectors, which they compile, has the same native name, and an assembly has each native name once. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="../generator-example/Contract.cs" Link="Contract.cs" />
+    </ItemGroup>
+
+</Project>

@@ -18,6 +18,9 @@
         <None Include="../../conformance/contracts/no-setters/*.cs" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../conformance/contract-model/**/*" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../conformance/contracts/no-setters/legacy/*.dll" Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../generator-example/*" Link="GeneratorExample/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../generator-built-in-values/*" Link="GeneratorBuiltInValues/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../../docs/contracts.md" Link="Docs/contracts.md" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
 </Project>
