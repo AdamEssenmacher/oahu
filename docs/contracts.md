@@ -38,6 +38,8 @@ When a C# project references the `AdamE.Oahu` package, the package's generator w
 var exporter = new DownloadViewModelExporter(viewModel);
 ```
 
+The exporter holds that view model for as long as the exporter itself is held, and holds nothing else of its own: what writes and reads the contract's values is static, and keeps no value. So an exporter that is kept after it is disposed keeps the view model, and nothing else of the screen.
+
 A contract with a problem has no exporter. The analyzer reports each problem as an error, where the problem is. The generator reports one error of its own on the contract's name, `OAHU900`. That number is the generator's: it is not one of the rules of a contract. The error names the exporter that does not exist and quotes the contract's problems, each with its rule, what it is on, its file and line, and what is wrong. For this contract in `Contract.cs`, whose method returns a value:
 
 ```csharp
