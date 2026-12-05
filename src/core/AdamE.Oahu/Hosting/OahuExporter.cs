@@ -83,9 +83,9 @@ public abstract class OahuExporter : IDisposable
     /// The name is checked first, so a name that is not one is reported as that on any thread. Any hash is taken.
     /// </remarks>
     /// <param name="contractName">
-    /// The contract's native name: its interface's name without a leading <c>I</c> that an upper-case letter follows.
-    /// It is not empty, has only the letters <c>A</c> to <c>Z</c> and <c>a</c> to <c>z</c>, the digits <c>0</c> to
-    /// <c>9</c> and the underscore, and starts with a letter from <c>A</c> to <c>Z</c>.
+    /// The contract's native name, which is the generator's to give. The exporter checks its form only: it is not
+    /// empty, has only the letters <c>A</c> to <c>Z</c> and <c>a</c> to <c>z</c>, the digits <c>0</c> to <c>9</c> and
+    /// the underscore, and starts with a letter from <c>A</c> to <c>Z</c>.
     /// </param>
     /// <param name="contractHash">The contract's hash.</param>
     /// <exception cref="ArgumentNullException"><paramref name="contractName"/> is null.</exception>
@@ -110,8 +110,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     /// <summary>
-    /// The native name of the contract this exporter is for: the contract interface's name without a leading
-    /// <c>I</c> that an upper-case letter follows.
+    /// The native name of the contract this exporter is for: the name the generator gives the contract, as the
+    /// constructor received it.
     /// </summary>
     /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
     public string ContractName { get; }
@@ -384,8 +384,10 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // The rule of a contract's native name, as the analyzer reports it for a contract: ASCII only, so that the name is
-    // one in every native language, and an upper-case first letter, as a type's name has.
+    // The form of a contract's native name, which is the form of the contract interface's own name: ASCII only, so
+    // that the name is one in every native language, and an upper-case first letter, as a type's name has. Names in
+    // docs/contracts.md gives the rule, OahuContractAttribute's remarks repeat it, and the build package's
+    // NativeSourceWriter checks it of each name it writes a file for.
     private static bool IsNativeName(string name)
     {
         if (name.Length == 0 || !char.IsAsciiLetterUpper(name[0]))
