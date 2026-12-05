@@ -47,8 +47,9 @@ namespace AdamE.Oahu.Hosting;
 /// ended keeps the loop and nothing else, so a stream that is not Oahu's own may keep the observer it was given, and
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
-/// loop disposed on another thread keeps what was queued until its own thread next reaches it, and for as long as
-/// the loop is held if that thread never does.
+/// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
+/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
+/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
