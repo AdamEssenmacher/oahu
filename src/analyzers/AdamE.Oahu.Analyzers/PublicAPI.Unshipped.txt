@@ -3,3 +3,6 @@ AdamE.Oahu.Analyzers.ContractAnalyzer
 AdamE.Oahu.Analyzers.ContractAnalyzer.ContractAnalyzer() -> void
 override AdamE.Oahu.Analyzers.ContractAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override AdamE.Oahu.Analyzers.ContractAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
+AdamE.Oahu.Analyzers.Generation.ExporterGenerator
+AdamE.Oahu.Analyzers.Generation.ExporterGenerator.ExporterGenerator() -> void
+AdamE.Oahu.Analyzers.Generation.ExporterGenerator.Initialize(Microsoft.CodeAnalysis.IncrementalGeneratorInitializationContext context) -> void

@@ -67,10 +67,17 @@ internal static class GeneratorCompilations
     }
 
     /// <summary>A compilation of the sources, whatever errors they have.</summary>
-    public static CSharpCompilation Create(params string[] sources) =>
+    public static CSharpCompilation Create(params string[] sources) => Create(sources, CSharpParseOptions.Default);
+
+    /// <summary>A compilation of the sources as a project with these settings would compile them.</summary>
+    public static CSharpCompilation Create(
+        IEnumerable<string> sources, CSharpParseOptions parse, bool nullable = true, bool withCore = true) =>
         CSharpCompilation.Create(
             "Contracts",
-            sources.Select(source => CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)),
-            References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            sources.Select((source, index) => CSharpSyntaxTree.ParseText(
+                source, parse, path: $"Source{index}.cs", cancellationToken: TestContext.Current.CancellationToken)),
+            withCore ? References : References.Take(References.Length - 1),
+            new CSharpCompilationOptions(
+                OutputKind.DynamicallyLinkedLibrary,
+                nullableContextOptions: nullable ? NullableContextOptions.Enable : NullableContextOptions.Disable));
 }
