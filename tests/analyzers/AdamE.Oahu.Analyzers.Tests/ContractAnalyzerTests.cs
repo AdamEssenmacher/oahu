@@ -52,7 +52,8 @@ public sealed class ContractAnalyzerTests
     [InlineData("IOahuState<string>? Title", "for a value that may be absent, make the value nullable, as in IOahuState<T?>.", "IOahuState<string?> Title")]
     [InlineData("IOahuEditable<int>? Title", "for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.", "IOahuEditable<int?> Title")]
     [InlineData("IOahuEvents<Query>? Title", "for a value that may be absent, make the value nullable, as in IOahuEvents<T?>.", "IOahuEvents<Query?> Title")]
-    [InlineData("IOahuEvents<OahuUnit>? Title", "write IOahuEvents<OahuUnit>, without the `?`.", "IOahuEvents<OahuUnit> Title")]
+    [InlineData("IOahuEvents<OahuUnit>? Title", "write IOahuEvents<T>, without the `?`.", "IOahuEvents<OahuUnit> Title")]
+    [InlineData("IOahuState<string?>? Title", "write IOahuState<T>, without the `?`.", "IOahuState<string?> Title")]
     [InlineData("IOahuKeyedList<Row>? Title", "write IOahuKeyedList<T>, without the `?`.", "IOahuKeyedList<Row> Title")]
     public async Task A_nullable_stream_is_told_what_to_write_and_that_is_a_stream(string declared, string told, string written)
     {
