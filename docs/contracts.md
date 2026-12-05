@@ -557,6 +557,8 @@ Where Oahu sees the rule broken, it refuses what that code attempted, the way th
 
 Where Oahu does not see it, what happens is not specified, except that Oahu's own state stays consistent.
 
+**What a nested run loop reaches waits.** While an exporter runs value code, a delivery turn or other work that the run loop reaches is not run: nothing is delivered inside value code, and what waited is delivered once that code has ended, as the [loop](loop.md#when-a-turn-runs) says. A call into an exporter that the nested run loop lets in is refused, as above.
+
 The screen is not value code, and neither is a method. The screen may call in while it receives a message, and a method may let the screen call again, once its argument has been read.
 
 ## No value
