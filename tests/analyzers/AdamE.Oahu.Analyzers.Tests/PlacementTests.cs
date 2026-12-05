@@ -33,6 +33,27 @@ public sealed class PlacementTests
         }
     }
 
+    // The count of a contract's problems is the count of what is wrong with it: no rule is given twice on one symbol
+    // with one message. What quotes a contract's problems counts them as they are given.
+    [Theory]
+    [MemberData(nameof(Broken))]
+    public void A_contract_has_each_problem_once(string what, string source)
+    {
+        foreach (var compilation in SourceAndCompiledTests.Readings(what, source))
+        {
+            var values = ContractValues.Create(compilation)!;
+            foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
+                AssertEachOnce(ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Problems);
+        }
+    }
+
+    internal static void AssertEachOnce(IEnumerable<ModelProblem> problems) =>
+        Assert.All(
+            problems.GroupBy(problem => problem.Symbol, SymbolEqualityComparer.Default),
+            ofSymbol => Assert.Equal(
+                ofSymbol.Select(problem => $"{problem.Rule} {problem.Message}").Distinct(StringComparer.Ordinal),
+                ofSymbol.Select(problem => $"{problem.Rule} {problem.Message}")));
+
     // A problem is placed in the compilation it was read in. Another compilation has none of its source.
     [Fact]
     public void A_problem_is_not_placed_in_a_compilation_that_does_not_declare_its_contract()
