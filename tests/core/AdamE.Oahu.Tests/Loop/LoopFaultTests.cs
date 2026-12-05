@@ -317,6 +317,34 @@ public sealed class LoopFaultTests
         Assert.Equal(sinkThrows ? 1 : 0, host.FailFasts.Count);
     }
 
+    // Nothing leaves the report by an exception outside the tests, short of running out of memory: the fail-fast does
+    // not return. Here it throws.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_report_that_an_exception_leaves_leaves_the_thread_what_it_was(bool background)
+    {
+        using var host = new LoopHarness();
+        host.Sink.Throws = true;
+        host.Loop.FailFast = _ => throw new TimeoutException("Nothing expects this.");
+        Exception? left = null;
+        bool? afterwards = null;
+
+        var thread = new Thread(() =>
+        {
+            left = Record.Exception(() => host.Loop.RaiseFault(new FormatException("Broken.")));
+            afterwards = Thread.CurrentThread.IsBackground;
+        })
+        {
+            IsBackground = background,
+        };
+        thread.Start();
+        thread.Join();
+
+        Assert.IsType<TimeoutException>(left);
+        Assert.Equal(background, afterwards);
+    }
+
     [Fact]
     public void A_fault_the_sink_raises_on_a_background_thread_leaves_it_a_foreground_thread_for_the_rest_of_the_first()
     {
