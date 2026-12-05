@@ -110,8 +110,17 @@ internal sealed class ContractModelBuilder
                 case IMethodSymbol { MethodKind: MethodKind.PropertySet, AssociatedSymbol: { } setProperty }:
                     Problem(setProperty, $"Stream {setProperty.Name} has a setter. A stream is a get-only property.");
                     break;
-                case IMethodSymbol:
-                    // Event accessors and the like: the member they belong to is reported below.
+                case IMethodSymbol { MethodKind: MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise }:
+                    // An event's accessors: the event they belong to is reported below.
+                    break;
+                case IMethodSymbol { IsImplicitlyDeclared: true }:
+                    // What the compiler adds for a member that is reported itself, such as a static field's
+                    // constructor.
+                    break;
+                case IMethodSymbol other:
+                    // An operator, a conversion, a static constructor: no accessor of a member read elsewhere.
+                    Problem(other, $"{other.ToDisplayString()} is not a stream or a method. A contract declares streams " +
+                        "and methods only.");
                     break;
                 case IPropertySymbol { GetMethod: null } property:
                     Problem(property, $"Property {property.Name} has no getter. A stream is a get-only property.");
@@ -173,6 +182,15 @@ internal sealed class ContractModelBuilder
             return null;
         }
 
+        // Whether the property may be null is on the property's type as it is written, which the stream's kind above
+        // does not look at.
+        if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: make its value nullable " +
+                "instead, such as IOahuState<T?>.");
+            return null;
+        }
+
         if (Value(type.TypeArguments[0], property) is not { } value)
             return null;
 
@@ -190,11 +208,14 @@ internal sealed class ContractModelBuilder
             return;
         }
 
-        var returnsTask = Is(method.ReturnType, _values.Task);
-        if (!method.ReturnsVoid && !returnsTask)
+        // Whether a method returns by reference, and whether its Task may be null, are on the method and not on the
+        // type it returns, so the type alone would pass both for a Task.
+        var byReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
+        var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
+        if (byReference || (!method.ReturnsVoid && !returnsTask))
         {
-            Problem(method, $"Method {method.Name} returns {method.ReturnType.ToDisplayString()}. A contract's method " +
-                "returns void or Task.");
+            Problem(method, $"Method {method.Name} returns {(byReference ? "by reference" : method.ReturnType.ToDisplayString())}. " +
+                "A contract's method returns void or Task.");
             return;
         }
 
