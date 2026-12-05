@@ -100,7 +100,10 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, argument);
 
-        Assert.IsType<OahuFormatException>(Assert.Single(host.Sink.Faults));
+        // The fault names the member, and carries what the reader found wrong with the bytes.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith($"Member {EditCustom}'s argument is not its value in the wire format: ", fault.Message);
+        Assert.IsType<OahuFormatException>(fault.InnerException);
         Assert.Equal(0, screen.ViewModel.Custom.Edits);
     }
 
@@ -933,14 +936,14 @@ public sealed class ExporterEditTests
 
     private sealed class EditsExporter(ViewModel viewModel) : OahuExporter
     {
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Title => Forward(stream, viewModel.Title, static (writer, value) => writer.WriteString(value)),
             Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
             Ratio => Forward(stream, viewModel.Ratio, static (writer, value) => writer.WriteDouble(value)),
             Plain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
             Touchies => Forward(stream, viewModel.Touchies, static (writer, value) => writer.WriteInt(value.Number)),
-            _ => throw UnknownStream(stream),
+            _ => null,
         };
 
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)
@@ -967,7 +970,8 @@ public sealed class ExporterEditTests
                         viewModel.Touchies);
                     break;
                 default:
-                    throw UnknownMember(member);
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
             }
         }
     }

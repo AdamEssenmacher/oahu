@@ -94,6 +94,10 @@ public sealed class OahuLoop : IDisposable
         "cause is a platform API that runs the action at once when called on the UI thread, such as MAUI's " +
         "MainThread.BeginInvokeOnMainThread or Android's Activity.RunOnUiThread.";
 
+    private const string ValueCodeMessage =
+        "An exporter was used while Oahu was running code that reads or writes a value. That code only reads: it " +
+        "must not use Oahu, and must not run a nested run loop.";
+
     private const string PostedWorkOffThreadMessage =
         "The dispatcher ran work posted to an Oahu loop off the loop's thread. IOahuDispatcher.TryPost must run each " +
         "action on the dispatcher's thread.";
@@ -173,6 +177,9 @@ public sealed class OahuLoop : IDisposable
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
+
+    // True while an exporter runs code that reads or writes a value. The loop's thread only.
+    private bool _valueCode;
 
     /// <summary>Creates the loop of the calling thread.</summary>
     /// <remarks>
@@ -622,6 +629,24 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
+    /// Marks the start of value code: code an exporter runs to read or write a value, such as a method's argument
+    /// reader or a stream's codec. The loop's thread only.
+    /// </summary>
+    /// <remarks>
+    /// Until what it returns is disposed, <see cref="CheckExporterCall"/> refuses every call. Value code only reads:
+    /// it must not use Oahu. Disposing puts back what was there, so value code that starts inside value code does
+    /// not end it early.
+    /// </remarks>
+    /// <returns>The end of the value code, to dispose on every way out of it.</returns>
+    internal ValueCode EnterValueCode()
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread first.");
+        var outer = _valueCode;
+        _valueCode = true;
+        return new ValueCode(this, outer);
+    }
+
+    /// <summary>
     /// Raises a fault unless the caller is on the loop's thread. Any thread.
     /// </summary>
     /// <remarks>
@@ -637,11 +662,35 @@ public sealed class OahuLoop : IDisposable
         DropWorkIfEnded();
     }
 
+    /// <summary>
+    /// Raises a fault unless the caller may call into an exporter now: it is on the loop's thread, and no value code
+    /// is running. Any thread.
+    /// </summary>
+    /// <remarks>
+    /// Every way into an exporter asks this first, so the one check covers them all, for every exporter of the loop.
+    /// The fault is reported and thrown as <see cref="CheckThread"/> does it.
+    /// </remarks>
+    /// <param name="offThreadMessage">The fault's message when the caller is on another thread.</param>
+    /// <exception cref="OahuFaultException">
+    /// The caller is not on the loop's thread, or is code that reads or writes a value, or something that code let
+    /// in by running a nested run loop.
+    /// </exception>
+    internal void CheckExporterCall(string offThreadMessage)
+    {
+        CheckThread(offThreadMessage);
+        if (_valueCode)
+            ThrowReported(ValueCodeMessage);
+    }
+
     private void ThrowIfOffThread(string message)
     {
-        if (_dispatcher.IsOnThread)
-            return;
+        if (!_dispatcher.IsOnThread)
+            ThrowReported(message);
+    }
 
+    // Reports a fault with the stack trace of this call, and throws a second one, marked as reported, to the caller.
+    private void ThrowReported(string message)
+    {
         var reported = new OahuFaultException(message);
         ExceptionDispatchInfo.SetCurrentStackTrace(reported);
         RaiseFault(reported);
@@ -718,9 +767,11 @@ public sealed class OahuLoop : IDisposable
     /// </para>
     /// <para>
     /// It reads nothing of the fault but the name of its type, which runs none of the app's code, and for an
-    /// <see cref="OahuFaultException"/>, the message Oahu wrote. The message is "An Oahu fault ended the app: ", then
-    /// the type's full name, then that message if there is one. It runs no handlers: it does not raise
-    /// <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see the fault, and
+    /// <see cref="OahuFaultException"/> or an <see cref="Wire.OahuFormatException"/>, the message Oahu wrote. The
+    /// message is "An Oahu fault ended the app: ", then the type's full name, then that message if there is one. Any
+    /// other fault, such as what a codec let go from the writer, is named by its type alone. It runs no handlers: it
+    /// does not raise <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see
+    /// the fault, and
     /// nothing the app does keeps the process running. So the fault's own <see cref="Exception.Message"/> and
     /// <see cref="Exception.ToString"/> cannot keep it from ending, whatever they would do. A host that wants the
     /// platform's crash reporting to see the fault implements <see cref="IOahuFaultSink.HandleFatalFault"/>, which has
@@ -741,9 +792,10 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The message of the end of the app for the cause. It names the cause's type, and runs no code of the app's: it reads
-    // the message only of an OahuFaultException, a sealed type whose message Oahu wrote.
+    // the message only of an exception of Oahu's own, a sealed type that only Oahu creates, with a message Oahu wrote.
     private static string EndMessage(Exception cause) =>
-        "An Oahu fault ended the app: " + TypeName(cause) + (cause is OahuFaultException ours ? ": " + ours.Message : ".");
+        "An Oahu fault ended the app: " + TypeName(cause) +
+        (cause is OahuFaultException or Wire.OahuFormatException ? ": " + cause.Message : ".");
 
     // The full name of the exception's type. It runs no code of the app's.
     private static string TypeName(Exception exception)
@@ -996,6 +1048,13 @@ public sealed class OahuLoop : IDisposable
             if (_nativeCalls == 0)
                 ReleaseDeferred();
         }
+    }
+
+    /// <summary>The end of value code that <see cref="EnterValueCode"/> started.</summary>
+    internal readonly ref struct ValueCode(OahuLoop loop, bool outer)
+    {
+        /// <summary>Ends the value code: the loop is as it was when this one started.</summary>
+        public void Dispose() => loop._valueCode = outer;
     }
 
     // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a

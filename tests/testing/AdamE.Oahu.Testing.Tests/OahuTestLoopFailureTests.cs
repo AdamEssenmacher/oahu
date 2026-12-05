@@ -175,7 +175,7 @@ public sealed class OahuTestLoopFailureTests
 
     private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter
     {
-        protected override IDisposable OpenStream(int stream) => throw UnknownStream(stream);
+        protected override IDisposable? OpenStream(int stream) => null;
 
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)
         {
@@ -188,7 +188,8 @@ public sealed class OahuTestLoopFailureTests
                     CallTask(argument, viewModel.Load);
                     break;
                 default:
-                    throw UnknownMember(member);
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
             }
         }
     }
