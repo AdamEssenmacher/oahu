@@ -364,14 +364,15 @@ internal sealed partial class ContractModelBuilder
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed, and is never null. The keyed
         // list's own constraint tells the compiler both of a struct and the first of a class. The model is also read from
         // source that breaks the constraint, which does not compile, so it checks them itself. A value that is not one
-        // at all is already a problem. The row's own rules are its type's, as CheckRow says.
-        if (kind == StreamKind.KeyedList)
+        // at all is already a problem, and only that: its rules as a row are not asked. The row's own rules are its type's,
+        // as CheckRow says.
+        if (kind == StreamKind.KeyedList && value is not null)
         {
             var written = ((INamedTypeSymbol)property.Type).TypeArguments[0];
             var row = written is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
                 ? nullable.TypeArguments[0]
                 : written.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            if (value is not null && !IsKeyed(row))
+            if (!IsKeyed(row))
             {
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +

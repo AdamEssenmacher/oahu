@@ -220,12 +220,16 @@ public sealed class ValueGraphTests
             $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}");
     }
 
-    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row.
+    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row, or
+    // as a row that is nullable.
     [Theory]
     [InlineData("object", "OAHU019")]
     [InlineData("IOahuKeyed", "OAHU019")]
     [InlineData("Row[]", "OAHU019")]
     [InlineData("OahuUnit", "OAHU021")]
+    [InlineData("object?", "OAHU019")]
+    [InlineData("Row[]?", "OAHU019")]
+    [InlineData("OahuUnit?", "OAHU021")]
     public void A_keyed_list_of_what_is_no_value_is_one_problem(string row, string rule)
     {
         var compilation = CSharpCompilation.Create(
