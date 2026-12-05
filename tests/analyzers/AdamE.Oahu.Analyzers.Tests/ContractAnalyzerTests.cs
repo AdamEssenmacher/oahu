@@ -146,7 +146,7 @@ public sealed class ContractAnalyzerTests
     }
 
     // What a nullable stream is told to write is a stream. A keyed list's row is never null, so it is not told to make
-    // the row nullable: the compiler refuses that.
+    // the row nullable: the compiler warns of that, which fails a build that treats warnings as errors.
     [Theory]
     [InlineData("IOahuState<string>? Title", "for a value that may be absent, make the value nullable, as in IOahuState<T?>.", "IOahuState<string?> Title")]
     [InlineData("IOahuEditable<int>? Title", "for a value that may be absent, make the value nullable, as in IOahuEditable<T?>.", "IOahuEditable<int?> Title")]
@@ -169,11 +169,15 @@ public sealed class ContractAnalyzerTests
     }
 
     [Fact]
-    public void The_compiler_refuses_a_keyed_list_of_a_nullable_row()
+    public void The_compiler_warns_of_a_keyed_list_of_a_nullable_row()
     {
         var source = Valid.Replace("IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows", StringComparison.Ordinal);
 
-        Assert.Contains(Compiled(source).GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8631");
+        var warning = Assert.Single(
+            Compiled(source).GetDiagnostics(TestContext.Current.CancellationToken),
+            diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning);
+        Assert.Equal("CS8631", warning.Id);
+        Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
     }
 
     [Fact]
