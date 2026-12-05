@@ -255,6 +255,23 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // The vectors are a set that one module can hold, because the tests of every generator generate all of them into
+    // one. So they compile together: each contract gets its exporter, and neither the analyzer nor the generator
+    // reports anything. A vector that repeats the native name of another fails here.
+    [Fact]
+    public async Task The_models_vectors_compile_together_and_nothing_is_reported()
+    {
+        var folders = Directory.GetDirectories(Path.Combine(AppContext.BaseDirectory, "ContractModel")).Order(StringComparer.Ordinal).ToArray();
+
+        var run = Generated.Run([.. folders.Select(folder => File.ReadAllText(Path.Combine(folder, "Contract.cs")))]);
+
+        Assert.True(run.Diagnostics.Count == 0, Generated.Lines(run.Diagnostics));
+        var reported = await AnalyzerDiagnostics(run.Input);
+        Assert.True(reported.IsEmpty, Generated.Lines(reported));
+        Assert.Equal(folders.Length, run.Files.Count);
+        AssertCompilesClean(run);
+    }
+
     // The codecs are in a class of their own, so a type's name cannot make a member of the exporter that is already
     // there. Flat in the exporter, WriteFooExporter would be both the class and the method that writes FooExporter.
     [Theory]
