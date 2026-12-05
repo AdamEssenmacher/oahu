@@ -209,6 +209,13 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="Dispose()"/>. A call before <see cref="Connect"/> runs the method: a method does not need the sink.
     /// </para>
     /// <para>
+    /// An edit is run as a method is. Its argument is the value it proposes, read completely before
+    /// <see cref="IOahuEditable{T}.Edit"/> is called, and bytes that are not that value are a fault that proposes
+    /// nothing. What <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as below. An edit has one outcome more:
+    /// the exporter checks that the editable settled, and an editable that did not is a fault, raised when the check
+    /// runs and apart from any failure of the edit. <see cref="CallEdit{T}"/> says what is checked, and when.
+    /// </para>
+    /// <para>
     /// Whatever the method changes before it returns to this call reaches the screen before an outermost call
     /// returns, as for any call the native side makes. A method that throws, or whose <see cref="Task"/> fails or is
     /// cancelled, is a failure, reported to the loop's <see cref="IOahuFailureSink"/> and not thrown here. The one
@@ -225,7 +232,9 @@ public abstract class OahuExporter : IDisposable
     /// </para>
     /// </remarks>
     /// <param name="member">The member's number in its contract.</param>
-    /// <param name="argument">The method's value in the wire format, or no bytes for a method that takes none.</param>
+    /// <param name="argument">
+    /// The method's value or the value an edit proposes, in the wire format, or no bytes for a method that takes none.
+    /// </param>
     public void Run(int member, ReadOnlySpan<byte> argument)
     {
         if (!TryEnter(out var outermost))
