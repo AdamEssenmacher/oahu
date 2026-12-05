@@ -22,9 +22,10 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses);
 
 /// <summary>
-/// Reads the model of a contract from its symbols, in source or in a referenced assembly alike, and checks the rules
-/// of the contracts page as it reads. Each rule the contract breaks is a problem, and then there is no model: the
-/// analyzer reports the problems, and the generators do not run on such a contract.
+/// Reads the model of a contract from its symbols, in the compilation that declares the contract, and checks the rules
+/// of the contracts page as it reads. The records, unions and enums the contract uses are read from source or from a
+/// referenced assembly alike. Each rule the contract breaks is a problem, and then there is no model: the analyzer
+/// reports the problems, and the generators do not run on such a contract.
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
@@ -55,10 +56,24 @@ internal sealed partial class ContractModelBuilder
         _cancellationToken = cancellationToken;
     }
 
-    /// <summary>Reads a contract. Returns its model, or null and the problems that the contract has.</summary>
+    /// <summary>
+    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that the contract has.
+    /// </summary>
+    /// <exception cref="ArgumentException">
+    /// The compilation does not declare the contract. Only the compilation that declares a contract reads it: what else
+    /// needs the contract reads its signature.
+    /// </exception>
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
+        if (!values.Declares(contract))
+        {
+            throw new ArgumentException(
+                $"Contract {contract.ToDisplayString()} is declared in the assembly {contract.ContainingAssembly?.Name}, " +
+                "not in the compilation being read. A contract is read in the compilation that declares it.",
+                nameof(contract));
+        }
+
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
         return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, builder._problems.ToImmutableArray());
@@ -86,8 +101,7 @@ internal sealed partial class ContractModelBuilder
         var named = new List<ISymbol>();
 
         // Declaration order across properties and methods is the order of the methods, a property's getter at its
-        // place: in a referenced assembly, properties and methods are listed apart, and the methods in declaration
-        // order. Read from source the same way, so that both give one numbering.
+        // place.
         foreach (var member in contract.GetMembers())
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -189,19 +203,14 @@ internal sealed partial class ContractModelBuilder
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
-            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || IsFileLocal(current))
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || current.IsFileLocal)
                 return false;
         }
 
         return true;
     }
 
-    // A compiled assembly shows a file-local type as an internal one, under the name the compiler gave it, which starts
-    // with a character no C# name can have.
-    private static bool IsFileLocal(INamedTypeSymbol type) =>
-        type.IsFileLocal || type.MetadataName.StartsWith("<", StringComparison.Ordinal);
-
-    // From source only: a compiled assembly does not record that a type was partial.
+    // A contract is read where it is declared, so its syntax is there.
     private bool IsPartial(INamedTypeSymbol type) =>
         type.DeclaringSyntaxReferences.Length > 1 || type.DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax(_cancellationToken) is TypeDeclarationSyntax declaration &&

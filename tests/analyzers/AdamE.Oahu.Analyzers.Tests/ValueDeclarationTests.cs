@@ -500,7 +500,7 @@ public sealed class ValueDeclarationTests
     }
 
     // Nothing the model does for a type with a problem goes back to a call for each type. A chain too long for the
-    // thread's stack, with a problem in every record, is read from source and from a compiled assembly, and the uses of
+    // thread's stack, with a problem in every record, is read over source and over a compiled assembly, and the uses of
     // the deepest problem are all there: from the field that holds its record up to the contract's stream. If one of
     // these goes wrong the test host dies with "Stack overflow", as ContractModelTests says of its own chains.
     [Fact]
@@ -513,14 +513,7 @@ public sealed class ValueDeclarationTests
             source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
         source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
 
-        var compiled = Compile(source.ToString());
-        using var stream = new MemoryStream();
-        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-        var referencing = CSharpCompilation.Create(
-            "Referencing", [], [.. References, MetadataReference.CreateFromImage(stream.ToArray())],
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-
-        foreach (var compilation in new Compilation[] { compiled, referencing })
+        foreach (var compilation in new Compilation[] { Compile(source.ToString()), ContractModelTests.OverCompiledTypes(source.ToString()) })
         {
             var (problems, uses) = ContractModelTests.OnASmallStack(() =>
             {
