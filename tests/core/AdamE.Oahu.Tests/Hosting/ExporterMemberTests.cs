@@ -770,7 +770,7 @@ public sealed class ExporterMemberTests
     }
 
     [Fact]
-    public void What_the_callbacks_of_a_source_linked_to_the_screens_token_throw_are_failures_one_for_each_too()
+    public void What_a_source_linked_to_the_screens_token_throws_from_its_own_cancel_is_one_failure_reported_whole()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -781,35 +781,71 @@ public sealed class ExporterMemberTests
         token.Register(() => throw before);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
         linked.Token.Register(() => throw inLinked);
-        linked.Token.Register(() => throw new OperationCanceledException(linked.Token));
+        var cancelled = new OperationCanceledException(linked.Token);
+        linked.Token.Register(() => throw cancelled);
         token.Register(() => throw after);
 
         screen.Exporter.Dispose();
 
-        // The linked source cancels from a callback on the screen's token, and wraps what its own callbacks threw.
-        // Each exception is still a failure of its own, in the order thrown, and the cancellation inside is not one.
-        Assert.Equal([after, inLinked, before], host.Failures.Failures);
+        // The linked source cancels from a callback on the screen's token, and throws an aggregate of what its own
+        // callbacks threw. That callback threw the aggregate: it is one failure, as thrown, with the cancellation
+        // still inside it, in its place among the others.
+        Assert.Equal(3, host.Failures.Failures.Count);
+        Assert.Same(after, host.Failures.Failures[0]);
+        var wrapped = Assert.IsType<AggregateException>(host.Failures.Failures[1]);
+        Assert.Equal<Exception>([cancelled, inLinked], wrapped.InnerExceptions);
+        Assert.Same(before, host.Failures.Failures[2]);
         Assert.Empty(host.Sink.Faults);
     }
 
-    [Theory]
-    [InlineData("the screen's token")]
-    [InlineData("a source linked to the screen's token")]
-    public void An_aggregate_with_nothing_inside_that_a_token_callback_throws_is_a_failure_itself(string on)
+    [Fact]
+    public void A_source_linked_to_the_screens_token_whose_callbacks_threw_only_cancellations_is_a_failure()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
         var token = TokenOfARunningMethod(screen);
-        var empty = new AggregateException("A callback broke, and wrapped nothing.");
-        var broke = new InvalidOperationException("Another callback broke.");
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token);
-        (on == "the screen's token" ? token : linked.Token).Register(() => throw empty);
+        var cancelled = new OperationCanceledException(linked.Token);
+        linked.Token.Register(() => throw cancelled);
+
+        screen.Exporter.Dispose();
+
+        // A cancellation is expected from a callback that throws it. The linked source threw an aggregate, which is
+        // not one, so it is reported whole.
+        var wrapped = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(cancelled, Assert.Single(wrapped.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("a cancellation inside")]
+    [InlineData("failures inside")]
+    [InlineData("nothing inside")]
+    public void An_aggregate_a_token_callback_throws_is_one_failure_reported_whole(string holding)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var aggregate = holding switch
+        {
+            "a cancellation inside" => new AggregateException(
+                "Could not finish saving on close",
+                new OperationCanceledException(token)),
+            "failures inside" => new AggregateException(
+                "Saving on close failed.",
+                new InvalidOperationException("The draft broke."),
+                new IOException("The disk is full.")),
+            _ => new AggregateException("A callback broke, and wrapped nothing."),
+        };
+        var broke = new InvalidOperationException("Another callback broke.");
+        token.Register(() => throw aggregate);
         token.Register(() => throw broke);
 
         screen.Exporter.Dispose();
 
-        // There is nothing inside to report in its place, so it is the report: a callback that threw is never lost.
-        Assert.Equal([broke, empty], host.Failures.Failures);
+        // The callback threw the aggregate, so the aggregate is the failure, with its message and what it holds, as it
+        // would be had a method thrown it. A cancellation inside it does not make it expected.
+        Assert.Equal<Exception>([broke, aggregate], host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
 
