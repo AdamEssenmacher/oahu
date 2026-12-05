@@ -257,8 +257,9 @@ public sealed class ExporterGeneratorTests
 
     // Generated code builds a record or a case by position, with an argument of each field's own type, so the
     // constructor the fields are declared by is the one called even beside a second constructor that takes them in
-    // another order or in types they convert to. A call by name would be ambiguous for the first record here. The
-    // project the generator runs in calls each of these through its exporter.
+    // another order, in types they convert to, with an optional parameter more or with a params one. A call by name
+    // would be ambiguous for the first record here. The project the generator runs in calls each of these through
+    // its exporter, and counts the second constructors run.
     [Fact]
     public async Task A_record_or_case_with_a_second_constructor_is_built_by_position_and_nothing_is_reported()
     {
@@ -271,6 +272,18 @@ public sealed class ExporterGeneratorTests
                 void Take(Swapped value);
                 void TakeWidened(Widened value);
                 void TakeShape(Shape value);
+                void TakeOptional(Optional value);
+                void TakeParams(Params value);
+            }
+
+            public sealed record Optional(string Name, int N)
+            {
+                public Optional(string Name, int N, int More = 1) : this(Name, N + More) { }
+            }
+
+            public sealed record Params(string Name, int N)
+            {
+                public Params(string Name, params int[] N) : this(Name, N.Length) { }
             }
 
             public sealed record Swapped(string Name, int N)

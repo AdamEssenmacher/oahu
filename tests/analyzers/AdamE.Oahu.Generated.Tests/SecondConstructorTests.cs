@@ -6,7 +6,8 @@ namespace AdamE.Oahu.Generated.Tests;
 
 /// <summary>
 /// A contract whose records and union cases each have a second constructor beside the one their fields are declared
-/// by: with the fields in another order, or with a type each field converts to. Generated code builds a record or a
+/// by: with the fields in another order, with a type a field converts to, with an optional parameter more, or with a
+/// <c>params</c> one. Generated code builds a record or a
 /// case by position, with an argument of each field's own type, so the constructor the fields are declared by is
 /// always the one called, and a second constructor needs no rule of its own.
 /// </summary>
@@ -26,6 +27,10 @@ internal interface ISecondConstructorViewModel
     void TakePoint(SecondPoint value);
 
     void TakeShape(SecondShape value);
+
+    void TakeOptional(SecondOptional value);
+
+    void TakeParams(SecondParams value);
 }
 
 /// <summary>How many times a second constructor ran. Generated code is never to run one.</summary>
@@ -76,6 +81,18 @@ internal readonly record struct SecondPoint(int X, int Y)
         : this(checked((int)X), checked((int)Y)) => SecondConstructors.Called();
 }
 
+internal sealed record SecondOptional(string Name, int N)
+{
+    public SecondOptional(string Name, int N, int More = 1)
+        : this(Name, N + More) => SecondConstructors.Called();
+}
+
+internal sealed record SecondParams(string Name, int N)
+{
+    public SecondParams(string Name, params int[] N)
+        : this(Name, N.Sum()) => SecondConstructors.Called();
+}
+
 internal abstract record SecondShape
 {
     public sealed record Named(string Name, int N) : SecondShape
@@ -94,7 +111,8 @@ internal abstract record SecondShape
 public sealed class SecondConstructorTests
 {
     // The numbers the contract's declaration order gives, as docs/contract-model.md numbers them.
-    private const int TakeSwapped = 0, TakeWidened = 1, TakeLong = 2, TakeDouble = 3, TakeNullable = 4, TakePoint = 5, TakeShape = 6;
+    private const int TakeSwapped = 0, TakeWidened = 1, TakeLong = 2, TakeDouble = 3, TakeNullable = 4, TakePoint = 5, TakeShape = 6,
+        TakeOptional = 7, TakeParams = 8;
 
     [Fact]
     public void Each_record_and_case_is_built_by_the_constructor_its_fields_are_declared_by()
@@ -152,6 +170,16 @@ public sealed class SecondConstructorTests
                 writer.WriteInt(4);
                 writer.WriteDouble(2.5);
             }));
+            exporter.Run(TakeOptional, Record(static writer =>
+            {
+                writer.WriteString("optional");
+                writer.WriteInt(10);
+            }));
+            exporter.Run(TakeParams, Record(static writer =>
+            {
+                writer.WriteString("params");
+                writer.WriteInt(11);
+            }));
         });
 
         Assert.Empty(loop.TakeFailures());
@@ -167,6 +195,8 @@ public sealed class SecondConstructorTests
                 ("TakePoint", new SecondPoint(1, -1)),
                 ("TakeShape", new SecondShape.Named("named", 9)),
                 ("TakeShape", new SecondShape.Measured(4, 2.5)),
+                ("TakeOptional", new SecondOptional("optional", 10)),
+                ("TakeParams", new SecondParams("params", 11)),
             ],
             standIn.Calls);
 
