@@ -121,7 +121,7 @@ public sealed class ContractAnalyzerTests
     {
         var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
 
-        Assert.Equal(Enumerable.Range(1, 33).Select(number => $"OAHU{number:000}"), ids);
+        Assert.Equal(Enumerable.Range(1, 38).Select(number => $"OAHU{number:000}"), ids);
     }
 
     private const string Shared = """

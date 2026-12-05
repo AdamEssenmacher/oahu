@@ -114,6 +114,21 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor FieldNamesRule = new(
         ContractRules.FieldNames, "A record's fields have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor BuildableRule = new(
+        ContractRules.Buildable, "A contract value can be built", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CyclesRule = new(
+        ContractRules.Cycles, "A record does not hold itself through records alone", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ListItemsRule = new(
+        ContractRules.ListItems, "A list's item is not a record that is no bytes", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor RowsRule = new(
+        ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is a row and never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
+        ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -149,6 +164,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseOrderRule,
         EnumsRule,
         FieldNamesRule,
+        BuildableRule,
+        CyclesRule,
+        ListItemsRule,
+        RowsRule,
+        NullableReferenceTypesRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />

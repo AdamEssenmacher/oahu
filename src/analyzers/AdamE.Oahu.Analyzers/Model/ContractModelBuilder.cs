@@ -209,9 +209,17 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckMemberNames(named);
+        CheckAnnotations(contract, contract.GetMembers().SelectMany(member => member switch
+        {
+            IPropertySymbol property => [(property, property.Type)],
+            IMethodSymbol { MethodKind: MethodKind.Ordinary } method =>
+                method.Parameters.Select(parameter => ((ISymbol)parameter, parameter.Type)),
+            _ => Enumerable.Empty<(ISymbol, ITypeSymbol)>(),
+        }));
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
+        CheckAcrossTypes();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract),
             Namespace(contract), IsPublic(contract));
     }
@@ -352,6 +360,31 @@ internal sealed partial class ContractModelBuilder
         }
 
         var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+
+        // A keyed list's row is a row, a record or a union that implements IOahuKeyed, and is never null. The keyed
+        // list's own constraint tells the compiler both of a struct and the first of a class. The model is also read from
+        // source that breaks the constraint, which does not compile, so it checks them itself. A value that is not one
+        // at all is already a problem, and only that: its rules as a row are not asked. The row's own rules are its type's,
+        // as CheckRow says.
+        if (kind == StreamKind.KeyedList && value is not null)
+        {
+            var written = ((INamedTypeSymbol)property.Type).TypeArguments[0];
+            var row = written is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+                ? nullable.TypeArguments[0]
+                : written.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+            if (!IsKeyed(row))
+            {
+                Problem(ContractRules.Rows, property,
+                    $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
+                    "is a record or a union that implements IOahuKeyed, whose Key tells one row from another.");
+            }
+            else if (written.NullableAnnotation == NullableAnnotation.Annotated)
+            {
+                Problem(ContractRules.Rows, property,
+                    $"Keyed list {property.Name}'s row is nullable. A row is never null: remove the row instead.");
+            }
+        }
+
         if (!kept || value is null)
             return true;
 
@@ -565,6 +598,7 @@ internal sealed partial class ContractModelBuilder
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
+                _lists.Add((named.TypeArguments[0], where));
                 return Value(named.TypeArguments[0], where, unitAllowed: false) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;

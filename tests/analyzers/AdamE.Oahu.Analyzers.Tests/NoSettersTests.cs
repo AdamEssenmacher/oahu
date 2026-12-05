@@ -294,7 +294,7 @@ public sealed class NoSettersTests
             }
             public sealed record Wrapper(Item Value);
             """, path: "Contract.cs", cancellationToken: token);
-        var value = CSharpSyntaxTree.ParseText("public sealed record Item { public int Count { get => 0; set { } } }",
+        var value = CSharpSyntaxTree.ParseText("public sealed record Item(int N) { public int Count { get => N; set { } } }",
             path: "Item.cs", cancellationToken: token);
         var compilation = Compile("Consumer", contract).AddReferences(EmitAssembly(Compile("ItemAssembly", value)));
 

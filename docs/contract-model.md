@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of its values. The rules for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -127,6 +127,11 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
+| `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
+| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
+| `OAHU036` | A list's item is not a record that is no bytes. |
+| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |
+| `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 
 ### Rules that only source shows
 
