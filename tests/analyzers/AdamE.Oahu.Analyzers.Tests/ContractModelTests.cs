@@ -146,6 +146,7 @@ public sealed class ContractModelTests
         { "a case's name", "public sealed record Dog(string Name) : Pet;", "public sealed record Hound(string Name) : Pet;" },
         { "two cases' order", "public sealed record Cat(string Name) : Pet;\npublic sealed record Dog(string Name) : Pet;", "public sealed record Dog(string Name) : Pet;\npublic sealed record Cat(string Name) : Pet;" },
         { "a list instead of a value", "public sealed record Query(string Text);", "public sealed record Query(OahuList<string> Text);" },
+        { "a record that is a row", "public sealed record Query(string Text);", "public sealed record Query(string Text) : IOahuKeyed { public string Key => Text; }" },
     };
 
     [Theory]
@@ -263,6 +264,104 @@ public sealed class ContractModelTests
                 Compile(Source(notWritten)).GetDiagnostics(TestContext.Current.CancellationToken),
                 diagnostic => diagnostic.Id == "CS8631");
         }
+    }
+
+    // A row is a record or a union that implements IOahuKeyed, and it is one whatever uses it: native code gives a row
+    // its identity from its key, and a type has one native declaration. So its line says keyed where the row is only a
+    // state's value, an events stream's, a list's item or a method's, and where it implements the interface through
+    // another. The line of a type that is no row does not: a record with a Key that does not implement the interface,
+    // a union of which only a case does, and an enum.
+    [Fact]
+    public void A_record_or_union_that_implements_IOahuKeyed_is_keyed_in_its_line_whatever_uses_it()
+    {
+        const string Source = """
+            using AdamE.Oahu;
+
+            namespace Rows;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Plain> Plain { get; }
+                IOahuState<Row> Row { get; }
+                IOahuEvents<Small?> Small { get; }
+                void Pick(Choice choice);
+                IOahuState<Loose> Loose { get; }
+                IOahuState<Mood> Mood { get; }
+                IOahuKeyedList<Row> Rows { get; }
+            }
+
+            public sealed record Plain(string Key);
+
+            public sealed record Row(string Key, OahuList<Small> Smalls) : IOahuKeyed;
+
+            public interface IHasKey : IOahuKeyed;
+
+            public readonly record struct Small(string Key) : IHasKey;
+
+            public abstract record Choice(string Key) : IOahuKeyed
+            {
+                public sealed record One(string Key) : Choice(Key);
+                public sealed record Two(string Key, int Count) : Choice(Key);
+            }
+
+            public abstract record Loose
+            {
+                public sealed record Only(string Key) : Loose, IOahuKeyed;
+            }
+
+            public enum Mood { Calm }
+            """;
+        const string Signature = """
+            oahu 1 contract Screen
+            stream 0 state Plain: Plain
+            stream 1 state Row: Row
+            stream 2 events Small: Small?
+            stream 3 state Loose: Loose
+            stream 4 state Mood: Mood
+            stream 5 list Rows: Row
+            member 0 method Pick(choice: Choice)
+            type Plain = record {Key: string}
+            type Row = keyed record {Key: string, Smalls: list<Small>}
+            type Small = keyed record {Key: string}
+            type Loose = union {Only {Key: string}}
+            type Mood = enum {Calm}
+            type Choice = keyed union {One {Key: string}, Two {Key: string, Count: int}}
+            """;
+
+        foreach (var model in Readings(Source))
+        {
+            Assert.Equal(Signature, model.Signature);
+            Assert.Equal(
+                [("Plain", false), ("Row", true), ("Small", true), ("Loose", false), ("Mood", false), ("Choice", true)],
+                model.Types.Select(type => (type.Name, type.IsKeyed)));
+        }
+    }
+
+    // The pair the vectors keep of that: one record as a state's value, a row in one folder and not in the other. The
+    // two signatures differ in the type's line and nowhere else, and so do the hashes.
+    [Fact]
+    public void The_paired_vectors_differ_in_the_one_line_that_says_the_record_is_a_row()
+    {
+        static string[] Lines(string vector, string file) =>
+            File.ReadAllText(Path.Combine(VectorsDirectory, vector, file)).TrimEnd('\n').Split('\n');
+
+        var plain = Lines("state-of-a-record", "signature.txt");
+        var keyed = Lines("state-of-a-keyed-record", "signature.txt");
+
+        Assert.Equal(plain.Length, keyed.Length);
+        Assert.Equal([2], Enumerable.Range(0, plain.Length).Where(line => plain[line] != keyed[line]));
+        Assert.Equal("type Item = record {Key: string}", plain[2]);
+        Assert.Equal("type Item = keyed record {Key: string}", keyed[2]);
+        Assert.NotEqual(Lines("state-of-a-record", "hash.txt"), Lines("state-of-a-keyed-record", "hash.txt"));
+
+        // In C# too the two differ in what the record implements, and in the namespace and the comment that tell the
+        // folders apart.
+        var declared = Lines("state-of-a-record", "Contract.cs").Zip(Lines("state-of-a-keyed-record", "Contract.cs"))
+            .Where(pair => pair.First != pair.Second && !pair.First.StartsWith("//", StringComparison.Ordinal)
+                && !pair.First.StartsWith("namespace ", StringComparison.Ordinal))
+            .ToArray();
+        Assert.Equal(("public sealed record Item(string Key);", "public sealed record Item(string Key) : IOahuKeyed;"), Assert.Single(declared));
     }
 
     [Fact]
