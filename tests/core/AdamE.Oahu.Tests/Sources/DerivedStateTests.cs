@@ -1364,7 +1364,7 @@ public sealed class DerivedStateTests
         Assert.Equal([4], observer.Values);
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, host.Loop.QueuedCount);
-        // Faulting posts the end of the app, and neither path posts a delivery turn.
+        // Neither path posts anything: a fault ends the app by a call, and no delivery turn is posted.
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
@@ -2263,13 +2263,6 @@ public sealed class DerivedStateTests
                 catch (InsufficientExecutionStackException)
                 {
                     outcomes.Add(nameof(InsufficientExecutionStackException));
-                    return;
-                }
-                catch (OahuFaultException) when (host.Sink.Faults.Count > 0)
-                {
-                    // The loop's end of the app, after a delivery that ran out of stack.
-                    AssertOutOfStack(host.Sink.Faults);
-                    outcomes.Add("fault");
                     return;
                 }
 

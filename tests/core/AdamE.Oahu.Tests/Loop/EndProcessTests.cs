@@ -54,6 +54,18 @@ public sealed class EndProcessTests
 
     [Theory]
     [MemberData(nameof(Runtimes))]
+    public void A_fault_on_a_background_thread_ends_the_process_though_the_main_thread_returns_while_the_sink_has_it(
+        string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a background thread as the app returns");
+
+        // The main thread returned, and the process did not end with it: the sink, still at work, ended it.
+        Assert.Equal(["REPORTED OahuFaultException", "RETURNED"], output);
+        AssertEnded(exitCode, error, OffThread);
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
     public void A_sink_that_implements_nothing_ends_the_process_the_same_way(string runtime)
     {
         var (exitCode, output, error) = RunProbe(runtime, "the default sink");

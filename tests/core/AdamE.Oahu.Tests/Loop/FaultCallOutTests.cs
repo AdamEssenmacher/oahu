@@ -66,6 +66,7 @@ public sealed class FaultCallOutTests
         "an input's dispose in an unsubscribe",
         "an input's dispose in the rollback of a subscribe",
         "an input's dispose in the rollback of an attach",
+        "an input's dispose as a subscribe whose replay threw is taken back",
         "a stream's dispose in an exporter's unsubscribe",
         "a stream's dispose in an exporter's dispose",
         "a stream's dispose when it is unsubscribed during its replay",
@@ -593,6 +594,45 @@ public sealed class FaultCallOutTests
                         var again = new RecordingObserver<int>();
                         using var resubscribed = attaching.Subscribe(again);
                         Assert.Equal([3], again.Values);
+                    };
+                    break;
+                }
+
+            case "an input's dispose as a subscribe whose replay threw is taken back":
+                {
+                    // The turn has no delivery left for the replay, and the fault for that cannot be made: on CoreCLR
+                    // recording its stack trace reads the UI culture, which throws here. So the subscribe throws that,
+                    // and releases the input it had started to watch.
+                    var input = new CustomState(1);
+                    var derived = OahuState.Derive(input, value => value + 1);
+                    var burst = new EventSource<int>();
+                    var deliveries = 0;
+                    Exception? thrown = null;
+                    var last = new RecordingObserver<int>(then: _ =>
+                    {
+                        if (++deliveries < 1_000_000)
+                            return;
+
+                        input.Disposing = scene.FaultAndPump;
+                        thrown = UnnamedCulture.Run(() => derived.Subscribe(new RecordingObserver<int>()));
+                    });
+                    for (var i = 0; i < 1_000; i++)
+                        burst.Subscribe(last);
+                    for (var i = 0; i < 1_000; i++)
+                        burst.Publish(i);
+
+                    operation = host.Dispatcher.RunNext;
+                    finished = () =>
+                    {
+                        Assert.Equal(1_000_000, deliveries);
+                        Assert.Equal("The culture's name was read.", Assert.IsType<InvalidOperationException>(thrown).Message);
+                        Assert.Equal(0, input.Observers);
+
+                        // The state is not left busy, and nothing of the subscribe that threw is left in it.
+                        var again = new RecordingObserver<int>();
+                        using var resubscribed = derived.Subscribe(again);
+                        Assert.Equal([2], again.Values);
+                        Assert.Equal(scene.LoopGoesOn ? 1 : 0, input.Observers);
                     };
                     break;
                 }

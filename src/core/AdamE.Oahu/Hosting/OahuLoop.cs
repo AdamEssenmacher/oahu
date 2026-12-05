@@ -56,10 +56,11 @@ namespace AdamE.Oahu.Hosting;
 /// the work does not run. The limits on delivery turns can also raise faults as described above.
 /// The loop hands each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, by calling
 /// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
-/// of the fault's own. In an app that call ends the process there and then, and does not return. Nothing is posted
-/// and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code that
-/// called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type and
-/// what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
+/// of the fault's own. The thread is a foreground thread during that call, so the app's main thread returning does
+/// not end the process first. In an app that call ends the process there and then, and does not return. Nothing is
+/// posted and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code
+/// that called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type
+/// and what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
 /// process.
 /// </para>
 /// <para>
@@ -897,6 +898,15 @@ public sealed class OahuLoop : IDisposable
         if (ReferenceEquals(t_current, this))
             DropWork();
 
+        // The runtime ends the process, as if the app had ended well, once no foreground thread is left, and does
+        // not wait for a background thread. So the thread is a foreground thread for as long as the sink has the
+        // fault: the app's main thread may return meanwhile, and the sink still ends the process. Only a test's sink
+        // returns, and the thread is then what it was.
+        var thread = Thread.CurrentThread;
+        var background = thread.IsBackground;
+        if (background)
+            thread.IsBackground = false;
+
         // The sink has the fault before anything of the fault's own is read: its Message and ToString are the app's
         // code, and can raise another fault.
         try
@@ -910,6 +920,9 @@ public sealed class OahuLoop : IDisposable
             // that would run the app's code.
             FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
+
+        if (background)
+            thread.IsBackground = true;
     }
 
     private void RunPostedTurn()

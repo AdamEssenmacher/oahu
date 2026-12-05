@@ -290,7 +290,7 @@ public sealed class StateSourceLoopTests
         Assert.Equal(caught.Message, fault.Message);
         Assert.Equal(0, source.Current);
 
-        // Only the end of the app is posted: no turn for the set.
+        // The sink has the fault, and nothing is posted: no turn for the set.
         Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal([0], observer.Values);
