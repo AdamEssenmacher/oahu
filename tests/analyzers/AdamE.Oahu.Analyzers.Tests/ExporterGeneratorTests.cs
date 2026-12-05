@@ -551,17 +551,17 @@ public sealed class ExporterGeneratorTests
     [InlineData("a generic contract", "[OahuContract] public interface IScreen<T> { void Go(); }")]
     [InlineData("a contract that extends an interface", "[OahuContract] public interface IScreen : IDisposable { void Go(); }")]
     [InlineData("a stream of a type that is not a value", "[OahuContract] public interface IScreen { IOahuState<object> Thing { get; } }")]
-    public void A_contract_with_a_problem_gets_no_exporter_and_no_diagnostic_from_the_generator(string what, string source)
+    public void A_contract_with_a_problem_gets_no_exporter_and_the_generators_one_error(string what, string source)
     {
         _ = what;
         var run = Generated.Run(Usings + "namespace A;\n" + source);
 
         Assert.Empty(run.Files);
-        Assert.Empty(run.Diagnostics);
+        Assert.Equal(NoExporter.Id, Assert.Single(run.Diagnostics).Id);
     }
 
-    // The generator reads the contract, not what the analyzer said of it. A rule that is turned off takes the report
-    // away and leaves the problem, so there is still no exporter, and now nothing says why.
+    // The generator reads the contract, not what the analyzer said of it. A rule that is turned off takes the analyzer's
+    // report away and leaves the problem, so there is still no exporter, and the generator's error still says why.
     [Theory]
     [InlineData("a pragma")]
     [InlineData("the project's options")]
@@ -585,7 +585,9 @@ public sealed class ExporterGeneratorTests
         Assert.Empty(await AnalyzerDiagnostics(compilation));
         var run = Generated.Run(compilation);
         Assert.Empty(run.Files);
-        Assert.Empty(run.Diagnostics);
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal(NoExporter.Id, error.Id);
+        Assert.All(rules, rule => Assert.Contains(rule + " on ", error.GetMessage(CultureInfo.InvariantCulture)));
     }
 
     [Theory]
@@ -599,7 +601,12 @@ public sealed class ExporterGeneratorTests
         var run = Generated.Run(Usings + source, Usings + "namespace C;\n[OahuContract] public interface IOther { void Go(); }");
 
         Assert.Equal("OtherExporter.g.cs", Assert.Single(run.Files).HintName);
-        Assert.Empty(run.Diagnostics);
+        Assert.Equal(2, run.Diagnostics.Count);
+        Assert.All(run.Diagnostics, error =>
+        {
+            Assert.Equal(NoExporter.Id, error.Id);
+            Assert.Contains(ContractRules.NativeNames + " on ", error.GetMessage(CultureInfo.InvariantCulture));
+        });
     }
 
     [Fact]
@@ -651,7 +658,7 @@ public sealed class ExporterGeneratorTests
         // Generated.Run asserts that the generator threw nothing.
         var run = Generated.Run(Usings + source);
 
-        Assert.Empty(run.Diagnostics);
+        Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
     }
 
     [Theory]
@@ -780,12 +787,16 @@ public sealed class ExporterGeneratorTests
 
         // The generator's own steps. The driver also tracks the compiler's, which hold the compilation and the syntax
         // by design; the steps between the generator's own pass on only what these three hold.
-        string[] own = [ExporterGenerator.ReadingsStep, ExporterGenerator.ClashingStep, ExporterGenerator.ContractsStep];
+        string[] own =
+        [
+            ExporterGenerator.ReadingsStep, ExporterGenerator.ClashingStep, ExporterGenerator.ContractsStep, ExporterGenerator.RefusalsStep,
+        ];
         var kept = own.SelectMany(name => steps[name]).SelectMany(step => step.Outputs).Select(output => output.Value);
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
         foreach (var value in kept)
             AssertHoldsNothingOfTheCompiler(value, "a step's output", seen);
         Assert.True(seen.OfType<ContractModel>().Count() >= 2, "The walk did not reach the models.");
+        Assert.True(seen.OfType<Refused>().Any() && seen.OfType<Refusal>().Any(), "The walk did not reach the contract with no exporter.");
     }
 
     private static readonly IncrementalStepRunReason[] UnchangedOrCached =

@@ -1,0 +1,526 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using AdamE.Oahu.Analyzers.Generation;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// The generator's error for a contract with no exporter: what it says, that what it quotes is what the analyzer
+/// reports and where, how many problems it quotes, where it is and what turns it off, and that a contract with its
+/// exporter has no part in it.
+/// </summary>
+public sealed class NoExporterTests
+{
+    private const string Usings = ExporterGeneratorTests.Usings;
+
+    private const string Head =
+        "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
+        "cause of each compiler error that names it, such as CS0246. ";
+
+    // ---- The text.
+
+    [Fact]
+    public async Task The_error_names_the_contract_and_its_exporter_and_quotes_the_problem_with_its_rule_and_place()
+    {
+        const string source = Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n    int Count();\n}";
+        var run = Generated.Run(source);
+        var reported = Assert.Single(await Analyzed(run.Input));
+
+        var error = Assert.Single(run.Diagnostics);
+
+        Assert.Equal("OAHU012", reported.Id);
+        Assert.Equal(
+            Head + "The contract has 1 problem, and gets its exporter when it is fixed. Problem: " +
+            "OAHU012 on method A.IScreen.Count() at Source0.cs(8,9): " + reported.GetMessage(CultureInfo.InvariantCulture),
+            error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.DoesNotContain('\n', error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("IOahuState<float> Rate { get; }", "OAHU019 on property A.IScreen.Rate at Source0.cs(8,23): ")]
+    [InlineData("void Go(float rate);", "OAHU019 on parameter rate of A.IScreen.Go(float) at Source0.cs(8,19): ")]
+    [InlineData("IOahuState<Sample> Sample { get; }", "OAHU019 on field Rate of record A.Sample at Source0.cs(10,35): ")]
+    [InlineData("IOahuState<Kind> Kind { get; }", "OAHU032 on enum A.Kind at Source0.cs(11,13): ")]
+    public async Task A_quoted_problem_says_what_it_is_on_in_a_word_and_by_name(string member, string expected)
+    {
+        var source = Usings + $$"""
+            namespace A;
+            [OahuContract] public interface IScreen
+            {
+                {{member}}
+            }
+            public sealed record Sample(float Rate);
+            public enum Kind { }
+            """;
+        var run = Generated.Run(source);
+        var reported = Assert.Single(await Analyzed(run.Input));
+
+        var error = Assert.Single(run.Diagnostics);
+
+        Assert.EndsWith(" Problem: " + expected + reported.GetMessage(CultureInfo.InvariantCulture), error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("tr-TR")]
+    [InlineData("ar-SA")]
+    [InlineData("th-TH")]
+    [InlineData("fa-IR")]
+    public void The_text_is_the_same_in_every_culture(string culture)
+    {
+        var source = Broken(1234);
+        var expected = Assert.Single(Generated.Run(source).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        var before = (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture);
+        string written;
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
+        try
+        {
+            Assert.Equal(culture, CultureInfo.CurrentCulture.Name);
+            written = Assert.Single(Generated.Run(source).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            (CultureInfo.CurrentCulture, CultureInfo.CurrentUICulture) = before;
+        }
+
+        Assert.Contains("The contract has 1234 problems", written);
+        Assert.Contains("The other 1231 are quoted", written);
+        Assert.Equal(expected, written);
+    }
+
+    // ---- How many problems are quoted.
+
+    [Theory]
+    [InlineData(1, "The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(2, "The contract has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(3, "The contract has 3 problems, and gets its exporter when they are fixed. Problem 1 of 3: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(4, "The contract has 4 problems, and gets its exporter when they are fixed. Problem 1 of 4: OAHU012 on method A.IScreen.M1()", " The other 1 is quoted here when these are fixed: build again.")]
+    [InlineData(5, "The contract has 5 problems, and gets its exporter when they are fixed. Problem 1 of 5: OAHU012 on method A.IScreen.M1()", " The other 2 are quoted here when these are fixed: build again.")]
+    [InlineData(40, "The contract has 40 problems, and gets its exporter when they are fixed. Problem 1 of 40: OAHU012 on method A.IScreen.M1()", " The other 37 are quoted here when these are fixed: build again.")]
+    public void The_error_quotes_three_problems_at_most_and_says_how_many_more_there_are(int problems, string starts, string? ends)
+    {
+        var text = Assert.Single(Generated.Run(Broken(problems)).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.StartsWith(Head + starts, text);
+        var quoted = Math.Min(problems, NoExporter.Quoted);
+        Assert.Equal(3, NoExporter.Quoted);
+        Assert.Equal(quoted, Count(text, "OAHU012 on method "));
+        for (var index = 1; index <= problems; index++)
+            Assert.Equal(index <= quoted, text.Contains($"A.IScreen.M{index}()", StringComparison.Ordinal));
+
+        if (problems > 1)
+        {
+            for (var index = 1; index <= quoted; index++)
+                Assert.Contains($" Problem {index} of {problems}: OAHU012 on method A.IScreen.M{index}() at Source0.cs({7 + index},9): ", text);
+        }
+
+        if (ends is null)
+            Assert.DoesNotContain("The other", text);
+        else
+            Assert.EndsWith(ends, text);
+    }
+
+    // The first fixes bring the next problems into the error: a reader with only a build's log reaches every one.
+    [Fact]
+    public void Fixing_the_quoted_problems_brings_the_next_ones_into_the_error()
+    {
+        var text = Assert.Single(Generated.Run(Broken(5).Replace("int M1();", "void M1();").Replace("int M2();", "void M2();"))
+            .Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.Contains("The contract has 3 problems", text);
+        Assert.Contains(" Problem 3 of 3: OAHU012 on method A.IScreen.M5() at ", text);
+        Assert.DoesNotContain("The other", text);
+    }
+
+    // ---- What is quoted is what the analyzer reports, and where it reports it.
+
+    [Fact]
+    public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
+    {
+        int errors = 0, quoted = 0, counted = 0, withExporter = 0;
+        foreach (var held in TestSources.All)
+        {
+            var run = Generated.Run(held);
+            if (Contracts(run.Input).Count == 0)
+                run = Generated.Run(Usings + held);
+
+            var contracts = Contracts(run.Input);
+            var readings = run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(ExporterGenerator.ReadingsStep, out var steps)
+                ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
+                : [];
+            Assert.Equal(contracts.Count, readings.Length);
+
+            // One error for each contract with no exporter, and none for a contract with one.
+            Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
+            Assert.True(contracts.Count - run.Files.Count == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
+            errors += run.Diagnostics.Count;
+            withExporter += run.Files.Count;
+
+            // A contract's name is the same from its model as from its symbol: the clash's message names both kinds.
+            Assert.Equal(
+                contracts.Select(contract => contract.ToDisplayString()).Order(StringComparer.Ordinal),
+                readings.Select(reading => reading.Contract).Order(StringComparer.Ordinal));
+
+            var reported = await Analyzed(run.Input);
+            foreach (var refused in readings.Select(reading => reading.Refused).OfType<Refused>())
+            {
+                Assert.Equal(Math.Min(refused.Count, NoExporter.Quoted), refused.Problems.Length);
+                foreach (var problem in refused.Problems)
+                {
+                    quoted++;
+                    Assert.True(
+                        reported.Any(diagnostic => Quotes(problem, diagnostic)),
+                        $"The analyzer reports nothing that this quotes:\n{problem}\nIt reports:\n{Generated.Lines(reported)}\nThe source:\n{held}");
+                }
+            }
+
+            // With one contract, every problem the analyzer reports is that contract's, and the error counts as many.
+            if (contracts.Count == 1 && readings[0].Refused is { } only)
+            {
+                counted++;
+                Assert.True(reported.Length == only.Count, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
+            }
+        }
+
+        // Without these floors a harvest that found nothing would pass.
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared, {withExporter} exporters.";
+        Assert.True(errors >= 200, found);
+        Assert.True(quoted >= 200, found);
+        Assert.True(counted >= 150, found);
+        Assert.True(withExporter >= 100, found);
+    }
+
+    // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
+    // by the analyzer and by the error alike, and the error says that it is a use and names it. A record's field is
+    // named the same whether the record is read from a project or from a compiled assembly.
+    [Theory]
+    [InlineData(true, "IOahuState<Sample> Sample { get; }", "property A.IScreen.Sample at Source0.cs(9,24)")]
+    [InlineData(false, "IOahuState<Sample> Sample { get; }", "property A.IScreen.Sample at Source0.cs(9,24)")]
+    [InlineData(true, "void Take(Sample sample);", "parameter sample of A.IScreen.Take(Lib.Sample) at Source0.cs(9,22)")]
+    [InlineData(false, "void Take(Sample sample);", "parameter sample of A.IScreen.Take(Lib.Sample) at Source0.cs(9,22)")]
+    [InlineData(true, "IOahuState<Holder> Holder { get; }", "field Held of record A.Holder at Source0.cs(11,36)")]
+    [InlineData(false, "IOahuState<Holder> Holder { get; }", "field Held of record A.Holder at Source0.cs(11,36)")]
+    public async Task A_problem_of_a_referenced_type_is_quoted_at_the_use_the_analyzer_reports_it_at(bool compiled, string member, string use)
+    {
+        var library = GeneratorCompilations.Compile("namespace Lib;\npublic sealed record Sample(float Rate);").WithAssemblyName("Lib");
+        MetadataReference reference;
+        if (compiled)
+        {
+            using var image = new MemoryStream();
+            Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+            reference = MetadataReference.CreateFromImage(image.ToArray());
+        }
+        else
+        {
+            reference = library.ToMetadataReference();
+        }
+
+        var run = Generated.Run(GeneratorCompilations.Create(Usings + $$"""
+            using Lib;
+            namespace A;
+            [OahuContract] public interface IScreen
+            {
+                {{member}}
+            }
+            public sealed record Holder(Sample Held);
+            """).AddReferences(reference));
+        var reported = Assert.Single(await Analyzed(run.Input));
+        var place = reported.Location.GetLineSpan();
+
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.Equal("OAHU019", reported.Id);
+        Assert.EndsWith(
+            $" Problem: OAHU019 on field Rate of record Lib.Sample, which this project reaches through {use}: " +
+            reported.GetMessage(CultureInfo.InvariantCulture),
+            text);
+        Assert.EndsWith(
+            $" at {place.Path}({place.StartLinePosition.Line + 1},{place.StartLinePosition.Character + 1})",
+            use);
+    }
+
+    // ---- Where the error is, and what turns it off.
+
+    [Theory]
+    [InlineData("a contract with a problem", "namespace A { [OahuContract] public interface IScreen { int Count(); } }", "IScreen")]
+    [InlineData("a generic contract", "namespace A { [OahuContract] public interface IScreen<T> { void Go(); } }", "IScreen")]
+    [InlineData("a contract nested in a class", "namespace A { public class Outer { [OahuContract] public interface IScreen { int Count(); } } }", "IScreen")]
+    [InlineData("a contract in the global namespace", "[OahuContract] public interface IScreen { int Count(); }", "IScreen")]
+    [InlineData(
+        "two contracts with one native name, each with a model",
+        "namespace A { [OahuContract] public interface IScreen { void Go(); } } namespace B { [OahuContract] public interface ISCREEN { void Go(); } }",
+        "IScreen, ISCREEN")]
+    [InlineData(
+        "two contracts with one native name, one with a problem",
+        "namespace A { [OahuContract] public interface IScreen { void Go(); } } namespace B { [OahuContract] public interface Screen { int Broken(); } }",
+        "IScreen, Screen")]
+    [InlineData(
+        "two contracts with one native name, nested in classes",
+        "namespace A { public class One { [OahuContract] public interface IScreen { void Go(); } } public class Two { [OahuContract] public interface IScreen { void Go(); } } }",
+        "IScreen, IScreen")]
+    public void The_error_is_an_ordinary_error_on_the_contracts_name_in_its_own_syntax_tree(string what, string source, string names)
+    {
+        _ = what;
+        var run = Generated.Run("// A line above.\n" + Usings + source);
+
+        Assert.Equal(names.Split(", ").Length, run.Diagnostics.Count);
+        Assert.All(run.Diagnostics, error =>
+        {
+            Assert.Equal(NoExporter.Id, error.Id);
+            Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+            Assert.Equal(DiagnosticSeverity.Error, error.DefaultSeverity);
+            Assert.DoesNotContain(WellKnownDiagnosticTags.NotConfigurable, error.Descriptor.CustomTags);
+            Assert.Same(run.Input.SyntaxTrees.Single(), error.Location.SourceTree);
+            var token = error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start);
+            Assert.Equal(error.Location.SourceSpan, token.Span);
+            Assert.IsType<InterfaceDeclarationSyntax>(token.Parent);
+        });
+        Assert.Equal(
+            names.Split(", "),
+            run.Diagnostics.OrderBy(error => error.Location.SourceSpan.Start)
+                .Select(error => error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan)));
+    }
+
+    // The error of a contract with a model is placed by the contract's name, and each of two contracts with one
+    // name gets its own, which names the other.
+    [Fact]
+    public void Each_contract_of_a_clash_gets_the_error_on_itself_naming_the_others()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IS_creen { void Go(); }",
+            Usings + "namespace C;\n[OahuContract] public interface Screen { int Broken(); }");
+
+        Assert.Empty(run.Files);
+        var errors = run.Diagnostics.OrderBy(error => error.Location.SourceTree!.FilePath, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["Source0.cs", "Source1.cs", "Source2.cs"], errors.Select(error => error.Location.SourceTree!.FilePath));
+        var texts = errors.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.Contains("contract A.IScreen, so the type ScreenExporter does not exist", texts[0]);
+        Assert.Contains("has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so does B.IS_creen, C.Screen, compared", texts[0]);
+        Assert.Contains("contract B.IS_creen, so the type S_creenExporter does not exist", texts[1]);
+        Assert.Contains("OAHU043 on interface B.IS_creen at Source1.cs(6,33): Contract B.IS_creen has the native name S_creen, and so does A.IScreen, C.Screen, compared", texts[1]);
+        Assert.Contains("contract C.Screen, so the type ScreenExporter does not exist", texts[2]);
+        Assert.Contains("has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so does A.IScreen, B.IS_creen, compared", texts[2]);
+        Assert.Contains(" Problem 2 of 2: OAHU012 on method C.Screen.Broken() at Source2.cs(6,46): ", texts[2]);
+    }
+
+    // The quoted clash is the analyzer's own text.
+    [Fact]
+    public async Task The_quoted_clash_is_what_the_analyzer_reports()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IS_creen { void Go(); }");
+        var reported = await Analyzed(run.Input);
+        Assert.Equal(2, reported.Length);
+
+        Assert.All(run.Diagnostics, error =>
+        {
+            var analyzers = Assert.Single(reported, diagnostic => diagnostic.Location.SourceTree == error.Location.SourceTree);
+            Assert.Equal(analyzers.Location, error.Location);
+            var path = error.Location.SourceTree!.FilePath;
+            Assert.EndsWith(
+                $" Problem: {analyzers.Id} on interface {(path == "Source0.cs" ? "A.IScreen" : "B.IS_creen")} at {path}(6,33): " +
+                analyzers.GetMessage(CultureInfo.InvariantCulture),
+                error.GetMessage(CultureInfo.InvariantCulture));
+        });
+    }
+
+    [Theory]
+    [InlineData("a contract with a problem", "namespace A { [OahuContract] public interface IScreen { int Count(); } }")]
+    [InlineData(
+        "two contracts with one native name",
+        "namespace A { [OahuContract] public interface IScreen { void Go(); } } namespace B { [OahuContract] public interface IScreen { void Go(); } }")]
+    public void A_pragma_and_the_projects_options_turn_the_error_off_and_bring_no_exporter(string what, string source)
+    {
+        _ = what;
+        Assert.NotEmpty(Generated.Run(Usings + source).Diagnostics);
+
+        // The compiler keeps a diagnostic that a pragma turns off, marked, and prints none that is marked.
+        var pragma = Generated.Run($"#pragma warning disable {NoExporter.Id}\n" + Usings + source);
+        Assert.NotEmpty(pragma.Diagnostics);
+        Assert.All(pragma.Diagnostics, error => Assert.True(error.IsSuppressed));
+        Assert.Empty(pragma.Files);
+
+        // A pragma that ends before the contract's name does not reach it.
+        var restored = Generated.Run($"#pragma warning disable {NoExporter.Id}\n#pragma warning restore {NoExporter.Id}\n" + Usings + source);
+        Assert.NotEmpty(restored.Diagnostics);
+        Assert.All(restored.Diagnostics, error => Assert.False(error.IsSuppressed));
+
+        var compilation = GeneratorCompilations.Create(Usings + source);
+        var options = Generated.Run(compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(NoExporter.Id, ReportDiagnostic.Suppress))));
+        Assert.Empty(options.Diagnostics);
+        Assert.Empty(options.Files);
+
+        var warning = Generated.Run(compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(NoExporter.Id, ReportDiagnostic.Warn))));
+        Assert.All(warning.Diagnostics, error => Assert.Equal(DiagnosticSeverity.Warning, error.Severity));
+        Assert.NotEmpty(warning.Diagnostics);
+    }
+
+    // ---- A contract with its exporter has no part in it.
+
+    private const string One = Usings + "namespace A;\n[OahuContract] public interface IOne { void Go(); IOahuState<int> Count { get; } }";
+
+    private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
+
+    private const string BrokenThree = Usings + "namespace C;\n[OahuContract] public interface IThree { int Count(); }";
+
+    [Fact]
+    public void A_contract_with_its_exporter_keeps_nothing_for_the_error_and_an_edit_that_moves_it_runs_nothing_again()
+    {
+        var first = Generated.Run(One, Two);
+
+        // A reading is the key of the name and the model, and no more.
+        Assert.Equal(
+            ["NameKey", "Model", "Refused"],
+            typeof(ContractReading).GetConstructors().Single().GetParameters().Select(parameter => parameter.Name));
+        var readings = Outputs<ContractReading>(first, ExporterGenerator.ReadingsStep);
+        Assert.Equal(2, readings.Count);
+        Assert.All(readings, reading =>
+        {
+            Assert.NotNull(reading.Model);
+            Assert.Null(reading.Refused);
+        });
+        Assert.Empty(Outputs<Refusal>(first, ExporterGenerator.RefusalsStep));
+        Assert.Empty(first.Diagnostics);
+
+        // Lines typed above the contract move its name, and a comment typed into it moves its members.
+        var edited = first.Input.ReplaceSyntaxTree(
+            first.Input.SyntaxTrees[0],
+            Parse(("// Moved.\n\n" + One).Replace("void Go();", "// A way to go.\n    void Go();"), first.Input.SyntaxTrees[0]));
+        var second = Generated.Run(edited, first.Driver);
+
+        Assert.Equal(
+            [IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Unchanged],
+            second.Reasons(ExporterGenerator.ReadingsStep));
+        Assert.All(second.Reasons(ExporterGenerator.ContractsStep), reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
+        Assert.Empty(Outputs<Refusal>(second, ExporterGenerator.RefusalsStep));
+
+        // Two outputs, one for each file. The output that reports the error has nothing to run for.
+        Assert.Equal([IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached], second.OutputReasons());
+        Assert.Empty(second.Diagnostics);
+        Assert.Equal(first.Files, second.Files);
+    }
+
+    [Fact]
+    public void While_a_contract_has_no_exporter_an_edit_reports_its_error_again_where_it_now_is_and_writes_no_file_again()
+    {
+        var first = Generated.Run(One, Two, BrokenThree, "namespace D; public static class Helper { }");
+        Assert.Equal(6, Assert.Single(first.Diagnostics).Location.GetLineSpan().StartLinePosition.Line + 1);
+
+        // An edit to a file with no contract in it: the error is in the new compilation's tree, and no file is written.
+        var elsewhere = first.Input.ReplaceSyntaxTree(
+            first.Input.SyntaxTrees[3], Parse("namespace D; public static class Helper { public static void More() { } }", first.Input.SyntaxTrees[3]));
+        var second = Generated.Run(elsewhere, first.Driver);
+
+        var again = Assert.Single(second.Diagnostics);
+        Assert.Contains(again.Location.SourceTree, second.Input.SyntaxTrees);
+        Assert.Equal(
+            [IncrementalStepRunReason.Cached],
+            second.Reasons(ExporterGenerator.RefusalsStep));
+        Assert.Equal(
+            [IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached],
+            FileOutputReasons(second));
+        Assert.Equal(first.Files, second.Files);
+
+        // Lines typed above the broken contract: the error moves with the contract's name.
+        var moved = second.Input.ReplaceSyntaxTree(
+            second.Input.SyntaxTrees[2], Parse("// Moved.\n\n" + BrokenThree, second.Input.SyntaxTrees[2]));
+        var third = Generated.Run(moved, second.Driver);
+
+        var after = Assert.Single(third.Diagnostics);
+        Assert.Same(third.Input.SyntaxTrees[2], after.Location.SourceTree);
+        Assert.Equal(8, after.Location.GetLineSpan().StartLinePosition.Line + 1);
+        Assert.Contains("at Source2.cs(8,46): ", after.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(
+            [IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached],
+            FileOutputReasons(third));
+
+        // The problem is fixed: the error goes, the contract gets its exporter, and the others' are not written again.
+        var fixedSource = third.Input.ReplaceSyntaxTree(
+            third.Input.SyntaxTrees[2], Parse(BrokenThree.Replace("int Count();", "void Count();"), third.Input.SyntaxTrees[2]));
+        var fourth = Generated.Run(fixedSource, third.Driver);
+
+        Assert.Empty(fourth.Diagnostics);
+        Assert.Equal(["OneExporter.g.cs", "ThreeExporter.g.cs", "TwoExporter.g.cs"], fourth.Files.Select(file => file.HintName).Order());
+        Assert.Equal(
+            [IncrementalStepRunReason.New, IncrementalStepRunReason.Cached, IncrementalStepRunReason.Cached],
+            FileOutputReasons(fourth).Order());
+    }
+
+    // ---- Helpers.
+
+    // A contract with as many problems as asked for, each a method that returns a value, one to a line from line 8.
+    private static string Broken(int problems) =>
+        Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n" +
+        string.Concat(Enumerable.Range(1, problems).Select(index => $"    int M{index}();\n")) + "}";
+
+    private static int Count(string text, string part)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(part, StringComparison.Ordinal); at >= 0; at = text.IndexOf(part, at + part.Length, StringComparison.Ordinal))
+            count++;
+        return count;
+    }
+
+    // Whether the quoted problem is this diagnostic of the analyzer's: its rule first, and its place and message last.
+    private static bool Quotes(string quoted, Diagnostic diagnostic)
+    {
+        var line = diagnostic.Location.GetMappedLineSpan();
+        return quoted.StartsWith(diagnostic.Id + " on ", StringComparison.Ordinal) &&
+            quoted.EndsWith(
+                $" at {line.Path}({line.StartLinePosition.Line + 1},{line.StartLinePosition.Character + 1}): " +
+                diagnostic.GetMessage(CultureInfo.InvariantCulture),
+                StringComparison.Ordinal);
+    }
+
+    private static List<INamedTypeSymbol> Contracts(CSharpCompilation compilation)
+    {
+        var contracts = new List<INamedTypeSymbol>();
+        if (ContractValues.Create(compilation) is not { } values)
+            return contracts;
+
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            var semantic = compilation.GetSemanticModel(tree);
+            foreach (var declaration in tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<InterfaceDeclarationSyntax>())
+            {
+                if (semantic.GetDeclaredSymbol(declaration, TestContext.Current.CancellationToken) is { } contract &&
+                    values.IsContract(contract) &&
+                    declaration.AttributeLists.Count > 0)
+                {
+                    contracts.Add(contract);
+                }
+            }
+        }
+
+        return contracts;
+    }
+
+    private static IReadOnlyList<T> Outputs<T>(Generated run, string step) =>
+        run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(step, out var runs)
+            ? [.. runs.SelectMany(stepRun => stepRun.Outputs).Select(output => output.Value).OfType<T>()]
+            : [];
+
+    // Why each output that wrote a file ran. The output that reports the error writes none.
+    private static IEnumerable<IncrementalStepRunReason> FileOutputReasons(Generated run) =>
+        run.Driver.GetRunResult().Results.Single().TrackedOutputSteps.Values
+            .SelectMany(runs => runs)
+            .Where(stepRun => stepRun.Inputs.All(input => input.Source.Outputs[input.OutputIndex].Value is ContractModel))
+            .SelectMany(stepRun => stepRun.Outputs).Select(output => output.Reason);
+
+    private static async Task<ImmutableArray<Diagnostic>> Analyzed(CSharpCompilation compilation) =>
+        await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+    private static SyntaxTree Parse(string source, SyntaxTree like) =>
+        CSharpSyntaxTree.ParseText(
+            source, (CSharpParseOptions)like.Options, like.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+}

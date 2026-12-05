@@ -20,7 +20,7 @@ internal static class ExporterEmitter
     public const string WarningsOff = "#pragma warning disable";
 
     /// <summary>The exporter's class name: the contract's native name, then <c>Exporter</c>.</summary>
-    public static string ClassName(ContractModel model) => model.NativeName + "Exporter";
+    public static string ClassName(ContractModel model) => NoExporter.Exporter(model.NativeName);
 
     /// <summary>The generated file's name. Native names differ within an assembly, ignoring case, so these do.</summary>
     public static string HintName(ContractModel model) => ClassName(model) + ".g.cs";

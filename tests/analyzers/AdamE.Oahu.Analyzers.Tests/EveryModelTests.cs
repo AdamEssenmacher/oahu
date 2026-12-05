@@ -49,7 +49,7 @@ public sealed class EveryModelTests
 
             // Run asserts that the generator threw nothing.
             var run = Generated.Run(read.Compilation);
-            Assert.Empty(run.Diagnostics);
+            Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
             if (read.HasErrors)
             {
                 fromSourceWithErrors += read.Models.Count;
@@ -93,7 +93,7 @@ public sealed class EveryModelTests
 
         var run = Generated.Run(read.Compilation);
 
-        Assert.Empty(run.Diagnostics);
+        Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
         Assert.Contains(run.Files, file => file.HintName == "GoodExporter.g.cs");
     }
 
