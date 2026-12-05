@@ -8,6 +8,41 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class DeliveryTurnTests
 {
+    [Theory]
+    [InlineData("the outermost native call")]
+    [InlineData("the turn")]
+    public void An_action_given_while_the_last_phase_of_a_delivery_runs_waits_for_the_end_of_the_turn_then_posted(string exit)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        void First()
+        {
+            log.Add("first");
+            host.Loop.WhenDelivered(() => log.Add("second"));
+        }
+
+        if (exit == "the turn")
+        {
+            // Posted work is a run, as a turn is.
+            host.Loop.Post(() => host.Loop.WhenDelivered(First));
+            host.Dispatcher.RunNext();
+        }
+        else
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            host.Loop.WhenDelivered(First);
+            host.Loop.ExitNativeCall(outermost);
+        }
+
+        // The second waits for the next such point, and the loop posts the turn that reaches it.
+        Assert.Equal(["first"], log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["first", "second"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     private readonly List<string> _log = [];
 
     [Fact]
@@ -111,7 +146,7 @@ public sealed class DeliveryTurnTests
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("100 rounds", fault.Message);
             Assert.Contains(nameof(LoggingEntry), fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
         }
     }
 
@@ -142,7 +177,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, host.Loop.QueuedCount);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("1,000,000 observer deliveries", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -168,7 +203,7 @@ public sealed class DeliveryTurnTests
         if (stateObservers == 2)
         {
             Assert.Single(host.Sink.Faults);
-            Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+            host.Sink.TakeEnd();
             return;
         }
 
@@ -246,7 +281,7 @@ public sealed class DeliveryTurnTests
             Assert.Empty(listObserver.Values);
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("1,000,000 observer deliveries", fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
             // Leave room for fault reporting while catching an array with a reference for every operation.
             Assert.True(allocated < 1_000_000, $"The turn allocated {allocated} bytes.");
             return;
@@ -340,7 +375,6 @@ public sealed class DeliveryTurnTests
 
         Assert.Equal(0, skipped.Count);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     // Queue 999,999 deliveries with room for one more observer callback in this turn.
@@ -379,7 +413,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(100, round);
         Assert.Equal(1, pending.Runs);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(failure, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -417,7 +451,6 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, pending.Runs);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     [Fact]
@@ -529,8 +562,7 @@ public sealed class DeliveryTurnTests
         // The turn posted for "a" runs nothing on the faulted loop, then the end of the app.
         host.Dispatcher.RunNext();
         Assert.Empty(_log);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
