@@ -682,7 +682,7 @@ public sealed class ValueCodeTests
         }
     }
 
-    private sealed class SampleExporter(ViewModel viewModel) : OahuExporter
+    private sealed class SampleExporter(ViewModel viewModel) : OahuExporter("ValueCodeViewModel", 0x56414C5545434F44UL)
     {
         /// <summary>Runs inside the codec of each stream, before it writes the value.</summary>
         public Action? Writing { get; set; }

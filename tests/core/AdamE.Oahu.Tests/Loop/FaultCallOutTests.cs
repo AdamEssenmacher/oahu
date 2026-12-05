@@ -1555,7 +1555,8 @@ public sealed class FaultCallOutTests
     }
 
     // An exporter of the streams it is given, numbered in order.
-    private sealed class Streams(Action<int>? writing, params IObservable<int>[] streams) : OahuExporter
+    private sealed class Streams(Action<int>? writing, params IObservable<int>[] streams)
+        : OahuExporter("Streams", 0x53545245414D5331UL)
     {
         public Streams(params IObservable<int>[] streams)
             : this(null, streams)

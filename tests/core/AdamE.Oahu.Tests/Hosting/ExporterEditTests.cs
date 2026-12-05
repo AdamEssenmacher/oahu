@@ -962,7 +962,7 @@ public sealed class ExporterEditTests
         public StateSource<int> Plain { get; } = new(0);
     }
 
-    private sealed class EditsExporter(ViewModel viewModel) : OahuExporter
+    private sealed class EditsExporter(ViewModel viewModel) : OahuExporter("EditsViewModel", 0x4544495453564D31UL)
     {
         protected override IDisposable? OpenStream(int stream) => stream switch
         {

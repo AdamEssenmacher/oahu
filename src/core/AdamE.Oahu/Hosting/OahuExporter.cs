@@ -8,9 +8,9 @@ namespace AdamE.Oahu.Hosting;
 /// </summary>
 /// <remarks>
 /// <para>
-/// An exporter for a contract derives from it and says only which stream a number names, in
-/// <see cref="OpenStream"/>, and which method or edit a member's number names and how its argument is read, in
-/// <see cref="CallMember"/>. This class holds the rules.
+/// An exporter for a contract derives from it and says only which contract it is for, by the name and the hash it
+/// gives the constructor, which stream a number names, in <see cref="OpenStream"/>, and which method or edit a
+/// member's number names and how its argument is read, in <see cref="CallMember"/>. This class holds the rules.
 /// </para>
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
@@ -61,14 +61,47 @@ public abstract class OahuExporter : IDisposable
     // the check of an earlier one. The loop runs them once that delivery has reached the screen.
     private Dictionary<int, Action>? _settling;
 
-    /// <summary>Creates an exporter that belongs to the calling thread's loop.</summary>
+    /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
+    /// <remarks>
+    /// The name is checked first, so a name that is not one is reported as that on any thread. Any hash is taken.
+    /// </remarks>
+    /// <param name="contractName">
+    /// The contract's native name: its interface's name without a leading <c>I</c> that an upper-case letter follows.
+    /// It is not empty, has only the letters <c>A</c> to <c>Z</c> and <c>a</c> to <c>z</c>, the digits <c>0</c> to
+    /// <c>9</c> and the underscore, and starts with a letter from <c>A</c> to <c>Z</c>.
+    /// </param>
+    /// <param name="contractHash">The contract's hash.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="contractName"/> is null.</exception>
+    /// <exception cref="ArgumentException"><paramref name="contractName"/> is not a native name.</exception>
     /// <exception cref="InvalidOperationException">The calling thread has no loop.</exception>
-    protected OahuExporter()
+    protected OahuExporter(string contractName, ulong contractHash)
     {
+        ArgumentNullException.ThrowIfNull(contractName);
+        if (!IsNativeName(contractName))
+        {
+            throw new ArgumentException(
+                $"\"{contractName}\" is not a contract's native name. A native name is not empty, has only the " +
+                "letters A to Z and a to z, the digits 0 to 9 and the underscore, and starts with a letter from A to Z.",
+                nameof(contractName));
+        }
+
+        ContractName = contractName;
+        ContractHash = contractHash;
         _loop = OahuLoop.ForCurrentThread
             ?? throw new InvalidOperationException(
                 "An exporter must be created on a thread that has an Oahu loop, and this thread has none.");
     }
+
+    /// <summary>
+    /// The native name of the contract this exporter is for: the contract interface's name without a leading
+    /// <c>I</c> that an upper-case letter follows.
+    /// </summary>
+    /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
+    public string ContractName { get; }
+
+    /// <summary>The hash of the contract this exporter is for.</summary>
+    /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
+    public ulong ContractHash { get; }
 
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;
@@ -313,6 +346,22 @@ public abstract class OahuExporter : IDisposable
             // each, and a cancellation is expected here as it is there.
             ReportEach(thrown);
         }
+    }
+
+    // The rule of a contract's native name, as the analyzer reports it for a contract: ASCII only, so that the name is
+    // one in every native language, and an upper-case first letter, as a type's name has.
+    private static bool IsNativeName(string name)
+    {
+        if (name.Length == 0 || !char.IsAsciiLetterUpper(name[0]))
+            return false;
+
+        foreach (var character in name)
+        {
+            if (!char.IsAsciiLetterOrDigit(character) && character != '_')
+                return false;
+        }
+
+        return true;
     }
 
     // Reports what a token's callbacks threw, in the order they threw. A token source linked to the screen's token

@@ -776,7 +776,8 @@ public sealed class ExporterTests
         }
     }
 
-    private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
+    private sealed class SampleExporter(SampleViewModel viewModel)
+        : OahuExporter("SampleViewModel", 0x53414D504C45564DUL)
     {
         protected override IDisposable? OpenStream(int stream) => stream switch
         {

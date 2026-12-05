@@ -992,7 +992,7 @@ public sealed class ExporterMemberTests
         }
     }
 
-    private sealed class MembersExporter(ViewModel viewModel) : OahuExporter
+    private sealed class MembersExporter(ViewModel viewModel) : OahuExporter("MembersViewModel", 0x4D454D4245525331UL)
     {
         public void CallOutside() => Call(NoValue, viewModel.Increment);
 
