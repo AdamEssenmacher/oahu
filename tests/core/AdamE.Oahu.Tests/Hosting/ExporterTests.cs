@@ -1,3 +1,4 @@
+using System.Globalization;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -17,6 +18,10 @@ public sealed class ExporterTests
     private const int Other = 6;
     private const int Custom = 7;
     private const int Replays = 8;
+    private const int NoSource = 9;
+    private const int NoList = 10;
+    private const int NoWriter = 11;
+    private const int NoRowWriter = 12;
 
     [Fact]
     public void Subscribing_to_a_state_sends_its_value_before_the_call_returns()
@@ -433,6 +438,10 @@ public sealed class ExporterTests
     [InlineData("twice")]
     [InlineData("unknown")]
     [InlineData("null")]
+    [InlineData("no source")]
+    [InlineData("no list")]
+    [InlineData("no writer")]
+    [InlineData("no row writer")]
     [InlineData("before connect")]
     [InlineData("after dispose")]
     [InlineData("connect twice")]
@@ -456,6 +465,18 @@ public sealed class ExporterTests
             case "null":
                 screen.Exporter.Subscribe(Null);
                 break;
+            case "no source":
+                screen.Exporter.Subscribe(NoSource);
+                break;
+            case "no list":
+                screen.Exporter.Subscribe(NoList);
+                break;
+            case "no writer":
+                screen.Exporter.Subscribe(NoWriter);
+                break;
+            case "no row writer":
+                screen.Exporter.Subscribe(NoRowWriter);
+                break;
             case "before connect":
                 screen.Exporter.Subscribe(Count);
                 break;
@@ -476,12 +497,150 @@ public sealed class ExporterTests
                 break;
         }
 
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.Single(host.Sink.Faults);
         if (rule != "twice")
         {
             Assert.Equal(0, screen.Exporter.SubscribedCount);
             Assert.Empty(screen.Sink.Messages);
         }
+
+        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number the
+        // contract's exporter does not know, and a stream it opens nothing for, are both a null from OpenStream.
+        var expected = rule switch
+        {
+            "twice" => $"Stream {Count} is subscribed already.",
+            "unknown" => "OpenStream returned null for stream 99: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
+                "the exporter opened nothing for it.",
+            "no source" => $"Stream {NoSource} has no source: the view model's stream is null. A stream of a contract " +
+                "is never null.",
+            "no list" => $"Stream {NoList} has no source: the view model's keyed list is null. A stream of a contract " +
+                "is never null.",
+            "no writer" => $"Stream {NoWriter} has no writer: the exporter gave Forward a null one.",
+            "no row writer" => $"Stream {NoRowWriter} has no writer: the exporter gave ForwardList a null one.",
+            "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
+            "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
+            "connect twice" => "The exporter already has its sink. A screen has one sink.",
+            "connect null" => "The exporter was connected with a null sink. A screen has one sink.",
+            "connect after dispose" => "The exporter was connected after it was disposed.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
+    }
+
+    // A stream's number comes from the native side, so it can be negative, and .NET formats a negative number with
+    // the current culture's sign. Reading the culture is the app's code: here it throws, as it could block.
+    [Theory]
+    [InlineData("twice", "a stream")]
+    [InlineData("unknown", "nothing")]
+    [InlineData("no source", "no source")]
+    [InlineData("no list", "no list")]
+    [InlineData("no writer", "no writer")]
+    [InlineData("no row writer", "no row writer")]
+    [InlineData("after dispose", "a stream")]
+    [InlineData("completes", "a stream")]
+    [InlineData("fails", "a stream")]
+    public void A_fault_that_names_a_negative_stream_is_written_without_reading_the_apps_culture(string rule, string opens)
+    {
+        using var host = new LoopHarness();
+        var stream = new InlineStream();
+        var exporter = new AnyNumberExporter(opens, stream);
+        exporter.Connect(new RecordingSink());
+        if (rule is "twice" or "completes" or "fails")
+            exporter.Subscribe(-9);
+        if (rule == "after dispose")
+            exporter.Dispose();
+
+        var culture = CultureInfo.CurrentCulture;
+        var uiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentCulture = new UnreadableCulture();
+        CultureInfo.CurrentUICulture = new UnreadableCulture();
+        Exception? escaped;
+        try
+        {
+            escaped = Record.Exception(() =>
+            {
+                switch (rule)
+                {
+                    case "completes":
+                        stream.Complete();
+                        break;
+                    case "fails":
+                        stream.Fail(new InvalidOperationException("The stream broke."));
+                        break;
+                    default:
+                        exporter.Subscribe(-9);
+                        break;
+                }
+            });
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+            CultureInfo.CurrentUICulture = uiCulture;
+        }
+
+        Assert.Null(escaped);
+        var expected = rule switch
+        {
+            "twice" => "Stream -9 is subscribed already.",
+            "unknown" => "OpenStream returned null for stream -9: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "no source" => "Stream -9 has no source: the view model's stream is null. A stream of a contract is never " +
+                "null.",
+            "no list" => "Stream -9 has no source: the view model's keyed list is null. A stream of a contract is " +
+                "never null.",
+            "no writer" => "Stream -9 has no writer: the exporter gave Forward a null one.",
+            "no row writer" => "Stream -9 has no writer: the exporter gave ForwardList a null one.",
+            "after dispose" => "Stream -9 was subscribed after the exporter was disposed.",
+            "completes" => "Stream -9 completed. A stream of a contract never completes.",
+            "fails" => "Stream -9 failed. A stream of a contract never fails.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Forwarding_outside_OpenStream_is_thrown_to_the_code_that_called_and_is_no_fault(bool withSource)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // No call from the native side is in progress to end, so nothing would raise a fault thrown here: the caller
+        // is told, whatever else is wrong with what it passed.
+        var forward = Record.Exception(() => screen.Exporter.ForwardOutsideOpenStream(withSource));
+        var forwardList = Record.Exception(() => screen.Exporter.ForwardListOutsideOpenStream(withSource));
+
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forward).Message);
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forwardList).Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+    }
+
+    [Fact]
+    public void A_rule_the_exporter_checks_ends_the_app_with_the_message_Oahu_wrote()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // A sink that throws has the loop end the process itself, with the message the default end gives the fault.
+        host.Sink.Throws = true;
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Equal(
+            [
+                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} is subscribed already. " +
+                "The fault sink threw System.InvalidOperationException as it handled it.",
+            ],
+            host.FailFasts);
     }
 
     [Fact]
@@ -737,13 +896,13 @@ public sealed class ExporterTests
     {
         public const int UnsubscribesWhileWriting = 77;
 
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteString(value)),
             Rows => ForwardList(stream, viewModel.Rows, WriteRow),
             Held => Forward(stream, viewModel.Held, static (writer, value) => writer.WriteString(value)),
-            Null => null!,
+            Null => null,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
             Custom => Forward(stream, viewModel.Custom, (writer, value) =>
@@ -753,8 +912,47 @@ public sealed class ExporterTests
                 writer.WriteCount(value);
             }),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
-            _ => throw UnknownStream(stream),
+            NoSource => Forward<int>(stream, null!, static (writer, value) => writer.WriteInt(value)),
+            NoList => ForwardList<Row>(stream, null!, WriteRow),
+            NoWriter => Forward(stream, viewModel.Count, null!),
+            NoRowWriter => ForwardList(stream, viewModel.Rows, null!),
+            _ => null,
         };
+
+        public IDisposable ForwardOutsideOpenStream(bool withSource) =>
+            Forward(Count, withSource ? viewModel.Count : null!, static (writer, value) => writer.WriteInt(value));
+
+        public IDisposable ForwardListOutsideOpenStream(bool withList) =>
+            ForwardList(Rows, withList ? viewModel.Rows : null!, WriteRow);
+    }
+
+    // Opens any number it is asked for, a negative one too, as the one thing it is made to open.
+    private sealed class AnyNumberExporter(string opens, InlineStream source) : OahuExporter
+    {
+        protected override IDisposable? OpenStream(int stream) => opens switch
+        {
+            "a stream" => Forward(stream, source, WriteInt),
+            "no source" => Forward<int>(stream, null!, WriteInt),
+            "no list" => ForwardList<Row>(stream, null!, WriteRow),
+            "no writer" => Forward(stream, source, null!),
+            "no row writer" => ForwardList(stream, new KeyedListSource<Row>(), null!),
+            _ => null,
+        };
+
+        private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
+    }
+
+    // A culture of the app's whose number format cannot be read.
+    private sealed class UnreadableCulture() : CultureInfo(string.Empty)
+    {
+        public override NumberFormatInfo NumberFormat
+        {
+            get => throw new InvalidOperationException("The culture's number format was read.");
+            set => throw new InvalidOperationException("The culture's number format was set.");
+        }
+
+        public override object? GetFormat(Type? formatType) =>
+            throw new InvalidOperationException("The culture's format was read.");
     }
 
     private sealed class RecordingSink : IOahuSink

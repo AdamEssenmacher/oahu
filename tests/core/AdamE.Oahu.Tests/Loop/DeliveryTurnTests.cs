@@ -111,7 +111,7 @@ public sealed class DeliveryTurnTests
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("100 rounds", fault.Message);
             Assert.Contains(nameof(LoggingEntry), fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
         }
     }
 
@@ -142,7 +142,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, host.Loop.QueuedCount);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("1,000,000 observer deliveries", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -168,7 +168,7 @@ public sealed class DeliveryTurnTests
         if (stateObservers == 2)
         {
             Assert.Single(host.Sink.Faults);
-            Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+            host.Sink.TakeEnd();
             return;
         }
 
@@ -246,7 +246,7 @@ public sealed class DeliveryTurnTests
             Assert.Empty(listObserver.Values);
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("1,000,000 observer deliveries", fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
             // Leave room for fault reporting while catching an array with a reference for every operation.
             Assert.True(allocated < 1_000_000, $"The turn allocated {allocated} bytes.");
             return;
@@ -291,6 +291,58 @@ public sealed class DeliveryTurnTests
         using var nextList = rows.Subscribe(listObserver);
         Assert.Equal([42], stateObserver.Values);
         Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(listObserver.Values));
+    }
+
+    // Raising the limit's fault records its stack trace first, and on CoreCLR that reads the UI culture, which is the
+    // app's code. When that throws, the subscribe throws it to its caller, who gets no subscription to dispose.
+    [Theory]
+    [InlineData("a state source")]
+    [InlineData("a derived state")]
+    [InlineData("a keyed list")]
+    public void A_subscribe_that_throws_as_its_replay_reaches_the_delivery_limit_leaves_nothing_subscribed(string source)
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var state = new StateSource<int>(42);
+        var doubled = OahuState.Derive(state, value => value * 2);
+        var rows = new KeyedListSource<Row>();
+        var stateObserver = new RecordingObserver<int>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        IDisposable Subscribe() => source switch
+        {
+            "a state source" => state.Subscribe(stateObserver),
+            "a derived state" => doubled.Subscribe(stateObserver),
+            _ => rows.Subscribe(listObserver),
+        };
+        Exception? thrown = null;
+        var lastAllowed = new EventSource<int>();
+        lastAllowed.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            thrown = UnnamedCulture.Run(() => Subscribe());
+        }));
+        lastAllowed.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        if (thrown is null)
+        {
+            // A runtime that records the stack trace without the UI culture raises the fault, and nothing is thrown.
+            Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
+            return;
+        }
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("The culture's name was read.", thrown.Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, state.WatcherCount);
+
+        // The next turn has a new allowance, and nothing is left to receive what it delivers.
+        state.Set(43);
+        rows.Apply([new ListOp<Row>.Insert(0, new Row("a", "A"))]);
+        host.Dispatcher.RunPosted();
+        Assert.Empty(stateObserver.Values);
+        Assert.Empty(listObserver.Values);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -340,7 +392,6 @@ public sealed class DeliveryTurnTests
 
         Assert.Equal(0, skipped.Count);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     // Queue 999,999 deliveries with room for one more observer callback in this turn.
@@ -379,7 +430,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(100, round);
         Assert.Equal(1, pending.Runs);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(failure, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -417,7 +468,6 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, pending.Runs);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     [Fact]
@@ -526,11 +576,10 @@ public sealed class DeliveryTurnTests
         Assert.Equal(caught.Message, fault.Message);
         Assert.Empty(_log);
 
-        // The turn posted for "a" runs nothing on the faulted loop, then the end of the app.
+        // The turn posted for "a" runs nothing on the faulted loop. The sink had the fault where it was raised.
         host.Dispatcher.RunNext();
         Assert.Empty(_log);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Globalization;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -14,8 +15,8 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// It belongs to the loop of the thread that creates it, and is used on that thread only. No call the native side
 /// makes throws: whatever goes wrong in <see cref="Connect"/>, <see cref="Subscribe"/> or <see cref="Unsubscribe"/>
-/// is a fault, reported through the loop, and the call returns. One exception does pass through such a call: the end
-/// of the app that the loop posted after a fault, if a run loop pumped inside the call runs it there.
+/// is a fault, reported through the loop, and the call returns. A rule the exporter checks itself is reported as an
+/// <see cref="OahuFaultException"/> whose message says which rule was broken.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
@@ -58,14 +59,18 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ArgumentNullException.ThrowIfNull(sink);
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
+            // the default end of the app prints the message only of that type.
+            if (sink is null)
+                throw new OahuFaultException("The exporter was connected with a null sink. A screen has one sink.");
+            if (_disposed)
+                throw new OahuFaultException("The exporter was connected after it was disposed.");
             if (_sink is not null)
-                throw new InvalidOperationException("The exporter already has its sink. A screen has one sink.");
+                throw new OahuFaultException("The exporter already has its sink. A screen has one sink.");
 
             _sink = sink;
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -95,11 +100,12 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_disposed)
+                throw new OahuFaultException($"Stream {Number(stream)} was subscribed after the exporter was disposed.");
             if (_sink is null)
-                throw new InvalidOperationException("The exporter has no sink yet. Connect it before subscribing.");
+                throw new OahuFaultException("The exporter has no sink yet. Connect it before subscribing.");
             if (_subscriptions.ContainsKey(stream))
-                throw new InvalidOperationException($"Stream {stream} is subscribed already.");
+                throw new OahuFaultException($"Stream {Number(stream)} is subscribed already.");
 
             // Registered before the stream is opened, so that the native side can unsubscribe during the replay.
             var subscription = new Subscription();
@@ -109,7 +115,9 @@ public abstract class OahuExporter : IDisposable
             try
             {
                 var opened = OpenStream(stream)
-                    ?? throw new InvalidOperationException($"OpenStream returned null for stream {stream}.");
+                    ?? throw new OahuFaultException(
+                        $"OpenStream returned null for stream {Number(stream)}: the contract has no stream with that " +
+                        "number, or the exporter opened nothing for it.");
                 subscription.Opened(opened);
             }
             catch
@@ -124,7 +132,7 @@ public abstract class OahuExporter : IDisposable
                 _opening = outer;
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -147,7 +155,7 @@ public abstract class OahuExporter : IDisposable
             if (_subscriptions.Remove(stream, out var subscription))
                 subscription.Stop();
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -187,7 +195,7 @@ public abstract class OahuExporter : IDisposable
             {
                 subscription.Stop();
             }
-            catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+            catch (Exception fault)
             {
                 // The others are still ended.
                 _loop.RaiseFault(fault);
@@ -197,12 +205,17 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Opens the stream a number names, with <see cref="Forward"/> or <see cref="ForwardList"/>.</summary>
     /// <param name="stream">The stream's number in its contract.</param>
-    /// <returns>What <see cref="Forward"/> or <see cref="ForwardList"/> returned.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">The number names no stream: throw <see cref="UnknownStream"/>.</exception>
-    protected abstract IDisposable OpenStream(int stream);
+    /// <returns>
+    /// What <see cref="Forward"/> or <see cref="ForwardList"/> returned, or <see langword="null"/> when the number
+    /// names no stream of the contract. <see cref="Subscribe"/> raises the fault for that.
+    /// </returns>
+    protected abstract IDisposable? OpenStream(int stream);
 
     /// <summary>Subscribes to a state, an editable or events, and sends each value it delivers to the sink.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="source"/> or <paramref name="write"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The stream's value type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="source">The view model's stream.</param>
@@ -210,13 +223,22 @@ public abstract class OahuExporter : IDisposable
     /// <returns>The subscription, for <see cref="OpenStream"/> to return.</returns>
     protected IDisposable Forward<T>(int stream, IObservable<T> source, Action<OahuWriter, T> write)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(write);
-        return source.Subscribe(new ValueObserver<T>(this, Opening(), stream, write));
+        // First, so that outside OpenStream the caller is told that: no call from the native side is in progress there
+        // to raise a fault thrown here.
+        var subscription = Opening();
+        if (source is null)
+            throw NoSource(stream, "stream");
+        if (write is null)
+            throw NoWriter(stream, nameof(Forward));
+
+        return source.Subscribe(new ValueObserver<T>(this, subscription, stream, write));
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
-    /// <remarks>Called from <see cref="OpenStream"/> only.</remarks>
+    /// <remarks>
+    /// Called from <see cref="OpenStream"/> only. A null <paramref name="list"/> or <paramref name="writeRow"/> is a
+    /// fault that names the stream, which <see cref="Subscribe"/> raises: a stream of a contract is never null.
+    /// </remarks>
     /// <typeparam name="T">The list's row type.</typeparam>
     /// <param name="stream">The stream's number, as <see cref="OpenStream"/> received it.</param>
     /// <param name="list">The view model's keyed list.</param>
@@ -225,19 +247,32 @@ public abstract class OahuExporter : IDisposable
     protected IDisposable ForwardList<T>(int stream, IOahuKeyedList<T> list, Action<OahuWriter, T> writeRow)
         where T : IOahuKeyed
     {
-        ArgumentNullException.ThrowIfNull(list);
-        ArgumentNullException.ThrowIfNull(writeRow);
-        return list.Subscribe(new BatchObserver<T>(this, Opening(), stream, writeRow));
-    }
+        var subscription = Opening();
+        if (list is null)
+            throw NoSource(stream, "keyed list");
+        if (writeRow is null)
+            throw NoWriter(stream, nameof(ForwardList));
 
-    /// <summary>The exception <see cref="OpenStream"/> throws for a number that names no stream.</summary>
-    /// <param name="stream">The number.</param>
-    /// <returns>The exception to throw.</returns>
-    protected static ArgumentOutOfRangeException UnknownStream(int stream) =>
-        new(nameof(stream), stream, "The contract has no stream with this number.");
+        return list.Subscribe(new BatchObserver<T>(this, subscription, stream, writeRow));
+    }
 
     private Subscription Opening() =>
         _opening ?? throw new InvalidOperationException("Forward and ForwardList are called from OpenStream only.");
+
+    // The faults for a null given to Forward or ForwardList. They are thrown inside OpenStream, where Subscribe raises
+    // whatever is thrown, and only a fault of Oahu's own type has its message printed when the app ends: the type of
+    // an ArgumentNullException alone says neither the rule nor the stream.
+    private static OahuFaultException NoSource(int stream, string kind) =>
+        new($"Stream {Number(stream)} has no source: the view model's {kind} is null. A stream of a contract is " +
+            "never null.");
+
+    private static OahuFaultException NoWriter(int stream, string method) =>
+        new($"Stream {Number(stream)} has no writer: the exporter gave {method} a null one.");
+
+    // A number as a fault's message shows it, written without the app's culture. The native side sends the number,
+    // so it can be negative, and .NET formats a negative number with the current culture's sign. Reading the culture
+    // is the app's code, which can throw or block: it has no place where a fault is being raised.
+    private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     // Checks the thread and marks the start of a call from the native side. False when the caller is on another
     // thread: the check reported that fault, and the call does nothing.
@@ -293,7 +328,7 @@ public abstract class OahuExporter : IDisposable
                 _writers.Push(writer);
             }
         }
-        catch (Exception fault) when (!_loop.IsEndOfApp(fault))
+        catch (Exception fault)
         {
             _loop.RaiseFault(fault);
         }
@@ -302,8 +337,8 @@ public abstract class OahuExporter : IDisposable
     private void StreamEnded(int stream, Exception? error) =>
         _loop.RaiseFault(new OahuFaultException(
             error is null
-                ? $"Stream {stream} completed. A stream of a contract never completes."
-                : $"Stream {stream} failed. A stream of a contract never fails.",
+                ? $"Stream {Number(stream)} completed. A stream of a contract never completes."
+                : $"Stream {Number(stream)} failed. A stream of a contract never fails.",
             error ?? new InvalidOperationException("The stream called OnCompleted.")));
 
     private interface IEncoder<T>

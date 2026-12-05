@@ -60,11 +60,14 @@ internal interface IOahuReleasing
     /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
     void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
 
+    /// <summary>The release is over: every input has been released.</summary>
+    void Released();
+
     /// <summary>
-    /// The release is over: every input has been released, or, if not <paramref name="completed"/>, the loop's end
-    /// of the app interrupted it and what was not released stays watched.
+    /// An exception left the release before it was over. The state is no longer releasing, and keeps what it had not
+    /// released, for its next release to go on with. It must not throw.
     /// </summary>
-    void Released(bool completed);
+    void Abandoned();
 }
 
 /// <summary>What watching a state of Oahu's own, or subscribing to one, returned.</summary>
@@ -157,6 +160,10 @@ internal static class StateWatch
         var releasing = t_releasing ??= [];
         var outer = releasing.Count;
         releasing.Add(new Releasing(state, inputs));
+
+        // No rule of Oahu's has an exception leave this loop: what an input's own code throws is a fault, raised where
+        // it is caught, and a fault unwinds nothing. What nobody expects still can, such as running out of memory as
+        // the list grows.
         try
         {
             while (releasing.Count > outer)
@@ -165,7 +172,7 @@ internal static class StateWatch
                 if (innermost.Next == innermost.Inputs.Length)
                 {
                     releasing.RemoveAt(releasing.Count - 1);
-                    innermost.State.Released(completed: true);
+                    innermost.State.Released();
                     continue;
                 }
 
@@ -178,13 +185,15 @@ internal static class StateWatch
         }
         finally
         {
-            // Only the loop's end of the app leaves by an exception. What it interrupted keeps the inputs it had not
-            // released.
+            // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
+            // those states and their inputs for as long as the thread lives, and a release this one runs inside would
+            // go on with them as its own. Each is told that its release was left, innermost first, so that it does not
+            // stay busy for good. It is not told that the release is over, as it is not.
             while (releasing.Count > outer)
             {
-                var interrupted = releasing[^1];
+                var left = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
-                interrupted.State.Released(completed: false);
+                left.State.Abandoned();
             }
         }
     }

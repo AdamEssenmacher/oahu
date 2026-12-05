@@ -92,8 +92,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// The source is not bound and the calling thread has no loop. Nothing is subscribed.
     /// </exception>
     /// <exception cref="OahuFaultException">
-    /// The source is bound and the caller is not on its loop's thread; or the observer ran the loop's end of the app
-    /// as it received the current value. Nothing is subscribed.
+    /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
+    /// subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 

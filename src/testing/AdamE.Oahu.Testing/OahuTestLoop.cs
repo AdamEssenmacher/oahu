@@ -65,14 +65,20 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>Runs queued work, including work it queues, until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
     public void RunPosted() => Run(() => { });
 
     /// <summary>Calls <paramref name="action"/> as the UI thread, then runs queued work until the queue is empty.</summary>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -99,7 +105,10 @@ public sealed class OahuTestLoop : IDisposable
     /// does not wait for it and does not see it fail. If the run ends early, it stops waiting for the task and leaves
     /// the task itself running.
     /// </remarks>
-    /// <exception cref="OahuFaultException">The run reached the posted end of the app or its deadline with a loop fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted. The run throws the loop's first fault once it has run the work that was queued before the
+    /// fault was raised, or at its deadline.
+    /// </exception>
     /// <exception cref="TimeoutException">The run reached <see cref="RunTimeout"/> without a loop fault.</exception>
     /// <exception cref="InvalidOperationException">Called on another thread, or inside a run.</exception>
     /// <exception cref="ObjectDisposedException">The test loop is over.</exception>
@@ -339,22 +348,21 @@ public sealed class OahuTestLoop : IDisposable
         // An incomplete await can retain this context after Finish or Dispose.
         public void Detach() => _owner = null;
 
-        // Set by ReportFault on the thread it is called on: the loop posts the end of the app for that fault on the same
-        // thread, right after the sink returns.
-        [ThreadStatic]
-        private static bool t_endOfAppIsNext;
-
-        // Always true, and never throws, so that the loop never ends the process: after the end, the work is dropped.
+        // Always true, and never throws: after the end, the work is dropped.
         public bool TryPost(Action action)
         {
-            var endOfApp = t_endOfAppIsNext;
-            t_endOfAppIsNext = false;
-            var testLoop = _owner;
-            testLoop?.Enqueue(endOfApp ? testLoop.ThrowFirstFault : action);
+            _owner?.Enqueue(action);
             return true;
         }
 
-        public void ReportFault(Exception exception) => t_endOfAppIsNext = true;
+        // A test's process goes on after a fault. The end of the app is queued instead, behind the work already
+        // queued, and the run that reaches it throws the loop's first fault to the test, from the run and never
+        // through the code that raised the fault.
+        public void HandleFatalFault(Exception cause)
+        {
+            var testLoop = _owner;
+            testLoop?.Enqueue(testLoop.ThrowFirstFault);
+        }
 
         public override void Post(SendOrPostCallback d, object? state) => _owner?.Enqueue(() => d(state));
 

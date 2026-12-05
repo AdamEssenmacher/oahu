@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 
@@ -53,36 +54,26 @@ namespace AdamE.Oahu.Hosting;
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
 /// the work does not run. The limits on delivery turns can also raise faults as described above.
-/// The loop reports each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, and then
-/// posts the end of the app to its thread: an action that throws an <see cref="OahuFaultException"/> whose
-/// <see cref="Exception.InnerException"/> is the fault, with that exception's stack trace untouched. If the sink
-/// throws, the inner exception is an <see cref="AggregateException"/> of the fault and what the sink threw, and the
-/// end of the app is posted all the same. A running turn does not catch the end of the app as a new fault: if an
-/// entry pumps a nested run loop, such as a modal dialog, and the end of the app runs and throws there, it goes on out
-/// of the turn.
+/// The loop hands each fault once to its <see cref="IOahuFaultSink"/>, on the thread where it was raised, by calling
+/// <see cref="IOahuFaultSink.HandleFatalFault"/> with the fault, its stack trace untouched, before it reads anything
+/// of the fault's own. The thread is a foreground thread during that call, so the app's main thread returning does
+/// not end the process first. In an app that call ends the process there and then, and does not return. Nothing is
+/// posted and nothing is thrown, so a fault unwinds nothing: not the loop, not the app's code, and not the native code
+/// that called in. If the sink throws, the loop ends the process itself, with a fail-fast that names the fault's type
+/// and what the sink threw. So a fault on a loop that has stopped, as it does while an app shuts down, still ends the
+/// process.
 /// </para>
 /// <para>
-/// If the end of the app cannot be posted, because the dispatcher refuses it, throws, or runs it inside
-/// <see cref="IOahuDispatcher.TryPost"/>, the loop ends the process from a new foreground thread: it raises
-/// <see cref="AppDomain.UnhandledException"/> with the end of the app, through
-/// <see cref="ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(object)"/>, so that crash reporters see Oahu's
-/// message, and then calls <see cref="Environment.FailFast(string, Exception)"/>, even if raising the event threw. An
-/// app's own <see cref="ExceptionHandling.SetUnhandledExceptionHandler"/> cannot keep the process running there. If
-/// that thread cannot be started, the loop calls <see cref="Environment.FailFast(string, Exception)"/> at once. So a
-/// fault on a loop that has stopped, as it does while an app shuts down, still ends the process.
-/// </para>
-/// <para>
-/// A turn that faults at any delivery limit drops its remaining entries. For other faults, the running turn
-/// continues with the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
-/// This holds even if the platform marks the end of the app as handled.
+/// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. A turn
+/// that faults at any delivery limit drops its remaining entries. For other faults, the running turn continues with
+/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
 /// fault, or inspect a diagnostic with <see cref="GetFirstFault"/> and <see cref="IsFirstFaultDiagnostic"/>. All
 /// other operations run on the loop's thread. When posting work or reporting a fault from another thread, the loop
 /// calls the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and <see cref="IOahuDispatcher.TryPost"/> and the
-/// sink's <see cref="IOahuFaultSink.ReportFault"/> as needed. If it cannot post the end of the app, it starts a
-/// thread to end the process. The loop takes no lock of its own on these paths.
+/// sink's <see cref="IOahuFaultSink.HandleFatalFault"/> as needed. The loop takes no lock of its own on these paths.
 /// </para>
 /// <para>
 /// The loop installs no <see cref="SynchronizationContext"/>. Where code after an <see langword="await"/> resumes is
@@ -114,8 +105,6 @@ public sealed class OahuLoop : IDisposable
         "usual cause is a platform API that runs the action at once when called on the UI thread, such as MAUI's " +
         "MainThread.BeginInvokeOnMainThread or Android's Activity.RunOnUiThread.";
 
-    private const string LastResortThreadName = "Oahu fault";
-
     // The bits of _state. Any bit set means the loop takes no more work and runs no more turns.
     private const int Stopped = 1;
     private const int Faulted = 2;
@@ -125,10 +114,8 @@ public sealed class OahuLoop : IDisposable
     private const int MaxObserverDeliveries = 1_000_000;
     private const int MaxQueuedKeyedListOperations = 1_000_000;
 
-    // The values of the entries in _reported: a fault, or an end of the app this loop made, which counts as reported
-    // too. Static objects, so that a reported exception does not keep a loop alive.
+    // The value of each entry in _reported. A static object, so that a reported exception does not keep a loop alive.
     private static readonly object s_reportedMark = new();
-    private static readonly object s_endOfAppMark = new();
 
     // The loop of the calling thread, if it has one. It may be a loop disposed from another thread, which
     // ForCurrentThread and the constructor treat as none.
@@ -168,9 +155,8 @@ public sealed class OahuLoop : IDisposable
     // Diagnostics carry this identity so that keeping one does not keep its issuing loop alive.
     private readonly object _diagnosticOrigin = new();
 
-    // The cause is published before formatting or host callbacks. Its completed report can arrive after another's.
+    // The first fault raised, set before the sink is called.
     private Exception? _firstCause;
-    private OahuFaultException? _firstEnd;
 
     // Read and written on the loop's thread only. _turnRunning is true while a run, of a turn or of posted work, is in
     // progress.
@@ -197,8 +183,8 @@ public sealed class OahuLoop : IDisposable
     /// keeps them for its lifetime. One object may implement both.
     /// </para>
     /// </remarks>
-    /// <param name="dispatcher">The thread the loop serves, and where it posts its turns and the end of the app.</param>
-    /// <param name="faultSink">Where the loop reports faults.</param>
+    /// <param name="dispatcher">The thread the loop serves, and where it posts its turns.</param>
+    /// <param name="faultSink">Where the loop reports faults, and what ends the app after one.</param>
     /// <exception cref="ArgumentNullException"><paramref name="dispatcher"/> or <paramref name="faultSink"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The calling thread already has a loop that is not disposed, is already creating one, or is not the thread
@@ -260,20 +246,17 @@ public sealed class OahuLoop : IDisposable
     /// never faulted. Any thread.
     /// </summary>
     /// <remarks>
-    /// The inner exception is the original cause while the report is in progress. Once reporting has completed,
-    /// the diagnostic includes the end-of-app message, any failure of the fault sink, and any failure to post the
-    /// termination action. Each call returns a fresh exception for the caller. Inspecting it leaves the fault and its
-    /// posted termination action untouched.
+    /// Its message names the type of the first fault, and its inner exception is that fault, from the moment it is
+    /// raised. Each call returns a fresh exception for the caller. Inspecting it leaves the fault untouched.
     /// </remarks>
     public OahuFaultException? GetFirstFault()
     {
         if (!Is(Faulted))
             return null;
 
-        var end = Volatile.Read(ref _firstEnd);
-        return new OahuFaultException(
-            end?.Message ?? "An Oahu fault ended the app while its report was in progress.",
-            end?.InnerException ?? Volatile.Read(ref _firstCause)!)
+        // Set before the Faulted bit.
+        var cause = Volatile.Read(ref _firstCause)!;
+        return new OahuFaultException(EndMessage(cause), cause)
         {
             DiagnosticOrigin = _diagnosticOrigin,
         };
@@ -313,7 +296,7 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop, and subsequent
-    // deliveries follow the turn's usual rules. Only this loop's end of the app goes out through the callback.
+    // deliveries follow the turn's usual rules. Nothing an observer throws goes out through this.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
         // A replay callback reached by posted work, or inside a native call, spends the same allowance as the drain
@@ -324,7 +307,7 @@ public sealed class OahuLoop : IDisposable
         {
             observer.OnNext(value);
         }
-        catch (Exception fault) when (!IsEndOfApp(fault))
+        catch (Exception fault)
         {
             RaiseFault(fault);
         }
@@ -370,18 +353,11 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
-    /// How the loop ends the process from a new thread when the end of the app cannot be posted. The default starts
-    /// the thread that <see cref="CreateLastResortThread"/> makes. Only the core's tests replace it, to see that it was
-    /// called.
+    /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
+    /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
+    /// was called.
     /// </summary>
-    internal Action<OahuFaultException> EndOnNewThread { get; set; } = EndOnNewThreadByDefault;
-
-    /// <summary>
-    /// How the loop ends the process when it cannot start the thread for <see cref="EndOnNewThread"/>, or when
-    /// reporting a fault went wrong in a way it does not expect: <see cref="Environment.FailFast(string, Exception)"/>.
-    /// Only the core's tests replace it, to see that it was called.
-    /// </summary>
-    internal Action<string, Exception> FailFast { get; set; } = Environment.FailFast;
+    internal Action<string> FailFast { get; set; } = Environment.FailFast;
 
     /// <summary>
     /// Ends the loop, and frees its thread for another loop.
@@ -595,9 +571,9 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Raises a fault: faults the loop, reports the fault to the sink, unless it was reported already, then posts the
-    /// end of the app, or ends the process from a new thread if it cannot be posted. Any thread; it takes no lock of
-    /// its own. Nothing escapes it but the <see cref="ArgumentNullException"/> for a null fault.
+    /// Raises a fault: faults the loop and, unless the fault was raised already, hands it to the sink, which ends the
+    /// app. In an app it does not return. Any thread; it takes no lock of its own. Nothing escapes it but the
+    /// <see cref="ArgumentNullException"/> for a null fault.
     /// </summary>
     internal void RaiseFault(Exception fault)
     {
@@ -616,59 +592,67 @@ public sealed class OahuLoop : IDisposable
         }
         catch (Exception unexpected)
         {
-            // Report catches what the sink and the dispatcher throw, so only something like running out of memory
-            // gets here. The fault must still end the app, and the caller must not be thrown something it did not do.
+            // Report catches what the sink throws, so only something like running out of memory gets here. The fault
+            // must still end the app, and the caller must not be thrown something it did not do. Neither exception is
+            // formatted: that would run the app's code.
             FailFast(
-                "An Oahu fault could not be reported; the inner exceptions are the fault and what went wrong.",
-                new AggregateException(fault, unexpected));
+                EndMessage(fault) + " The loop could not hand it to the fault sink: " + TypeName(unexpected) + ".");
         }
     }
 
     /// <summary>
-    /// Makes the thread that the default <see cref="EndOnNewThread"/> starts: a foreground thread, so that the process
-    /// cannot exit before it runs, that calls <see cref="EndTheProcess"/>.
+    /// Ends the process after a fault, the way a fault ends an app unless its host has another: it calls
+    /// <see cref="Environment.FailFast(string)"/> with a message that names the type of <paramref name="cause"/>. It
+    /// does not return. Any thread.
     /// </summary>
-    internal static Thread CreateLastResortThread(OahuFaultException end) =>
-        new(() => EndTheProcess(end, ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent, Environment.FailFast))
-        {
-            IsBackground = false,
-            Name = LastResortThreadName,
-        };
-
-    /// <summary>
-    /// The body of the last resort thread: raises <see cref="AppDomain.UnhandledException"/> with
-    /// <paramref name="end"/>, so that crash reporters see it, then fails fast with it, even if raising the event
-    /// threw. The thread passes <see cref="ExceptionHandling.RaiseAppDomainUnhandledExceptionEvent(object)"/> and
-    /// <see cref="Environment.FailFast(string, Exception)"/>; only the core's tests pass anything else.
-    /// </summary>
-    internal static void EndTheProcess(
-        OahuFaultException end, Action<object> raiseUnhandledException, Action<string, Exception> failFast)
+    /// <remarks>
+    /// <para>
+    /// It is what <see cref="IOahuFaultSink.HandleFatalFault"/> does unless a sink implements it. A sink that does
+    /// something of its own first, such as writing to the platform's log, calls this last.
+    /// </para>
+    /// <para>
+    /// It reads nothing of the fault but the name of its type, which runs none of the app's code, and for an
+    /// <see cref="OahuFaultException"/> or an <see cref="Wire.OahuFormatException"/>, the message Oahu wrote. The
+    /// message is "An Oahu fault ended the app: ", then the type's full name, then that message if there is one. Any
+    /// other fault, such as what a codec let go from the writer, is named by its type alone. It runs no handlers: it
+    /// does not raise <see cref="AppDomain.UnhandledException"/>, so crash reporting that hooks that event does not see
+    /// the fault, and
+    /// nothing the app does keeps the process running. So the fault's own <see cref="Exception.Message"/> and
+    /// <see cref="Exception.ToString"/> cannot keep it from ending, whatever they would do. A host that wants the
+    /// platform's crash reporting to see the fault implements <see cref="IOahuFaultSink.HandleFatalFault"/>, which has
+    /// it.
+    /// </para>
+    /// <para>
+    /// The runtime still decides when a fail-fast ends the process. On NativeAOT, a fail-fast waits for another thread
+    /// that is already writing crash information.
+    /// </para>
+    /// </remarks>
+    /// <param name="cause">The fault, as <see cref="IOahuFaultSink.HandleFatalFault"/> received it.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="cause"/> is null.</exception>
+    [DoesNotReturn]
+    public static void EndProcess(Exception cause)
     {
-        try
-        {
-            raiseUnhandledException(end);
-        }
-        catch (Exception)
-        {
-            // The process ends below all the same.
-        }
-
-        failFast(end.Message, end);
+        ArgumentNullException.ThrowIfNull(cause);
+        Environment.FailFast(EndMessage(cause));
     }
 
-    /// <summary>The default <see cref="EndOnNewThread"/>: starts the thread <see cref="CreateLastResortThread"/> makes.</summary>
-    internal static void EndOnNewThreadByDefault(OahuFaultException end) => CreateLastResortThread(end).Start();
+    // The message of the end of the app for the cause. It names the cause's type, and runs no code of the app's: it reads
+    // the message only of an exception of Oahu's own, a sealed type that only Oahu creates, with a message Oahu wrote.
+    private static string EndMessage(Exception cause) =>
+        "An Oahu fault ended the app: " + TypeName(cause) +
+        (cause is OahuFaultException or Wire.OahuFormatException ? ": " + cause.Message : ".");
+
+    // The full name of the exception's type. It runs no code of the app's.
+    private static string TypeName(Exception exception)
+    {
+        var type = exception.GetType();
+        return type.FullName ?? type.Name;
+    }
 
     /// <summary>Whether the loop still takes work: it has not stopped, faulted or been disposed. Any thread.</summary>
     internal bool TakesWork => Volatile.Read(ref _state) == 0;
 
     private bool Is(int bit) => (Volatile.Read(ref _state) & bit) != 0;
-
-    // Whether the exception is an end of the app this loop posted, which a turn lets go rather than catch: it is there
-    // to end the app, and its fault was reported already. Any other exception, an OahuFaultException that another loop
-    // threw to a caller included, is caught. Sources catch what an observer throws by the same rule. Any thread.
-    internal bool IsEndOfApp(Exception exception) =>
-        _reported.TryGetValue(exception, out var mark) && ReferenceEquals(mark, s_endOfAppMark);
 
     // The loop's thread only. Has one of Oahu's own sources drop what it holds for the loop once the loop has ended.
     // The source takes itself off again when it holds nothing more.
@@ -727,93 +711,32 @@ public sealed class OahuLoop : IDisposable
         if (ReferenceEquals(t_current, this))
             DropWork();
 
-        var message = "An Oahu fault ended the app: " + Describe(fault);
-        Exception inner = fault;
+        // The runtime ends the process, as if the app had ended well, once no foreground thread is left, and does
+        // not wait for a background thread. So the thread is a foreground thread for as long as the sink has the
+        // fault: the app's main thread may return meanwhile, and the sink still ends the process. Only in a test does
+        // the report end, with a sink that returns or an exception that leaves it: the thread is then what it was.
+        var thread = Thread.CurrentThread;
+        var background = thread.IsBackground;
+        if (background)
+            thread.IsBackground = false;
+
+        // The sink has the fault before anything of the fault's own is read: its Message and ToString are the app's
+        // code, and can raise another fault.
         try
         {
-            _faultSink.ReportFault(fault);
+            _faultSink.HandleFatalFault(fault);
         }
         catch (Exception sinkFailure)
         {
-            message += " The fault sink threw when the fault was reported; the inner exceptions are the fault and " +
-                "what the sink threw.";
-            inner = new AggregateException(fault, sinkFailure);
+            // A sink ends the app or returns. One that throws has done neither, and what it threw must not go on
+            // through whatever raised the fault, so the loop ends the process itself. Neither exception is formatted:
+            // that would run the app's code.
+            FailFast(EndMessage(fault) + " The fault sink threw " + TypeName(sinkFailure) + " as it handled it.");
         }
-
-        PostEndOfApp(message, inner, ReferenceEquals(Volatile.Read(ref _firstCause), fault));
-    }
-
-    // The fault's type and message. A fault whose Message throws is described by its type alone.
-    private static string Describe(Exception fault)
-    {
-        var type = fault.GetType().FullName ?? fault.GetType().Name;
-        try
+        finally
         {
-            return type + ": " + fault.Message;
-        }
-        catch (Exception)
-        {
-            return type;
-        }
-    }
-
-    private void PostEndOfApp(string message, Exception inner, bool isFirst)
-    {
-        // Made here and marked, so that a turn it is thrown through lets it go instead of reporting it as a new fault.
-        var posting = new OahuFaultException(message, inner);
-        _reported.TryAdd(posting, s_endOfAppMark);
-        if (isFirst)
-            Volatile.Write(ref _firstEnd, posting);
-
-        Exception? postFailure = null;
-        bool posted;
-        try
-        {
-            posted = _dispatcher.TryPost(() =>
-            {
-                if (IsOnThread)
-                    DropWork();
-                throw posting;
-            });
-        }
-        catch (Exception thrown)
-        {
-            posted = false;
-            postFailure = thrown;
-        }
-
-        if (posted)
-            return;
-
-        OahuFaultException end;
-        if (ReferenceEquals(postFailure, posting))
-        {
-            end = new OahuFaultException(
-                message + " The dispatcher ran the end of the app inside IOahuDispatcher.TryPost, which must queue it " +
-                "for a later pass of the run loop, so the loop ended the process from a new thread.",
-                inner);
-        }
-        else
-        {
-            end = new OahuFaultException(
-                message + " The dispatcher did not take the end of the app, so the loop ended the process from a new " +
-                "thread.",
-                postFailure is null ? inner : new AggregateException(inner, postFailure));
-        }
-
-        if (isFirst)
-            Volatile.Write(ref _firstEnd, end);
-
-        try
-        {
-            EndOnNewThread(end);
-        }
-        catch (Exception startFailure)
-        {
-            FailFast(
-                end.Message + " The thread could not be started; the inner exceptions are the end of the app and " +
-                "what starting the thread threw.",
-                new AggregateException(end, startFailure));
+            if (background)
+                thread.IsBackground = true;
         }
     }
 
@@ -926,7 +849,7 @@ public sealed class OahuLoop : IDisposable
                 {
                     work();
                 }
-                catch (Exception fault) when (!IsEndOfApp(fault))
+                catch (Exception fault)
                 {
                     RaiseFault(fault);
                 }
@@ -949,7 +872,7 @@ public sealed class OahuLoop : IDisposable
                     {
                         entry.Run();
                     }
-                    catch (Exception fault) when (!IsEndOfApp(fault))
+                    catch (Exception fault)
                     {
                         RaiseFault(fault);
                     }
@@ -968,8 +891,6 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            // Also when this loop's end of the app goes out of the turn: it was posted after a fault, so the loop is
-            // faulted, and the queue goes.
             _turnRunning = false;
             _countKeyedListOperations = counted;
             DeliveryLimitExceeded = false;
