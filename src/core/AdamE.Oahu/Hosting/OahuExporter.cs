@@ -312,12 +312,13 @@ public abstract class OahuExporter : IDisposable
 
     // Reports what a token's callbacks threw, in the order they threw. A token source linked to the screen's token
     // cancels from a callback of its own, and wraps what its callbacks threw once more: those are reported one by
-    // one too, so that a wrapper is never the report, and a cancellation inside one is not reported.
+    // one too, so that a wrapper is never the report, and a cancellation inside one is not reported. An aggregate
+    // with nothing inside wraps nothing: a callback threw it, and it is the report.
     private void ReportEach(AggregateException thrown)
     {
         foreach (var failure in thrown.InnerExceptions)
         {
-            if (failure is AggregateException inside)
+            if (failure is AggregateException { InnerExceptions.Count: > 0 } inside)
                 ReportEach(inside);
             else if (failure is not OperationCanceledException)
                 _loop.ReportFailure(failure);
@@ -618,7 +619,10 @@ public abstract class OahuExporter : IDisposable
 
     // Reports the outcome of a method's task: now if it has ended, or through the loop, on its thread, once it ends.
     // A task still running holds only the loop and the screen's token source, not the exporter: a method can outlive its
-    // screen, and the screen, its sink and its view model are not kept for it.
+    // screen, and the screen, its sink and its view model are not kept for it. Nor is the execution context of the
+    // call that started it, which holds whatever the app's async locals held then: UnsafeOnCompleted captures none,
+    // where ContinueWith and OnCompleted capture it for as long as the task runs. Nothing here needs one: the report
+    // runs on the loop's thread, as the dispatcher runs it.
     private void Observe(Task? task, CancellationTokenSource? closing)
     {
         if (task is null)
@@ -630,16 +634,7 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        task.ContinueWith(
-            static (ended, state) =>
-            {
-                var (loop, closing) = ((OahuLoop, CancellationTokenSource?))state!;
-                loop.Post(() => ReportOutcome(loop, ended, closing));
-            },
-            (_loop, closing),
-            CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously,
-            TaskScheduler.Default);
+        task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(new RunningMethod(_loop, task, closing).Ended);
     }
 
     // On the loop's thread. What awaiting the task throws is the failure. Once the screen's token is cancelled, for a
@@ -724,28 +719,27 @@ public abstract class OahuExporter : IDisposable
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
             var writer = _writers.TryPop(out var pooled) ? pooled : new OahuWriter();
+
+            // The message is one native call from before the codec runs until the sink returns. The codec is value
+            // code: while it runs, nothing gets into an exporter. Its end releases nothing, so no code of the app
+            // runs between it and the sink, and the stream is still subscribed when the sink receives the message.
+            // The sink is not value code: it may call in as it receives. What waited meanwhile is released by the end
+            // of the call, once the sink has returned.
+            _loop.EnterNativeCall();
             try
             {
-                // The codec is value code: while it runs, nothing gets into an exporter, so the stream is still
-                // subscribed when it returns. The sink is not: it may call in as it receives the message.
                 ReadOnlySpan<byte> message;
                 using (_loop.EnterValueCode())
                     message = encoder.Encode(writer, value);
 
-                _loop.EnterNativeCall();
-                try
-                {
-                    _sink!.Receive(stream, message);
-                }
-                finally
-                {
-                    _loop.ExitNativeCall(drain: false);
-                }
+                _sink!.Receive(stream, message);
             }
             finally
             {
+                // The writer goes back first: the end of the call can call the dispatcher, which is code of the app.
                 writer.Reset();
                 _writers.Push(writer);
+                _loop.ExitNativeCall(drain: false);
             }
         }
         catch (Exception fault)
@@ -760,6 +754,15 @@ public abstract class OahuExporter : IDisposable
                 ? $"Stream {stream} completed. A stream of a contract never completes."
                 : $"Stream {stream} failed. A stream of a contract never fails.",
             error ?? new InvalidOperationException("The stream called OnCompleted.")));
+
+    // What a method's task holds until it ends: the loop and the screen's token source, and nothing of the screen.
+    private sealed class RunningMethod(OahuLoop loop, Task task, CancellationTokenSource? closing)
+    {
+        // On the thread that ended the task, or a pool thread.
+        public void Ended() => loop.Post(Report);
+
+        private void Report() => ReportOutcome(loop, task, closing);
+    }
 
     // Where a call from the native side is, for the methods CallMember calls.
     private enum CallState

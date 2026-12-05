@@ -76,7 +76,7 @@ public sealed class FaultCallOutTests
         "the failure sink as a token's callback fails in an exporter's dispose",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
-        "the dispatcher's TryPost as the end of value code posts a turn again",
+        "the dispatcher's TryPost as the end of a message handed out posts a turn again",
         "the dispatcher's IsOnThread");
 
     public static TheoryData<string, Raised> SinkSites => Cross(
@@ -761,20 +761,24 @@ public sealed class FaultCallOutTests
                     break;
                 }
 
-            case "the dispatcher's TryPost as the end of value code posts a turn again":
+            case "the dispatcher's TryPost as the end of a message handed out posts a turn again":
                 {
                     var observer = new RecordingObserver<int>();
                     other = source.Subscribe(observer);
                     source.Set(2);
                     operation = () =>
                     {
+                        // A message handed out, as an exporter brackets one: its codec is value code.
+                        host.Loop.EnterNativeCall();
                         using (host.Loop.EnterValueCode())
                         {
-                            // The posted turn arrives and waits. No turn and no call is in progress, so the end of
-                            // the value code posts one again.
+                            // The posted turn arrives and waits. The end of the value code posts nothing: the end
+                            // of the message posts a turn again.
                             host.Dispatcher.RunPosted();
-                            host.Dispatcher.BeforePost = scene.FaultAndPump;
                         }
+
+                        host.Dispatcher.BeforePost = scene.FaultAndPump;
+                        host.Loop.ExitNativeCall(drain: false);
                     };
                     finished = () =>
                     {

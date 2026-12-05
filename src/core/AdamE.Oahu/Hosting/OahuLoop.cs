@@ -555,9 +555,9 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // Once the last native call, or the outermost value code, has ended outside a run: posts a turn for entries still
-    // queued, as a posted turn that arrived while value code ran delivered none of them, then posts again the work
-    // the dispatcher reached meanwhile. On a loop that has ended, drops them all.
+    // Once the last native call has ended outside a run: posts a turn for entries still queued, as a posted turn that
+    // arrived while value code ran delivered none of them, then posts again the work the dispatcher reached meanwhile.
+    // On a loop that has ended, drops them all.
     private void ReleaseDeferred()
     {
         if (DropWorkIfEnded())
@@ -586,28 +586,23 @@ public sealed class OahuLoop : IDisposable
     /// </para>
     /// <para>
     /// Value code is a run in one sense: a delivery turn or posted work that the dispatcher reaches while it runs, as
-    /// in a nested run loop the code pumps, waits. Inside a turn or a native call it waits for that to end, as it
-    /// does there anyway. Where neither is in progress, the end of the outermost value code posts it again.
+    /// in a nested run loop the code pumps, waits. It always runs inside a turn or a native call, and what waited
+    /// waits for that to end, as it does there anyway. The end of value code releases nothing: releasing calls the
+    /// dispatcher, which is code of the app, and the caller is not done with what the value code gave it. So a
+    /// message an exporter hands out starts its native call before its codec runs, not after.
     /// </para>
     /// </remarks>
     /// <returns>The end of the value code, to dispose on every way out of it.</returns>
     internal ValueCode EnterValueCode()
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread first.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Value code runs inside a turn or a native call, whose end releases what waited.");
         var outer = _valueCode;
         _valueCode = true;
         return new ValueCode(this, outer);
     }
 
-    private void ExitValueCode(bool outer)
-    {
-        _valueCode = outer;
-
-        // Inside a turn or a native call, its end releases what waited. Where neither is in progress, nothing else
-        // will: a stream that is not Oahu's own can deliver a value, and so run a codec, outside both.
-        if (!outer && !_turnRunning && _nativeCalls == 0)
-            ReleaseDeferred();
-    }
+    private void ExitValueCode(bool outer) => _valueCode = outer;
 
     /// <summary>
     /// Raises a fault unless the caller is on the loop's thread. Any thread.
