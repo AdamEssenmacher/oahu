@@ -371,6 +371,12 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
+    /// Whether the loop was disposed or has stopped: it delivers nothing more, and a turn that is running ends after
+    /// the entry it is running. A loop that is only faulted is neither. Any thread.
+    /// </summary>
+    internal bool IsDisposedOrStopped => Is(Disposed | Stopped);
+
+    /// <summary>
     /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
     /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
     /// was called.
@@ -588,6 +594,11 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
     /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// </para>
+    /// <para>
+    /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
+    /// to wait for, and the loop must not keep what they belong to. An action that runs looks for itself whether the
+    /// loop still takes work.
     /// </para>
     /// </remarks>
     internal void WhenDelivered(Action action)
@@ -853,8 +864,9 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The loop's thread only, on a loop that takes no more work. It is what that thread does wherever it finds the
-    // loop ended: it drops the waiting work and the queue, and has Oahu's own sources drop what they hold for the
-    // loop. A run in progress on a loop that is only faulted keeps the queue, which RunTurn still finishes.
+    // loop ended: it drops the waiting work, the queue and what waits for a delivery to reach the screen, and has
+    // Oahu's own sources drop what they hold for the loop. A run in progress on a loop that is only faulted keeps the
+    // queue, which RunTurn still finishes, and what waits for the end of that run.
     //
     // It runs none of the app's code, and no code of a state that is not Oahu's own, so it is safe inside a turn, a
     // source's operation or a source's binding lock.
@@ -862,7 +874,13 @@ public sealed class OahuLoop : IDisposable
     {
         _waiting.Clear();
         if (!_turnRunning || Is(Disposed | Stopped))
+        {
             DropEntries();
+
+            // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
+            // has ended must not keep them.
+            _whenDelivered = null;
+        }
 
         if (_dropOnEnd is { } drops)
         {
