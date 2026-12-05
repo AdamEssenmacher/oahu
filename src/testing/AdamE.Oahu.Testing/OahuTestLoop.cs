@@ -155,9 +155,12 @@ public sealed class OahuTestLoop : IDisposable
     /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
     /// </summary>
     /// <remarks>
-    /// A failure is a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/>
-    /// failed or was cancelled, as <see cref="IOahuFailureSink"/> describes. Each is what the method threw, or what awaiting its
-    /// <see cref="Task"/> throws. Any thread, at any time.
+    /// Each is one report to the loop's <see cref="IOahuFailureSink"/>, as
+    /// <see cref="IOahuFailureSink.ReportFailure"/> was given it. That member says which exception is reported for a
+    /// method or an edit called through an exporter that threw, for a method whose <see cref="Task"/> failed or was
+    /// cancelled, and for a callback on the screen's token that threw. It is not always what awaiting the
+    /// <see cref="Task"/> throws: once the screen's token is cancelled, a cancellation from a method that takes the
+    /// token is not reported, and the first other exception of the <see cref="Task"/> is. Any thread, at any time.
     /// </remarks>
     /// <returns>The failures, oldest first. Empty if there are none.</returns>
     public IReadOnlyList<Exception> TakeFailures() => _host.TakeFailures();
