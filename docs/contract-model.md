@@ -1,10 +1,10 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator is the rest of it. The native code generator reads it on the build machine in milestone 10.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator is the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
-The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. It is read from the contract's C# symbols, in source or in a compiled assembly alike, so the generators inside the compiler and the native code generator on the build machine read one model. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
+The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the ID of the analyzer's diagnostic for it, and then there is no model: the analyzer reports the problems, and the generators do not run on such a contract. One walk checks a contract, in the compiler and on the build machine alike, so the native code generator reading a referenced assembly checks what the analyzer checks. [Diagnostics](#diagnostics) lists the rules it checks so far.
+The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the ID of the analyzer's diagnostic for it, and then there is no model: the analyzer reports the problems, and the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Diagnostics](#diagnostics) lists the rules it checks so far.
 
 ## Native names
 
@@ -16,8 +16,6 @@ Two contracts with one native name, compared ignoring ASCII letter case and unde
 
 - **Streams** are numbered in the order they are declared, from 0.
 - **Members** are numbered in the order they are declared, from 0, apart from the streams. A member is a method, or an editable's edit. An editable is a stream, and its edit is a member at the editable's place: a contract that declares `Save()`, then an editable `Title`, then `Load()` has the members `Save` 0, `Title`'s edit 1 and `Load` 2.
-
-In a compiled assembly a type's properties and its methods are listed apart, and the methods in the order they were declared, a property's getter at the property's place. The model reads the order from the methods, in source too, so that both give one numbering.
 
 ## Values
 
@@ -79,7 +77,7 @@ The native code generator and the C# generator read one model. The C# generator 
 
 Names that the signature has, such as a field's or a method's, are the identifiers as the compiler knows them, without an `@`. The C# generator escapes one that is a keyword when it writes it.
 
-The model holds no symbol of the compiler, and two models read from the same contract are equal, in source or from a compiled assembly: each fact is text, a number, a flag, one of the model's own records, or an array of those that equals another array with equal items in the same order. An incremental generator keeps the model from one run to the next and generates again only when it is not equal to the last one.
+The model holds no symbol of the compiler, and two models read from the same contract are equal, whether the types it uses are in source or in a compiled assembly: each fact is text, a number, a flag, one of the model's own records, or an array of those that equals another array with equal items in the same order. An incremental generator keeps the model from one run to the next and generates again only when it is not equal to the last one.
 
 ## The contract hash
 
@@ -87,7 +85,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, read from source and from a compiled assembly, the signature from the model, and the hash from the signature.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature.
 
 ## Diagnostics
 
@@ -141,14 +139,12 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 
 ### Rules that only source shows
 
-The model finds the same rules broken whether it reads a contract from source or from a compiled assembly, apart from what is listed here, which a compiled assembly does not record or does not show to another assembly. The analyzer reports each where the type is in source. Nothing checks them for a type in an assembly that was built without the analyzer.
+The model finds the same rules broken whether the records, unions and enums a contract uses are in source or in a compiled assembly, apart from what is listed here, which a compiled assembly does not record or does not show to another assembly. The analyzer reports each where the type is in source. Nothing checks them for a type in an assembly that was built without the analyzer.
 
 | ID | What only source shows |
 | --- | --- |
-| `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the reader no access with `InternalsVisibleTo`. |
+| `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the contract's assembly no access with `InternalsVisibleTo`. |
 | `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
-| `OAHU007` | That a contract is `partial`. |
-| `OAHU008`, `OAHU010`, `OAHU011` | A private member of a contract, which has a body or is static. A compiled assembly does not show it to another assembly, and a reference assembly leaves it out. Every member a contract may have is there. |
 | `OAHU025` | State that is private: a private field, a private stored property, and what a property stores through the `field` keyword. |
 | `OAHU026` | A copy constructor the record declares. |
 | `OAHU027` | What a case passes to its union's constructor. |

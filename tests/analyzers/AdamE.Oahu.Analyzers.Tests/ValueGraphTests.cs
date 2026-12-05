@@ -271,7 +271,7 @@ public sealed class ValueGraphTests
     }
 
     // Cases that inherit their union's implementation of IOahuKeyed.Key share it, and the model has one problem for it,
-    // read from source or from a compiled assembly. Two cases with their own each have one.
+    // whether the union is in source or in a compiled assembly. Two cases with their own each have one.
     [Theory]
     [InlineData(false, 1)]
     [InlineData(true, 1)]
@@ -304,21 +304,13 @@ public sealed class ValueGraphTests
                 }
                 """;
         var source = "using AdamE.Oahu;\n\n[OahuContract]\npublic interface IBoard\n{\n    IOahuKeyedList<Row> Rows { get; }\n}\n\n" + rows;
-        var compilation = CSharpCompilation.Create(
-            "Contracts",
-            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
-            ValueDeclarationTests.References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        if (compiled)
-        {
-            using var stream = new MemoryStream();
-            Assert.True(compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
-            compilation = CSharpCompilation.Create(
-                "Referencing",
-                [],
-                [.. ValueDeclarationTests.References, MetadataReference.CreateFromImage(stream.ToArray())],
+        var compilation = compiled
+            ? ContractModelTests.OverCompiledTypes(source, parse: ValueDeclarationTests.Parse)
+            : CSharpCompilation.Create(
+                "Contracts",
+                [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+                ValueDeclarationTests.References,
                 new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        }
 
         var (model, problems) = ContractModelBuilder.Build(
             compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
