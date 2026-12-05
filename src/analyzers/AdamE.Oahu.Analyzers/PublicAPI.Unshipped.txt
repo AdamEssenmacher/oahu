@@ -1,5 +1,9 @@
 #nullable enable
+AdamE.Oahu.Analyzers.ContractAnalyzer
+AdamE.Oahu.Analyzers.ContractAnalyzer.ContractAnalyzer() -> void
 AdamE.Oahu.Analyzers.ContractRecordAnalyzer
 AdamE.Oahu.Analyzers.ContractRecordAnalyzer.ContractRecordAnalyzer() -> void
 override AdamE.Oahu.Analyzers.ContractRecordAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
 override AdamE.Oahu.Analyzers.ContractRecordAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
+override AdamE.Oahu.Analyzers.ContractAnalyzer.Initialize(Microsoft.CodeAnalysis.Diagnostics.AnalysisContext! context) -> void
+override AdamE.Oahu.Analyzers.ContractAnalyzer.SupportedDiagnostics.get -> System.Collections.Immutable.ImmutableArray<Microsoft.CodeAnalysis.DiagnosticDescriptor!>
