@@ -75,6 +75,24 @@ public sealed class PlacementTests
                 ofSymbol.Select(problem => $"{problem.Rule} {problem.Message}").Distinct(StringComparer.Ordinal),
                 ofSymbol.Select(problem => $"{problem.Rule} {problem.Message}")));
 
+    // The way from a problem to the contract is every use in turn, the nearest first. Each type on it was reached by
+    // the type being read then, not by the first one read: three records in, no field between is left out.
+    [Fact]
+    public void The_uses_of_a_problem_are_each_field_on_the_way_to_the_contract_the_nearest_first()
+    {
+        var source = ContractRulesTests.Source(
+            "three records in",
+            "public sealed record Query(string Text);",
+            "public sealed record Query(Middle In);\npublic sealed record Middle(Inner Deep);\npublic sealed record Inner(float Bad);");
+        var compilation = SourceAndCompiledTests.Readings("three records in", source).First();
+        var values = ContractValues.Create(compilation)!;
+        var contract = values.Contracts(TestContext.Current.CancellationToken).Single();
+        var problem = Assert.Single(ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Problems);
+
+        Assert.Equal("Bad", problem.Symbol.Name);
+        Assert.Equal(["Deep", "In", "query"], problem.Uses.Select(use => use.Name));
+    }
+
     // A problem is placed in the compilation it was read in. Another compilation has none of its source.
     [Fact]
     public void A_problem_is_not_placed_in_a_compilation_that_does_not_declare_its_contract()
