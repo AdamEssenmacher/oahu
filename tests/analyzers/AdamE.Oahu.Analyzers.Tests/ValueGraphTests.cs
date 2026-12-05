@@ -71,6 +71,8 @@ public sealed class ValueGraphTests
         { "a record that holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Outer> Outer { get; }", Types, Types + "\n\npublic sealed record Outer(Loop Loop);\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
         { "a union whose cases hold a record that holds itself", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record Looped(Loop Loop) : Choice;\n}\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
         { "a union whose case that ends it holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Value> Value { get; }", Types, Types + "\n\npublic abstract record Value\n{\n    public sealed record End(Broken Data) : Value;\n    public sealed record Chain(Value Next) : Value;\n}\n\npublic sealed record Broken(int N, Broken Next);"], ["OAHU035 Broken"] },
+        { "a union blocked only by another union, with a way back through a union that can be built", [Stream, Stream + "\n    IOahuState<Dependent> Dependent { get; }", Types, Types + "\n\npublic abstract record Dependent\n{\n    public sealed record Only(Terminating Branch, Blocked Required) : Dependent;\n}\n\npublic abstract record Terminating\n{\n    public sealed record End : Terminating;\n    public sealed record Back(Dependent Value) : Terminating;\n}\n\npublic abstract record Blocked\n{\n    public sealed record Loop(Blocked Next) : Blocked;\n}"], ["OAHU034 Blocked"] },
+        { "the same union, with the union that blocked it fixed", [Stream, Stream + "\n    IOahuState<Dependent> Dependent { get; }", Types, Types + "\n\npublic abstract record Dependent\n{\n    public sealed record Only(Terminating Branch, Blocked Required) : Dependent;\n}\n\npublic abstract record Terminating\n{\n    public sealed record End : Terminating;\n    public sealed record Back(Dependent Value) : Terminating;\n}\n\npublic abstract record Blocked\n{\n    public sealed record Loop(Blocked? Next) : Blocked;\n}"], [] },
         { "a union whose case that would end it holds a record that needs the union again", [Stream, Stream + "\n    IOahuState<Value> Value { get; }", Types, Types + "\n\npublic abstract record Value\n{\n    public sealed record End(Holder Data) : Value;\n    public sealed record Chain(Value Next) : Value;\n}\n\npublic sealed record Holder(int N, Value Back);"], ["OAHU034 Value"] },
         { "a list of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<Empty>> Marks { get; }"], ["OAHU036 Marks"] },
         { "a list of a record whose fields are no bytes", [Stream, Stream + "\n    IOahuState<OahuList<Pair>> Pairs { get; }", Types, Types + "\n\npublic sealed record Pair(Empty First, Empty Second);"], ["OAHU036 Pairs"] },
@@ -220,12 +222,16 @@ public sealed class ValueGraphTests
             $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}");
     }
 
-    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row.
+    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row, or
+    // as a row that is nullable.
     [Theory]
     [InlineData("object", "OAHU019")]
     [InlineData("IOahuKeyed", "OAHU019")]
     [InlineData("Row[]", "OAHU019")]
     [InlineData("OahuUnit", "OAHU021")]
+    [InlineData("object?", "OAHU019")]
+    [InlineData("Row[]?", "OAHU019")]
+    [InlineData("OahuUnit?", "OAHU021")]
     public void A_keyed_list_of_what_is_no_value_is_one_problem(string row, string rule)
     {
         var compilation = CSharpCompilation.Create(
