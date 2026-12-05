@@ -32,7 +32,8 @@ public sealed class SourceAndCompiledTests
         "two types with one name, in a record the contract is nested in",
     ];
 
-    private static IEnumerable<(string What, string Source)> All => ContractAnalyzerTests.BrokenSources;
+    // Every broken contract of the analyzer's tests, by what it breaks.
+    internal static IEnumerable<(string What, string Source)> All => ContractAnalyzerTests.BrokenSources;
 
     public static TheoryData<string, string> Broken =>
         new(All.Where(broken => !NestedInAType.Contains(broken.What)).Select(broken => (broken.What, broken.Source)));
@@ -45,7 +46,7 @@ public sealed class SourceAndCompiledTests
 
         foreach (var reference in new[] { false, true })
         {
-            var overCompiled = Rules(ContractModelTests.OverCompiledTypes(source, reference));
+            var overCompiled = Rules(Over(source, reference));
 
             Assert.True(
                 inSource.SequenceEqual(overCompiled),
@@ -66,6 +67,20 @@ public sealed class SourceAndCompiledTests
 
         Assert.Equal(NestedInAType, nested);
     }
+
+    // A broken source's readings: all of it in source and, unless its contract is nested in a type, the contract in
+    // source over the rest compiled, as an assembly and as a reference assembly.
+    internal static IEnumerable<CSharpCompilation> Readings(string what, string source)
+    {
+        yield return Compile(source);
+        if (NestedInAType.Contains(what))
+            yield break;
+
+        yield return Over(source, reference: false);
+        yield return Over(source, reference: true);
+    }
+
+    private static CSharpCompilation Over(string source, bool reference) => ContractModelTests.OverCompiledTypes(source, reference);
 
     private static CSharpCompilation Compile(string source) =>
         CSharpCompilation.Create(
