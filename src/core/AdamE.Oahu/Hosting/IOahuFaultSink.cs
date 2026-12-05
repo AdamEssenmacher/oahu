@@ -8,7 +8,8 @@ namespace AdamE.Oahu.Hosting;
 /// A host implements it. For each fault the loop calls <see cref="HandleFatalFault"/> once, on the thread where the
 /// fault was raised. In an app that call does not return: the process ends inside it. So a fault is never an exception
 /// on its way through the loop, the app's code or the native code that called in, and nothing has to be posted to the
-/// loop's thread for the app to end.
+/// loop's thread for the app to end. That thread is a foreground thread during the call, whatever it was before, so
+/// the process does not end as if the app had ended well when the app's main thread returns meanwhile.
 /// </para>
 /// <para>
 /// From the moment a fault is raised the loop takes no more work. That matters only where

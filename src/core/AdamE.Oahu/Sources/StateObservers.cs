@@ -10,9 +10,10 @@ namespace AdamE.Oahu;
 /// <param name="disposedOffThreadMessage">The fault message for a subscription disposed off the loop's thread.</param>
 /// <param name="releasing">The derived state these are the observers of, or null for a source.</param>
 /// <param name="takeInputsIfUnused">
-/// For a derived state: called on the loop's thread after an observer is detached and <see cref="Live"/> is updated.
-/// It returns the state's inputs to release if nothing uses the state any more, and null otherwise. It runs none of
-/// the app's code. During <see cref="Deliver"/>, the detached subscription stays in the list until delivery ends.
+/// For a derived state: called on the loop's thread after an observer is detached and <see cref="Live"/> is updated,
+/// also when <see cref="Add"/> takes back a subscription because its replay threw. It returns the state's inputs to
+/// release if nothing uses the state any more, and null otherwise. It runs none of the app's code. During
+/// <see cref="Deliver"/>, the detached subscription stays in the list until delivery ends.
 /// </param>
 internal sealed class StateObservers<T>(
     string disposedOffThreadMessage,
@@ -30,7 +31,8 @@ internal sealed class StateObservers<T>(
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> to it, if the turn running has a
-    /// delivery left. Nothing is thrown: what the observer throws is a fault.
+    /// delivery left. What the observer throws is a fault, and is not thrown. If the replay throws all the same,
+    /// nothing stays subscribed.
     /// </summary>
     public IDisposable Add(OahuLoop loop, IObserver<T> observer, T value)
     {
@@ -38,7 +40,19 @@ internal sealed class StateObservers<T>(
         var subscription = new Subscription(this, loop, observer, value);
         _subscriptions.Add(subscription);
         Live++;
-        SourceLoop.Deliver(loop, observer, value);
+        try
+        {
+            SourceLoop.Deliver(loop, observer, value);
+        }
+        catch
+        {
+            // Only the fault for the turn's delivery limit can throw here, before it is raised: the loop records its
+            // stack trace first, which needs memory and, on CoreCLR, reads the UI culture, which is the app's code.
+            // The caller gets no subscription to dispose then, so none may stay.
+            subscription.DetachAndRelease();
+            throw;
+        }
+
         return subscription;
     }
 
@@ -132,6 +146,14 @@ internal sealed class StateObservers<T>(
             nextInputs = null;
             loop.CheckThread(owner.DisposedOffThreadMessage);
             Detach(out next, out nextInputs);
+        }
+
+        // The loop's thread only. With no thread check: the caller is on the loop's thread by its own rules.
+        public void DetachAndRelease()
+        {
+            Detach(out var next, out var nextInputs);
+            if (next is not null)
+                StateWatch.Release(next, nextInputs!);
         }
 
         private void Detach(out IOahuReleasing? next, out IDisposable?[]? nextInputs)
