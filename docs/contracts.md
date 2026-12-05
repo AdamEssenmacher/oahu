@@ -550,7 +550,7 @@ Use something else in those places. A method with no argument declares no parame
 
 A list of things that have no content can use neither `OahuUnit` nor a record with no fields as its item type. Carry how many there are as an `int`, use a list of a nullable empty record (`OahuList<Empty?>`), whose items are each one byte, or give the items a real field.
 
-The analyzer will check the uses of `OahuUnit` in a later milestone.
+The analyzer reports each of these uses, as `OAHU021`.
 
 `OahuUnit` is not a record value: it is Oahu's own type, not a record a contract declares, and it adds no nesting depth. On the wire its value is no bytes, so each occurrence of an `IOahuEvents<OahuUnit>` is an empty message, as [The no-value type](wire-format.md#the-no-value-type) says.
 
