@@ -203,6 +203,63 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
+    public void A_rule_broken_on_a_thread_whose_UI_culture_cannot_be_read_reaches_the_sink_before_the_culture_is_read()
+    {
+        using var host = new LoopHarness();
+        Exception? thrown = null;
+
+        OtherThread.Run(() => thrown = UnnamedCulture.Run(() => host.Loop.CheckThread("Off the thread.")));
+
+        // The sink had the fault, and the caller was thrown the second one. The first to read the culture was the sink,
+        // as it read the fault's trace on that thread, and that threw, so the loop ended the app itself.
+        var reported = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("Off the thread.", reported.Message);
+        Assert.Equal("Off the thread.", Assert.IsType<OahuFaultException>(thrown).Message);
+        Assert.Equal(
+            ["An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Off the thread. The fault sink threw " +
+                "System.InvalidOperationException as it handled it."],
+            host.FailFasts);
+
+        // Read under a culture that can be read, the trace names the call that broke the rule.
+        Assert.Contains(
+            nameof(A_rule_broken_on_a_thread_whose_UI_culture_cannot_be_read_reaches_the_sink_before_the_culture_is_read),
+            reported.StackTrace);
+    }
+
+    [Fact]
+    public void The_trace_of_a_rule_broken_is_made_when_it_is_read_and_a_later_throw_adds_its_own_after_it()
+    {
+        using var host = new LoopHarness();
+        OtherThread.Catch(() => host.Loop.CheckThread("Off the thread."));
+        var reported = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+
+        // The frames from the loop's report to the call that broke the rule, as the runtime writes them, and nothing
+        // after. The check itself may not be named: the runtime can compile it into its caller.
+        var recorded = reported.StackTrace!;
+        Assert.StartsWith("   at AdamE.Oahu.Hosting.OahuLoop.ThrowReported(", recorded, StringComparison.Ordinal);
+        Assert.Contains(
+            nameof(The_trace_of_a_rule_broken_is_made_when_it_is_read_and_a_later_throw_adds_its_own_after_it),
+            recorded,
+            StringComparison.Ordinal);
+        Assert.Equal(recorded.TrimEnd(), recorded);
+        Assert.Equal(recorded, reported.StackTrace);
+        Assert.Equal($"{reported.GetType()}: {reported.Message}{Environment.NewLine}{recorded}", reported.ToString());
+
+        // Thrown again, as an app's sink may, it has the recorded frames, then the line the runtime writes between two
+        // traces, then the trace of that throw.
+        var again = Assert.IsType<OahuFaultException>(Record.Exception(() => ThrowAgain(reported)));
+        Assert.Same(reported, again);
+        var marker = Environment.NewLine + "--- End of stack trace from previous location ---" + Environment.NewLine;
+        var parts = again.StackTrace!.Split(marker);
+        Assert.Equal(2, parts.Length);
+        Assert.Equal(recorded, parts[0]);
+        Assert.StartsWith("   at " + typeof(LoopFaultTests).FullName + "." + nameof(ThrowAgain), parts[1], StringComparison.Ordinal);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowAgain(Exception fault) => throw fault;
+
+    [Fact]
     public void A_thread_check_on_the_loops_thread_does_nothing()
     {
         using var host = new LoopHarness();

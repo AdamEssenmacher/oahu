@@ -265,6 +265,9 @@ public sealed class FaultCallOutTests
         Action finished;
         IDisposable? other = null;
 
+        // A fault the operation raised on the loop in use before the call that faults, where it raises one.
+        Exception? before = null;
+
         // What an observer has received once the loop's thread has run what is posted: a change made after the fault
         // is delivered only if the loop in use is not the one that faulted.
         int[] Then(int[] before, int next) => scene.LoopGoesOn ? [.. before, next] : before;
@@ -600,9 +603,10 @@ public sealed class FaultCallOutTests
 
             case "an input's dispose as a subscribe whose replay threw is taken back":
                 {
-                    // The turn has no delivery left for the replay, and the fault for that cannot be made: on CoreCLR
-                    // recording its stack trace reads the UI culture, which throws here. So the subscribe throws that,
-                    // and releases the input it had started to watch.
+                    // The turn has no delivery left for the replay, and an exception leaves the fault for that: only
+                    // want of memory can, which the test stands in for as the others do, with a sink that throws and an
+                    // end of the process that throws. So the subscribe throws that, and releases the input it had
+                    // started to watch, whose dispose raises the fault.
                     var input = new CustomState(1);
                     var derived = OahuState.Derive(input, value => value + 1);
                     var burst = new EventSource<int>();
@@ -614,25 +618,40 @@ public sealed class FaultCallOutTests
                             return;
 
                         input.Disposing = scene.FaultAndPump;
-                        thrown = UnnamedCulture.Run(() => derived.Subscribe(new RecordingObserver<int>()));
+                        var endProcess = host.Loop.FailFast;
+                        host.Loop.FailFast = _ => throw new TimeoutException("Nothing expects this.");
+                        scene.Handling = () =>
+                        {
+                            scene.Handling = null;
+                            throw new InvalidOperationException("The crash reporter is gone.");
+                        };
+                        thrown = Record.Exception(() => derived.Subscribe(new RecordingObserver<int>()));
+                        host.Loop.FailFast = endProcess;
                     });
                     for (var i = 0; i < 1_000; i++)
                         burst.Subscribe(last);
                     for (var i = 0; i < 1_000; i++)
                         burst.Publish(i);
 
-                    operation = host.Dispatcher.RunNext;
+                    operation = () =>
+                    {
+                        host.Dispatcher.RunNext();
+                        before = host.Sink.Faults.First(
+                            fault => fault.Message.Contains("observer deliveries", StringComparison.Ordinal));
+                    };
                     finished = () =>
                     {
                         Assert.Equal(1_000_000, deliveries);
-                        Assert.Equal("The culture's name was read.", Assert.IsType<InvalidOperationException>(thrown).Message);
+                        Assert.IsType<TimeoutException>(thrown);
                         Assert.Equal(0, input.Observers);
 
-                        // The state is not left busy, and nothing of the subscribe that threw is left in it.
+                        // The state is not left busy, and nothing of the subscribe that threw is left in it. The
+                        // loop in use has faulted on the limit whichever loop the call faulted, so the input is not
+                        // watched again.
                         var again = new RecordingObserver<int>();
                         using var resubscribed = derived.Subscribe(again);
                         Assert.Equal([2], again.Values);
-                        Assert.Equal(scene.LoopGoesOn ? 1 : 0, input.Observers);
+                        Assert.Equal(0, input.Observers);
                     };
                     break;
                 }
@@ -890,7 +909,10 @@ public sealed class FaultCallOutTests
         // The app called the operation, and code that Oahu called inside it raised the fault and pumped the run loop.
         operation();
 
-        scene.AssertTheAppEndedInTheCall();
+        if (before is null)
+            scene.AssertTheAppEndedInTheCall();
+        else
+            scene.AssertRaisedInside(before);
         finished();
         other?.Dispose();
 
