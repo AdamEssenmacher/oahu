@@ -152,6 +152,14 @@ public sealed class ValueDeclarationTests
         { "a Deconstruct with renamed parameters", ["public bool Big => Count > 10;", "public void Deconstruct(out string id, out int count) { id = Id; count = Count; }"], ["OAHU028 Deconstruct"] },
         { "a Deconstruct that differs in nullability", ["public bool Big => Count > 10;", "public void Deconstruct(out string? Id, out int Count) { Id = this.Id; Count = this.Count; }"], ["OAHU028 Deconstruct"] },
         { "a Deconstruct marked as the compiler's", ["public bool Big => Count > 10;", "[System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int Length) { Length = Id.Length; }"], ["OAHU028 Deconstruct"] },
+        { "a marked Deconstruct that gives a field the record has no member for", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose property has another type", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public long N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose property is protected", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    protected int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that gives a field whose name is a method's", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N() => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that returns a value", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public int Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that takes a field by ref", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct(ref int N) { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that is generic", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    public void Deconstruct<T>(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
+        { "a marked Deconstruct that is protected", ["public enum Level", "public sealed record Marker\n{\n    public Marker(int N) { }\n    public int N => 0;\n    [System.Runtime.CompilerServices.CompilerGenerated]\n    protected void Deconstruct(out int N) => N = 0;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Deconstruct", "OAHU028 Marker"] },
         { "a Deconstruct of another constructor's parameters, which is allowed", ["public bool Big => Count > 10;", "public Order(int Count) : this(\"x\", Count) { }\n    public void Deconstruct(out int Count) { Count = this.Count; }"], [] },
         { "a union's Deconstruct of a case's constructor's parameters, which is allowed", ["public abstract double Area { get; }", "public abstract double Area { get; }\n    public void Deconstruct(out string Label, out double Radius) { Label = this.Label; Radius = 0; }"], [] },
         { "a record with no fields and a Deconstruct without parameters, which is allowed", ["public enum Level", "public sealed record Marker\n{\n    public void Deconstruct() { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], [] },
@@ -425,6 +433,8 @@ public sealed class ValueDeclarationTests
             {
                 public Item({{parameter}}) { }
 
+                public int Length { get; init; }
+
                 [System.Runtime.CompilerServices.CompilerGenerated]
                 public void Deconstruct(out int Length) => Length = 0;
             }
@@ -444,6 +454,94 @@ public sealed class ValueDeclarationTests
         Assert.Equal("OAHU028 Item", Described(diagnostic));
         Assert.StartsWith("Item has no accessible constructor that takes its fields, (Length).",
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // The mark is an attribute, which an author can put on a Deconstruct of a record with no parameter list. The one the
+    // compiler writes is public, returns nothing and gives each field out, and each field is a member of the record by
+    // its name and type. A marked one that is not so is refused, with why: generated code would not compile against it.
+    [Theory]
+    [InlineData("[Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("[Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public long N { get; init; } [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("protected int N { get; init; } [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public int N() => 0; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("public static int N => 0; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public long N; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", false)]
+    [InlineData("protected int N; [Marked] public void Deconstruct(out int N) => N = 0;", "gives N, and no member N of that type", true)]
+    [InlineData("public int N { get; init; } [Marked] public int Deconstruct(out int N) => N = 0;", "is not the one the compiler writes", false)]
+    [InlineData("public int N { get; init; } [Marked] public void Deconstruct(ref int N) { }", "is not the one the compiler writes", true)]
+    [InlineData("public int N { get; init; } [Marked] public void Deconstruct<T>(out int N) => N = 0;", "is not the one the compiler writes", false)]
+    [InlineData("public int N { get; init; } [Marked] protected void Deconstruct(out int N) => N = 0;", "is not the one the compiler writes", true)]
+    public async Task A_referenced_record_whose_marked_Deconstruct_is_not_one_the_compiler_writes_is_refused_on_the_stream(
+        string members, string why, bool referenceOnly)
+    {
+        var values = Library($$"""
+            #pragma warning disable CS0628
+            namespace Referenced;
+
+            public sealed record Item
+            {
+                public Item(int N) { }
+
+                {{members.Replace("[Marked]", "[System.Runtime.CompilerServices.CompilerGenerated]", StringComparison.Ordinal)}}
+            }
+            """, referenceOnly);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU028 Item", Described(diagnostic));
+        Assert.StartsWith($"Referenced.Item has a Deconstruct marked [CompilerGenerated] that {why}",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A field the marked Deconstruct gives is read by its name, so the member of that name the record has or inherits,
+    // with a constructor that takes it, is a record generated code can build and read: it compiles.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_referenced_record_whose_marked_Deconstruct_gives_members_it_has_is_read(bool referenceOnly)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Item
+            {
+                public Item(int N) => this.N = N;
+
+                public int N { get; init; }
+
+                [System.Runtime.CompilerServices.CompilerGenerated]
+                public void Deconstruct(out int N) => N = this.N;
+            }
+            """, referenceOnly);
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """;
+
+        Assert.Empty(await Diagnostics(contract, values));
+        Assert.Empty(Compile(contract + """
+
+            internal static class Generated
+            {
+                internal static int Read(int n) => new global::Referenced.Item(n).N;
+            }
+            """, values).GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
     }
 
     // A compiled assembly tells a record's fields by the Deconstruct the compiler marks as its own. A second one with the
