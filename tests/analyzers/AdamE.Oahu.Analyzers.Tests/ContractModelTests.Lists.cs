@@ -67,6 +67,8 @@ public sealed partial class ContractModelTests
         Assert.Equal(type, type with { Item = type.Item });
 
         // What the compiler writes for the record goes from a list to its item with a call, and has eight to make.
+        // Its text is not asked for on the small stack: before each call the compiler's ToString checks how much
+        // stack is left, and on some platforms a thread of 128 KiB never has what that check asks for.
         var again = new ValueTypeModel(ValueKind.Int, true);
         for (var lists = 1; lists <= 8; lists++)
             again = new ValueTypeModel(ValueKind.List, lists % 2 == 0, again);
@@ -75,9 +77,9 @@ public sealed partial class ContractModelTests
             Assert.NotSame(type, again);
             Assert.Equal(type, again);
             Assert.Equal(type.GetHashCode(), again.GetHashCode());
-            Assert.Equal(9, type.ToString().Split("ValueTypeModel {").Length - 1);
             return true;
         });
+        Assert.Equal(9, type.ToString().Split("ValueTypeModel {").Length - 1);
 
         // A nullable value is not one more list, and a copy with another item is counted again: it is the type that
         // `new` makes, and takes seven more lists around it and no more.
