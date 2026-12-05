@@ -47,8 +47,9 @@ namespace AdamE.Oahu.Hosting;
 /// ended keeps the loop and nothing else, so a stream that is not Oahu's own may keep the observer it was given, and
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
-/// loop disposed on another thread keeps what was queued until its own thread next reaches it, and for as long as
-/// the loop is held if that thread never does.
+/// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
+/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
+/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
@@ -82,9 +83,9 @@ public abstract class OahuExporter : IDisposable
     /// The name is checked first, so a name that is not one is reported as that on any thread. Any hash is taken.
     /// </remarks>
     /// <param name="contractName">
-    /// The contract's native name: its interface's name without a leading <c>I</c> that an upper-case letter follows.
-    /// It is not empty, has only the letters <c>A</c> to <c>Z</c> and <c>a</c> to <c>z</c>, the digits <c>0</c> to
-    /// <c>9</c> and the underscore, and starts with a letter from <c>A</c> to <c>Z</c>.
+    /// The contract's native name, which is the generator's to give. The exporter checks its form only: it is not
+    /// empty, has only the letters <c>A</c> to <c>Z</c> and <c>a</c> to <c>z</c>, the digits <c>0</c> to <c>9</c> and
+    /// the underscore, and starts with a letter from <c>A</c> to <c>Z</c>.
     /// </param>
     /// <param name="contractHash">The contract's hash.</param>
     /// <exception cref="ArgumentNullException"><paramref name="contractName"/> is null.</exception>
@@ -109,8 +110,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     /// <summary>
-    /// The native name of the contract this exporter is for: the contract interface's name without a leading
-    /// <c>I</c> that an upper-case letter follows.
+    /// The native name of the contract this exporter is for: the name the generator gives the contract, as the
+    /// constructor received it.
     /// </summary>
     /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
     public string ContractName { get; }
@@ -383,8 +384,10 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // The rule of a contract's native name, as the analyzer reports it for a contract: ASCII only, so that the name is
-    // one in every native language, and an upper-case first letter, as a type's name has.
+    // The form of a contract's native name, which is the form of the contract interface's own name: ASCII only, so
+    // that the name is one in every native language, and an upper-case first letter, as a type's name has. Names in
+    // docs/contracts.md gives the rule, OahuContractAttribute's remarks repeat it, and the build package's
+    // NativeSourceWriter checks it of each name it writes a file for.
     private static bool IsNativeName(string name)
     {
         if (name.Length == 0 || !char.IsAsciiLetterUpper(name[0]))
@@ -708,29 +711,31 @@ public abstract class OahuExporter : IDisposable
             _loop.ReportFailure(failure);
         }
 
-        // The edit can have disposed the exporter or ended the loop. No check runs then, so none is kept: a loop that
-        // has ended runs nothing that waits for a delivery, and what waited would hold the editable for good.
-        if (_disposed || !_loop.TakesWork)
-        {
-            _settling = null;
+        // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
+        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
+        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        if (_disposed)
             return;
-        }
 
         var settling = _settling;
         if (settling is null)
         {
             _settling = settling = [];
-            _loop.WhenDelivered(CheckSettlements);
+            _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
 
         settling[stream] = () => CheckSettled(stream, editable);
     }
 
+    // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
+    // disposed would keep those for good.
+    private void DropSettlements() => _settling = null;
+
     // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
     // throws is a fault, and the others still run.
     private void CheckSettlements()
     {
-        // None are left when the exporter was disposed, or an edit found the loop ended, since they were given.
+        // None are left when the exporter was disposed since they were given.
         var checks = _settling;
         _settling = null;
         if (checks is null || _disposed || !_loop.TakesWork)
