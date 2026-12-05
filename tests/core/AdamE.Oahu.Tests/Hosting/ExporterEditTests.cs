@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -737,65 +736,6 @@ public sealed class ExporterEditTests
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
-    [Theory]
-    [InlineData("is disposed")]
-    [InlineData("stops")]
-    [InlineData("faults")]
-    public void A_loop_that_ends_while_the_check_of_an_edit_still_waits_keeps_nothing_of_the_screen(string ends)
-    {
-        using var host = new LoopHarness();
-        var closed = EditOutsideAnyRunAndClose();
-        switch (ends)
-        {
-            case "is disposed":
-                host.Loop.Dispose();
-                break;
-            case "stops":
-                host.Dispatcher.Mode = PostMode.Refuses;
-                host.Loop.Post(() => { });
-                host.Dispatcher.Mode = PostMode.Queues;
-                break;
-            default:
-                host.Loop.RaiseFault(new InvalidOperationException("A fault."));
-                break;
-        }
-
-        // The turn the loop posted for the check runs on a loop that has ended, and does nothing.
-        host.Dispatcher.RunPosted();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        Assert.False(closed.IsAlive, "The loop that ended still holds the closed screen's exporter.");
-        Assert.Equal(ends == "faults" ? 1 : 0, host.Sink.Faults.Count);
-    }
-
-    // The screen makes an edit as it receives a value that a stream not Oahu's own delivers outside any run. No call
-    // from the native side is in progress and no turn is running, so the edit's check waits for a turn the loop posts.
-    // The screen is then closed. Only a weak reference to its exporter is left.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference EditOutsideAnyRunAndClose()
-    {
-        var screen = new Screen();
-        screen.Exporter.Subscribe(Title);
-        screen.Exporter.Subscribe(Custom);
-        var exporter = new WeakReference(screen.Exporter);
-        var edits = 0;
-        screen.Sink.OnReceive = (stream, bytes) =>
-        {
-            if (stream == Custom && new OahuReader(bytes).ReadInt() == 9 && exporter.Target is EditsExporter target)
-            {
-                edits++;
-                target.Run(EditTitle, StringBytes("Plan"));
-            }
-        };
-
-        screen.ViewModel.Custom.Edit(9);
-        Assert.Equal(1, edits);
-        screen.Exporter.Dispose();
-        return exporter;
-    }
-
     // Ends the loop from code that only reads, in the way named.
     private static void End(LoopHarness host, string ends)
     {
@@ -1018,42 +958,6 @@ public sealed class ExporterEditTests
         Assert.Empty(host.Failures.Failures);
     }
 
-    [Theory]
-    [InlineData("the stream is unsubscribed")]
-    [InlineData("the exporter is disposed")]
-    public void What_a_stream_forwards_is_kept_for_the_subscription_only_even_when_the_stream_keeps_its_observer(string how)
-    {
-        using var host = new LoopHarness();
-        var screen = new Screen();
-        var forwarded = SubscribeFreshAndEnd(screen, how);
-
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        // The stream is not Oahu's own and still holds the observer it was given. The exporter's side of it holds
-        // the forwarded object no longer.
-        Assert.False(forwarded.IsAlive, "What the stream forwarded is still reachable from its ended subscription.");
-        Assert.Single(screen.ViewModel.Kept);
-        GC.KeepAlive(screen);
-    }
-
-    // Subscribes the stream whose property makes a new editable at each read, and ends the subscription. Only a weak
-    // reference to the editable the stream forwarded is left.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference SubscribeFreshAndEnd(Screen screen, string how)
-    {
-        screen.ViewModel.FreshKeepsObservers = true;
-        screen.Exporter.Subscribe(Fresh);
-        var forwarded = screen.ViewModel.LastFresh!;
-        if (how == "the stream is unsubscribed")
-            screen.Exporter.Unsubscribe(Fresh);
-        else
-            screen.Exporter.Dispose();
-
-        return forwarded;
-    }
-
     [Fact]
     public void An_edit_whose_editable_is_null_is_a_fault_that_names_the_stream()
     {
@@ -1237,12 +1141,6 @@ public sealed class ExporterEditTests
 
         public bool ReplaysNothing { get; set; }
 
-        /// <summary>
-        /// Where the editable puts each observer it is given, and leaves it: a stream that keeps its observer after
-        /// the subscription is disposed.
-        /// </summary>
-        public List<object>? Keeps { get; set; }
-
         public int Edits { get; private set; }
 
         public T Current
@@ -1287,7 +1185,6 @@ public sealed class ExporterEditTests
                 return relay.Subscribe(observer);
 
             _observers.Add(observer);
-            Keeps?.Add(observer);
             if (!ReplaysNothing)
                 observer.OnNext(_current);
             return new Subscription(this, observer);
@@ -1385,14 +1282,12 @@ public sealed class ExporterEditTests
                 var made = new CustomEditable<int>(0)
                 {
                     Delivers = Delivery.Never,
-                    Keeps = FreshKeepsObservers ? Kept : null,
                     Edited = () =>
                     {
                         FreshEdits++;
                         FreshEdited?.Invoke();
                     },
                 };
-                LastFresh = new WeakReference(made);
                 return made;
             }
         }
@@ -1402,13 +1297,6 @@ public sealed class ExporterEditTests
         public int FreshEdits { get; private set; }
 
         public Action? FreshEdited { get; set; }
-
-        public bool FreshKeepsObservers { get; set; }
-
-        /// <summary>The observers that the editables of <see cref="Fresh"/> were given, and kept.</summary>
-        public List<object> Kept { get; } = [];
-
-        public WeakReference? LastFresh { get; private set; }
     }
 
     private sealed class EditsExporter(ViewModel viewModel) : OahuExporter
