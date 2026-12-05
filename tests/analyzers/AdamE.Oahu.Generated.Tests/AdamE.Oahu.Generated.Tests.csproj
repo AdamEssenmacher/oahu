@@ -15,12 +15,13 @@
     <ItemGroup>
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+        <ProjectReference Include="../AdamE.Oahu.Generated.Example/AdamE.Oahu.Generated.Example.csproj" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
 
     <!-- The contract the analyzers' tests hold the expected exporter text for, compiled here so that the same exporter
-         is run. -->
+         is run. The example contract, which they hold the text for as well, is run from its own assembly. -->
     <ItemGroup>
         <Compile Include="../generator-built-in-values/Contract.cs" Link="Contracts/BuiltInValues.cs" />
     </ItemGroup>
