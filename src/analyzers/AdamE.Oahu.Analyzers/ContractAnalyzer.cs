@@ -129,6 +129,21 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor AsciiNamesRule = new(
+        ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NameStartsRule = new(
+        ContractRules.NameStarts, "A name in a contract starts with a letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor TypeNameCaseRule = new(
+        ContractRules.TypeNameCase, "A type's name starts with an upper-case letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CaseNamesRule = new(
+        ContractRules.CaseNames, "A case's name is not its union's, a field's of its union or another case's", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NativeNamesRule = new(
+        ContractRules.NativeNames, "No two contracts have one native name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -169,6 +184,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ListItemsRule,
         RowsRule,
         NullableReferenceTypesRule,
+        AsciiNamesRule,
+        NameStartsRule,
+        TypeNameCaseRule,
+        CaseNamesRule,
+        NativeNamesRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -224,7 +244,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
-        var contracts = values.Contracts(cancellationToken);
+        var contracts = values.Contracts(cancellationToken).ToArray();
+
+        // Every contract's native model lands in one generated module, so no two contracts of the compilation have one
+        // native name. The model reads one contract, so the clash is asked for here, with all of them, and each
+        // contract of it owns its diagnostic. The native code generator compares the contracts of an app's assemblies.
+        foreach (var clash in ContractModelBuilder.NativeNameClashes(contracts))
+        {
+            var contract = (INamedTypeSymbol)clash.Symbol;
+            if (!owned.TryGetValue(contract, out var diagnostics))
+                owned.Add(contract, diagnostics = []);
+            diagnostics.Add(Diagnostic.Create(NativeNamesRule, clash.Place(contract, compilation).Location, clash.Message));
+        }
+
         foreach (var contract in contracts)
         {
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);

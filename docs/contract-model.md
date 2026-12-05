@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of its values. The rules for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
+> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator is the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -10,7 +10,7 @@ The model also checks the rules of the [contracts page](contracts.md) as it read
 
 A contract's **native name** is its interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, `IIOSSettings` is `IOSSettings`, and `Index` stays `Index`. The native name names the generated native model, starts the signature, and is the base of the class name by which a host finds the screen's provider.
 
-Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports the two within one assembly, and the native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
+Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports each of them within one assembly, as `OAHU043`, on its own interface. The native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
 
 ## Numbering
 
@@ -33,6 +33,8 @@ A value's type is one of these, written in the signature as the second column sh
 | `OahuUnit` | `unit` |
 | `OahuList<T>` | `list<T>` |
 | An enum, a record or a union | its name |
+
+Each word the signature writes for a built-in value, from `bool` to `list`, starts with a lower-case letter, and the name of an enum, a record or a union starts with an upper-case one, as `OAHU041` checks. So a name in the signature is never one of those words: a record named `unit`, or `@int`, has no model, and is not written as the value it is named after.
 
 A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same in the signature; the model keeps which it is for the C# generator, as [What only the C# generator reads](#what-only-the-c-generator-reads) says. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
 
@@ -132,6 +134,11 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
+| `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
+| `OAHU040` | A name in a contract starts with a letter. |
+| `OAHU041` | The name of a contract, record, union, case or enum starts with an upper-case letter. |
+| `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
+| `OAHU043` | No two contracts of an assembly have one native name, compared ignoring letter case and underscores. |
 
 ### Rules that only source shows
 

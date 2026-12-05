@@ -17,6 +17,7 @@ internal sealed partial class ContractModelBuilder
 {
     private void CheckDeclaration(INamedTypeSymbol type, NamedKind kind)
     {
+        CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
 
         // The other rules of a record or a union whose fields cannot be read wait until they can be.
@@ -73,6 +74,9 @@ internal sealed partial class ContractModelBuilder
     private void CheckEnum(INamedTypeSymbol type)
     {
         var members = type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).ToArray();
+        foreach (var member in members)
+            CheckName(member, "Enum member");
+
         if (members.Length == 0)
             Problem(ContractRules.Enums, type, $"Enum {type.Name} has no member. An enum has at least one.");
 
@@ -129,6 +133,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var @case in cases)
         {
+            CheckName(@case, "Case", isType: true);
             CheckAccessible(@case);
             if (@case.IsGenericType)
             {
@@ -154,6 +159,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckCaseOrder(union, cases);
+        CheckCaseNames(union, cases);
     }
 
     // Of a union the compilation declares only: a compiled assembly does not record in which declaration of a partial
@@ -206,6 +212,10 @@ internal sealed partial class ContractModelBuilder
             ? ImmutableArray<IParameterSymbol>.Empty
             : _values.PositionalParameters(union, _cancellationToken);
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
+
+        // A case's fields that repeat its union's are named, and checked, on the union.
+        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => inherited.Name == parameter.Name)))
+            CheckName(field, "Field");
 
         // The compiler writes a set accessor for each field of a record struct that is not readonly, and this covers them.
         if (record.TypeKind == TypeKind.Struct && !record.IsReadOnly)

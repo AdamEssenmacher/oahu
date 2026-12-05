@@ -121,7 +121,7 @@ public sealed class ContractAnalyzerTests
     {
         var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
 
-        Assert.Equal(Enumerable.Range(1, 38).Select(number => $"OAHU{number:000}"), ids);
+        Assert.Equal(Enumerable.Range(1, 43).Select(number => $"OAHU{number:000}"), ids);
     }
 
     private const string Shared = """
@@ -146,17 +146,23 @@ public sealed class ContractAnalyzerTests
         }
         """;
 
-    // A problem of a record two contracts use is that record's: it is reported once, on what breaks the rule, in a build
-    // and in the analysis of the record's own document, which an editor runs while it is open.
-    [Fact]
-    public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there()
+    // A problem of a record or an enum two contracts use is that type's: it is reported once, on what breaks the rule, in
+    // a build and in the analysis of the type's own document, which an editor runs while it is open.
+    [Theory]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019 Widget.cs Ratio")]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039 Widget.cs Café")]
+    [InlineData("public sealed record Widget(int _Ratio);", "OAHU040 Widget.cs _Ratio")]
+    [InlineData("public sealed record Widget(kind Kind);\npublic enum kind { One }", "OAHU041 Widget.cs kind")]
+    [InlineData("public abstract record Widget\n{\n    public sealed record WIDGET() : Widget;\n}", "OAHU042 Widget.cs WIDGET")]
+    public async Task A_problem_of_a_type_in_its_own_document_is_reported_once_there(string declarations, string expected)
     {
-        var shared = CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var shared = CSharpSyntaxTree.ParseText(Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
         var consumers = CSharpSyntaxTree.ParseText(Consumers, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
         var analyzed = Compile("Contracts", [shared, consumers]).WithAnalyzers([new ContractAnalyzer()]);
 
-        Assert.Equal(["OAHU019 Widget.cs Ratio"], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
-        Assert.Equal(["OAHU019 Widget.cs Ratio"], Described(await InDocument(analyzed, shared)));
+        Assert.Equal([expected], Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        Assert.Equal([expected], Described(await InDocument(analyzed, shared)));
         Assert.Empty(await InDocument(analyzed, consumers));
     }
 
@@ -186,18 +192,22 @@ public sealed class ContractAnalyzerTests
     // A diagnostic can only be on the compilation's own source. A problem of a record from another project, a compiled
     // assembly or a reference assembly is reported on each stream that uses it, and the contract's own problems are still reported.
     [Theory]
-    [InlineData(Referenced.AsProject)]
-    [InlineData(Referenced.AsAssembly)]
-    [InlineData(Referenced.AsReferenceAssembly)]
-    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_each_stream_that_uses_it(Referenced how)
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsProject)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsAssembly)]
+    [InlineData("public sealed record Widget(float Ratio);", "OAHU019", Referenced.AsReferenceAssembly)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsProject)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsAssembly)]
+    [InlineData("public sealed record Widget(int Café);", "OAHU039", Referenced.AsReferenceAssembly)]
+    public async Task A_problem_of_a_record_outside_the_compilation_is_reported_on_each_stream_that_uses_it(
+        string declarations, string rule, Referenced how)
     {
         var consumers = CSharpSyntaxTree.ParseText(Consumers.Replace("IOahuState<Widget> Widget { get; }\n}\n\n[OahuContract]",
             "IOahuState<Widget> Widget { get; }\n    int Save();\n}\n\n[OahuContract]", StringComparison.Ordinal), path: "Contracts.cs",
             cancellationToken: TestContext.Current.CancellationToken);
-        var analyzed = Compile("Contracts", [consumers]).AddReferences(Refer(Library, how)).WithAnalyzers([new ContractAnalyzer()]);
+        var analyzed = Compile("Contracts", [consumers]).AddReferences(Refer(LibraryOf(declarations), how)).WithAnalyzers([new ContractAnalyzer()]);
 
         Assert.Equal(
-            ["OAHU012 Contracts.cs Save", "OAHU019 Contracts.cs Widget", "OAHU019 Contracts.cs Widget"],
+            ["OAHU012 Contracts.cs Save", $"{rule} Contracts.cs Widget", $"{rule} Contracts.cs Widget"],
             Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
     }
 
@@ -315,8 +325,12 @@ public sealed class ContractAnalyzerTests
     }
 
     // The record with a problem, in a library of its own.
-    private static CSharpCompilation Library =>
-        Compile("Library", [CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+    private static CSharpCompilation Library => LibraryOf("public sealed record Widget(float Ratio);");
+
+    private static CSharpCompilation LibraryOf(string declarations) =>
+        Compile("Library", [CSharpSyntaxTree.ParseText(
+            Shared.Replace("public sealed record Widget(float Ratio);", declarations, StringComparison.Ordinal),
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
 
     private static MetadataReference Refer(CSharpCompilation library, Referenced how)
     {

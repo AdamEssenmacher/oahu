@@ -123,7 +123,7 @@ public sealed class SourceAndCompiledTests
     // Every broken contract of the rules' tests, by what it breaks.
     internal static IEnumerable<(string What, string Source)> All =>
         ContractRulesTests.BrokenSources.Concat(ValueDeclarationTests.BrokenSources)
-            .Concat(ValueGraphTests.BrokenSources);
+            .Concat(ValueGraphTests.BrokenSources).Concat(NameTests.BrokenSources);
 
     public static TheoryData<string, string> Broken =>
         new(All.Where(broken => !NestedInAType.Contains(broken.What)).Select(broken => (broken.What, broken.Source)));
