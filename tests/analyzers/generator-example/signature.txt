@@ -7,6 +7,6 @@ member 0 edit FileName: stream 1
 member 1 method Cancel()
 member 2 method SaveTo(destination: Destination)
 type DownloadStatus = union {Waiting {}, Running {Fraction: double}, Failed {Reason: string}}
-type PartRow = record {Key: string, Name: string, Priority: Priority, Tags: list<string>}
+type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}
 type Priority = enum {Low, Normal, High}
 type Destination = record {Folder: string, Overwrite: bool, Priority: Priority?, Note: string?}

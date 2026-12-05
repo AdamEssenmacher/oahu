@@ -19,7 +19,7 @@ namespace App.Screens
         /// <summary>Creates the exporter of a view model.</summary>
         /// <param name="viewModel">The view model whose streams are sent and whose members are called.</param>
         public DownloadViewModelExporter(global::App.Screens.IDownloadViewModel viewModel)
-            : base("DownloadViewModel", 0x3eab92ee71b68af2UL)
+            : base("DownloadViewModel", 0xcd436551426583d8UL)
         {
             _viewModel = viewModel ?? throw new global::System.ArgumentNullException("viewModel");
         }

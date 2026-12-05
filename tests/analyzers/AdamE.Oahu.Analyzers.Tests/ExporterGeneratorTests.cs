@@ -460,18 +460,22 @@ public sealed class ExporterGeneratorTests
     // ---- The emitter never fails.
 
     // The emitter's own defence: it writes a file for any model, whatever the builder promises of the models it gives.
-    // Here that is every kind of stream and member over every shape of value, a keyed list of a row that is no row
-    // among them. What the builder does give is run through the emitter in EveryModelTests.
+    // Here that is every kind of stream and member over every shape of value, a record and a union that are keyed
+    // and ones that are not, and a keyed list of a type that is no row among them. What the builder does give is
+    // run through the emitter in EveryModelTests.
     [Fact]
     public void The_emitter_writes_a_file_for_every_kind_of_stream_and_member_over_every_shape_of_value()
     {
-        var record = new NamedTypeModel(
-            NamedKind.Record, "Row", Of(new FieldModel("Key", new ValueTypeModel(ValueKind.String, false, null, null))), Of<CaseModel>(), Of<string>(), "global::A.Row", false);
-        var structure = new NamedTypeModel(NamedKind.Record, "Point", Of<FieldModel>(), Of<CaseModel>(), Of<string>(), "global::A.Point", true);
+        var key = Of(new FieldModel("Key", new ValueTypeModel(ValueKind.String, false, null, null)));
+        var row = new NamedTypeModel(NamedKind.Record, "Row", key, Of<CaseModel>(), Of<string>(), true, "global::A.Row", false);
+        var record = new NamedTypeModel(NamedKind.Record, "Plain", key, Of<CaseModel>(), Of<string>(), false, "global::A.Plain", false);
+        var structure = new NamedTypeModel(NamedKind.Record, "Point", Of<FieldModel>(), Of<CaseModel>(), Of<string>(), false, "global::A.Point", true);
         var union = new NamedTypeModel(
-            NamedKind.Union, "Shape", Of<FieldModel>(), Of(new CaseModel("Dot", Of<FieldModel>(), "global::A.Shape.Dot")), Of<string>(), "global::A.Shape", false);
-        var @enum = new NamedTypeModel(NamedKind.Enum, "Mode", Of<FieldModel>(), Of<CaseModel>(), Of("On"), "global::A.Mode", true);
-        var types = new[] { record, structure, union, @enum };
+            NamedKind.Union, "Shape", Of<FieldModel>(), Of(new CaseModel("Dot", Of<FieldModel>(), "global::A.Shape.Dot")), Of<string>(), false, "global::A.Shape", false);
+        var rows = new NamedTypeModel(
+            NamedKind.Union, "Board", Of<FieldModel>(), Of(new CaseModel("Card", key, "global::A.Board.Card")), Of<string>(), true, "global::A.Board", false);
+        var @enum = new NamedTypeModel(NamedKind.Enum, "Mode", Of<FieldModel>(), Of<CaseModel>(), Of("On"), false, "global::A.Mode", true);
+        var types = new[] { row, record, structure, union, rows, @enum };
 
         var simple = new List<ValueTypeModel>();
         foreach (var kind in Enum.GetValues<ValueKind>())
