@@ -192,8 +192,12 @@ public sealed class LoopFaultTests
             reported.StackTrace);
         Assert.Equal(host.Sink.TraceWhenReported(reported), reported.StackTrace);
 
-        // The thrown one has the trace of its own unwinding, from the check.
-        Assert.Contains(nameof(OahuLoop.CheckThread), caught.StackTrace);
+        // The thrown one has the trace of its own unwinding, which is not the reported one's. It names this test's
+        // call, and may not name the check: the runtime can compile the check into its caller.
+        Assert.NotEqual(reported.StackTrace, caught.StackTrace);
+        Assert.Contains(
+            nameof(A_thread_check_on_another_thread_reports_one_exception_and_throws_another_to_the_caller),
+            caught.StackTrace);
 
         Assert.Same(reported, host.Sink.TakeEnd());
     }

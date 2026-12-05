@@ -157,7 +157,7 @@ internal sealed class PendingListOperations<T>
         void ICollection<T>.CopyTo(T[] array, int arrayIndex)
         {
             ArgumentNullException.ThrowIfNull(array);
-            ArgumentOutOfRangeException.ThrowIfNegative(arrayIndex);
+            ArgumentRange.ThrowIfNegative(arrayIndex);
             if (Count > array.Length - arrayIndex)
                 throw new ArgumentException("The destination array is too small for the batch.", nameof(array));
 
