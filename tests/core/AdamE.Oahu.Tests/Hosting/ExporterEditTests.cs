@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -14,8 +15,14 @@ public sealed class ExporterEditTests
     private const int Ratio = 2;
     private const int Plain = 3;
     private const int Touchies = 4;
+    private const int Fresh = 5;
+    private const int Names = 6;
+    private const int Unset = 7;
+    private const int Rows = 8;
     private const int NegativeCustom = -9;
     private const int NegativePlain = -8;
+    private const int NegativeNames = -7;
+    private const int NegativeUnset = -6;
 
     private const int EditTitle = 0;
     private const int EditCustom = 1;
@@ -24,6 +31,12 @@ public sealed class ExporterEditTests
     private const int EditTouchies = 4;
     private const int EditNegativeCustom = 5;
     private const int EditCustomAsNegativePlain = 6;
+    private const int EditFresh = 7;
+    private const int EditNames = 8;
+    private const int EditUnset = 9;
+    private const int EditNegativeNames = 10;
+    private const int EditNegativeUnset = 11;
+    private const int EditCustomAsRows = 12;
 
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
@@ -620,6 +633,188 @@ public sealed class ExporterEditTests
         Assert.Empty(host.Failures.Failures);
     }
 
+    [Theory]
+    [InlineData("another thread disposes the loop")]
+    [InlineData("the loop's thread disposes the loop")]
+    [InlineData("the dispatcher refuses work, which stops the loop")]
+    public void A_loop_that_ends_during_the_check_of_one_editable_has_the_next_editable_read_nothing(string ends)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+
+        // Two edits in one delivery: the edit of the first editable has the screen edit the second, whose check runs
+        // first.
+        screen.ViewModel.Custom.Edited = () => screen.Exporter.Run(EditTouchies, IntBytes(0));
+        var ended = false;
+        screen.ViewModel.Touchies.Reading = () =>
+        {
+            End(host, ends);
+            ended = true;
+        };
+        var readsAfterTheEnd = 0;
+        screen.ViewModel.Custom.Reading = () =>
+        {
+            if (ended)
+            {
+                readsAfterTheEnd++;
+                throw new InvalidOperationException("The second editable was read after the loop had ended.");
+            }
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(0));
+
+        Assert.True(ended);
+        Assert.True(
+            readsAfterTheEnd == 0 && host.Sink.Faults.Count == 0,
+            $"Reads after the end: {readsAfterTheEnd}. Faults: {string.Join(", ", host.Sink.Faults.Select(f => f.Message))}");
+    }
+
+    [Theory]
+    [InlineData("another thread disposes the loop")]
+    [InlineData("the loop's thread disposes the loop")]
+    [InlineData("the dispatcher refuses work, which stops the loop")]
+    public void A_loop_that_ends_as_an_editables_current_is_read_has_that_value_compared_with_nothing(string ends)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Touchies);
+
+        // Delivered at once, so that the value last sent is one whose comparison runs the test's code.
+        screen.Exporter.Run(EditTouchies, IntBytes(5));
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        var checking = false;
+        var compared = 0;
+        screen.ViewModel.Touchies.Edited = () => checking = true;
+        screen.ViewModel.Touchies.Reading = () =>
+        {
+            if (checking)
+                End(host, ends);
+        };
+        screen.ViewModel.Comparing = () =>
+        {
+            if (checking)
+                compared++;
+        };
+
+        screen.Exporter.Run(EditTouchies, IntBytes(6));
+
+        Assert.True(checking);
+        Assert.Equal(0, compared);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_fault_raised_as_an_editables_current_is_read_does_not_stop_the_comparison_and_reports_no_mismatch()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Touchies);
+        screen.Exporter.Run(EditTouchies, IntBytes(5));
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        var checking = false;
+        var compared = 0;
+        screen.ViewModel.Touchies.Edited = () => checking = true;
+        screen.ViewModel.Touchies.Reading = () =>
+        {
+            if (checking)
+                host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+        };
+        screen.ViewModel.Comparing = () =>
+        {
+            if (checking)
+                compared++;
+        };
+
+        screen.Exporter.Run(EditTouchies, IntBytes(6));
+
+        // A faulted loop goes on, as a turn does. 6 is not the value last sent, but nothing is delivered after a
+        // fault either, so no late settlement is reported.
+        Assert.Equal(1, compared);
+        Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
+    }
+
+    [Theory]
+    [InlineData("is disposed")]
+    [InlineData("stops")]
+    [InlineData("faults")]
+    public void A_loop_that_ends_while_the_check_of_an_edit_still_waits_keeps_nothing_of_the_screen(string ends)
+    {
+        using var host = new LoopHarness();
+        var closed = EditOutsideAnyRunAndClose();
+        switch (ends)
+        {
+            case "is disposed":
+                host.Loop.Dispose();
+                break;
+            case "stops":
+                host.Dispatcher.Mode = PostMode.Refuses;
+                host.Loop.Post(() => { });
+                host.Dispatcher.Mode = PostMode.Queues;
+                break;
+            default:
+                host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                break;
+        }
+
+        // The turn the loop posted for the check runs on a loop that has ended, and does nothing.
+        host.Dispatcher.RunPosted();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.False(closed.IsAlive, "The loop that ended still holds the closed screen's exporter.");
+        Assert.Equal(ends == "faults" ? 1 : 0, host.Sink.Faults.Count);
+    }
+
+    // The screen makes an edit as it receives a value that a stream not Oahu's own delivers outside any run. No call
+    // from the native side is in progress and no turn is running, so the edit's check waits for a turn the loop posts.
+    // The screen is then closed. Only a weak reference to its exporter is left.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference EditOutsideAnyRunAndClose()
+    {
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.Exporter.Subscribe(Custom);
+        var exporter = new WeakReference(screen.Exporter);
+        var edits = 0;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (stream == Custom && new OahuReader(bytes).ReadInt() == 9 && exporter.Target is EditsExporter target)
+            {
+                edits++;
+                target.Run(EditTitle, StringBytes("Plan"));
+            }
+        };
+
+        screen.ViewModel.Custom.Edit(9);
+        Assert.Equal(1, edits);
+        screen.Exporter.Dispose();
+        return exporter;
+    }
+
+    // Ends the loop from code that only reads, in the way named.
+    private static void End(LoopHarness host, string ends)
+    {
+        switch (ends)
+        {
+            case "another thread disposes the loop":
+                OtherThread.Run(host.Loop.Dispose);
+                break;
+            case "the loop's thread disposes the loop":
+                host.Loop.Dispose();
+                break;
+            default:
+                host.Dispatcher.Mode = PostMode.Refuses;
+                host.Loop.Post(() => { });
+                Assert.True(host.Loop.IsStopped);
+                break;
+        }
+    }
+
     [Fact]
     public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
     {
@@ -728,46 +923,208 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void An_edit_whose_stream_is_not_the_editable_is_a_fault()
+    public void An_edit_given_a_new_editable_while_its_stream_forwards_another_is_a_fault_and_edits_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Fresh);
+
+        screen.Exporter.Run(EditFresh, IntBytes(5));
+
+        // The view model's property makes a new editable at each read: one for the stream, and one for the edit.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(OtherObject("5"), fault.Message);
+        Assert.Equal(2, screen.ViewModel.FreshMade);
+        Assert.Equal(0, screen.ViewModel.FreshEdits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void An_edit_of_a_stream_that_is_not_subscribed_is_not_compared_with_what_the_stream_would_forward()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        screen.Exporter.Run(EditFresh, IntBytes(5));
+
+        // Nothing is kept for a stream the screen does not show, so there is nothing to compare the editable with.
+        Assert.Equal(1, screen.ViewModel.FreshMade);
+        Assert.Equal(1, screen.ViewModel.FreshEdits);
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void An_edit_that_names_another_stream_than_its_editables_is_a_fault_and_edits_nothing()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
         screen.Exporter.Subscribe(Plain);
 
+        // An exporter written by hand that passes the number of another stream with the editable.
         screen.Exporter.Run(EditCustomAsPlain, IntBytes(5));
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
-        Assert.Equal("Stream 3 is not an editable of System.Int32, so it is not the one edited.", fault.Message);
+        Assert.Equal(OtherObject("3"), fault.Message);
+        Assert.Equal(0, screen.ViewModel.Custom.Edits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void An_edit_that_names_the_stream_of_a_keyed_list_is_a_fault_and_edits_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Rows);
+
+        // What a keyed list's stream forwards is kept too, so the editable is found to be another object.
+        screen.Exporter.Run(EditCustomAsRows, IntBytes(5));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(OtherObject("8"), fault.Message);
+        Assert.Equal(0, screen.ViewModel.Custom.Edits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void An_edit_of_an_object_that_its_stream_forwards_as_another_type_is_a_fault_and_edits_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Names);
+
+        // The same object, but the stream forwards it as a state of objects, so nothing was kept to compare with.
+        screen.Exporter.Run(EditNames, StringBytes("Plan"));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("Stream 6 is not an editable of System.String, so it is not the one edited.", fault.Message);
+        Assert.Equal(0, screen.ViewModel.Names.Edits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_stream_subscribed_during_the_edit_that_forwards_another_object_is_a_fault_when_the_edit_is_checked()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.ViewModel.FreshEdited = () => screen.Exporter.Subscribe(Fresh);
+
+        screen.Exporter.Run(EditFresh, IntBytes(5));
+
+        // Not subscribed when the edit was made, so the edit ran. The check then finds a stream that forwards another
+        // object, and says that: comparing the two would report a late settlement that is not one.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(OtherObject("5"), fault.Message);
+        Assert.Equal(1, screen.ViewModel.FreshEdits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Theory]
+    [InlineData("the stream is unsubscribed")]
+    [InlineData("the exporter is disposed")]
+    public void What_a_stream_forwards_is_kept_for_the_subscription_only_even_when_the_stream_keeps_its_observer(string how)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var forwarded = SubscribeFreshAndEnd(screen, how);
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        // The stream is not Oahu's own and still holds the observer it was given. The exporter's side of it holds
+        // the forwarded object no longer.
+        Assert.False(forwarded.IsAlive, "What the stream forwarded is still reachable from its ended subscription.");
+        Assert.Single(screen.ViewModel.Kept);
+        GC.KeepAlive(screen);
+    }
+
+    // Subscribes the stream whose property makes a new editable at each read, and ends the subscription. Only a weak
+    // reference to the editable the stream forwarded is left.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference SubscribeFreshAndEnd(Screen screen, string how)
+    {
+        screen.ViewModel.FreshKeepsObservers = true;
+        screen.Exporter.Subscribe(Fresh);
+        var forwarded = screen.ViewModel.LastFresh!;
+        if (how == "the stream is unsubscribed")
+            screen.Exporter.Unsubscribe(Fresh);
+        else
+            screen.Exporter.Dispose();
+
+        return forwarded;
+    }
+
+    [Fact]
+    public void An_edit_whose_editable_is_null_is_a_fault_that_names_the_stream()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        screen.Exporter.Run(EditUnset, IntBytes(5));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            "Stream 7 has no source: the view model's editable is null. A stream of a contract is never null.",
+            fault.Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void An_edit_made_outside_CallMember_is_refused_before_its_editable_is_looked_at()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // No call from the native side is in progress to raise a fault, so the caller is told, whatever it passed.
+        var thrown = Assert.Throws<InvalidOperationException>(screen.Exporter.EditUnsetOutside);
+
+        Assert.IsNotType<OahuFaultException>(thrown);
+        AssertNothingWentWrong(host);
     }
 
     // The stream an edit names is written into a fault as every number of Oahu's is: without the app's culture.
     [Theory]
     [InlineData("settles late")]
-    [InlineData("is not the editable")]
+    [InlineData("is given another object")]
+    [InlineData("is forwarded as another type")]
+    [InlineData("has no editable")]
     public void A_fault_that_names_the_negative_stream_of_an_edit_is_written_without_reading_the_apps_culture(string rule)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
+        var (stream, member, argument) = rule switch
+        {
+            "settles late" => (NegativeCustom, EditNegativeCustom, IntBytes(5)),
+            "is given another object" => (NegativePlain, EditCustomAsNegativePlain, IntBytes(5)),
+            "is forwarded as another type" => (NegativeNames, EditNegativeNames, StringBytes("Plan")),
+            _ => (NegativeUnset, EditNegativeUnset, IntBytes(5)),
+        };
+        if (rule != "has no editable")
+            screen.Exporter.Subscribe(stream);
         if (rule == "settles late")
-        {
-            screen.Exporter.Subscribe(NegativeCustom);
             screen.ViewModel.Custom.Delivers = Delivery.Never;
-        }
-        else
-        {
-            screen.Exporter.Subscribe(NegativePlain);
-        }
 
-        var member = rule == "settles late" ? EditNegativeCustom : EditCustomAsNegativePlain;
-        var argument = IntBytes(5);
         var escaped = UnreadableCulture.Run(() => screen.Exporter.Run(member, argument));
 
         Assert.Null(escaped);
         var message = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message;
-        if (rule == "settles late")
-            Assert.StartsWith("The edit of stream -9 returned before its value settled", message);
-        else
-            Assert.Equal("Stream -8 is not an editable of System.Int32, so it is not the one edited.", message);
+        switch (rule)
+        {
+            case "settles late":
+                Assert.StartsWith("The edit of stream -9 returned before its value settled", message);
+                break;
+            case "is given another object":
+                Assert.Equal(OtherObject("-8"), message);
+                break;
+            case "is forwarded as another type":
+                Assert.Equal("Stream -7 is not an editable of System.String, so it is not the one edited.", message);
+                break;
+            default:
+                Assert.Equal(
+                    "Stream -6 has no source: the view model's editable is null. A stream of a contract is never null.",
+                    message);
+                break;
+        }
     }
 
     [Fact]
@@ -807,6 +1164,12 @@ public sealed class ExporterEditTests
         host.Dispatcher.RunPosted();
         Assert.True(edited);
     }
+
+    // The fault for an edit given another object than its stream forwards.
+    private static string OtherObject(string stream) =>
+        $"The edit of stream {stream} was given a different object from the one the stream forwards to the screen. " +
+        "A stream's property returns the same object each time it is read: the likely cause is a property that makes " +
+        "a new editable at each read.";
 
     private static void AssertNothingWentWrong(LoopHarness host)
     {
@@ -873,6 +1236,12 @@ public sealed class ExporterEditTests
 
         public bool ReplaysNothing { get; set; }
 
+        /// <summary>
+        /// Where the editable puts each observer it is given, and leaves it: a stream that keeps its observer after
+        /// the subscription is disposed.
+        /// </summary>
+        public List<object>? Keeps { get; set; }
+
         public int Edits { get; private set; }
 
         public T Current
@@ -917,6 +1286,7 @@ public sealed class ExporterEditTests
                 return relay.Subscribe(observer);
 
             _observers.Add(observer);
+            Keeps?.Add(observer);
             if (!ReplaysNothing)
                 observer.OnNext(_current);
             return new Subscription(this, observer);
@@ -994,6 +1364,50 @@ public sealed class ExporterEditTests
         public EditableSource<double> Ratio { get; } = new(1.0);
 
         public StateSource<int> Plain { get; } = new(0);
+
+        public CustomEditable<string> Names { get; } = new("");
+
+        public KeyedListSource<KeyedListSourceTests.Row> Rows { get; } = new();
+
+        /// <summary>A property with no editable behind it.</summary>
+        public CustomEditable<int>? Unset => null;
+
+        /// <summary>
+        /// A property that breaks the rule for a stream's property: it makes a new editable each time it is read. The
+        /// view model holds none of them.
+        /// </summary>
+        public CustomEditable<int> Fresh
+        {
+            get
+            {
+                FreshMade++;
+                var made = new CustomEditable<int>(0)
+                {
+                    Delivers = Delivery.Never,
+                    Keeps = FreshKeepsObservers ? Kept : null,
+                    Edited = () =>
+                    {
+                        FreshEdits++;
+                        FreshEdited?.Invoke();
+                    },
+                };
+                LastFresh = new WeakReference(made);
+                return made;
+            }
+        }
+
+        public int FreshMade { get; private set; }
+
+        public int FreshEdits { get; private set; }
+
+        public Action? FreshEdited { get; set; }
+
+        public bool FreshKeepsObservers { get; set; }
+
+        /// <summary>The observers that the editables of <see cref="Fresh"/> were given, and kept.</summary>
+        public List<object> Kept { get; } = [];
+
+        public WeakReference? LastFresh { get; private set; }
     }
 
     private sealed class EditsExporter(ViewModel viewModel) : OahuExporter("EditsViewModel", 0x4544495453564D31UL)
@@ -1007,6 +1421,12 @@ public sealed class ExporterEditTests
             Touchies => Forward(stream, viewModel.Touchies, static (writer, value) => writer.WriteInt(value.Number)),
             NegativeCustom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
             NegativePlain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
+            Fresh => Forward(stream, viewModel.Fresh, static (writer, value) => writer.WriteInt(value)),
+            Rows => ForwardList(stream, viewModel.Rows, static (writer, row) => writer.WriteString(row.Text)),
+
+            // The editable of strings, forwarded as a state of objects.
+            Names or NegativeNames => Forward<object>(
+                stream, viewModel.Names, static (writer, value) => writer.WriteString((string)value)),
             _ => null,
         };
 
@@ -1041,11 +1461,35 @@ public sealed class ExporterEditTests
                     CallEdit(
                         argument, static (ref OahuReader reader) => reader.ReadInt(), NegativePlain, viewModel.Custom);
                     break;
+                case EditCustomAsRows:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Rows, viewModel.Custom);
+                    break;
+                case EditFresh:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Fresh, viewModel.Fresh);
+                    break;
+                case EditNames:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadString(), Names, viewModel.Names);
+                    break;
+                case EditNegativeNames:
+                    CallEdit(
+                        argument, static (ref OahuReader reader) => reader.ReadString(), NegativeNames, viewModel.Names);
+                    break;
+                case EditUnset:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Unset, viewModel.Unset!);
+                    break;
+                case EditNegativeUnset:
+                    CallEdit(
+                        argument, static (ref OahuReader reader) => reader.ReadInt(), NegativeUnset, viewModel.Unset!);
+                    break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.
                     break;
             }
         }
+
+        /// <summary>An edit made where no call from the native side is in progress, with no editable either.</summary>
+        public void EditUnsetOutside() =>
+            CallEdit(IntBytes(5), static (ref OahuReader reader) => reader.ReadInt(), Unset, viewModel.Unset!);
     }
 
     private sealed class RecordingSink : IOahuSink

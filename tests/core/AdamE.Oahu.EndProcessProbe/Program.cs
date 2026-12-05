@@ -11,13 +11,14 @@ using AdamE.Oahu.Hosting;
 // NativeAOT, and the tests run that build too when they are given it.
 var scenario = args.Length == 1 ? args[0] : "";
 var dispatcher = new Dispatcher();
-var reports = new ReportCount();
+using var sinkHasFault = new ManualResetEventSlim();
 IOahuFaultSink sink = scenario switch
 {
     "the default sink" => new DefaultSink(),
     "a sink that reads the fault's text once" => new ReadingSink(),
     "a sink that throws" => new ThrowingSink(),
-    _ => new ReportingSink(reports),
+    "a background thread as the app returns" => new SlowSink(sinkHasFault),
+    _ => new ReportingSink(),
 };
 using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
 var textLock = new object();
@@ -60,6 +61,14 @@ switch (scenario)
         break;
     case "two threads at once":
         OnThreads(2, number => source.Set(2 + number));
+        break;
+    case "a background thread as the app returns":
+        // The app's main thread returns while the sink still has the fault. Nothing else keeps the process running.
+        new Thread(() => source.Set(2))
+        {
+            IsBackground = true,
+        }.Start();
+        sinkHasFault.Wait();
         break;
     case "a fault whose text raises another":
         source.Set(9);
@@ -186,20 +195,33 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
     }
 }
 
-// A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but
-// its type.
 // Failures do not come up here: no method is called.
 internal sealed class FailureLog : IOahuFailureSink
 {
     public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
 }
 
-internal sealed class ReportingSink(ReportCount reports) : IOahuFaultSink
+// A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but
+// its type.
+internal sealed class ReportingSink : IOahuFaultSink
 {
     public void HandleFatalFault(Exception cause)
     {
         Output.Say("REPORTED " + cause.GetType().Name);
-        reports.Add();
+        OahuLoop.EndProcess(cause);
+    }
+}
+
+// A host's sink that is still writing its log when the app's main thread returns, and ends the process after that.
+internal sealed class SlowSink(ManualResetEventSlim hasFault) : IOahuFaultSink
+{
+    public void HandleFatalFault(Exception cause)
+    {
+        Output.Say("REPORTED " + cause.GetType().Name);
+        hasFault.Set();
+
+        // Long enough for the main thread to return, and for the runtime to end the process if nothing held it.
+        Thread.Sleep(TimeSpan.FromSeconds(1));
         OahuLoop.EndProcess(cause);
     }
 }
@@ -224,20 +246,6 @@ internal sealed class ThrowingSink : IOahuFaultSink
     {
         Output.Say("REPORTED " + cause.GetType().Name);
         throw new InvalidOperationException("The crash reporter is gone.");
-    }
-}
-
-internal sealed class ReportCount
-{
-    private int _count;
-
-    // Set once a second fault has been reported.
-    public ManualResetEventSlim Second { get; } = new();
-
-    public void Add()
-    {
-        if (Interlocked.Increment(ref _count) == 2)
-            Second.Set();
     }
 }
 
