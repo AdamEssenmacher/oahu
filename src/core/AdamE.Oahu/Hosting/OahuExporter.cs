@@ -711,29 +711,31 @@ public abstract class OahuExporter : IDisposable
             _loop.ReportFailure(failure);
         }
 
-        // The edit can have disposed the exporter or ended the loop. No check runs then, so none is kept: a loop that
-        // has ended runs nothing that waits for a delivery, and what waited would hold the editable for good.
-        if (_disposed || !_loop.TakesWork)
-        {
-            _settling = null;
+        // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
+        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
+        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        if (_disposed)
             return;
-        }
 
         var settling = _settling;
         if (settling is null)
         {
             _settling = settling = [];
-            _loop.WhenDelivered(CheckSettlements);
+            _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
 
         settling[stream] = () => CheckSettled(stream, editable);
     }
 
+    // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
+    // disposed would keep those for good.
+    private void DropSettlements() => _settling = null;
+
     // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
     // throws is a fault, and the others still run.
     private void CheckSettlements()
     {
-        // None are left when the exporter was disposed, or an edit found the loop ended, since they were given.
+        // None are left when the exporter was disposed since they were given.
         var checks = _settling;
         _settling = null;
         if (checks is null || _disposed || !_loop.TakesWork)

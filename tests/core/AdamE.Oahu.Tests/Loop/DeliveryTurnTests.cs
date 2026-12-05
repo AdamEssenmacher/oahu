@@ -18,19 +18,19 @@ public sealed class DeliveryTurnTests
         void First()
         {
             log.Add("first");
-            host.Loop.WhenDelivered(() => log.Add("second"));
+            host.Loop.WhenDelivered(() => log.Add("second"), () => log.Add("second, dropped"));
         }
 
         if (exit == "the turn")
         {
             // Posted work is a run, as a turn is.
-            host.Loop.Post(() => host.Loop.WhenDelivered(First));
+            host.Loop.Post(() => host.Loop.WhenDelivered(First, () => log.Add("first, dropped")));
             host.Dispatcher.RunNext();
         }
         else
         {
             var outermost = host.Loop.EnterNativeCall();
-            host.Loop.WhenDelivered(First);
+            host.Loop.WhenDelivered(First, () => log.Add("first, dropped"));
             host.Loop.ExitNativeCall(outermost);
         }
 
@@ -50,7 +50,9 @@ public sealed class DeliveryTurnTests
         var log = new List<string>();
         host.Loop.Post(() =>
         {
-            host.Loop.WhenDelivered(() => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork));
+            host.Loop.WhenDelivered(
+                () => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork),
+                () => log.Add("the action, dropped"));
             host.Loop.RaiseFault(new InvalidOperationException("A fault."));
             log.Add("the run goes on");
         });
@@ -61,6 +63,73 @@ public sealed class DeliveryTurnTests
         // finds for itself that the loop takes no more work.
         Assert.Equal(["the run goes on", "the action, on a loop that takes work: False"], log);
         Assert.Single(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("is disposed", "inside the run that gave it")]
+    [InlineData("stops", "inside the run that gave it")]
+    [InlineData("is disposed", "while it waits for a turn")]
+    [InlineData("stops", "while it waits for a turn")]
+    [InlineData("faults", "while it waits for a turn")]
+    public void A_loop_that_ends_tells_each_action_it_drops_once_and_does_not_run_it(string ends, string when)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        void Give()
+        {
+            host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("dropped"));
+            host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("the second, dropped"));
+        }
+        void End()
+        {
+            switch (ends)
+            {
+                case "is disposed":
+                    host.Loop.Dispose();
+                    break;
+                case "stops":
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(static () => { });
+                    host.Dispatcher.Mode = PostMode.Queues;
+                    Assert.True(host.Loop.IsStopped);
+                    break;
+                default:
+                    host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                    break;
+            }
+        }
+
+        if (when == "inside the run that gave it")
+        {
+            host.Loop.Post(() =>
+            {
+                Give();
+                End();
+                log.Add("the run goes on");
+            });
+            host.Dispatcher.RunNext();
+
+            // Told where the loop ended, on its thread, before the run went on.
+            Assert.Equal(["dropped", "the second, dropped", "the run goes on"], log);
+        }
+        else
+        {
+            // An action given while the last phase runs waits for the turn the loop then posts.
+            host.Loop.Post(() => host.Loop.WhenDelivered(Give, () => log.Add("the giver, dropped")));
+            host.Dispatcher.RunNext();
+            Assert.Empty(log);
+
+            End();
+            Assert.Equal(["dropped", "the second, dropped"], log);
+        }
+
+        // Nothing more: the turn that was posted finds the loop ended, and a second end finds nothing to drop.
+        host.Dispatcher.RunPosted();
+        host.Loop.Dispose();
+        Assert.Equal(1, log.Count(static entry => entry == "dropped"));
+        Assert.Equal(1, log.Count(static entry => entry == "the second, dropped"));
+        Assert.DoesNotContain("run", log);
+        Assert.Equal(ends == "faults" ? 1 : 0, host.Sink.Faults.Count);
     }
 
     private readonly List<string> _log = [];

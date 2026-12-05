@@ -53,6 +53,11 @@ public sealed class ExporterTeardownTests
     [InlineData("an edit's check waits when the loop is disposed, then the screen, and its exporter is kept")]
     [InlineData("an edit's check waits when the loop stops, then the screen is disposed, and its exporter is kept")]
     [InlineData("an edit's check waits when the loop faults, then the screen is disposed, and its exporter is kept")]
+    [InlineData("an edit's check waits when the loop is disposed, every stream is unsubscribed, and the exporter is kept, not disposed")]
+    [InlineData("an edit's check waits when the loop stops, every stream is unsubscribed, and the exporter is kept, not disposed")]
+    [InlineData("an edit's check waits when the loop faults, every stream is unsubscribed, and the exporter is kept, not disposed")]
+    [InlineData("the screen is disposed while an edit's check waits, no turn runs, and its exporter is kept")]
+    [InlineData("an edit made as the screen receives a message disposes the screen, no turn runs, and its exporter is kept")]
     [InlineData("the screen is disposed while an edit's check waits, and then the loop is disposed")]
     [InlineData("the screen is disposed while an edit's check waits, and then the loop stops")]
     [InlineData("the screen is disposed while an edit's check waits, and then the loop faults")]
@@ -187,6 +192,62 @@ public sealed class ExporterTeardownTests
                 End(host, teardown);
                 host.Dispatcher.RunPosted();
                 exporter.Dispose();
+                left.Keep("the exporter", exporter);
+                break;
+
+            case "an edit's check waits when the loop is disposed, every stream is unsubscribed, and the exporter is kept, not disposed":
+            case "an edit's check waits when the loop stops, every stream is unsubscribed, and the exporter is kept, not disposed":
+            case "an edit's check waits when the loop faults, every stream is unsubscribed, and the exporter is kept, not disposed":
+                // The loop drops the check with its queue. Nothing tells the exporter to dispose, and with no stream
+                // subscribed only the check it had registered would still hold the editable.
+                screen.OpenAndShow(host);
+                screen.EditOutsideAnyRun();
+                End(host, teardown);
+                host.Dispatcher.RunPosted();
+                foreach (var stream in (int[])[Title, Body, Draft, Lines, Notices, Summary, Extras])
+                    exporter.Unsubscribe(stream);
+
+                Assert.Equal(0, exporter.SubscribedCount);
+                left.Keep("the exporter", exporter);
+                screen.MustGo(left, exporterLives: true);
+                return left;
+
+            case "the screen is disposed while an edit's check waits, no turn runs, and its exporter is kept":
+                // The loop lives on and still has the check to run, in a turn the dispatcher has not reached. The
+                // edit is refused, so the loop has no delivery of the body's queued, which would hold the body.
+                screen.OpenAndShow(host);
+                screen.EditOutsideAnyRun(refused: true);
+                Assert.Equal(1, host.Dispatcher.PostedCount);
+                exporter.Dispose();
+                left.Keep("the exporter", exporter);
+                break;
+
+            case "an edit made as the screen receives a message disposes the screen, no turn runs, and its exporter is kept":
+                // The draft delivers outside any run, and the screen edits it as it receives it: no call from the
+                // native side is outermost, so a check of that edit would wait for a turn. The edit disposes the
+                // screen, so it has none to wait.
+                screen.OpenAndShow(host);
+                var edited = false;
+                screen.Sink.OnReceive = stream =>
+                {
+                    if (stream != Draft || edited)
+                        return;
+
+                    edited = true;
+                    exporter.Run(EditDraft, Bytes("a draft edited as the screen closed"));
+                };
+                viewModel.Draft.Edited = () =>
+                {
+                    viewModel.Draft.Edited = null;
+                    exporter.Dispose();
+                };
+                viewModel.Draft.Edit(screen.Shows("a draft changed outside any run"));
+                screen.Sink.OnReceive = null;
+                Assert.True(edited);
+                Assert.Null(viewModel.Draft.Edited);
+                Assert.Equal("a draft edited as the screen closed", viewModel.Draft.Current.Text);
+                Assert.Equal(0, exporter.SubscribedCount);
+                screen.ShowsWhatItHoldsNow();
                 left.Keep("the exporter", exporter);
                 break;
 
@@ -421,10 +482,15 @@ public sealed class ExporterTeardownTests
         /// The screen edits the body as it receives a draft that the view model changes outside any run. No call from
         /// the native side is outermost and no turn is running, so the edit's check waits for a turn the loop posts.
         /// </summary>
-        public void EditOutsideAnyRun()
+        /// <param name="refused">
+        /// Whether the body refuses the edit. A refused edit changes nothing, so the body queues no delivery, and its
+        /// check waits all the same.
+        /// </param>
+        public void EditOutsideAnyRun(bool refused = false)
         {
             var exporter = Exporter;
             var edits = 0;
+            ViewModel.RefusesEdits = refused;
             Sink.OnReceive = stream =>
             {
                 if (stream == Draft && edits++ == 0)
@@ -433,6 +499,7 @@ public sealed class ExporterTeardownTests
 
             ViewModel.Draft.Edit(Shows("a draft changed outside any run"));
             Sink.OnReceive = null;
+            ViewModel.RefusesEdits = false;
             _shown.Add(("the body edited outside any run", ViewModel.Body.Current));
             Assert.Equal(1, edits);
         }
@@ -497,11 +564,18 @@ public sealed class ExporterTeardownTests
 
     private sealed class ViewModel
     {
-        public ViewModel() => Summary = OahuState.Derive(Title, static title => new Page(title.Text + ", in short"));
+        public ViewModel()
+        {
+            Summary = OahuState.Derive(Title, static title => new Page(title.Text + ", in short"));
+            Body = new(new Page("no body"), (held, proposed) => RefusesEdits ? held : proposed);
+        }
 
         public StateSource<Page> Title { get; } = new(new Page("no title"));
 
-        public EditableSource<Page> Body { get; } = new(new Page("no body"));
+        public EditableSource<Page> Body { get; }
+
+        /// <summary>Whether the body keeps the value it holds when an edit proposes another.</summary>
+        public bool RefusesEdits { get; set; }
 
         public CustomEditable Draft { get; } = new();
 

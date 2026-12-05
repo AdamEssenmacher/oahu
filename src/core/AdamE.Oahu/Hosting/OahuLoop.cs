@@ -172,8 +172,9 @@ public sealed class OahuLoop : IDisposable
     private int _queuedKeyedListOperations;
     private bool _posting;
 
-    // What runs once what is being delivered now has reached the screen, as WhenDelivered says. The loop's thread only.
-    private List<Action>? _whenDelivered;
+    // What runs once what is being delivered now has reached the screen, each with what the loop calls in its place
+    // when it drops it, as WhenDelivered says. The loop's thread only.
+    private List<(Action Run, Action Dropped)>? _whenDelivered;
 
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
@@ -598,15 +599,20 @@ public sealed class OahuLoop : IDisposable
     /// </para>
     /// <para>
     /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
-    /// to wait for, and the loop must not keep what they belong to. An action that runs looks for itself whether the
-    /// loop still takes work.
+    /// to wait for, and the loop must not keep what they belong to. It calls <paramref name="dropped"/> for each
+    /// then, once, on its own thread, so that what an action belongs to keeps nothing for a run that will not come.
+    /// The loop drops its work inside a turn, a source's operation or a source's binding lock, so
+    /// <paramref name="dropped"/> is Oahu's own code, runs none of the app's, and does not throw. An action that
+    /// runs looks for itself whether the loop still takes work.
     /// </para>
     /// </remarks>
-    internal void WhenDelivered(Action action)
+    /// <param name="action">What runs once the delivery has reached the screen.</param>
+    /// <param name="dropped">What the loop calls in its place when it ends first.</param>
+    internal void WhenDelivered(Action action, Action dropped)
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
         Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
-        (_whenDelivered ??= []).Add(action);
+        (_whenDelivered ??= []).Add((action, dropped));
     }
 
     // Runs the actions given to WhenDelivered. The caller has a run in progress.
@@ -617,8 +623,8 @@ public sealed class OahuLoop : IDisposable
             return;
 
         _whenDelivered = null;
-        foreach (var action in actions)
-            action();
+        foreach (var (run, _) in actions)
+            run();
     }
 
     // Once a run or the last native call has ended: posts a turn for entries still queued, as a posted turn that
@@ -879,8 +885,13 @@ public sealed class OahuLoop : IDisposable
             DropEntries();
 
             // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
-            // has ended must not keep them.
-            _whenDelivered = null;
+            // has ended must not keep them, and the exporter must not keep what it held for them.
+            if (_whenDelivered is { } waiting)
+            {
+                _whenDelivered = null;
+                foreach (var (_, dropped) in waiting)
+                    dropped();
+            }
         }
 
         if (_dropOnEnd is { } drops)
