@@ -91,6 +91,8 @@ public sealed class ValueDeclarationTests
         { "a field", ["public bool Big => Count > 10;", "public int Extra = 1;"], ["OAHU025 Extra"] },
         { "a private field", ["public bool Big => Count > 10;", "private readonly int _extra = 1;\n    public bool Big => Count > _extra;"], ["OAHU025 _extra"] },
         { "a private stored property", ["public bool Big => Count > 10;", "private int Extra { get; } = 1;\n    public bool Big => Count > Extra;"], ["OAHU025 Extra"] },
+        { "a private field of a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    private readonly int _extra = 1;\n\n    public bool Big => X > _extra;\n}\n\npublic enum Level"], ["OAHU025 _extra"] },
+        { "a private stored property of a record struct", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X)\n{\n    private int Extra { get; } = 1;\n\n    public bool Big => X > Extra;\n}\n\npublic enum Level"], ["OAHU025 Extra"] },
         { "a field with a parameter's name", ["public bool Big => Count > 10;", "public string Id = Id;"], ["OAHU025 Id"] },
         { "a redeclared positional property", ["public bool Big => Count > 10;", "public string Id { get; init; } = Id;"], ["OAHU002 Id", "OAHU025 Id"] },
         { "a redeclared positional property with accessors of its own", ["public bool Big => Count > 10;", "public string Id { get => \"x\"; init { } }"], ["OAHU002 Id", "OAHU025 Id"] },

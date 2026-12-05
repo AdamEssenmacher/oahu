@@ -58,6 +58,11 @@ public sealed class SourceAndCompiledTests
         ["a private setter"] = NoProblem,
         ["a private field"] = NoProblem,
         ["a private stored property"] = NoProblem,
+
+        // A struct's fields are the exception: a compiled assembly shows them though they are private, so a record
+        // struct's private field is refused there as in source. Its private stored property is not shown, and the field
+        // behind it is the compiler's.
+        ["a private stored property of a record struct"] = NoProblem,
         ["a stored EqualityContract"] = NoProblem,
         ["a copy constructor of its own"] = NoProblem,
         ["a property that stores through the field keyword"] = NoProblem,

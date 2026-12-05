@@ -136,7 +136,7 @@ The model finds the same rules broken whether the records, unions and enums a co
 | --- | --- |
 | `OAHU001`, `OAHU002` | A `set` or `init` accessor that is private, or internal to an assembly that gives the contract's assembly no access with `InternalsVisibleTo`. |
 | `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
-| `OAHU025` | State that is private: a private field, a private stored property, and what a property stores through the `field` keyword. |
+| `OAHU025` | State that is private: a private field of a record class, a private stored property, and what a property stores through the `field` keyword. A compiled assembly shows the fields of a struct, so a private field of a record struct is refused there too. |
 | `OAHU026` | A copy constructor the record declares. |
 | `OAHU027` | What a case passes to its union's constructor. |
 | `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. |
