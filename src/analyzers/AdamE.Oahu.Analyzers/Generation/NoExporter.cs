@@ -50,15 +50,14 @@ internal static class NoExporter
         Compilation compilation,
         CancellationToken cancellation)
     {
-        // A problem is counted once for each rule, place and message, as the analyzer reports it once.
-        var seen = new HashSet<(string Rule, Location Location, string Message)>();
+        // The problems are the builder's, in its order and by its count. Each is placed where its own Place says, as
+        // the analyzer places it.
         var quoted = ImmutableArray.CreateBuilder<string>();
-        foreach (var problem in problems)
+        foreach (var problem in problems.Take(Quoted))
         {
             cancellation.ThrowIfCancellationRequested();
-            var (on, location) = PlaceOf(problem, contract, compilation);
-            if (seen.Add((problem.Rule, location, problem.Message)) && quoted.Count < Quoted)
-                quoted.Add(Quote(problem, on, location));
+            var (on, location) = problem.Place(contract, compilation);
+            quoted.Add(Quote(problem, on, location));
         }
 
         return new Refused(
@@ -68,59 +67,60 @@ internal static class NoExporter
             declaration.Identifier.Span.Start,
             declaration.Identifier.Span.Length,
             quoted.ToImmutable(),
-            seen.Count);
+            problems.Length);
     }
 
     /// <summary>
     /// The error for a reading, or none for a contract that gets its exporter. A contract whose native name another
     /// has is refused with or without a model, and that problem is quoted first.
     /// </summary>
-    internal static Refusal? For(ContractReading reading, EquatableArray<Clash> clashes)
+    internal static Refusal? For(ContractReading reading, EquatableArray<string> clashing)
     {
-        var clash = Clash.Of(clashes, reading.NameKey);
-        if (reading.Refused is null && clash is null)
+        var clashes = clashing.Contains(reading.NameKey);
+        if (reading.Refused is null && !clashes)
             return null;
 
-        string? clashing = null;
-        if (clash is not null)
-        {
-            // One of the group's names is this contract's own; the rest are the others'.
-            var others = clash.Contracts.ToList();
-            others.Remove(reading.Contract);
-            clashing = ClashMessage(reading.Contract, reading.NativeName, others);
-        }
-
         return new Refusal(
-            reading.NameKey,
             reading.Contract,
             Exporter(reading.NativeName),
             reading.Refused?.Path,
             reading.Refused?.Start ?? 0,
             reading.Refused?.Length ?? 0,
-            clashing,
+            clashes,
             reading.Refused?.Problems ?? default,
-            (reading.Refused?.Count ?? 0) + (clashing is null ? 0 : 1));
+            (reading.Refused?.Count ?? 0) + (clashes ? 1 : 0));
     }
 
     /// <summary>
     /// The error as a diagnostic in the contract's syntax tree, so that a <c>#pragma</c> and the project's options
     /// reach it as they reach any error. The tree is found here, in the compilation the error is reported to, and is
-    /// kept by nothing.
+    /// kept by nothing. A clash of native names is the builder's problem, asked for here with all the compilation's
+    /// contracts, as the analyzer asks.
     /// </summary>
-    internal static Diagnostic Report(Refusal refusal, Compilation compilation, CancellationToken cancellation)
+    internal static Diagnostic Report(Refusal refusal, Compilation compilation, ContractValues values, CancellationToken cancellation)
     {
-        var location = Find(refusal, compilation, cancellation);
+        var location = refusal.Path is null ? null : Find(refusal, compilation, cancellation);
         var quoted = new List<string>(Quoted + 1);
-        if (refusal.Clash is { } clash)
+        if (refusal.Clashes)
         {
-            // The clash is on the contract's name, which is where this error is: its place is found with the error's.
-            var at = location.IsInSource ? $" at {Place(location)}" : "";
-            quoted.Add($"{ContractRules.NativeNames} on interface {refusal.Contract}{at}: {clash}");
+            var clash = ContractModelBuilder.NativeNameClashes(values.Contracts(cancellation))
+                .FirstOrDefault(problem => problem.Symbol.ToDisplayString() == refusal.Contract)
+                ?? throw new System.InvalidOperationException(
+                    $"The generator read contract {refusal.Contract} as one of several with one native name, and the " +
+                    "builder names no such clash for it. The two compare native names by one key.");
+            var (on, at) = clash.Place((INamedTypeSymbol)clash.Symbol, compilation);
+            quoted.Add(Quote(clash, on, at));
+
+            // A contract with a model keeps no place, so that its reading is the same wherever an edit moves it. It is
+            // without an exporter only by a clash, and the clash is on its name, which is where this error goes.
+            location ??= at;
         }
 
         quoted.AddRange(refusal.Problems);
         return Diagnostic.Create(
-            Rule, location, Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count));
+            Rule,
+            location ?? Location.None,
+            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count));
     }
 
     /// <summary>The error's text. It is one line: a build log ends a message at a line's end.</summary>
@@ -202,56 +202,19 @@ internal static class NoExporter
         _ => "type",
     };
 
-    // TODO(placement): the analyzer's own placement, copied. The analyzer's stack gives it as one function that both
-    // call, and this copy goes when that is merged in.
-    private static (ISymbol On, Location Location) PlaceOf(ModelProblem problem, INamedTypeSymbol contract, Compilation compilation)
-    {
-        var (on, location) = problem.Uses.Prepend(problem.Symbol).Append(contract)
-            .Select(symbol => (symbol, Location: symbol.Locations.FirstOrDefault(candidate =>
-                candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree))))
-            .First(candidate => candidate.Location is not null);
-        return (on, location!);
-    }
-
-    // TODO(placement): the analyzer's own message for two contracts with one native name, copied, as above.
-    private static string ClashMessage(string contract, string nativeName, IEnumerable<string> others) =>
-        $"Contract {contract} has the native name {nativeName}, and so does {string.Join(", ", others)}, compared " +
-        "ignoring letter case and underscores. Every contract's native model is in one generated module: rename one of " +
-        "the interfaces.";
-
-    // Where the contract's name is written, in the compilation's own tree.
+    // Where a contract with no model has its name, in the compilation's own tree. The reading says where it read the
+    // name. More than one tree can have one path, so the name is looked for.
     private static Location Find(Refusal refusal, Compilation compilation, CancellationToken cancellation)
     {
-        if (refusal.Path is { } path)
+        var span = new TextSpan(refusal.Start, refusal.Length);
+        foreach (var tree in compilation.SyntaxTrees)
         {
-            // A reading says where it read the name. More than one tree can have one path, so the name is looked for.
-            var span = new TextSpan(refusal.Start, refusal.Length);
-            foreach (var tree in compilation.SyntaxTrees)
-            {
-                if (tree.FilePath != path || tree.Length < span.End)
-                    continue;
-
-                var token = tree.GetRoot(cancellation).FindToken(span.Start);
-                if (token.Span == span && token.Parent is InterfaceDeclarationSyntax declaration && declaration.Identifier == token)
-                    return token.GetLocation();
-            }
-
-            return Location.None;
-        }
-
-        // A contract with a model keeps no place, so that its reading is the same wherever an edit moves it. It is
-        // without an exporter only when another contract has its native name, and then it is found by that name.
-        var named = compilation.GetSymbolsWithName(
-            name => ContractNames.Key(ContractModelBuilder.NativeName(name)) == refusal.NameKey, SymbolFilter.Type, cancellation);
-        foreach (var symbol in named)
-        {
-            if (symbol is not INamedTypeSymbol type || type.ToDisplayString() != refusal.Contract)
+            if (tree.FilePath != refusal.Path || tree.Length < span.End)
                 continue;
 
-            var location = type.Locations.FirstOrDefault(candidate =>
-                candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
-            if (location is not null)
-                return location;
+            var token = tree.GetRoot(cancellation).FindToken(span.Start);
+            if (token.Span == span && token.Parent is InterfaceDeclarationSyntax declaration && declaration.Identifier == token)
+                return token.GetLocation();
         }
 
         return Location.None;
@@ -271,45 +234,25 @@ internal static class NoExporter
 internal sealed record Refused(
     string Contract, string NativeName, string Path, int Start, int Length, EquatableArray<string> Problems, int Count);
 
-/// <summary>The contracts of a compilation that have one native name, as the compiler's errors write each.</summary>
-/// <param name="Key">The key their native names are equal by.</param>
-/// <param name="Contracts">The contracts, in ordinal order.</param>
-internal sealed record Clash(string Key, EquatableArray<string> Contracts)
-{
-    /// <summary>The group a key is of, or none.</summary>
-    internal static Clash? Of(EquatableArray<Clash> clashes, string key)
-    {
-        foreach (var clash in clashes)
-        {
-            if (clash.Key == key)
-                return clash;
-        }
-
-        return null;
-    }
-}
-
 /// <summary>
 /// The error for one contract with no exporter: what its text is made of, and how to find the contract's name in the
-/// compilation. A contract with no model says where it was read; one with a model is found by its name. It compares
-/// by value.
+/// compilation. A contract with no model says where it was read; one with a model is without an exporter by a clash
+/// of native names, and is where the clash is. It compares by value.
 /// </summary>
-/// <param name="NameKey">The key the contract's native name is compared by.</param>
 /// <param name="Contract">The interface as the compiler's errors write it.</param>
 /// <param name="Exporter">The name of the exporter that does not exist.</param>
 /// <param name="Path">The path of the file a contract with no model was read from, or null for one with a model.</param>
 /// <param name="Start">Where the interface's name starts in that file.</param>
 /// <param name="Length">The length of the interface's name there.</param>
-/// <param name="Clash">What is wrong when another contract has this one's native name, or null.</param>
+/// <param name="Clashes">Whether another contract of the compilation has this one's native name.</param>
 /// <param name="Problems">The first of the contract's own problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has, the clash among them.</param>
 internal sealed record Refusal(
-    string NameKey,
     string Contract,
     string Exporter,
     string? Path,
     int Start,
     int Length,
-    string? Clash,
+    bool Clashes,
     EquatableArray<string> Problems,
     int Count);

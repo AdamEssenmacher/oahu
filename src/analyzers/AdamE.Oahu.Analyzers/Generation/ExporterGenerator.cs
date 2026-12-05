@@ -25,7 +25,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step that reads each contract: it runs again for every contract on every edit.</summary>
     internal const string ReadingsStep = "Readings";
 
-    /// <summary>The step whose output is the native names more than one contract has, with the contracts of each.</summary>
+    /// <summary>The step whose output is the native names more than one contract has, each as the key it is compared by.</summary>
     internal const string ClashingStep = "ClashingNames";
 
     /// <summary>The step whose output is the error for each contract with no exporter: none for one that has its own.</summary>
@@ -51,12 +51,12 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
         // The native names more than one contract of the compilation has. The analyzer reports each contract of such a
         // group, with or without a model, so none of the group gets an exporter.
-        var clashing = readings.Select(static (reading, _) => (reading.NameKey, reading.Contract)).Collect()
-            .Select(static (named, _) => Clashing(named))
+        var clashing = readings.Select(static (reading, _) => reading.NameKey).Collect()
+            .Select(static (keys, _) => Clashing(keys))
             .WithTrackingName(ClashingStep);
 
         var contracts = readings.Combine(clashing)
-            .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Right, pair.Left.NameKey) is null)
+            .Where(static pair => pair.Left.Model is not null && !pair.Right.Contains(pair.Left.NameKey))
             .Select(static (pair, _) => pair.Left.Model!)
             .WithTrackingName(ContractsStep);
 
@@ -75,7 +75,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         // no exporter, and that is what lets it place the error in the contract's syntax tree, where a #pragma reaches
         // it. The output that writes files is not joined to the compilation, and stays cached.
         context.RegisterSourceOutput(refusals.Combine(context.CompilationProvider), static (output, pair) =>
-            output.ReportDiagnostic(NoExporter.Report(pair.Left, pair.Right, output.CancellationToken)));
+            output.ReportDiagnostic(NoExporter.Report(pair.Left, pair.Right, ValuesIn(pair.Right)!, output.CancellationToken)));
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
@@ -86,8 +86,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             return null;
 
         var compilation = attributed.SemanticModel.Compilation;
-        var values = Values.GetValue(compilation, static compilation => new ValuesOf(ContractValues.Create(compilation))).Values;
-        if (values is null || !values.IsContract(contract))
+        var values = ValuesIn(compilation);
+        if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract, attributed.Attributes[0].AttributeClass))
             return null;
 
         var (model, problems) = ContractModelBuilder.Build(contract, values, cancellation);
@@ -97,14 +97,30 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             model is null ? NoExporter.Read(contract, declaration, problems, compilation, cancellation) : null);
     }
 
-    private static EquatableArray<Clash> Clashing(ImmutableArray<(string Key, string Contract)> named) =>
-        named.GroupBy(static contract => contract.Key, System.StringComparer.Ordinal)
+    // Whether the declaration is the one that has the contract's first attribute. An interface declared twice, or a
+    // partial one with the attribute on two of its parts, is one contract with a compiler's error, and the compiler
+    // gives each of those declarations to be read. It is read at one, so that it is not taken for two contracts
+    // with one native name.
+    private static bool HasFirstAttribute(InterfaceDeclarationSyntax declaration, INamedTypeSymbol contract, INamedTypeSymbol? attribute)
+    {
+        var first = contract.GetAttributes()
+            .First(candidate => SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute))
+            .ApplicationSyntaxReference;
+        return first is not null && first.SyntaxTree == declaration.SyntaxTree &&
+            declaration.AttributeLists.Any(list => list.Span.Contains(first.Span));
+    }
+
+    private static EquatableArray<string> Clashing(ImmutableArray<string> keys) =>
+        keys.GroupBy(static key => key, System.StringComparer.Ordinal)
             .Where(static group => group.Count() > 1)
-            .OrderBy(static group => group.Key, System.StringComparer.Ordinal)
-            .Select(static group => new Clash(
-                group.Key,
-                group.Select(static contract => contract.Contract).OrderBy(static name => name, System.StringComparer.Ordinal).ToImmutableArray()))
+            .Select(static group => group.Key)
+            .OrderBy(static key => key, System.StringComparer.Ordinal)
             .ToImmutableArray();
+
+    // The compilation's values. A compilation that does not reference the core has none, and then nothing is read
+    // in it, so nothing later in the pipeline asks.
+    private static ContractValues? ValuesIn(Compilation compilation) =>
+        Values.GetValue(compilation, static compilation => new ValuesOf(ContractValues.Create(compilation))).Values;
 
     // A class to hold what may be null: a compilation that does not reference the core has no values.
     private sealed class ValuesOf(ContractValues? values)

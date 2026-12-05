@@ -167,8 +167,16 @@ public sealed class NoExporterTests
                 readings.Select(reading => reading.Contract).Order(StringComparer.Ordinal));
 
             var reported = await Analyzed(run.Input);
-            foreach (var refused in readings.Select(reading => reading.Refused).OfType<Refused>())
+            foreach (var reading in readings)
             {
+                if (reading.Refused is not { } refused)
+                    continue;
+
+                // The error counts the builder's problems as the builder gives them, and quotes the first of them.
+                var contract = Assert.Single(contracts, contract => contract.ToDisplayString() == reading.Contract);
+                var built = ContractModelBuilder.Build(contract, ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken).Problems;
+                counted++;
+                Assert.Equal(built.Length, refused.Count);
                 Assert.Equal(Math.Min(refused.Count, NoExporter.Quoted), refused.Problems.Length);
                 foreach (var problem in refused.Problems)
                 {
@@ -177,13 +185,6 @@ public sealed class NoExporterTests
                         reported.Any(diagnostic => Quotes(problem, diagnostic)),
                         $"The analyzer reports nothing that this quotes:\n{problem}\nIt reports:\n{Generated.Lines(reported)}\nThe source:\n{held}");
                 }
-            }
-
-            // With one contract, every problem the analyzer reports is that contract's, and the error counts as many.
-            if (contracts.Count == 1 && readings[0].Refused is { } only)
-            {
-                counted++;
-                Assert.True(reported.Length == only.Count, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
             }
         }
 
@@ -307,6 +308,45 @@ public sealed class NoExporterTests
         Assert.Contains("contract C.Screen, so the type ScreenExporter does not exist", texts[2]);
         Assert.Contains("has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so does A.IScreen, B.IS_creen, compared", texts[2]);
         Assert.Contains(" Problem 2 of 2: OAHU012 on method C.Screen.Broken() at Source2.cs(6,46): ", texts[2]);
+    }
+
+    // Two contracts of one name in two namespaces: each has the error on itself, and it names the other.
+    [Fact]
+    public void Contracts_of_one_name_in_two_namespaces_each_get_the_error_on_themselves()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IScreen { void Go(); }");
+
+        Assert.Empty(run.Files);
+        var errors = run.Diagnostics.OrderBy(error => error.Location.SourceTree!.FilePath, StringComparer.Ordinal).ToArray();
+        Assert.Equal(["Source0.cs", "Source1.cs"], errors.Select(error => error.Location.SourceTree!.FilePath));
+        Assert.Contains(
+            "Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so does B.IScreen, compared",
+            errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(
+            "Problem: OAHU043 on interface B.IScreen at Source1.cs(6,33): Contract B.IScreen has the native name Screen, and so does A.IScreen, compared",
+            errors[1].GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // An interface declared twice, or a partial one with the attribute on two of its parts, is one contract with a
+    // compiler's error. It is read once: it is not two contracts with one native name.
+    [Theory]
+    [InlineData("[OahuContract] public partial interface IScreen { void Go(); }\n[OahuContract] public partial interface IScreen { }", "")]
+    [InlineData("[OahuContract] public partial interface IScreen { void Go(); }", "[OahuContract] public partial interface IScreen { }")]
+    [InlineData("[OahuContract] public interface IScreen { void Go(); }\n[OahuContract] public interface IScreen { }", "")]
+    public void A_contract_with_the_attribute_on_two_declarations_is_read_once(string first, string second)
+    {
+        var run = second.Length == 0
+            ? Generated.Run(Usings + "namespace A;\n" + first)
+            : Generated.Run(Usings + "namespace A;\n" + first, Usings + "namespace A;\n" + second);
+
+        Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0579");
+        Assert.Single(Contracts(run.Input));
+        Assert.Single(Outputs<ContractReading>(run, ExporterGenerator.ReadingsStep));
+        Assert.Empty(Outputs<EquatableArray<string>>(run, ExporterGenerator.ClashingStep).Single());
+        Assert.Equal(1, run.Files.Count + run.Diagnostics.Count);
+        Assert.DoesNotContain(run.Diagnostics, error => error.GetMessage(CultureInfo.InvariantCulture).Contains(ContractRules.NativeNames, StringComparison.Ordinal));
     }
 
     // The quoted clash is the analyzer's own text.
@@ -481,28 +521,9 @@ public sealed class NoExporterTests
                 StringComparison.Ordinal);
     }
 
-    private static List<INamedTypeSymbol> Contracts(CSharpCompilation compilation)
-    {
-        var contracts = new List<INamedTypeSymbol>();
-        if (ContractValues.Create(compilation) is not { } values)
-            return contracts;
-
-        foreach (var tree in compilation.SyntaxTrees)
-        {
-            var semantic = compilation.GetSemanticModel(tree);
-            foreach (var declaration in tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<InterfaceDeclarationSyntax>())
-            {
-                if (semantic.GetDeclaredSymbol(declaration, TestContext.Current.CancellationToken) is { } contract &&
-                    values.IsContract(contract) &&
-                    declaration.AttributeLists.Count > 0)
-                {
-                    contracts.Add(contract);
-                }
-            }
-        }
-
-        return contracts;
-    }
+    // The compilation's contracts, as the analyzer lists them: an interface declared twice is one of them once.
+    private static List<INamedTypeSymbol> Contracts(CSharpCompilation compilation) =>
+        ContractValues.Create(compilation) is { } values ? [.. values.Contracts(TestContext.Current.CancellationToken)] : [];
 
     private static IReadOnlyList<T> Outputs<T>(Generated run, string step) =>
         run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(step, out var runs)
