@@ -1,4 +1,3 @@
-using System.Globalization;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -558,34 +557,21 @@ public sealed class ExporterTests
         if (rule == "after dispose")
             exporter.Dispose();
 
-        var culture = CultureInfo.CurrentCulture;
-        var uiCulture = CultureInfo.CurrentUICulture;
-        CultureInfo.CurrentCulture = new UnreadableCulture();
-        CultureInfo.CurrentUICulture = new UnreadableCulture();
-        Exception? escaped;
-        try
+        var escaped = UnreadableCulture.Run(() =>
         {
-            escaped = Record.Exception(() =>
+            switch (rule)
             {
-                switch (rule)
-                {
-                    case "completes":
-                        stream.Complete();
-                        break;
-                    case "fails":
-                        stream.Fail(new InvalidOperationException("The stream broke."));
-                        break;
-                    default:
-                        exporter.Subscribe(-9);
-                        break;
-                }
-            });
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = culture;
-            CultureInfo.CurrentUICulture = uiCulture;
-        }
+                case "completes":
+                    stream.Complete();
+                    break;
+                case "fails":
+                    stream.Fail(new InvalidOperationException("The stream broke."));
+                    break;
+                default:
+                    exporter.Subscribe(-9);
+                    break;
+            }
+        });
 
         Assert.Null(escaped);
         var expected = rule switch
@@ -948,19 +934,6 @@ public sealed class ExporterTests
         }
 
         private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
-    }
-
-    // A culture of the app's whose number format cannot be read.
-    private sealed class UnreadableCulture() : CultureInfo(string.Empty)
-    {
-        public override NumberFormatInfo NumberFormat
-        {
-            get => throw new InvalidOperationException("The culture's number format was read.");
-            set => throw new InvalidOperationException("The culture's number format was set.");
-        }
-
-        public override object? GetFormat(Type? formatType) =>
-            throw new InvalidOperationException("The culture's format was read.");
     }
 
     private sealed class RecordingSink : IOahuSink

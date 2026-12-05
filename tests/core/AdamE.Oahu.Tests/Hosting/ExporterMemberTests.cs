@@ -21,6 +21,8 @@ public sealed class ExporterMemberTests
     private const int CallsNothing = 6;
     private const int CallsTwice = 7;
     private const int AddAfterACall = 8;
+    private const int NegativeAdd = -9;
+    private const int NegativeUnknown = -8;
 
     private static readonly byte[] NoValue = [];
 
@@ -630,6 +632,47 @@ public sealed class ExporterMemberTests
         AssertNothingWentWrong(host);
     }
 
+    // A member's number comes from the native side as a stream's does, so it can be negative too.
+    [Theory]
+    [InlineData("after dispose")]
+    [InlineData("unknown")]
+    [InlineData("an argument that does not read")]
+    public void A_fault_that_names_a_negative_member_is_written_without_reading_the_apps_culture(string rule)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        if (rule == "after dispose")
+            screen.Exporter.Dispose();
+
+        var escaped = UnreadableCulture.Run(() =>
+        {
+            if (rule == "unknown")
+                screen.Exporter.Run(NegativeUnknown, NoValue);
+            else
+                screen.Exporter.Run(NegativeAdd, NoValue);
+        });
+
+        Assert.Null(escaped);
+        var message = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message;
+        switch (rule)
+        {
+            case "after dispose":
+                Assert.Equal("Member -9 was run after the exporter was disposed.", message);
+                break;
+            case "unknown":
+                Assert.Equal(
+                    "CallMember called no method for member -8: the contract has no member with that number, or the " +
+                    "exporter called nothing for it.",
+                    message);
+                break;
+            default:
+                Assert.StartsWith("Member -9's argument is not its value in the wire format: The input ends ", message);
+                break;
+        }
+
+        Assert.Empty(screen.ViewModel.Calls);
+    }
+
     [Fact]
     public void A_method_that_returns_a_null_task_is_a_fault()
     {
@@ -1130,6 +1173,9 @@ public sealed class ExporterMemberTests
                 case AddAfterACall:
                     // An exporter that runs another member itself before it calls this member's method.
                     Run(Increment, NoValue);
+                    Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
+                    break;
+                case NegativeAdd:
                     Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
                     break;
                 default:

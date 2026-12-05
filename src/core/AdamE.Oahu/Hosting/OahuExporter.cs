@@ -222,15 +222,15 @@ public abstract class OahuExporter : IDisposable
             // A broken rule is thrown as the fault it is, for the catch below: the type says the rule is Oahu's, and
             // the default end of the app prints the message only of such a type.
             if (_disposed)
-                throw new OahuFaultException($"Member {member} was run after the exporter was disposed.");
+                throw new OahuFaultException($"Member {Number(member)} was run after the exporter was disposed.");
 
             (_call, _member) = (CallState.Expected, member);
             CallMember(member, argument);
             if (_call == CallState.Expected)
             {
                 throw new OahuFaultException(
-                    $"CallMember called no method for member {member}: the contract has no member with that number, " +
-                    "or the exporter called nothing for it.");
+                    $"CallMember called no method for member {Number(member)}: the contract has no member with that " +
+                    "number, or the exporter called nothing for it.");
             }
         }
         catch (Exception fault)
@@ -586,7 +586,9 @@ public abstract class OahuExporter : IDisposable
     // The fault for an argument that does not read. The reader's exception says what is wrong with the bytes and
     // where, and only the exporter knows which member they were for, so the fault says both.
     private OahuFaultException NotTheValue(OahuFormatException notTheValue) =>
-        new($"Member {_member}'s argument is not its value in the wire format: {notTheValue.Message}", notTheValue);
+        new(
+            $"Member {Number(_member)}'s argument is not its value in the wire format: {notTheValue.Message}",
+            notTheValue);
 
     private void StartCall()
     {
