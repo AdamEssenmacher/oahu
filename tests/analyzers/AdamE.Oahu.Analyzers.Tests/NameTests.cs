@@ -160,6 +160,45 @@ public sealed class NameTests
         Assert.Equal([$"{ContractRules.TypeNameCase} {word}"], problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
     }
 
+    // A clash names one other contract and counts the rest, so a problem's message does not grow with how many contracts
+    // share a native name, nor does the work of writing them all.
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(1000)]
+    public void A_native_name_clash_names_one_other_contract_and_counts_the_rest(int count)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(string.Concat(Enumerable.Range(0, count).Select(n => $$"""
+                namespace N{{n:D4}}
+                {
+                    [AdamE.Oahu.OahuContract]
+                    public interface IScreen
+                    {
+                        AdamE.Oahu.IOahuState<int> Count { get; }
+                    }
+                }
+
+                """)), cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var contracts = ContractValues.Create(compilation)!.Contracts(TestContext.Current.CancellationToken);
+
+        var messages = ContractModelBuilder.NativeNameClashes(contracts).Select(problem => problem.Message).ToArray();
+
+        Assert.Equal(count, messages.Length);
+        var rest = count switch
+        {
+            2 => "does N0001.IScreen,",
+            3 => "do N0001.IScreen and 1 other contract,",
+            _ => $"do N0001.IScreen and {count - 2} other contracts,",
+        };
+        Assert.StartsWith($"Contract N0000.IScreen has the native name Screen, and so {rest}", messages.Single(message => message.StartsWith("Contract N0000.", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.StartsWith($"Contract N0001.IScreen has the native name Screen, and so {rest.Replace("N0001", "N0000", StringComparison.Ordinal)}", messages.Single(message => message.StartsWith("Contract N0001.", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.All(messages, message => Assert.InRange(message.Length, 0, 300));
+    }
+
     // Two contracts with one native name are a problem of each: each is reported on its own interface, in a build and in
     // the analysis of its own document, which an editor runs while the document is open.
     [Fact]
