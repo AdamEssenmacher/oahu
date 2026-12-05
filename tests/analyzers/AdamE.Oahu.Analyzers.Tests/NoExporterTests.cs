@@ -262,6 +262,19 @@ public sealed class NoExporterTests
     [InlineData("a contract nested in a class", "namespace A { public class Outer { [OahuContract] public interface IScreen { int Count(); } } }", "IScreen")]
     [InlineData("a contract in the global namespace", "[OahuContract] public interface IScreen { int Count(); }", "IScreen")]
     [InlineData(
+        "a contract nested in a class in a generic class, in a namespace in another",
+        "namespace A.B { public class Outer<T> { public class Inner { [OahuContract] public interface IScreen { int Count(); } } } }",
+        "IScreen")]
+    [InlineData(
+        "a contract in a namespace and a class whose names are keywords",
+        "namespace @class.@int { public class @event { [OahuContract] public interface @interface { int Count(); } } }",
+        "@interface")]
+    [InlineData("a contract only its file can name", "namespace A { [OahuContract] file interface IScreen { int Count(); } }", "IScreen")]
+    [InlineData(
+        "two contracts of one name that only their file can name, beside one that any can",
+        "namespace A { [OahuContract] file interface IScreen { int Count(); } [OahuContract] public interface IOther { int Count(); } }",
+        "IScreen, IOther")]
+    [InlineData(
         "two contracts with one native name, each with a model",
         "namespace A { [OahuContract] public interface IScreen { void Go(); } } namespace B { [OahuContract] public interface ISCREEN { void Go(); } }",
         "IScreen, ISCREEN")]
@@ -380,6 +393,83 @@ public sealed class NoExporterTests
             var error = Assert.Single(run.Diagnostics, error => ReferenceEquals(error.Location.SourceTree, tree));
             Assert.Contains($"No exporter is generated for contract {contract},", error.GetMessage(CultureInfo.InvariantCulture));
         }
+    }
+
+    // A partial contract has parts without the attribute, and has no model: a contract is one declaration. The error
+    // is on the part that has the attribute, which is the part the contract is read at, whichever part the
+    // compilation has first, and with or without another contract of its native name. Here the two parts are in
+    // files of one path with the contract's name at the same place, and a #pragma before the part without the
+    // attribute does not reach the error.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void The_error_of_a_partial_contract_is_on_the_part_that_has_the_attribute(bool attributedFirst, bool clash)
+    {
+        var pragma = $"#pragma warning disable {NoExporter.Id}";
+        var bare = pragma + "\n" + Usings + "namespace A;\n" + "//".PadRight("[OahuContract]".Length) +
+            "\npublic partial interface IBravo { }";
+        var attributed = "//".PadRight(pragma.Length) + "\n" + Usings + "namespace A;\n[OahuContract]\npublic partial interface IBravo { void Go(); }";
+        var other = pragma + "\n" + Usings + "namespace B;\n[OahuContract] public interface Bravo { void Go(); }";
+        string[] parts = attributedFirst ? [attributed, bare] : [bare, attributed];
+        var compilation = WithOnePath(clash ? [.. parts, other] : parts);
+        var attributedTree = compilation.SyntaxTrees[attributedFirst ? 0 : 1];
+        Assert.Equal(Name(compilation.SyntaxTrees[0]).Span, Name(compilation.SyntaxTrees[1]).Span);
+
+        var run = Generated.Run(compilation);
+
+        Assert.Empty(run.Files);
+        Assert.Equal(clash ? 2 : 1, run.Diagnostics.Count);
+        var error = Assert.Single(run.Diagnostics, error => error.GetMessage(CultureInfo.InvariantCulture).Contains("contract A.IBravo,", StringComparison.Ordinal));
+        Assert.Contains(
+            clash ? " Problem 1 of 2: OAHU043 on interface A.IBravo at " : " Problem: OAHU007 on interface A.IBravo at ",
+            error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Same(attributedTree, error.Location.SourceTree);
+        Assert.Equal(Name(attributedTree).Span, error.Location.SourceSpan);
+        Assert.False(error.IsSuppressed);
+
+        static SyntaxToken Name(SyntaxTree tree) =>
+            tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier;
+    }
+
+    // The same in one file, where the part without the contract's attribute has another: a #pragma around that part
+    // does not reach the error, and one around the part with the contract's attribute does.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_pragma_reaches_the_error_of_a_partial_contract_around_the_part_that_has_the_attribute_only(bool aroundTheAttributed)
+    {
+        var off = $"#pragma warning disable {NoExporter.Id}\n";
+        var on = $"#pragma warning restore {NoExporter.Id}\n";
+        var bare = "[System.Obsolete(\"Old.\")] public partial interface IBravo { int Count(); }\n";
+        var attributed = "[OahuContract] public partial interface IBravo { void Go(); }\n";
+
+        var run = Generated.Run(Usings + "namespace A;\n" + (aroundTheAttributed ? bare + off + attributed + on : off + bare + on + attributed));
+
+        var error = Assert.Single(run.Diagnostics);
+        var declaration = Assert.IsType<InterfaceDeclarationSyntax>(
+            error.Location.SourceTree!.GetRoot(TestContext.Current.CancellationToken).FindToken(error.Location.SourceSpan.Start).Parent);
+        Assert.Equal(declaration.Identifier.Span, error.Location.SourceSpan);
+        Assert.Equal("[OahuContract]", declaration.AttributeLists.ToString());
+        Assert.Equal(aroundTheAttributed, error.IsSuppressed);
+    }
+
+    // With the attribute on two of its parts, the error is on the first of them, where the contract is read.
+    [Theory]
+    [InlineData("[OahuContract] public partial interface IScreen { int Count(); }\n[OahuContract] public partial interface IScreen { }", "")]
+    [InlineData("[OahuContract] public partial interface IScreen { }", "[OahuContract] public partial interface IScreen { int Count(); }")]
+    [InlineData("public partial interface IScreen { }\n[OahuContract] public partial interface IScreen { int Count(); }", "[OahuContract] public partial interface IScreen { }")]
+    public void The_error_of_a_contract_with_the_attribute_on_two_declarations_is_on_the_first_that_has_it(string first, string second)
+    {
+        var run = second.Length == 0
+            ? Generated.Run(Usings + "namespace A;\n" + first)
+            : Generated.Run(Usings + "namespace A;\n" + first, Usings + "namespace A;\n" + second);
+
+        var error = Assert.Single(run.Diagnostics);
+        var attributed = run.Input.SyntaxTrees[0].GetRoot(TestContext.Current.CancellationToken)
+            .DescendantNodes().OfType<InterfaceDeclarationSyntax>().First(declaration => declaration.AttributeLists.Count > 0);
+        Assert.Equal(attributed.Identifier.GetLocation(), error.Location);
     }
 
     // An interface declared twice, or a partial one with the attribute on two of its parts, is one contract with a
@@ -666,7 +756,7 @@ public sealed class NoExporterTests
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
         var values = ContractValues.Create(compilation)!;
-        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, 0, 0, Clashes: true, default, 1, null);
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, Clashes: true, default, 1, null);
         const string Says =
             "The generator read this contract as one of several with one native name, compared ignoring letter case and " +
             "underscores, and found no other contract with that name in the project. That is a defect in Oahu's generator, " +
@@ -690,27 +780,38 @@ public sealed class NoExporterTests
             Assert.EndsWith($" Problem: OAHU043 on interface {unplaced.Contract}: " + Says, error.GetMessage(CultureInfo.InvariantCulture));
         }
 
-        // A contract with problems of its own has the error where it was read, and its problems after the clash.
+        // A contract with problems of its own has the error on its name, found by the name the compilation declares
+        // it by, and its problems after the clash.
         var name = compilation.SyntaxTrees.Single().GetRoot(TestContext.Current.CancellationToken)
             .DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier.Span;
         error = NoExporter.Report(
-            refusal with { Path = "Source0.cs", Start = name.Start, Length = name.Length, Problems = ImmutableArray.Create("First."), Count = 2 },
+            refusal with { Name = "A.IScreen", Problems = ImmutableArray.Create("First."), Count = 2 },
             compilation,
             () => values,
             TestContext.Current.CancellationToken);
         Assert.Equal(name, error.Location.SourceSpan);
         Assert.EndsWith(" Problem 1 of 2: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + Says + " Problem 2 of 2: First.", error.GetMessage(CultureInfo.InvariantCulture));
+
+        // One the compilation declares no type for has no place, and its text all the same.
+        error = NoExporter.Report(
+            new Refusal("B.IMissing", "MissingExporter", "B.IMissing", Clashes: false, ImmutableArray.Create("First."), 1, null),
+            compilation,
+            () => values,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(Location.None, error.Location);
+        Assert.EndsWith(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: First.", error.GetMessage(CultureInfo.InvariantCulture));
     }
 
-    // Placing the error fails here: the refusal says its contract's name starts before its file does.
+    // Placing the error fails here: the compilation's values, which a clash is asked of, cannot be made.
     [Fact]
     public void A_failure_in_placing_the_error_reports_it_with_no_place_and_the_text_it_has()
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
         var refusal = new Refusal(
-            "A.IScreen", "ScreenExporter", "Source0.cs", -1, 7, Clashes: true, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
+            "A.IScreen", "ScreenExporter", "A.IScreen", Clashes: true, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
 
-        var error = NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), TestContext.Current.CancellationToken);
+        var error = NoExporter.Report(
+            refusal, compilation, () => throw new InvalidOperationException("No\n  values."), TestContext.Current.CancellationToken);
 
         Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
         Assert.Equal(Location.None, error.Location);
@@ -720,16 +821,16 @@ public sealed class NoExporterTests
             "cause of each compiler error that names it, such as CS0246. The contract has 3 problems, and gets its exporter " +
             "when they are fixed. Problem 1 of 3: OAHU043 on interface A.IScreen: The generator read this contract as one of ",
             text);
-        Assert.Contains(
+        Assert.EndsWith(
             " Problem 2 of 3: First. Problem 3 of 3: Second. The reading failed. The generator failed while it placed this " +
             "error, which is a defect in Oahu's generator and may be no problem of the contract's. The failure: " +
-            "ArgumentOutOfRangeException: ",
+            "InvalidOperationException: No values.",
             text);
         Assert.DoesNotContain('\n', text);
 
-        // The same when it is the compilation's values that fail.
+        // The same for a contract with a model, which has no problem and no failure of its own.
         error = NoExporter.Report(
-            refusal with { Start = 0, Problems = default, Count = 1, Failure = null },
+            refusal with { Name = null, Problems = default, Count = 1, Failure = null },
             compilation,
             () => throw new InvalidOperationException("No values."),
             TestContext.Current.CancellationToken);
@@ -745,7 +846,7 @@ public sealed class NoExporterTests
     public void A_cancelled_report_is_not_turned_into_an_error()
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
-        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, 0, 0, Clashes: true, default, 1, null);
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, Clashes: true, default, 1, null);
 
         Assert.ThrowsAny<OperationCanceledException>(() =>
             NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));

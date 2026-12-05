@@ -8,7 +8,6 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace AdamE.Oahu.Analyzers.Generation;
 
@@ -47,15 +46,11 @@ internal static class NoExporter
     internal static string Exporter(string nativeName) => nativeName + "Exporter";
 
     /// <summary>
-    /// What a reading keeps of a contract the builder gave no model for: its names, where its name is written, and its
-    /// problems as text. The problems hold symbols, so they are quoted here and do not leave the reading.
+    /// What a reading keeps of a contract the builder gave no model for: its names, and its problems as text. The
+    /// problems hold symbols, so they are quoted here and do not leave the reading.
     /// </summary>
     internal static Refused Read(
-        INamedTypeSymbol contract,
-        InterfaceDeclarationSyntax declaration,
-        ImmutableArray<ModelProblem> problems,
-        Compilation compilation,
-        CancellationToken cancellation)
+        INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, Compilation compilation, CancellationToken cancellation)
     {
         // The problems are the builder's, in its order and by its count. Each is placed where its own Place says, as
         // the analyzer places it.
@@ -69,29 +64,31 @@ internal static class NoExporter
 
         return Of(
             contract,
-            declaration,
             quoted.ToImmutable(),
             problems.Length,
             problems.IsEmpty ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator." : null);
     }
 
-    /// <summary>
-    /// What a reading keeps of a contract whose reading failed: its names, where its name is written, and the failure.
-    /// </summary>
-    internal static Refused Unread(INamedTypeSymbol contract, InterfaceDeclarationSyntax declaration, Exception failure) =>
-        Of(contract, declaration, default, 0, Defect("read the contract", failure));
+    /// <summary>What a reading keeps of a contract whose reading failed: its names, and the failure.</summary>
+    internal static Refused Unread(INamedTypeSymbol contract, Exception failure) =>
+        Of(contract, default, 0, Defect("read the contract", failure));
 
-    private static Refused Of(
-        INamedTypeSymbol contract, InterfaceDeclarationSyntax declaration, EquatableArray<string> problems, int count, string? failure) =>
-        new(
-            contract.ToDisplayString(),
-            ContractModelBuilder.NativeName(contract.Name),
-            declaration.SyntaxTree.FilePath,
-            declaration.Identifier.Span.Start,
-            declaration.Identifier.Span.Length,
-            problems,
-            count,
-            failure);
+    private static Refused Of(INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure) =>
+        new(contract.ToDisplayString(), MetadataName(contract), ContractModelBuilder.NativeName(contract.Name), problems, count, failure);
+
+    // The name a compilation finds the contract by: its namespaces, the types it is nested in and itself, each as
+    // metadata names it. A compilation declares one type of such a name.
+    private static string MetadataName(INamedTypeSymbol contract)
+    {
+        var name = new StringBuilder(contract.MetadataName);
+        for (var outer = contract.ContainingType; outer is not null; outer = outer.ContainingType)
+            name.Insert(0, '+').Insert(0, outer.MetadataName);
+
+        for (var space = contract.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
+            name.Insert(0, '.').Insert(0, space.MetadataName);
+
+        return name.ToString();
+    }
 
     /// <summary>
     /// The error for a contract whose exporter the emitter failed to write. The output that writes files has no
@@ -120,9 +117,7 @@ internal static class NoExporter
         return new Refusal(
             reading.Contract,
             Exporter(reading.NativeName),
-            reading.Refused?.Path,
-            reading.Refused?.Start ?? 0,
-            reading.Refused?.Length ?? 0,
+            reading.Refused?.Name,
             clashes,
             reading.Refused?.Problems ?? default,
             (reading.Refused?.Count ?? 0) + (clashes ? 1 : 0),
@@ -131,9 +126,9 @@ internal static class NoExporter
 
     /// <summary>
     /// The error as a diagnostic in the contract's syntax tree, so that a <c>#pragma</c> and the project's options
-    /// reach it as they reach any error. The tree is found here, in the compilation the error is reported to, and is
-    /// kept by nothing. A clash of native names is the builder's problem, asked for here with all the compilation's
-    /// contracts, as the analyzer asks.
+    /// reach it as they reach any error. Its place is asked of the compilation the error is reported to, and is kept
+    /// by nothing: the contract's name, in the declaration that has its attribute. A clash of native names is the
+    /// builder's problem, asked for here with all the compilation's contracts, as the analyzer asks.
     /// </summary>
     /// <remarks>
     /// It lets no exception out. If placing the error fails, the error is reported with no place and with the text
@@ -173,7 +168,9 @@ internal static class NoExporter
     private static Diagnostic Placed(Refusal refusal, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        var location = refusal.Path is null ? null : Find(refusal, compilation, cancellation);
+        var location = refusal.Name is not null && compilation.Assembly.GetTypeByMetadataName(refusal.Name) is { } read
+            ? NameOf(read, cancellation)
+            : null;
         var quoted = new List<string>(Quoted + 1);
         if (refusal.Clashes)
         {
@@ -185,9 +182,9 @@ internal static class NoExporter
                 var (on, at) = clash.Place(contract, compilation);
                 quoted.Add(Quote(clash, on, at));
 
-                // A contract with a model keeps no place, so that its reading is the same wherever an edit moves it.
-                // It is without an exporter only by a clash, and the clash is on its name, which is where this error
-                // goes.
+                // A contract with a model keeps no name to be found by. It is one declaration, as no other has a
+                // model, and is without an exporter only by a clash: the clash is on its name, which is where this
+                // error goes.
                 location ??= at;
             }
             else
@@ -195,8 +192,9 @@ internal static class NoExporter
                 // The pipeline found the clash by the contracts' keys, and the builder, asked with the compilation's
                 // contracts, names none for this one. The two compare by one key, so this is a defect. The contract
                 // has no exporter all the same, and the error says what is known.
-                location ??= contracts.FirstOrDefault(candidate => candidate.ToDisplayString() == refusal.Contract)?.Locations
-                    .FirstOrDefault(candidate => candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
+                location ??= contracts.FirstOrDefault(candidate => candidate.ToDisplayString() == refusal.Contract) is { } found
+                    ? NameOf(found, cancellation)
+                    : null;
                 quoted.Add(UnnamedClash(refusal.Contract, location));
             }
         }
@@ -319,61 +317,43 @@ internal static class NoExporter
         _ => "type",
     };
 
-    // Where a contract with no model has its name, in the compilation's own tree. The reading says where it read the
-    // name. More than one tree can have one path, and two of them can have an interface's name at the same place, so
-    // the interface found there is asked whether it is the contract: the error is on no other one, and a #pragma
-    // before another one does not reach it.
-    private static Location Find(Refusal refusal, Compilation compilation, CancellationToken cancellation)
-    {
-        var span = new TextSpan(refusal.Start, refusal.Length);
-        foreach (var tree in compilation.SyntaxTrees)
-        {
-            if (tree.FilePath != refusal.Path || tree.Length < span.End)
-                continue;
-
-            var token = tree.GetRoot(cancellation).FindToken(span.Start);
-            if (token.Span == span && token.Parent is InterfaceDeclarationSyntax declaration && declaration.Identifier == token &&
-                compilation.GetSemanticModel(tree).GetDeclaredSymbol(declaration, cancellation)?.ToDisplayString() == refusal.Contract)
-            {
-                return token.GetLocation();
-            }
-        }
-
-        return Location.None;
-    }
+    // Where the error goes: the contract's name, in the declaration that has the contract's first [OahuContract]
+    // attribute, which is the declaration the contract is read at. A partial contract has other parts, and an
+    // interface declared twice has another declaration: the error is on none of those, and a #pragma before one of
+    // them does not reach it. The compilation says where the attribute is written, so nothing is looked for by a
+    // path or by a place in a file, which two files can share.
+    private static Location? NameOf(INamedTypeSymbol contract, CancellationToken cancellation) =>
+        ExporterGenerator.FirstAttribute(contract)?.GetSyntax(cancellation) is { Parent.Parent: InterfaceDeclarationSyntax declaration }
+            ? declaration.Identifier.GetLocation()
+            : null;
 }
 
 /// <summary>
-/// What a reading keeps of a contract with no model: text, and where the contract's name is. It compares by value.
+/// What a reading keeps of a contract with no model: text. It keeps no place, so it is the same wherever an edit moves
+/// the contract, unless the edit moves a problem it quotes. It compares by value.
 /// </summary>
 /// <param name="Contract">The interface as the compiler's errors write it, such as <c>App.IScreen</c>.</param>
+/// <param name="Name">The interface as a compilation finds it: its metadata name, with its namespaces and the types it is nested in.</param>
 /// <param name="NativeName">The contract's native name, as a model has it.</param>
-/// <param name="Path">The path of the file that declares the contract.</param>
-/// <param name="Start">Where the interface's name starts in that file.</param>
-/// <param name="Length">The length of the interface's name there.</param>
 /// <param name="Problems">The first of the contract's problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 internal sealed record Refused(
     string Contract,
+    string Name,
     string NativeName,
-    string Path,
-    int Start,
-    int Length,
     EquatableArray<string> Problems,
     int Count,
     string? Failure);
 
 /// <summary>
-/// The error for one contract with no exporter: what its text is made of, and how to find the contract's name in the
-/// compilation. A contract with no model says where it was read; one with a model is without an exporter by a clash
-/// of native names, and is where the clash is. It compares by value.
+/// The error for one contract with no exporter: what its text is made of, and how to find the contract in the
+/// compilation. A contract with no model has the name the compilation finds it by; one with a model is without an
+/// exporter by a clash of native names, and the builder gives it with the clash. It compares by value.
 /// </summary>
 /// <param name="Contract">The interface as the compiler's errors write it.</param>
 /// <param name="Exporter">The name of the exporter that does not exist.</param>
-/// <param name="Path">The path of the file a contract with no model was read from, or null for one with a model.</param>
-/// <param name="Start">Where the interface's name starts in that file.</param>
-/// <param name="Length">The length of the interface's name there.</param>
+/// <param name="Name">The metadata name a contract with no model is found by, or null for one with a model.</param>
 /// <param name="Clashes">Whether another contract of the compilation has this one's native name.</param>
 /// <param name="Problems">The first of the contract's own problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has, the clash among them.</param>
@@ -381,9 +361,7 @@ internal sealed record Refused(
 internal sealed record Refusal(
     string Contract,
     string Exporter,
-    string? Path,
-    int Start,
-    int Length,
+    string? Name,
     bool Clashes,
     EquatableArray<string> Problems,
     int Count,

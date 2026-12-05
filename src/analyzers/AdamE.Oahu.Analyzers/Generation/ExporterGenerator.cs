@@ -35,6 +35,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step whose output is each contract's model: equal models run nothing after it.</summary>
     internal const string ContractsStep = "Contracts";
 
+    // The attribute that makes an interface a contract, as metadata names it.
+    private const string Attribute = "AdamE.Oahu.OahuContractAttribute";
+
     // One set of the builder's well-known symbols for each compilation, as the analyzer has. It holds the compilation,
     // so it is used inside the reading only and is never a step's output; the table lets it go with its compilation.
     private static readonly ConditionalWeakTable<Compilation, ValuesOf> Values = new();
@@ -66,7 +69,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var readings = context.SyntaxProvider.ForAttributeWithMetadataName(
-                "AdamE.Oahu.OahuContractAttribute",
+                Attribute,
                 static (node, _) => node is InterfaceDeclarationSyntax,
                 (attributed, cancellation) => Read(attributed, cancellation))
             .WithTrackingName(ReadingsStep)
@@ -123,38 +126,39 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         {
             var compilation = attributed.SemanticModel.Compilation;
             var values = ValuesIn(compilation);
-            if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract, attributed.Attributes))
+            if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract))
                 return null;
 
             var (model, problems) = _build(contract, values, cancellation);
             return new ContractReading(
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
                 model,
-                model is null ? NoExporter.Read(contract, declaration, problems, compilation, cancellation) : null);
+                model is null ? NoExporter.Read(contract, problems, compilation, cancellation) : null);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             return new ContractReading(
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
                 null,
-                NoExporter.Unread(contract, declaration, failure));
+                NoExporter.Unread(contract, failure));
         }
     }
+
+    /// <summary>
+    /// Where the contract's first <c>[OahuContract]</c> attribute is written. The declaration that has it is the one
+    /// the contract is read at, and the one the error for a contract with no exporter is on.
+    /// </summary>
+    internal static SyntaxReference? FirstAttribute(INamedTypeSymbol contract) =>
+        contract.GetAttributes().FirstOrDefault(static candidate => candidate.AttributeClass?.ToDisplayString() == Attribute)
+            ?.ApplicationSyntaxReference;
 
     // Whether the declaration is the one that has the contract's first attribute. An interface declared twice, or a
     // partial one with the attribute on two of its parts, is one contract with a compiler's error, and the compiler
     // gives each of those declarations to be read. It is read at one, so that it is not taken for two contracts
     // with one native name.
-    private static bool HasFirstAttribute(
-        InterfaceDeclarationSyntax declaration, INamedTypeSymbol contract, ImmutableArray<AttributeData> attributes)
-    {
-        var attribute = attributes.FirstOrDefault()?.AttributeClass;
-        var first = contract.GetAttributes()
-            .FirstOrDefault(candidate => SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute))
-            ?.ApplicationSyntaxReference;
-        return first is not null && first.SyntaxTree == declaration.SyntaxTree &&
-            declaration.AttributeLists.Any(list => list.Span.Contains(first.Span));
-    }
+    private static bool HasFirstAttribute(InterfaceDeclarationSyntax declaration, INamedTypeSymbol contract) =>
+        FirstAttribute(contract) is { } first && first.SyntaxTree == declaration.SyntaxTree &&
+        declaration.AttributeLists.Any(list => list.Span.Contains(first.Span));
 
     private static EquatableArray<string> Clashing(ImmutableArray<string> keys) =>
         keys.GroupBy(static key => key, System.StringComparer.Ordinal)
