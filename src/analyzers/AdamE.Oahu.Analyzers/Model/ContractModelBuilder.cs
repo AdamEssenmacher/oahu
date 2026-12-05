@@ -81,7 +81,8 @@ internal sealed partial class ContractModelBuilder
     }
 
     /// <summary>
-    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that the contract has.
+    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that the contract has,
+    /// each once.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// The compilation does not declare the contract. Only the compilation that declares a contract reads it: what else
@@ -100,7 +101,25 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
-        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, builder._problems.ToImmutableArray());
+        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, Once(builder._problems));
+    }
+
+    // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
+    // has and as source that does not compile can give any type, and a rule that reads each declaration finds the same
+    // thing wrong at both.
+    private static ImmutableArray<ModelProblem> Once(List<ModelProblem> problems)
+    {
+        var given = new Dictionary<ISymbol, HashSet<(string Rule, string Message)>>(SymbolEqualityComparer.Default);
+        var once = ImmutableArray.CreateBuilder<ModelProblem>(problems.Count);
+        foreach (var problem in problems)
+        {
+            if (!given.TryGetValue(problem.Symbol, out var ofSymbol))
+                given.Add(problem.Symbol, ofSymbol = []);
+            if (ofSymbol.Add((problem.Rule, problem.Message)))
+                once.Add(problem);
+        }
+
+        return once.ToImmutable();
     }
 
     /// <summary>The interface's name without a leading <c>I</c> that an upper-case letter follows.</summary>
