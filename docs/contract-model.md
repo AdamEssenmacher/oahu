@@ -38,6 +38,8 @@ Each word the signature writes for a built-in value, from `bool` to `list`, star
 
 A record's fields are its positional parameters, in order: a record with no parameter list has none. A record class and a readonly record struct are the same in the signature; the model keeps which it is for the C# generator, as [What only the C# generator reads](#what-only-the-c-generator-reads) says. A union is an abstract record, and its cases are the records nested in it that derive from it, in the order they are declared, each with its own fields. An enum is the names of its members, in order: the wire writes an enum by its position, so its members' numeric values are not in the model.
 
+A record or a union that implements `IOahuKeyed` is a **row**, as [Rows and keys](contracts.md#rows-and-keys) says, and the model and the signature say so. It is a fact of the type and not of what uses it: a row is a row as a keyed list's row and as a state's value alike. Native code gives a row its identity from its key, and a type has one native declaration whatever uses it, so the type's own line has to say it. An enum is never a row.
+
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
 
 ## The canonical signature
@@ -64,6 +66,7 @@ type Destination = record {Folder: string, Overwrite: bool}
 - **An edit.** `member`, its number, `edit`, the editable's name, `: stream ` and the editable's stream number.
 - **A record.** `type`, its name, ` = record {`, its fields as name, `: ` and type, separated by `, `, and `}`.
 - **A union.** `type`, its name, ` = union {`, its cases, separated by `, `, each its name and its fields as a record's in braces, and `}`. A case with no fields is written `Name {}`.
+- **A row.** A record or a union that is a row has `keyed ` before `record` or `union`: `type TaskRow = keyed record {Key: string, Done: bool}`.
 - **An enum.** `type`, its name, ` = enum {`, its members' names separated by `, `, and `}`.
 
 ## What only the C# generator reads
@@ -85,7 +88,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature. Two of the vectors are a pair, `state-of-a-record` and `state-of-a-keyed-record`: one record as a state's value, a row in the second and not in the first, and their signatures differ in the type's line alone.
 
 ## Diagnostics
 
