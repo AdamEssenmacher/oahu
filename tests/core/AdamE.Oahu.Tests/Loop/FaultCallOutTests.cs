@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Sources;
+using AdamE.Oahu.Wire;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Loop;
@@ -41,7 +42,8 @@ public sealed class FaultCallOutTests
         "an exporter's sink",
         "an exporter's codec",
         "posted work",
-        "an entry");
+        "an entry",
+        "the failure sink as a task's failure is observed");
 
     public static TheoryData<string, Raised> OperationSites => Cross(
         "the replay to a state's new observer",
@@ -68,11 +70,19 @@ public sealed class FaultCallOutTests
         "a stream's dispose in an exporter's unsubscribe",
         "a stream's dispose in an exporter's dispose",
         "a stream's dispose when it is unsubscribed during its replay",
+        "a method",
+        "a method's argument reader",
+        "the failure sink",
+        "a token's callback in an exporter's dispose",
+        "the failure sink as a token's callback fails in an exporter's dispose",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
+        "the dispatcher's TryPost as the end of a message handed out posts a turn again",
         "the dispatcher's IsOnThread");
 
-    public static TheoryData<string, Raised> SinkSites => Cross("the sink's HandleFatalFault");
+    public static TheoryData<string, Raised> SinkSites => Cross(
+        "the sink's HandleFatalFault",
+        "the sink's HandleFatalFault as it is told of a call from value code");
 
     [Theory]
     [MemberData(nameof(TurnSites))]
@@ -208,6 +218,17 @@ public sealed class FaultCallOutTests
                 break;
             case "posted work":
                 host.Loop.Post(scene.FaultAndPump);
+                break;
+            case "the failure sink as a task's failure is observed":
+                // The task fails on another thread after the call has returned, and its failure is observed through
+                // the loop, in work posted to its thread.
+                var pending = new TaskCompletionSource();
+                var failing = new Streams(source) { TaskMethod = _ => pending.Task };
+                disposables.Add(failing);
+                failing.Run(2, []);
+                OtherThread.Run(() => pending.SetException(new InvalidOperationException("The method broke.")));
+                host.Failures.Reporting = _ => scene.FaultAndPump();
+                delivered = () => Assert.Equal("The method broke.", Assert.Single(host.Failures.Failures).Message);
                 break;
             default:
                 host.Loop.Enqueue(new LoggingEntry("faults", log, scene.FaultAndPump));
@@ -668,6 +689,99 @@ public sealed class FaultCallOutTests
                     break;
                 }
 
+            case "a method":
+                {
+                    var exporter = new Streams(source) { Method = scene.FaultAndPump };
+                    other = exporter;
+                    operation = () => exporter.Run(0, []);
+                    finished = () =>
+                    {
+                        Assert.Equal(1, exporter.Ran);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "a method's argument reader":
+                {
+                    var exporter = new Streams(source) { Reading = scene.FaultAndPump };
+                    other = exporter;
+                    operation = () => exporter.Run(1, [4]);
+                    finished = () =>
+                    {
+                        // The value read, and the method called with it.
+                        Assert.Equal(1, exporter.Ran);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "the failure sink":
+                {
+                    var failure = new InvalidOperationException("The method broke.");
+                    var exporter = new Streams(source) { Method = () => throw failure };
+                    host.Failures.Reporting = _ => scene.FaultAndPump();
+                    other = exporter;
+                    operation = () => exporter.Run(0, []);
+                    finished = () => Assert.Same(failure, Assert.Single(host.Failures.Failures));
+                    break;
+                }
+
+            case "a token's callback in an exporter's dispose":
+                {
+                    var exporter = new Streams(source)
+                    {
+                        TaskMethod = token =>
+                        {
+                            token.Register(scene.FaultAndPump);
+                            return new TaskCompletionSource().Task;
+                        },
+                    };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    exporter.Subscribe(0);
+                    exporter.Run(2, []);
+                    operation = exporter.Dispose;
+                    finished = () =>
+                    {
+                        Assert.Equal(0, exporter.SubscribedCount);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "the failure sink as a token's callback fails in an exporter's dispose":
+                {
+                    var first = new InvalidOperationException("A callback broke.");
+                    var second = new InvalidOperationException("Another callback broke.");
+                    var exporter = new Streams(source)
+                    {
+                        TaskMethod = token =>
+                        {
+                            token.Register(() => throw first);
+                            token.Register(() => throw second);
+                            return new TaskCompletionSource().Task;
+                        },
+                    };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    exporter.Subscribe(0);
+                    exporter.Run(2, []);
+
+                    // The sink is told of the first failure, raises a fault and pumps; it is still told of the other.
+                    var told = 0;
+                    host.Failures.Reporting = _ =>
+                    {
+                        if (told++ == 0)
+                            scene.FaultAndPump();
+                    };
+                    operation = exporter.Dispose;
+                    finished = () =>
+                    {
+                        Assert.Equal(0, exporter.SubscribedCount);
+                        Assert.Equal([second, first], host.Failures.Failures);
+                    };
+                    break;
+                }
+
             case "the dispatcher's TryPost as it takes a turn":
                 {
                     var observer = new RecordingObserver<int>();
@@ -680,6 +794,35 @@ public sealed class FaultCallOutTests
                         Assert.Equal(2, source.Current);
 
                         // The post was taken, so the loop did not stop.
+                        Assert.False(host.Loop.IsStopped);
+                        host.Dispatcher.RunPosted();
+                        Assert.Equal(Then([1], 2), observer.Values);
+                    };
+                    break;
+                }
+
+            case "the dispatcher's TryPost as the end of a message handed out posts a turn again":
+                {
+                    var observer = new RecordingObserver<int>();
+                    other = source.Subscribe(observer);
+                    source.Set(2);
+                    operation = () =>
+                    {
+                        // A message handed out, as an exporter brackets one: its codec is value code.
+                        host.Loop.EnterNativeCall();
+                        using (host.Loop.EnterValueCode())
+                        {
+                            // The posted turn arrives and waits. The end of the value code posts nothing: the end
+                            // of the message posts a turn again.
+                            host.Dispatcher.RunPosted();
+                        }
+
+                        host.Dispatcher.BeforePost = scene.FaultAndPump;
+                        host.Loop.ExitNativeCall(drain: false);
+                    };
+                    finished = () =>
+                    {
+                        host.Dispatcher.BeforePost = null;
                         Assert.False(host.Loop.IsStopped);
                         host.Dispatcher.RunPosted();
                         Assert.Equal(Then([1], 2), observer.Values);
@@ -743,13 +886,34 @@ public sealed class FaultCallOutTests
     [MemberData(nameof(SinkSites))]
     public void A_fault_raised_inside_what_the_handling_of_a_fault_calls_ends_the_app_there_too(string site, Raised raised)
     {
-        Assert.Equal("the sink's HandleFatalFault", site);
         using var scene = new Scene(raised);
         var host = scene.Host;
-        var first = new InvalidOperationException("The first fault.");
+        Exception first;
+        Exception? escaped;
         scene.Handling = scene.FaultAndPump;
 
-        var escaped = Record.Exception(() => host.Loop.RaiseFault(first));
+        if (site == "the sink's HandleFatalFault")
+        {
+            first = new InvalidOperationException("The first fault.");
+            escaped = Record.Exception(() => host.Loop.RaiseFault(first));
+        }
+        else
+        {
+            // A codec that unsubscribes its stream as it writes the replay: the call is refused, and the sink is told
+            // of that while the codec is still running, so whatever its pump reaches finds value code running.
+            Assert.Equal("the sink's HandleFatalFault as it is told of a call from value code", site);
+            var sent = 0;
+            Streams? exporter = null;
+            exporter = new Streams(_ => exporter!.Unsubscribe(0), new StateSource<int>(1));
+            using var closing = exporter;
+            exporter.Connect(new CallbackSink(() => sent++));
+            escaped = Record.Exception(() => exporter.Subscribe(0));
+
+            // The refused call did nothing, and the codec's message was handed over.
+            first = host.Sink.Faults.First(fault => fault.Message.StartsWith("An exporter was used while", StringComparison.Ordinal));
+            Assert.Equal(1, exporter.SubscribedCount);
+            Assert.Equal(1, sent);
+        }
 
         Assert.Null(escaped);
         var inner = scene.AssertRaisedInside(first);
@@ -1373,6 +1537,54 @@ public sealed class FaultCallOutTests
 
         /// <summary>Runs inside <see cref="OpenStream"/>, before the stream is subscribed to.</summary>
         public Action? Opening { get; set; }
+
+        /// <summary>The method that member 0 calls, and member 1 with the value it reads.</summary>
+        public Action? Method { get; set; }
+
+        /// <summary>Runs inside the reading of member 1's value.</summary>
+        public Action? Reading { get; set; }
+
+        /// <summary>The method that member 2 calls, with the screen's token.</summary>
+        public Func<CancellationToken, Task>? TaskMethod { get; set; }
+
+        /// <summary>How many times a method ran.</summary>
+        public int Ran { get; private set; }
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            switch (member)
+            {
+                case 0:
+                    Call(argument, Invoke);
+                    break;
+                case 1:
+                    Call(
+                        argument,
+                        (ref OahuReader reader) =>
+                        {
+                            Reading?.Invoke();
+                            return reader.ReadInt();
+                        },
+                        _ => Invoke());
+                    break;
+                case 2:
+                    CallTask(argument, token =>
+                    {
+                        Ran++;
+                        return TaskMethod!(token);
+                    });
+                    break;
+                default:
+                    // No member has this number: nothing is called, and Run raises the fault.
+                    break;
+            }
+        }
+
+        private void Invoke()
+        {
+            Ran++;
+            Method?.Invoke();
+        }
 
         protected override IDisposable? OpenStream(int number)
         {

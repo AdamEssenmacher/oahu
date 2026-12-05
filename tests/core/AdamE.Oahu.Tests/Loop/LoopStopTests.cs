@@ -59,7 +59,7 @@ public sealed class LoopStopTests
         host.Loop.Enqueue(new LoggingEntry("a", _log));
 
         Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
-        Assert.Throws<InvalidOperationException>(() => new OahuLoop(new FakeDispatcher(), new RecordingFaultSink()));
+        Assert.Throws<InvalidOperationException>(() => new OahuLoop(new FakeDispatcher(), new RecordingFaultSink(), new RecordingFailureSink()));
 
         host.Dispose();
         Assert.Null(OahuLoop.ForCurrentThread);

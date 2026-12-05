@@ -20,7 +20,7 @@ IOahuFaultSink sink = scenario switch
     "a background thread as the app returns" => new SlowSink(sinkHasFault),
     _ => new ReportingSink(),
 };
-using var loop = new OahuLoop(dispatcher, sink);
+using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
 var textLock = new object();
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
@@ -193,6 +193,12 @@ internal sealed class Observer(Action<int> onNext) : IObserver<int>
     public void OnError(Exception error)
     {
     }
+}
+
+// Failures do not come up here: no method is called.
+internal sealed class FailureLog : IOahuFailureSink
+{
+    public void ReportFailure(Exception exception) => Output.Say("FAILED " + exception.GetType().Name);
 }
 
 // A host's sink that records the fault first, then ends the process the default way. It reads nothing of the fault but

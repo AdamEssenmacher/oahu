@@ -337,11 +337,13 @@ The analyzer is planned to cover these rules: those for [the contract interface]
 
 ### Failures
 
-A method that throws, or whose `Task` fails or is cancelled, is a **failure**, as the [architecture](architecture.md#other-operations) says. It is reported to the host, and the app continues.
+A method that throws, or whose `Task` fails or is cancelled, is a **failure**, as the [architecture](architecture.md#other-operations) says. It is reported to the host, and the app continues. The report is what the method threw, or what awaiting its `Task` throws, so for a `Task` that failed with several exceptions it is the first of them. The one difference is after the close, for a method that takes the screen's token, as the first rule below says: the cancellations among a `Task`'s exceptions are not failures, and the report is the first exception that is not an `OperationCanceledException`, if there is one. It is made on the UI thread: inside the call, when the method threw or its `Task` had already ended when it returned, and otherwise in a later pass of the run loop, once the `Task` has ended. A `Task` that ends after its loop has ended is not observed, and its exception is left to the runtime's `TaskScheduler.UnobservedTaskException`.
 
 - **A cancellation after the close is not reported.** Once the screen's token is cancelled, because the screen that made the call closed, an `OperationCanceledException` from a method that takes the token is expected and is not reported, whether the method throws it or its `Task` ends cancelled, and whichever token the exception carries. A method that takes no token reports every cancellation, before the close or after it. This is decided when Oahu observes that the method has ended, on the UI thread, by looking at the screen's token then: Oahu does not ask what cancelled the method or when. So a `Task` cancelled by a timeout of its own shortly before the close, and observed after it, is not reported either.
 - **Any other failure after the close is reported.** A method that throws something else, or whose `Task` fails, is a failure whether or not its screen has closed.
+- **What a callback on the token throws is a failure.** A callback that a method, or code it gave the token to, registered on the screen's token runs when the screen closes, on the UI thread, inside the exporter's `Dispose`. If it throws, every other callback still runs, and then what each threw is reported as a failure of its own, as it was thrown, in the order they threw, before `Dispose` returns, as it is when a method throws. An `OperationCanceledException` a callback throws is expected and is not reported. An `AggregateException` a callback throws is one failure, reported whole, whatever it holds. That includes the one a token source linked to the screen's token, as `CancellationTokenSource.CreateLinkedTokenSource` makes, throws from its own cancel when its callbacks throw.
 - **A null `Task` is a fault.** A `Task` method that returns null instead of a `Task` breaks a rule of the seam, so it is a [fault](architecture.md#other-operations), not a failure, and the app ends.
+- **A fault the method lets go is not a failure too.** When a method breaks a rule of the seam that its own loop checks, such as having a worker change one of its sources and awaiting that work, the loop reports the fault and throws an `OahuFaultException` to the code that broke the rule. If the method lets that exception go, it is the fault, already reported, and is not reported as a failure as well.
 - **Code after an `await` may run after the close.** The rest of the method, its `catch` and its `finally` run when what it awaits completes: possibly after the screen has closed, and after the host has disposed what it owns for the view model. So that code must not rely on them still being there: check the token, or a flag of the view model's own, first.
 
 Nothing about a failure is returned to the screen. A failure is for what the view model did not expect. When the user should see that something went wrong, such as a save refused or a network that is offline, catch it in the method and publish it through a stream, such as a state that holds an error message.
@@ -536,6 +538,21 @@ A copy made by `with { }` must equal the original. The copy-constructor rule in 
 What an author must still not do: give a record of a contract its own `Equals` that does not compare all its fields. Oahu uses the record's `Equals`, as `==` does, so a wrong one is wrong for Oahu too. An `Equals` that calls two different values equal leaves the screen stale: the view model changes the value, and the screen goes on showing the old one. One that calls two equal values different only costs redundant deliveries. A record's `GetHashCode` must agree with its `Equals`, as .NET requires.
 
 Comparing costs time linear in the size of the value: on each change, the new value is compared with the last one delivered, field by field and item by item. Two copies of one list, such as an unchanged list field of a record copied with `with`, compare at once, without looking at their items. A list's hash code is linear too, and is not cached. A large list that changes often belongs in a [keyed list](#keyed-lists), whose changes cost what they change.
+
+## Value code only reads
+
+**Code that Oahu calls to read or build a value must not use Oahu, and must not run a nested run loop.** That code is a value's `Equals` and `GetHashCode`, a row's `Key`, a state's `Current`, a record's constructor and its getters as a codec reads or writes it, the enumeration of a batch, an editable source's accept function and a derived state's function. It reads what it is given and returns. It does not change a source, subscribe to one, call an exporter, close a screen or show a dialog.
+
+Where Oahu sees the rule broken, it refuses what that code attempted, the way that operation refuses any misuse:
+
+- **A source throws an `InvalidOperationException`** to the code that called it, where the [loop](loop.md#sources-and-their-loop) says a source checks.
+- **An exporter raises a [fault](architecture.md#other-operations) and does nothing.** While an exporter reads a method's argument or writes a stream's value, every way into an exporter of the same loop is refused: connecting it, subscribing, unsubscribing, running a member, disposing it, and a value a stream delivers to it. It makes no difference which screen's exporter is called, or whether the code called it or ran a nested run loop that let the call in.
+
+Where Oahu does not see it, what happens is not specified, except that Oahu's own state stays consistent.
+
+**What a nested run loop reaches waits.** While an exporter runs value code, a delivery turn or other work that the run loop reaches is not run: nothing is delivered inside value code, and what waited is delivered after it, once the turn, the call or the message that code is part of has ended, as the [loop](loop.md#when-a-turn-runs) says. A call into an exporter that the nested run loop lets in is refused, as above.
+
+The screen is not value code, and neither is a method. The screen may call in while it receives a message, and a method may let the screen call again, once its argument has been read.
 
 ## No value
 

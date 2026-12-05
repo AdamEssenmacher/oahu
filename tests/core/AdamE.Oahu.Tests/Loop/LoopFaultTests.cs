@@ -465,7 +465,7 @@ public sealed class LoopFaultTests
     [Fact]
     public void By_default_the_loop_fails_fast_when_it_ends_the_process_itself()
     {
-        var loop = new OahuLoop(new FakeDispatcher(), new RecordingFaultSink());
+        var loop = new OahuLoop(new FakeDispatcher(), new RecordingFaultSink(), new RecordingFailureSink());
         try
         {
             Assert.Equal(Environment.FailFast, loop.FailFast);

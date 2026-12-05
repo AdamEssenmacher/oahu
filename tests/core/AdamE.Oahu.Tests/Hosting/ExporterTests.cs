@@ -1,4 +1,3 @@
-using System.Globalization;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -320,16 +319,22 @@ public sealed class ExporterTests
     }
 
     [Fact]
-    public void A_codec_that_unsubscribes_its_stream_sends_nothing_of_the_value_it_was_writing()
+    public void A_call_into_an_exporter_is_where_the_loops_thread_finds_that_another_thread_ended_the_loop()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
-        screen.Exporter.Subscribe(Custom);
+        var source = new StateSource<int>(1);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        source.Set(2);
 
-        screen.ViewModel.Custom.Send(SampleExporter.UnsubscribesWhileWriting);
+        // Another thread ends the loop. What is queued is left for the loop's thread to drop.
+        OtherThread.Run(host.Loop.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
 
-        Assert.Empty(screen.Sink.Messages);
-        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        // The exporter has no stream to end, so only its check of the caller can find the loop ended.
+        screen.Exporter.Dispose();
+
+        Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -552,34 +557,21 @@ public sealed class ExporterTests
         if (rule == "after dispose")
             exporter.Dispose();
 
-        var culture = CultureInfo.CurrentCulture;
-        var uiCulture = CultureInfo.CurrentUICulture;
-        CultureInfo.CurrentCulture = new UnreadableCulture();
-        CultureInfo.CurrentUICulture = new UnreadableCulture();
-        Exception? escaped;
-        try
+        var escaped = UnreadableCulture.Run(() =>
         {
-            escaped = Record.Exception(() =>
+            switch (rule)
             {
-                switch (rule)
-                {
-                    case "completes":
-                        stream.Complete();
-                        break;
-                    case "fails":
-                        stream.Fail(new InvalidOperationException("The stream broke."));
-                        break;
-                    default:
-                        exporter.Subscribe(-9);
-                        break;
-                }
-            });
-        }
-        finally
-        {
-            CultureInfo.CurrentCulture = culture;
-            CultureInfo.CurrentUICulture = uiCulture;
-        }
+                case "completes":
+                    stream.Complete();
+                    break;
+                case "fails":
+                    stream.Fail(new InvalidOperationException("The stream broke."));
+                    break;
+                default:
+                    exporter.Subscribe(-9);
+                    break;
+            }
+        });
 
         Assert.Null(escaped);
         var expected = rule switch
@@ -894,8 +886,6 @@ public sealed class ExporterTests
 
     private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
     {
-        public const int UnsubscribesWhileWriting = 77;
-
         protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
@@ -905,12 +895,7 @@ public sealed class ExporterTests
             Null => null,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
-            Custom => Forward(stream, viewModel.Custom, (writer, value) =>
-            {
-                if (value == UnsubscribesWhileWriting)
-                    Unsubscribe(Custom);
-                writer.WriteCount(value);
-            }),
+            Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteCount(value)),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
             NoSource => Forward<int>(stream, null!, static (writer, value) => writer.WriteInt(value)),
             NoList => ForwardList<Row>(stream, null!, WriteRow),
@@ -924,6 +909,11 @@ public sealed class ExporterTests
 
         public IDisposable ForwardListOutsideOpenStream(bool withList) =>
             ForwardList(Rows, withList ? viewModel.Rows : null!, WriteRow);
+
+        // Members are tested in ExporterMemberTests.
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
     }
 
     // Opens any number it is asked for, a negative one too, as the one thing it is made to open.
@@ -939,20 +929,11 @@ public sealed class ExporterTests
             _ => null,
         };
 
-        private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
-    }
-
-    // A culture of the app's whose number format cannot be read.
-    private sealed class UnreadableCulture() : CultureInfo(string.Empty)
-    {
-        public override NumberFormatInfo NumberFormat
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
         {
-            get => throw new InvalidOperationException("The culture's number format was read.");
-            set => throw new InvalidOperationException("The culture's number format was set.");
         }
 
-        public override object? GetFormat(Type? formatType) =>
-            throw new InvalidOperationException("The culture's format was read.");
+        private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
     }
 
     private sealed class RecordingSink : IOahuSink
