@@ -2328,13 +2328,13 @@ public sealed class DerivedStateTests
     [Fact]
     public void Watching_a_graph_too_deep_for_the_stack_throws_and_leaves_nothing_watched()
     {
-        // 2,000 derived states of small values, more than the depth limit allows without states that are not Oahu's
+        // Derived states of small values, far more than the depth limit allows without states that are not Oahu's
         // own in between. Watching them takes more than this stack, and computing is not reached.
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
             var source = new StateSource<int>(1);
-            var last = DeepThroughOtherStates(source, levels: 2000);
+            var last = DeepThroughOtherStates(source, TooDeepFor512Kb);
 
             var thrown = Assert.Throws<InsufficientExecutionStackException>(
                 () => last.Subscribe(new RecordingObserver<int>()));
@@ -2489,9 +2489,15 @@ public sealed class DerivedStateTests
             using var host = new LoopHarness();
             var first = new StateSource<int>(1);
             var second = new StateSource<int>(1);
-            var shallow = DeepThroughOtherStates(first, levels: 400);
-            var deep = DeepThroughOtherStates(second, levels: 2000);
+            var shallow = DeepThroughOtherStates(first, levels: 250);
+            var deep = DeepThroughOtherStates(second, TooDeepFor512Kb);
             var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
+
+            // The first input does fit: watched alone on this stack, it works. Without that, the refusal below
+            // would come before anything was watched.
+            using (shallow.Subscribe(new RecordingObserver<int>()))
+                Assert.Equal(1, first.WatcherCount);
+            Assert.Equal(0, first.WatcherCount);
 
             Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
 
@@ -2500,6 +2506,16 @@ public sealed class DerivedStateTests
             Assert.Empty(host.Sink.Faults);
         });
     }
+
+    // A depth whose watch cannot fit a 512 KiB stack, whatever code the runtime compiles for it and wherever the
+    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: each level
+    // calls the next through IOahuState<T>, and a method is not inlined into itself. A call that makes another takes
+    // at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000 bytes, and the whole
+    // stack is 524,288.
+    //
+    // It is not a depth that was measured to be enough. 2,000 levels were, and fitted once the runtime had compiled
+    // the watch a second time: a level took 496 bytes as first compiled and 193 after, where it was measured.
+    private const int TooDeepFor512Kb = 50_000;
 
     // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
     // the depth count again, so that the chain can be deeper than the limit.
