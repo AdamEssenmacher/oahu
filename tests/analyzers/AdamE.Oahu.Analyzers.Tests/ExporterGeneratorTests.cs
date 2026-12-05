@@ -18,6 +18,8 @@ public sealed class ExporterGeneratorTests
 
     private static readonly string BuiltInValuesDirectory = Path.Combine(AppContext.BaseDirectory, "GeneratorBuiltInValues");
 
+    private static readonly string ExampleDirectory = Path.Combine(AppContext.BaseDirectory, "GeneratorExample");
+
     private static string BuiltInValuesSource => File.ReadAllText(Path.Combine(BuiltInValuesDirectory, "Contract.cs"));
 
     // ---- The text.
@@ -32,6 +34,20 @@ public sealed class ExporterGeneratorTests
         Assert.Equal(
             File.ReadAllText(Path.Combine(BuiltInValuesDirectory, "ClockViewModelExporter.g.cs")),
             WithoutVersion(file.Text));
+    }
+
+    // The example has a union, a record, an enum, a list, nullable values and a keyed list: every kind of codec.
+    [Fact]
+    public void The_example_contract_gets_the_exporter_written_out_beside_it()
+    {
+        var run = Generated.Run(File.ReadAllText(Path.Combine(ExampleDirectory, "Contract.cs")));
+
+        var file = Assert.Single(run.Files);
+        Assert.Equal("DownloadViewModelExporter.g.cs", file.HintName);
+        Assert.Equal(
+            File.ReadAllText(Path.Combine(ExampleDirectory, "DownloadViewModelExporter.g.cs")),
+            WithoutVersion(file.Text));
+        AssertCompilesClean(run);
     }
 
     [Fact]
@@ -104,6 +120,84 @@ public sealed class ExporterGeneratorTests
         }
         """;
 
+    // Records, unions, enums, lists, nullable values and keyed lists, in every place a contract can have one, with
+    // names that are keywords and a record named as the class that holds the codecs is. It is C# 9 throughout.
+    private const string ValueShapes = """
+        #nullable enable
+        namespace App.Screens
+        {
+            [global::AdamE.Oahu.OahuContract]
+            public interface IValueShapes
+            {
+                global::AdamE.Oahu.IOahuState<Status> Status { get; }
+                global::AdamE.Oahu.IOahuState<Status?> MaybeStatus { get; }
+                global::AdamE.Oahu.IOahuEditable<Place> Place { get; }
+                global::AdamE.Oahu.IOahuEditable<global::AdamE.Oahu.OahuList<Kind?>?> Kinds { get; }
+                global::AdamE.Oahu.IOahuEvents<global::AdamE.Oahu.OahuList<global::AdamE.Oahu.OahuList<string?>>> Lines { get; }
+                global::AdamE.Oahu.IOahuKeyedList<Row> Rows { get; }
+                global::AdamE.Oahu.IOahuKeyedList<Entry> Entries { get; }
+                global::AdamE.Oahu.IOahuState<Kind> Kind { get; }
+                global::AdamE.Oahu.IOahuState<Empty> Nothing { get; }
+
+                void Save(Place place);
+                void Pick(Kind? kind);
+                global::System.Threading.Tasks.Task Send(global::AdamE.Oahu.OahuList<Tree> trees, global::System.Threading.CancellationToken cancellation);
+                void Mark(Codec codec);
+            }
+
+            public abstract record Status
+            {
+                public sealed record Waiting : Status;
+                public sealed record Running(double Fraction, Place? Place) : Status;
+                public sealed record Failed(string Reason, Kind Kind, global::AdamE.Oahu.OahuList<Tree> Trees) : Status;
+            }
+
+            public enum Kind { A, @default, C = 9 }
+
+            public sealed record Place(
+                string Folder, bool @class, Kind? Kind, string? Note, global::AdamE.Oahu.OahuColor? Tint, global::System.DateTimeOffset? At);
+
+            public sealed record Tree(string Name, global::AdamE.Oahu.OahuList<Tree> Children, Tree? Parent);
+
+            public sealed record Row(string Key, string Name, Kind Kind, global::AdamE.Oahu.OahuList<string> Tags) : global::AdamE.Oahu.IOahuKeyed;
+
+            public abstract record Entry(string Key) : global::AdamE.Oahu.IOahuKeyed
+            {
+                public sealed record Header(string Key, string Title) : Entry(Key);
+                public sealed record Line(string Key, Place Place) : Entry(Key);
+            }
+
+            public sealed record Codec(int Value);
+
+            public sealed record Empty();
+        }
+        """;
+
+    // Record structs, which C# has from version 10: as a value, a nullable value, a list's item and a row.
+    private const string StructShapes = """
+        #nullable enable
+        namespace App.Screens
+        {
+            [global::AdamE.Oahu.OahuContract]
+            public interface IStructShapes
+            {
+                global::AdamE.Oahu.IOahuState<Point> Origin { get; }
+                global::AdamE.Oahu.IOahuState<Point?> Maybe { get; }
+                global::AdamE.Oahu.IOahuEditable<Size?> Size { get; }
+                global::AdamE.Oahu.IOahuKeyedList<Cell> Cells { get; }
+
+                void Move(Point to);
+                void Fit(global::AdamE.Oahu.OahuList<Size?> sizes);
+            }
+
+            public readonly record struct Point(double X, double Y);
+
+            public readonly record struct Size(int Width, Point? Corner);
+
+            public readonly record struct Cell(string Key, Point At) : global::AdamE.Oahu.IOahuKeyed;
+        }
+        """;
+
     // Types of the app's own with the names generated code would otherwise reach for.
     private const string NamesOfTheApps = """
         namespace App.Screens
@@ -117,21 +211,113 @@ public sealed class ExporterGeneratorTests
             public static class OahuExporter { }
             public static class IDisposable { }
             public static class ArgumentNullException { }
+            public static class OahuList { }
+            public static class OahuColor { }
+            public static class DateTimeOffset { }
+            public static class UnreachableException { }
+            public static class Diagnostics { }
+            public static class Wire { }
         }
         """;
 
     [Theory]
-    [InlineData(LanguageVersion.CSharp9, true)]
-    [InlineData(LanguageVersion.CSharp10, true)]
-    [InlineData(LanguageVersion.Latest, true)]
-    [InlineData(LanguageVersion.Latest, false)]
-    public void The_exporter_compiles_with_no_diagnostic_in_it(LanguageVersion language, bool nullable)
+    [InlineData(LanguageVersion.CSharp9, true, false)]
+    [InlineData(LanguageVersion.CSharp10, true, true)]
+    [InlineData(LanguageVersion.Latest, true, true)]
+    [InlineData(LanguageVersion.Latest, false, true)]
+    public void The_exporter_compiles_with_no_diagnostic_in_it(LanguageVersion language, bool nullable, bool structs)
     {
         var parse = CSharpParseOptions.Default.WithLanguageVersion(language).WithDocumentationMode(DocumentationMode.Diagnose);
-        var run = Generated.Run(GeneratorCompilations.Create([EveryShape, NamesOfTheApps], parse, nullable));
+        string[] sources = structs
+            ? [EveryShape, ValueShapes, StructShapes, NamesOfTheApps]
+            : [EveryShape, ValueShapes, NamesOfTheApps];
+        var run = Generated.Run(GeneratorCompilations.Create(sources, parse, nullable));
+
+        Assert.Equal(sources.Length - 1, run.Files.Count);
+        AssertCompilesClean(run);
+    }
+
+    public static TheoryData<string> ContractModelVectors =>
+        [.. Directory.GetDirectories(Path.Combine(AppContext.BaseDirectory, "ContractModel")).Select(directory => Path.GetFileName(directory)!).Order(StringComparer.Ordinal)];
+
+    [Theory]
+    [MemberData(nameof(ContractModelVectors))]
+    public void Each_contract_of_the_models_vectors_gets_an_exporter_that_compiles(string vector)
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "ContractModel", vector);
+        var run = Generated.Run(File.ReadAllText(Path.Combine(directory, "Contract.cs")));
+
+        var file = Assert.Single(run.Files);
+        Assert.Contains($", 0x{File.ReadAllText(Path.Combine(directory, "hash.txt")).Trim()}UL)", file.Text);
+        AssertCompilesClean(run);
+    }
+
+    // The codecs are in a class of their own, so a type's name cannot make a member of the exporter that is already
+    // there. Flat in the exporter, WriteFooExporter would be both the class and the method that writes FooExporter.
+    [Theory]
+    [InlineData("[OahuContract] public interface IWriteFoo { IOahuState<FooExporter> Foo { get; } }\npublic sealed record FooExporter(int Value);")]
+    [InlineData("[OahuContract] public interface IReadFoo { void Take(FooExporter foo); }\npublic sealed record FooExporter(int Value);")]
+    [InlineData("[OahuContract] public interface ICodec { IOahuEditable<Codec> Codec { get; } }\npublic sealed record Codec(int Value);")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuEditable<OpenStream> Stream { get; } void CallMember(Member member); }\npublic enum OpenStream { Forward, Call }\npublic sealed record Member(int ViewModel);")]
+    public void A_type_named_as_something_of_the_exporter_still_compiles(string source)
+    {
+        var run = Generated.Run(Usings + "namespace A;\n" + source);
 
         Assert.Single(run.Files);
         AssertCompilesClean(run);
+    }
+
+    // ---- The codecs.
+
+    [Fact]
+    public void A_type_gets_a_writer_when_the_contract_sends_it_and_a_reader_when_the_contract_receives_it()
+    {
+        var text = Assert.Single(Generated.Run(Usings + """
+            namespace A;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<Sent> Out { get; }
+                IOahuEditable<Both> Edit { get; }
+                IOahuKeyedList<Row> Rows { get; }
+                void Take(OahuList<Received?> values);
+            }
+            public sealed record Sent(Inner Inner, Shared Shared);
+            public sealed record Inner(int Value);
+            public sealed record Both(Kind Kind);
+            public enum Kind { One, Two }
+            public sealed record Row(string Key, Shared Shared) : IOahuKeyed;
+            public abstract record Received { public sealed record Case(Deep Deep, Shared Shared) : Received; }
+            public sealed record Deep(int Value);
+            public sealed record Shared(int Value);
+            """).Files).Text;
+
+        string[] written = ["Sent", "Inner", "Both", "Kind", "Row", "Shared"];
+        string[] read = ["Both", "Kind", "Received", "Deep", "Shared"];
+        foreach (var name in written.Union(read))
+        {
+            Assert.Equal(written.Contains(name), text.Contains($"public static void Write{name}(", StringComparison.Ordinal));
+            Assert.Equal(read.Contains(name), text.Contains($" Read{name}(ref global::AdamE.Oahu.Wire.OahuReader reader)", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void A_contract_of_built_in_values_has_no_class_of_codecs()
+    {
+        var text = Assert.Single(Generated.Run(BuiltInValuesSource).Files).Text;
+
+        Assert.DoesNotContain("class Codec", text, StringComparison.Ordinal);
+    }
+
+    // The positions are what a refusal would name. Nothing reads them until the open decision on refusals is made.
+    [Fact]
+    public void A_written_value_s_position_names_its_stream_or_its_field_and_the_lists_it_is_an_item_of()
+    {
+        Assert.Equal("Stream FileName's value", Position.OfStream("FileName").ToString());
+        Assert.Equal("PartRow.Name", Position.OfField("PartRow", "Name").ToString());
+        Assert.Equal("DownloadStatus.Failed.Reason", Position.OfField("DownloadStatus.Failed", "Reason").ToString());
+        Assert.Equal("An item of PartRow.Tags", Position.OfField("PartRow", "Tags").Item().ToString());
+        Assert.Equal("An item of an item of Grid.Rows", Position.OfField("Grid", "Rows").Item().Item().ToString());
+        Assert.Equal("An item of stream Names's value", Position.OfStream("Names").Item().ToString());
     }
 
     [Fact]
@@ -220,21 +406,6 @@ public sealed class ExporterGeneratorTests
 
         Assert.Empty(run.Files);
         Assert.Empty(run.Diagnostics);
-    }
-
-    // Until the codecs of records, unions, enums, lists and nullable values are written, a contract that reaches one
-    // gets no exporter. The test goes when they are.
-    [Theory]
-    [InlineData("[OahuContract] public interface IScreen { IOahuState<int?> Count { get; } }")]
-    [InlineData("[OahuContract] public interface IScreen { IOahuState<OahuList<int>> Counts { get; } }")]
-    [InlineData("[OahuContract] public interface IScreen { IOahuState<Mode> Mode { get; } }\npublic enum Mode { On, Off }")]
-    [InlineData("[OahuContract] public interface IScreen { void Save(Place place); }\npublic sealed record Place(string Name);")]
-    [InlineData("[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }\npublic sealed record Row(string Key) : IOahuKeyed;")]
-    public void A_contract_that_reaches_a_value_with_no_codec_yet_gets_no_exporter(string source)
-    {
-        var compilation = GeneratorCompilations.Compile(Usings + "namespace A;\n" + source);
-
-        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // ---- Source that does not compile.

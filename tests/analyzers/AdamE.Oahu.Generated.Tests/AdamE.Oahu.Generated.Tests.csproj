@@ -25,4 +25,18 @@
         <Compile Include="../generator-built-in-values/Contract.cs" Link="Contracts/BuiltInValues.cs" />
     </ItemGroup>
 
+    <!-- The contract model's vectors, each compiled here with the exporter the generator writes for it, and the wire
+         format's vectors, which the exporter of this project's vectors contract writes and reads. -->
+    <ItemGroup>
+        <Compile Include="../../conformance/contract-model/*/Contract.cs" Link="ContractModel/%(RecursiveDir)Contract.cs" />
+        <None Include="../../conformance/contract-model/**/*.txt" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../conformance/wire-format/vectors.json" Link="WireFormat/vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <!-- The tests' view models are made by DispatchProxy, whose proxies are in an assembly of this name and implement
+         the internal contracts here. -->
+    <ItemGroup>
+        <InternalsVisibleTo Include="ProxyBuilder" />
+    </ItemGroup>
+
 </Project>

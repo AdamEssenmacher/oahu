@@ -57,10 +57,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .WithTrackingName(ContractsStep);
 
         context.RegisterSourceOutput(contracts, static (output, model) =>
-        {
-            if (ExporterEmitter.CanEmit(model))
-                output.AddSource(ExporterEmitter.HintName(model), ExporterEmitter.Emit(model));
-        });
+            output.AddSource(ExporterEmitter.HintName(model), ExporterEmitter.Emit(model)));
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here.
