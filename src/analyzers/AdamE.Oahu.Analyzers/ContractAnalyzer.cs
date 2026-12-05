@@ -31,7 +31,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.StreamsAndMethodsOnly, "A contract declares streams and methods only", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor StreamShapeRule = new(
-        ContractRules.StreamShape, "A stream is a get-only property that is never null", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.StreamShape, "A stream is a get-only property that is never null and does not return by reference", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NoDefaultImplementationsRule = new(
         ContractRules.NoDefaultImplementations, "A contract's members have no default implementations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);

@@ -326,7 +326,7 @@ A contract declares streams and methods and nothing else. These rules say what a
 - **No generic methods.** Every type a method takes must be known when the contract is generated. Declare one method for each type, or take a union.
 - **No overloads.** Two methods do not share a name, even when they differ only in their parameters, and `Refresh()` beside `Refresh(CancellationToken)` is an overload too. Native code calls a method by its name alone, so give each method its own name.
 - **No `OahuUnit` parameter.** A method with no value declares no parameter, as [No value](#no-value) says.
-- **No properties that are not streams.** A property of a contract is a get-only property whose type is one of the four stream interfaces, and is not nullable: `IOahuState<T?>`, not `IOahuState<T>?`. It has no setter and no `init` accessor. For something the screen asks for, declare a method.
+- **No properties that are not streams.** A property of a contract is a get-only property whose type is one of the four stream interfaces, and is not nullable: `IOahuState<T?>`, not `IOahuState<T>?`. It has no setter and no `init` accessor, and does not return by reference. For something the screen asks for, declare a method.
 - **No indexers.** Use a keyed list or a method.
 - **No C# events.** Use an `IOahuEvents<T>` stream.
 - **No static members.** A contract has no static method, property, field, operator or constructor, including static abstract members.

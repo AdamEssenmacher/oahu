@@ -333,6 +333,15 @@ internal sealed class ContractModelBuilder
             kept = false;
         }
 
+        // Whether a property returns by reference is on the property, not on its type, so the stream's kind passes it.
+        if (property.ReturnsByRef || property.ReturnsByRefReadonly)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Stream {property.Name} returns by reference. A stream's property returns the stream itself: write it " +
+                $"without `{(property.ReturnsByRefReadonly ? "ref readonly" : "ref")}`.");
+            kept = false;
+        }
+
         var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
         if (!kept || value is null)
             return true;
