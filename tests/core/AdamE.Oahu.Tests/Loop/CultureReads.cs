@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Text;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using Xunit;
@@ -33,9 +34,16 @@ namespace AdamE.Oahu.Tests.Loop;
 /// <para>
 /// A read made to answer <see cref="object.ToString"/> belongs to whoever called it. A value's text is a question its
 /// caller asks, in the caller's culture: a list writes its items with their own <c>ToString</c>, as a record the
-/// compiler writes does. So the check passes over a frame that overrides <c>ToString</c> and judges by the caller
-/// above it. A test or an app that prints a value of Oahu's reads the culture freely, and Oahu printing a value into
-/// a message of its own is found.
+/// compiler writes does. So the check passes over a frame that overrides <c>ToString</c>, and over the
+/// <c>PrintMembers</c> the compiler gives a record, which <c>ToString</c> calls to write the members, and judges by
+/// the caller above them. A test or an app that prints a value of Oahu's reads the culture freely, and Oahu printing
+/// a value into a message of its own is found.
+/// </para>
+/// <para>
+/// The runtime's code is the code in the runtime's own assemblies, which are told by the folder they are loaded
+/// from. A namespace says nothing: an app may call one of its own <c>Systematic</c>. If the tests were ever published
+/// with the runtime beside them, every assembly would count as the runtime's and the check would find nothing; its
+/// own tests fail then, as they expect a read of Oahu's to be found.
 /// </para>
 /// <para>
 /// A non-negative integer is formatted without the culture, so only what does read it is found: a negative number,
@@ -51,6 +59,11 @@ namespace AdamE.Oahu.Tests.Loop;
 internal static class CultureReads
 {
     private static readonly Assembly s_oahu = typeof(OahuLoop).Assembly;
+
+    // Where the runtime's own assemblies are. The tests' assemblies, Oahu's and the test framework's are elsewhere.
+    private static readonly string? s_runtimeDirectory = Path.GetDirectoryName(typeof(object).Assembly.Location);
+
+    private static readonly ConcurrentDictionary<Assembly, bool> s_runtimes = new();
 
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<string>> s_found = new();
 
@@ -82,8 +95,8 @@ internal static class CultureReads
 
     /// <summary>
     /// The method of Oahu's that read the culture, or null when the code that asked the runtime for it is not Oahu's:
-    /// the first frame that is neither the runtime's, nor the check's own, nor an override of
-    /// <see cref="object.ToString"/> decides.
+    /// the first frame decides that is not in an assembly of the runtime's, nor the check's own, nor an override of
+    /// <see cref="object.ToString"/>, nor the method a record's <c>ToString</c> writes its members with.
     /// </summary>
     /// <param name="read">The stack of the read.</param>
     /// <param name="oahu">The assembly whose reads are found. The tests of the check give their own.</param>
@@ -95,9 +108,9 @@ internal static class CultureReads
             var type = method?.DeclaringType;
             if (type is null || type == typeof(WatchedCulture) || type == typeof(CultureReads))
                 continue;
-            if (type.Namespace is { } named && named.StartsWith("System", StringComparison.Ordinal))
+            if (IsRuntimes(type.Assembly))
                 continue;
-            if (IsToString(method!))
+            if (IsToString(method!) || IsPrintMembers(method!))
                 continue;
 
             return type.Assembly == (oahu ?? s_oahu) ? $"{type.FullName}.{method!.Name}" : null;
@@ -106,10 +119,25 @@ internal static class CultureReads
         return null;
     }
 
+    // The runtime's code is told by where its assembly is, not by a name: an app can call a namespace of its own
+    // anything, and one that begins as the runtime's do is still the app's.
+    private static bool IsRuntimes(Assembly assembly) =>
+        s_runtimes.GetOrAdd(
+            assembly,
+            static assembly => string.Equals(
+                Path.GetDirectoryName(assembly.Location), s_runtimeDirectory, StringComparison.Ordinal));
+
     private static bool IsToString(MethodBase method) =>
         method is MethodInfo { Name: nameof(ToString) } candidate &&
         candidate.GetParameters().Length == 0 &&
         candidate.GetBaseDefinition().DeclaringType == typeof(object);
+
+    // The method a record writes its members with, which the record's ToString calls: the compiler's, or one the
+    // record's author wrote in its place. The members are formatted there, so it is part of answering ToString.
+    private static bool IsPrintMembers(MethodBase method) =>
+        method is MethodInfo { Name: "PrintMembers" } candidate &&
+        candidate.GetParameters() is [{ ParameterType: var builder }] &&
+        builder == typeof(StringBuilder);
 
     /// <summary>Records a read of <paramref name="what"/> for the test, if Oahu's code made it.</summary>
     public static void Check(string what, string test, Assembly? oahu = null)
