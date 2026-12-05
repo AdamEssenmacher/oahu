@@ -45,7 +45,8 @@ public sealed class ContractModelTests
     }
 
     // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
-    // name, and read each field. It compiles in the contract's assembly for every record and case of every vector.
+    // position, each an expression of exactly the field's type, and read each field. It compiles in the contract's
+    // assembly for every record and case of every vector.
     [Theory]
     [MemberData(nameof(Vectors))]
     public void Each_vectors_records_can_be_built_and_read_by_their_fields_from_another_assembly(string vector)
@@ -82,9 +83,22 @@ public sealed class ContractModelTests
         static string Access(INamedTypeSymbol record, EquatableArray<FieldModel> fields)
         {
             var name = record.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            var arguments = string.Join(", ", fields.Select(field => $"@{field.Name}: default!"));
+            var arguments = string.Join(", ", fields.Select(field => $"default({Type(record, field.Name)})!"));
             var reads = string.Concat(fields.Select(field => $" _ = value.@{field.Name};"));
             return $"        {{ var value = new {name}({arguments});{reads} }}";
+        }
+
+        // The type of the property a field is read by, which the record has or inherits, as generated code writes it.
+        static string Type(INamedTypeSymbol record, string field)
+        {
+            for (var type = record; ; type = type.BaseType!)
+            {
+                if (type.GetMembers(field).OfType<IPropertySymbol>().FirstOrDefault() is { } property)
+                {
+                    return property.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+                }
+            }
         }
     }
 
