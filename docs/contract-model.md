@@ -4,7 +4,7 @@
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the ID of the analyzer's diagnostic for it, and then there is no model: the analyzer reports the problems, and the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Diagnostics](#diagnostics) lists the rules it checks so far.
+The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far.
 
 ## Native names
 
@@ -88,11 +88,11 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature. Two of the vectors are a pair, `state-of-a-record` and `state-of-a-keyed-record`: one record as a state's value, a row in the second and not in the first, and their signatures differ in the type's line alone.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, and no two vectors list one type's name with two lines.
 
-## Diagnostics
+## Rules
 
-The analyzer reports each problem as an error, on what breaks the rule: the contract, a member, a parameter or a type. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. A diagnostic can only be on the compilation's own source, so a problem of a type in a referenced assembly or project is reported on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
@@ -104,7 +104,7 @@ The analyzer reports each problem as an error, on what breaks the rule: the cont
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
-| `OAHU009` | A stream is a get-only property, never nullable itself. |
+| `OAHU009` | A stream is a get-only property, never nullable itself, that does not return by reference. |
 | `OAHU010` | A contract's member has no default implementation. |
 | `OAHU011` | A contract's member is public, internal or protected internal. |
 | `OAHU012` | A method returns `void` or `Task`. |
@@ -153,3 +153,7 @@ The model finds the same rules broken whether the records, unions and enums a co
 | `OAHU027` | What a case passes to its union's constructor. |
 | `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. |
 | `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |
+
+## Diagnostics
+
+The analyzer reports each problem as an error with its rule's ID, where the problem is placed. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open.

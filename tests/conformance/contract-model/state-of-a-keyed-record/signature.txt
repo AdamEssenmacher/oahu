@@ -1,3 +1,0 @@
-oahu 1 contract ItemViewModel
-stream 0 state Item: Item
-type Item = keyed record {Key: string}

@@ -1,14 +1,13 @@
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// An editor runs the analyzer on source as it is typed, which most of the time does not compile. The model is read
-/// from whatever symbols the compiler makes of such source, and neither it nor the analyzer fails on them.
+/// Source as it is typed does not compile most of the time, and that is what an editor gives whatever reads a contract.
+/// The model is read from whatever symbols the compiler makes of such source, and does not fail on them.
 /// </summary>
 public sealed class SourceWithErrorsTests
 {
@@ -56,7 +55,25 @@ public sealed class SourceWithErrorsTests
 
     [Theory]
     [MemberData(nameof(Sources))]
-    public async Task Source_that_does_not_compile_is_read_without_failing(string what, string source)
+    public void Source_that_does_not_compile_is_read_without_failing(string what, string source)
+    {
+        var compilation = Compile(what, source);
+
+        // A problem or a model, never an exception, and no problem twice, though such source can declare one type
+        // twice.
+        var values = ContractValues.Create(compilation)!;
+        var contracts = values.Contracts(TestContext.Current.CancellationToken).ToArray();
+        Assert.NotEmpty(contracts);
+        foreach (var contract in contracts)
+        {
+            var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+            Assert.Equal(model is null, problems.Length > 0);
+            PlacementTests.AssertEachOnce(problems);
+        }
+    }
+
+    // The source as a compilation, which has errors.
+    internal static CSharpCompilation Compile(string what, string source)
     {
         var compilation = CSharpCompilation.Create(
             "Contracts",
@@ -66,23 +83,6 @@ public sealed class SourceWithErrorsTests
         Assert.True(
             compilation.GetDiagnostics(TestContext.Current.CancellationToken).Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error),
             $"{what}: the source compiles.");
-
-        // The model, read as a generator would read it: a problem or a model, never an exception, and no problem twice,
-        // though such source can declare one type twice.
-        var values = ContractValues.Create(compilation)!;
-        var contracts = compilation.GetSymbolsWithName(_ => true, SymbolFilter.Type, TestContext.Current.CancellationToken)
-            .OfType<INamedTypeSymbol>().Where(values.IsContract).ToArray();
-        Assert.NotEmpty(contracts);
-        foreach (var contract in contracts)
-        {
-            var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
-            Assert.Equal(model is null, problems.Length > 0);
-            PlacementTests.AssertEachOnce(problems);
-        }
-
-        // The analyzer: an exception in it is reported by the compiler as AD0001, in the analyzer's name.
-        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
-            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-        Assert.All(diagnostics, diagnostic => Assert.StartsWith("OAHU", diagnostic.Id, StringComparison.Ordinal));
+        return compilation;
     }
 }
