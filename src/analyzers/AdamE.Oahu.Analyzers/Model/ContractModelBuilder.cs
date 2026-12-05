@@ -334,10 +334,24 @@ internal sealed partial class ContractModelBuilder
 
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
+            // A row and OahuUnit are never nullable, so a keyed list and an events stream with no value are not told to
+            // make the value nullable.
+            var written = kind == StreamKind.KeyedList ? "IOahuKeyedList<T>"
+                : Is(((INamedTypeSymbol)property.Type).TypeArguments[0], _values.Unit) ? $"{property.Type.Name}<OahuUnit>"
+                : null;
             Problem(ContractRules.StreamShape, property,
-                $"Stream {property.Name} is nullable. A stream is never null: " + (kind == StreamKind.KeyedList
-                    ? "write IOahuKeyedList<T>, without the `?`."
+                $"Stream {property.Name} is nullable. A stream is never null: " + (written is not null
+                    ? $"write {written}, without the `?`."
                     : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
+            kept = false;
+        }
+
+        // Whether a property returns by reference is on the property, not on its type, so the stream's kind passes it.
+        if (property.ReturnsByRef || property.ReturnsByRefReadonly)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Stream {property.Name} returns by reference. A stream's property returns the stream itself: write it " +
+                $"without `{(property.ReturnsByRefReadonly ? "ref readonly" : "ref")}`.");
             kept = false;
         }
 
