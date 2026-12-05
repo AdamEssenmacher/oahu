@@ -165,6 +165,10 @@ internal sealed class ContractModelBuilder
                 }:
                     // Reported with the property or the event.
                     break;
+                case IMethodSymbol { IsImplicitlyDeclared: true }:
+                    // The compiler's own, such as the static constructor it writes for a static field's initializer:
+                    // the member it is for is reported.
+                    break;
                 case IMethodSymbol other:
                     Problem(ContractRules.StreamsAndMethodsOnly, other,
                         $"{other.ToDisplayString()} is not a stream or a method. A contract declares streams and methods only.");
@@ -179,10 +183,14 @@ internal sealed class ContractModelBuilder
                 case INamedTypeSymbol:
                     // Reported with the interface.
                     break;
-                default:
+                case IEventSymbol:
                     Problem(ContractRules.StreamsAndMethodsOnly, member,
                         $"{member.Name} is not a stream or a method. A contract declares streams and methods only: use " +
                         "an IOahuEvents<T> stream instead of a C# event.");
+                    break;
+                default:
+                    Problem(ContractRules.StreamsAndMethodsOnly, member,
+                        $"{member.Name} is not a stream or a method. A contract declares streams and methods only.");
                     break;
             }
         }
