@@ -32,8 +32,8 @@ public sealed class SourceAndCompiledTests
         "two types with one name, in a record the contract is nested in",
     ];
 
-    // Every broken contract of the analyzer's tests, by what it breaks.
-    internal static IEnumerable<(string What, string Source)> All => ContractAnalyzerTests.BrokenSources;
+    // Every broken contract of the rules' tests, by what it breaks.
+    internal static IEnumerable<(string What, string Source)> All => ContractRulesTests.BrokenSources;
 
     public static TheoryData<string, string> Broken =>
         new(All.Where(broken => !NestedInAType.Contains(broken.What)).Select(broken => (broken.What, broken.Source)));

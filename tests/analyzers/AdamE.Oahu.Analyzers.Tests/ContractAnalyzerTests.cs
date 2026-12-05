@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -8,7 +10,9 @@ using Xunit;
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// The rules of a contract's shape, as the analyzer reports them: one diagnostic for each, on what breaks it.
+/// The analyzer places and prints the problems the model finds. For each it reports one diagnostic, with the rule's
+/// own ID, where the problem's own <see cref="ModelProblem.Place"/> says, from the type that owns it, so that an editor
+/// shows it in the document it is in. The rules themselves are the model's, in <see cref="ContractRulesTests"/>.
 /// </summary>
 public sealed class ContractAnalyzerTests
 {
@@ -19,131 +23,20 @@ public sealed class ContractAnalyzerTests
         MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
     ];
 
-    private const string Valid = """
-        using System;
-        using System.Threading;
-        using System.Threading.Tasks;
-        using AdamE.Oahu;
-
-        namespace Shapes;
-
-        [OahuContract]
-        public interface IScreen
-        {
-            IOahuState<string> Title { get; }
-            IOahuEditable<int> Count { get; }
-            IOahuEvents<OahuUnit> Pinged { get; }
-            IOahuKeyedList<Row> Rows { get; }
-            void Save();
-            Task Find(Query query, CancellationToken cancellation);
-        }
-
-        public sealed record Row(string Key, string Text) : IOahuKeyed;
-
-        public sealed record Query(string Text);
-
-        public abstract record Pet
-        {
-            public sealed record Cat(string Name) : Pet;
-        }
-
-        public sealed record Pair(Query Left, Query Right);
-        """;
-
     [Fact]
     public async Task A_contract_that_keeps_the_rules_has_no_diagnostic()
     {
-        Assert.Empty(await Diagnostics(Valid));
+        Assert.Empty(await Diagnostics(ContractRulesTests.Valid));
     }
 
-    public static TheoryData<string, string, string, string[]> Broken => new()
-    {
-        { "a generic contract", "public interface IScreen", "public interface IScreen<T>", ["OAHU004 IScreen"] },
-        { "a contract nested in a private type", "namespace Shapes;", "namespace Shapes;\npublic static class Holder { [OahuContract] private interface IHidden { IOahuState<int> Count { get; } } }", ["OAHU005 IHidden"] },
-        { "a file-local contract", "public interface IScreen", "file interface IScreen", ["OAHU005 IScreen"] },
-        { "a contract nested in a file-local type", "namespace Shapes;", "namespace Shapes;\nfile static class Holder { [OahuContract] internal interface IInner { IOahuState<int> Count { get; } } }", ["OAHU005 IInner"] },
-        { "a method with a variable argument list", "void Save();", "void Save(__arglist);", ["OAHU015 Save"] },
-        { "two values, neither of them a value", "void Save();", "void Save(float left, decimal right);", ["OAHU013 Save", "OAHU019 left", "OAHU019 right"] },
-        { "a public contract nested in a private type", "namespace Shapes;", "namespace Shapes;\npublic static class Outer { private static class Inner { [OahuContract] public interface IDeep { IOahuState<int> Count { get; } } } }", ["OAHU005 IDeep"] },
-        { "a nested type", "void Save();", "void Save();\n    public enum Inner { A }", ["OAHU006 Inner"] },
-        { "a partial contract", "public interface IScreen", "public partial interface IScreen", ["OAHU007 IScreen"] },
-        { "a contract that extends an interface", "public interface IScreen", "public interface IScreen : IDisposable", ["OAHU007 IScreen"] },
-        { "a property that is not a stream", "void Save();", "int Total { get; }\n    void Save();", ["OAHU008 Total"] },
-        { "an indexer", "void Save();", "int this[int index] { get; }\n    void Save();", ["OAHU008 this"] },
-        { "an indexer of a stream's type", "void Save();", "IOahuState<int> this[int index] { get; }\n    void Save();", ["OAHU008 this"] },
-        { "a C# event", "void Save();", "event Action Changed;\n    void Save();", ["OAHU008 Changed"] },
-        { "an event with accessors", "void Save();", "event Action Changed { add { } remove { } }\n    void Save();", ["OAHU008 Changed"] },
-        { "an abstract operator", "void Save();", "static abstract IScreen operator +(IScreen left, IScreen right);\n    void Save();", ["OAHU008 +"] },
-        { "a virtual operator", "void Save();", "static virtual IScreen operator -(IScreen left, IScreen right) => left;\n    void Save();", ["OAHU008 -"] },
-        { "an operator with a body", "void Save();", "static bool operator !(IScreen screen) => false;\n    void Save();", ["OAHU008 !"] },
-        { "a static constructor", "void Save();", "static IScreen() { }\n    void Save();", ["OAHU008 IScreen"] },
-        { "a static field with an initializer", "void Save();", "static int Most = 3;\n    void Save();", ["OAHU008 Most"] },
-        { "a constant", "void Save();", "const int Most = 3;\n    void Save();", ["OAHU008 Most"] },
-        { "a static method", "void Save();", "static void Make() { }\n    void Save();", ["OAHU008 Make"] },
-        { "a stream with a setter", "IOahuState<string> Title { get; }", "IOahuState<string> Title { get; set; }", ["OAHU009 Title"] },
-        { "a stream with an init accessor", "IOahuState<string> Title { get; }", "IOahuState<string> Title { get; init; }", ["OAHU009 Title"] },
-        { "a nullable stream", "IOahuState<string> Title { get; }", "IOahuState<string>? Title { get; }", ["OAHU009 Title"] },
-        { "a nullable editable", "IOahuEditable<int> Count { get; }", "IOahuEditable<int>? Count { get; }", ["OAHU009 Count"] },
-        { "a nullable events stream", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuUnit>? Pinged { get; }", ["OAHU009 Pinged"] },
-        { "a nullable keyed list", "IOahuKeyedList<Row> Rows { get; }", "IOahuKeyedList<Row>? Rows { get; }", ["OAHU009 Rows"] },
-        { "a state that returns by reference", "IOahuState<string> Title { get; }", "ref IOahuState<string> Title { get; }", ["OAHU009 Title"] },
-        { "a state that returns by readonly reference", "IOahuState<string> Title { get; }", "ref readonly IOahuState<string> Title { get; }", ["OAHU009 Title"] },
-        { "an editable that returns by reference", "IOahuEditable<int> Count { get; }", "ref IOahuEditable<int> Count { get; }", ["OAHU009 Count"] },
-        { "an editable that returns by readonly reference", "IOahuEditable<int> Count { get; }", "ref readonly IOahuEditable<int> Count { get; }", ["OAHU009 Count"] },
-        { "an events stream that returns by reference", "IOahuEvents<OahuUnit> Pinged { get; }", "ref IOahuEvents<OahuUnit> Pinged { get; }", ["OAHU009 Pinged"] },
-        { "an events stream that returns by readonly reference", "IOahuEvents<OahuUnit> Pinged { get; }", "ref readonly IOahuEvents<OahuUnit> Pinged { get; }", ["OAHU009 Pinged"] },
-        { "a keyed list that returns by reference", "IOahuKeyedList<Row> Rows { get; }", "ref IOahuKeyedList<Row> Rows { get; }", ["OAHU009 Rows"] },
-        { "a keyed list that returns by readonly reference", "IOahuKeyedList<Row> Rows { get; }", "ref readonly IOahuKeyedList<Row> Rows { get; }", ["OAHU009 Rows"] },
-        { "a default implementation", "void Save();", "void Save() { }", ["OAHU010 Save"] },
-        { "a protected member", "void Save();", "protected void Save();", ["OAHU011 Save"] },
-        { "a private member with a body", "void Save();", "void Save();\nprivate void Step() { }", ["OAHU010 Step", "OAHU011 Step"] },
-        { "a private static member", "void Save();", "void Save();\nprivate static void Step() { }", ["OAHU008 Step", "OAHU011 Step"] },
-        { "a method that returns a value", "void Save();", "int Save();", ["OAHU012 Save"] },
-        { "a method that returns a Task of a value", "void Save();", "Task<int> Save();", ["OAHU012 Save"] },
-        { "a method that returns a ValueTask", "void Save();", "ValueTask Save();", ["OAHU012 Save"] },
-        { "a method that returns a nullable Task", "void Save();", "Task? Save();", ["OAHU012 Save"] },
-        { "a method that returns by reference", "void Save();", "ref Task Save();", ["OAHU012 Save"] },
-        { "a method that returns by readonly reference", "void Save();", "ref readonly Task Save();", ["OAHU012 Save"] },
-        { "a method that takes two values", "void Save();", "void Save(Query left, Query right);", ["OAHU013 Save"] },
-        { "a token on a void method", "void Save();", "void Save(CancellationToken cancellation);", ["OAHU014 cancellation"] },
-        { "a token before the value", "Task Find(Query query, CancellationToken cancellation);", "Task Find(CancellationToken cancellation, Query query);", ["OAHU014 cancellation"] },
-        { "two tokens", "Task Find(Query query, CancellationToken cancellation);", "Task Find(CancellationToken first, CancellationToken cancellation);", ["OAHU014 first", "OAHU014 cancellation"] },
-        { "a token with a default value", "Task Find(Query query, CancellationToken cancellation);", "Task Find(Query query, CancellationToken cancellation = default);", ["OAHU014 cancellation"] },
-        { "a ref parameter", "void Save();", "void Save(ref int count);", ["OAHU015 count"] },
-        { "an in parameter", "void Save();", "void Save(in int count);", ["OAHU015 count"] },
-        { "an optional parameter", "void Save();", "void Save(int count = 0);", ["OAHU016 count"] },
-        { "a generic method", "void Save();", "void Save<T>();", ["OAHU017 Save"] },
-        { "an overload", "void Save();", "void Save();\n    void Save(int count);", ["OAHU018 Save"] },
-        { "a method named as a stream ignoring case", "void Save();", "void title();", ["OAHU018 title"] },
-        { "a method named as another ignoring underscores", "void Save();", "void Save();\n    void Sa_ve();", ["OAHU018 Sa_ve"] },
-        { "a type that is not a value", "IOahuState<string> Title { get; }", "IOahuState<float> Title { get; }", ["OAHU019 Title"] },
-        { "a nullable token", "Task Find(Query query, CancellationToken cancellation);", "Task Find(CancellationToken? cancellation);", ["OAHU019 cancellation"] },
-        { "a union's case on its own", "IOahuState<string> Title { get; }", "IOahuState<Pet.Cat> Title { get; }", ["OAHU020 Title"] },
-        { "a field of a stream's record that is not a value", "public sealed record Row(string Key, string Text) : IOahuKeyed;", "public sealed record Row(string Key, float Text) : IOahuKeyed;", ["OAHU019 Text"] },
-        { "a field of a parameter's record that is not a value", "public sealed record Query(string Text);", "public sealed record Query(float Text);", ["OAHU019 Text"] },
-        { "a field that is not a value, two records in", "public sealed record Query(string Text);", "public sealed record Query(Inner Text);\npublic sealed record Inner(float Ratio);", ["OAHU019 Ratio"] },
-        { "OahuUnit as a state", "IOahuState<string> Title { get; }", "IOahuState<OahuUnit> Title { get; }", ["OAHU021 Title"] },
-        { "OahuUnit as a parameter", "void Save();", "void Save(OahuUnit nothing);", ["OAHU021 nothing"] },
-        { "OahuUnit inside an events stream's value", "IOahuEvents<OahuUnit> Pinged { get; }", "IOahuEvents<OahuList<OahuUnit>> Pinged { get; }", ["OAHU021 Pinged"] },
-        { "a contract nested in a record it uses", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(float Ratio) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }", ["OAHU019 Ratio"] },
-        { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 query"] },
-        { "two types with one name, in a record the contract is nested in", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(Kind A, KIND B) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }\npublic enum Kind { One }\npublic enum KIND { Two }", ["OAHU022 Value"] },
-        { "two types with one name, reached through two members", "public sealed record Query(string Text);", "public sealed record Query(string Text, ROW Other);\npublic enum ROW { One }", ["OAHU022 query"] },
-    };
-
-    // Each broken contract, by what it breaks, for the tests that read it another way.
-    internal static IEnumerable<(string What, string Source)> BrokenSources =>
-        Broken.Select(row => ((string)row.Data.Item1, Valid.Replace(Indented(row.Data.Item2), Indented(row.Data.Item3), StringComparison.Ordinal)));
-
+    // The analyzer reports what the model finds: for each broken contract, a diagnostic with the rule's ID on what breaks
+    // the rule, as an error.
     [Theory]
-    [MemberData(nameof(Broken))]
+    [MemberData(nameof(ContractRulesTests.Broken), MemberType = typeof(ContractRulesTests))]
     public async Task Each_rule_a_contract_breaks_is_one_diagnostic_on_what_breaks_it(
         string what, string from, string to, string[] expected)
     {
-        Assert.True(Valid.Contains(Indented(from), StringComparison.Ordinal), $"{what}: '{from}' is not in the contract.");
-        var source = Valid.Replace(Indented(from), Indented(to), StringComparison.Ordinal);
-
-        var diagnostics = await Diagnostics(source);
+        var diagnostics = await Diagnostics(ContractRulesTests.Source(what, from, to));
 
         Assert.Equal(
             expected.Order(StringComparer.Ordinal),
@@ -162,14 +55,14 @@ public sealed class ContractAnalyzerTests
     [InlineData("IOahuKeyedList<Row>? Title", "write IOahuKeyedList<T>, without the `?`.", "IOahuKeyedList<Row> Title")]
     public async Task A_nullable_stream_is_told_what_to_write_and_that_is_a_stream(string declared, string told, string written)
     {
-        var nullable = Valid.Replace("IOahuState<string> Title", declared, StringComparison.Ordinal);
+        var nullable = ContractRulesTests.Valid.Replace("IOahuState<string> Title", declared, StringComparison.Ordinal);
         var diagnostic = Assert.Single(await Diagnostics(nullable));
         Assert.Equal("OAHU009", diagnostic.Id);
         Assert.Equal(
             "Stream Title is nullable. A stream is never null: " + told,
-            diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture));
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
 
-        var asTold = Valid.Replace("IOahuState<string> Title", written, StringComparison.Ordinal);
+        var asTold = ContractRulesTests.Valid.Replace("IOahuState<string> Title", written, StringComparison.Ordinal);
         Assert.DoesNotContain(
             Compiled(asTold).GetDiagnostics(TestContext.Current.CancellationToken),
             compilers => compilers.Severity >= DiagnosticSeverity.Warning);
@@ -179,13 +72,46 @@ public sealed class ContractAnalyzerTests
     [Fact]
     public void The_compiler_warns_of_a_keyed_list_of_a_nullable_row()
     {
-        var source = Valid.Replace("IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows", StringComparison.Ordinal);
+        var source = ContractRulesTests.Valid.Replace("IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows", StringComparison.Ordinal);
 
         var warning = Assert.Single(
             Compiled(source).GetDiagnostics(TestContext.Current.CancellationToken),
             diagnostic => diagnostic.Severity >= DiagnosticSeverity.Warning);
         Assert.Equal("CS8631", warning.Id);
         Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+    }
+
+    // Over every broken contract, with its types in source and in a compiled assembly, where a problem of a compiled
+    // type is placed on the nearest use of it in source: the analyzer's diagnostics are the model's problems, each once,
+    // each with its rule's ID, its place and its message.
+    [Theory]
+    [MemberData(nameof(PlacementTests.Broken), MemberType = typeof(PlacementTests))]
+    public async Task The_analyzer_reports_each_problem_where_it_is_placed(string what, string source)
+    {
+        foreach (var compilation in SourceAndCompiledTests.Readings(what, source))
+        {
+            var reported = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+                    .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
+                .Select(diagnostic => Line(diagnostic.Id, diagnostic.Location, diagnostic.GetMessage(CultureInfo.InvariantCulture)))
+                .Order(StringComparer.Ordinal);
+
+            Assert.Equal(
+                PlacementTests.Placed(compilation).Select(placed => Line(placed.Rule, placed.Location, placed.Message))
+                    .Order(StringComparer.Ordinal),
+                reported);
+        }
+    }
+
+    // An editor runs the analyzer on source as it is typed, which most of the time does not compile. An exception in
+    // the analyzer is reported by the compiler as AD0001, in the analyzer's name.
+    [Theory]
+    [MemberData(nameof(SourceWithErrorsTests.Sources), MemberType = typeof(SourceWithErrorsTests))]
+    public async Task The_analyzer_reads_source_that_does_not_compile_without_failing(string what, string source)
+    {
+        var diagnostics = await SourceWithErrorsTests.Compile(what, source).WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.All(diagnostics, diagnostic => Assert.StartsWith("OAHU", diagnostic.Id, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -249,7 +175,7 @@ public sealed class ContractAnalyzerTests
         Assert.Equal(["OAHU022 Contracts.cs Widget", "OAHU022 Contracts.cs Widget"], Described(diagnostics));
         Assert.Equal(
             ["Contract IFirst uses the types Kind and KIND,", "Contract ISecond uses the types Kind and KIND,"],
-            diagnostics.Select(diagnostic => diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Split(" whose")[0])
+            diagnostics.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Split(" whose")[0])
                 .Order(StringComparer.Ordinal));
         Assert.Empty(await InDocument(analyzed, shared));
         Assert.Equal(["OAHU022 Contracts.cs Widget", "OAHU022 Contracts.cs Widget"], Described(await InDocument(analyzed, consumers)));
@@ -413,7 +339,7 @@ public sealed class ContractAnalyzerTests
     private static string[] Described(ImmutableArray<Diagnostic> diagnostics) =>
         [.. diagnostics.Select(diagnostic => diagnostic.Location.SourceTree is { } tree
                 ? $"{diagnostic.Id} {tree.FilePath} {tree.GetText().ToString(diagnostic.Location.SourceSpan)}"
-                : $"{diagnostic.Id} {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}")
+                : $"{diagnostic.Id} {diagnostic.GetMessage(CultureInfo.InvariantCulture)}")
             .Order(StringComparer.Ordinal)];
 
     private static CSharpCompilation Compile(string name, SyntaxTree[] trees) =>
@@ -422,6 +348,9 @@ public sealed class ContractAnalyzerTests
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
+
+    private static string Line(string rule, Location location, string message) =>
+        $"{rule} {location.GetLineSpan().Span} {message}";
 
     private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source) =>
         await Compiled(source).WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
