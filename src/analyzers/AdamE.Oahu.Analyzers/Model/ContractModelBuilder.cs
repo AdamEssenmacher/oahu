@@ -144,7 +144,8 @@ internal sealed partial class ContractModelBuilder
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract));
+        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract),
+            Namespace(contract), IsPublic(contract));
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -640,6 +641,23 @@ internal sealed partial class ContractModelBuilder
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
     private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    // The namespace a type is in as generated C# writes it after "namespace", a keyword escaped; empty for the global one.
+    private static string Namespace(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } space
+        ? space.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted))
+        : "";
+
+    // Whether a type and every type it is nested in are public.
+    private static bool IsPublic(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? at = type; at is not null; at = at.ContainingType)
+        {
+            if (at.DeclaredAccessibility != Accessibility.Public)
+                return false;
+        }
+
+        return true;
+    }
 
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
         known is not null && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition ?? type, known.OriginalDefinition);
