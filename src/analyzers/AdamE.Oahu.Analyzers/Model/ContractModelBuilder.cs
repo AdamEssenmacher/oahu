@@ -4,20 +4,57 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
-/// <summary>Something in a contract that the model cannot represent, with the symbol it is about.</summary>
-internal sealed record ModelProblem(ISymbol Symbol, string Message);
+/// <summary>A rule of the contracts page that a contract breaks, with the symbol that breaks it.</summary>
+/// <param name="Rule">The rule: the ID of the analyzer's diagnostic for it, from <see cref="ContractRules"/>.</param>
+/// <param name="Symbol">What breaks the rule: the contract, a member, a parameter, a field or a type.</param>
+/// <param name="Message">What is wrong, and what to do instead.</param>
+/// <param name="Uses">
+/// How the contract reaches the type that the symbol is or is in: the field, stream or parameter each type on the way
+/// was first reached through, the nearest first and the contract's own stream or parameter last. Empty for a problem
+/// of the contract itself. Each use is found when it is asked for, so a problem costs the same however deep in the
+/// contract's types it is.
+/// </param>
+internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
+{
+    /// <summary>
+    /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
+    /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
+    /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
+    /// problem places it here, so that a problem is in one place whoever reports it.
+    /// </summary>
+    /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <returns>What the problem is placed on, and that symbol's first location in the compilation.</returns>
+    internal (ISymbol On, Location Location) Place(INamedTypeSymbol contract, Compilation compilation)
+    {
+        foreach (var symbol in Uses.Prepend(Symbol).Append(contract))
+        {
+            if (symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)) is { } location)
+                return (symbol, location);
+        }
+
+        throw new ArgumentException(
+            $"Contract {contract.ToDisplayString()} has no declaration in the compilation. A problem is placed in the " +
+            "compilation that declares its contract.",
+            nameof(contract));
+    }
+}
 
 /// <summary>
-/// Reads the model of a contract from its symbols, in the compilation that declares the contract. The records, unions
-/// and enums the contract uses are read from source or from a referenced assembly alike. It reads a contract's shape
-/// only: what the model cannot represent is a problem, and then there is no model. The rules a contract follows beyond
-/// that are the analyzer's to check.
+/// Reads the model of a contract from its symbols, in the compilation that declares the contract, and checks the rules
+/// of the contracts page as it reads. The records, unions and enums the contract uses are read from source or from a
+/// referenced assembly alike. Each rule the contract breaks is a problem, and then there is no model: the analyzer
+/// reports the problems, and the generators do not run on such a contract.
 /// </summary>
 internal sealed class ContractModelBuilder
 {
+    private const string StreamTypes = "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>";
+
     private readonly ContractValues _values;
     private readonly CancellationToken _cancellationToken;
     private readonly List<ModelProblem> _problems = [];
@@ -27,19 +64,25 @@ internal sealed class ContractModelBuilder
     private readonly List<INamedTypeSymbol> _order = [];
     private readonly Dictionary<INamedTypeSymbol, NamedTypeModel?> _types = new(SymbolEqualityComparer.Default);
 
+    // What each of those types was first reached through: a stream, a method's parameter or a field.
+    private readonly Dictionary<INamedTypeSymbol, ISymbol> _reachedThrough = new(SymbolEqualityComparer.Default);
+    private readonly INamedTypeSymbol _contract;
+
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
     // one below it. The types are walked with this stack, not with one call inside another for each type, so that a
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
-    private ContractModelBuilder(ContractValues values, CancellationToken cancellationToken)
+    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
+        _contract = contract;
         _values = values;
         _cancellationToken = cancellationToken;
     }
 
     /// <summary>
-    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that prevented one.
+    /// Reads a contract that the compilation declares. Returns its model, or null and the problems that the contract has,
+    /// each once.
     /// </summary>
     /// <exception cref="ArgumentException">
     /// The compilation does not declare the contract. Only the compilation that declares a contract reads it: what else
@@ -56,9 +99,27 @@ internal sealed class ContractModelBuilder
                 nameof(contract));
         }
 
-        var builder = new ContractModelBuilder(values, cancellationToken);
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
-        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, builder._problems.ToImmutableArray());
+        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, Once(builder._problems));
+    }
+
+    // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
+    // has and as source that does not compile can give any type, and a rule that reads each declaration finds the same
+    // thing wrong at both.
+    private static ImmutableArray<ModelProblem> Once(List<ModelProblem> problems)
+    {
+        var given = new Dictionary<ISymbol, HashSet<(string Rule, string Message)>>(SymbolEqualityComparer.Default);
+        var once = ImmutableArray.CreateBuilder<ModelProblem>(problems.Count);
+        foreach (var problem in problems)
+        {
+            if (!given.TryGetValue(problem.Symbol, out var ofSymbol))
+                given.Add(problem.Symbol, ofSymbol = []);
+            if (ofSymbol.Add((problem.Rule, problem.Message)))
+                once.Add(problem);
+        }
+
+        return once.ToImmutable();
     }
 
     /// <summary>The interface's name without a leading <c>I</c> that an upper-case letter follows.</summary>
@@ -69,6 +130,8 @@ internal sealed class ContractModelBuilder
 
     private ContractModel Read(INamedTypeSymbol contract)
     {
+        CheckInterface(contract);
+
         var streams = ImmutableArray.CreateBuilder<StreamModel>();
 
         // The members in declaration order: each method, and each editable, whose edit is a member at its place. A
@@ -76,15 +139,9 @@ internal sealed class ContractModelBuilder
         // whichever is declared first.
         var declared = new List<(ISymbol Member, int EditedStream)>();
 
-        if (contract.IsGenericType)
-            Problem(contract, "A contract is not generic.");
-
-        // An interface's members do not include those it inherits, and nothing orders them among its own.
-        if (!contract.AllInterfaces.IsEmpty)
-        {
-            Problem(contract, $"Contract {contract.Name} extends {contract.AllInterfaces[0].ToDisplayString()}. A contract " +
-                "extends no interface: every member is declared on the contract itself.");
-        }
+        // The names of the streams and methods, for the rule that no two are equal. An editable and its own edit are
+        // one name.
+        var named = new List<ISymbol>();
 
         // Declaration order across properties and methods is the order of the methods, a property's getter at its
         // place.
@@ -93,43 +150,47 @@ internal sealed class ContractModelBuilder
             _cancellationToken.ThrowIfCancellationRequested();
             switch (member)
             {
-                // A member with a body is not the view model's to implement.
-                case IMethodSymbol { MethodKind: MethodKind.PropertyGet, IsStatic: false, IsAbstract: false, AssociatedSymbol: { } bodied }:
-                    Problem(bodied, $"Property {bodied.Name} has a body. A contract's members have none.");
-                    break;
-                case IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsAbstract: false }:
-                    Problem(member, $"Method {member.Name} has a body. A contract's members have none.");
-                    break;
                 case IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }:
-                    if (ReadStream(property, streams) is { Kind: StreamKind.Editable } editable)
-                        declared.Add((property, editable.Number));
+                    if (ReadStream(property, streams, declared))
+                        named.Add(property);
                     break;
                 case IMethodSymbol { MethodKind: MethodKind.Ordinary } method:
+                    named.Add(method);
                     declared.Add((method, -1));
                     break;
-                case IMethodSymbol { MethodKind: MethodKind.PropertySet, AssociatedSymbol: { } setProperty }:
-                    Problem(setProperty, $"Stream {setProperty.Name} has a setter. A stream is a get-only property.");
-                    break;
-                case IMethodSymbol { MethodKind: MethodKind.EventAdd or MethodKind.EventRemove or MethodKind.EventRaise }:
-                    // An event's accessors: the event they belong to is reported below.
+                case IMethodSymbol
+                {
+                    MethodKind: MethodKind.PropertySet or MethodKind.EventAdd or MethodKind.EventRemove or
+                    MethodKind.EventRaise
+                }:
+                    // Reported with the property or the event.
                     break;
                 case IMethodSymbol { IsImplicitlyDeclared: true }:
-                    // What the compiler adds for a member that is reported itself, such as a static field's
-                    // constructor.
+                    // The compiler's own, such as the static constructor it writes for a static field's initializer:
+                    // the member it is for is reported.
                     break;
                 case IMethodSymbol other:
-                    // An operator, a conversion, a static constructor: no accessor of a member read elsewhere.
-                    Problem(other, $"{other.ToDisplayString()} is not a stream or a method. A contract declares streams " +
-                        "and methods only.");
+                    Problem(ContractRules.StreamsAndMethodsOnly, other,
+                        $"{other.ToDisplayString()} is not a stream or a method. A contract declares streams and methods only.");
                     break;
                 case IPropertySymbol { GetMethod: null } property:
-                    Problem(property, $"Property {property.Name} has no getter. A stream is a get-only property.");
+                    Problem(ContractRules.StreamShape, property,
+                        $"Stream {property.Name} has no getter. A stream is a get-only property.");
                     break;
                 case IPropertySymbol:
                     // Read through its getter, at its place in the methods' order.
                     break;
+                case INamedTypeSymbol:
+                    // Reported with the interface.
+                    break;
+                case IEventSymbol:
+                    Problem(ContractRules.StreamsAndMethodsOnly, member,
+                        $"{member.Name} is not a stream or a method. A contract declares streams and methods only: use " +
+                        "an IOahuEvents<T> stream instead of a C# event.");
+                    break;
                 default:
-                    Problem(member, $"{member.Name} is not a stream or a method. A contract declares streams and methods only.");
+                    Problem(ContractRules.StreamsAndMethodsOnly, member,
+                        $"{member.Name} is not a stream or a method. A contract declares streams and methods only.");
                     break;
             }
         }
@@ -144,144 +205,328 @@ internal sealed class ContractModelBuilder
                 members.Add(new MemberModel(members.Count, MemberKind.Edit, member.Name, null, editedStream, false, false));
         }
 
-        var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
-        foreach (var clash in types.GroupBy(type => type.Name, StringComparer.Ordinal).Where(group => group.Count() > 1))
-        {
-            var first = _order.First(type => type.Name == clash.Key);
-            Problem(first, $"The contract uses two types named {clash.Key}. Native code names a type by its name alone.");
-        }
+        CheckMemberNames(named);
 
+        var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
+        CheckTypeNames();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract),
             Namespace(contract), IsPublic(contract));
     }
 
-    // The stream a property is, numbered and listed; or null after reporting why it is none.
-    private StreamModel? ReadStream(IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams)
+    private void CheckInterface(INamedTypeSymbol contract)
     {
-        if (property.IsStatic || property.IsIndexer || property.Type is not INamedTypeSymbol { IsGenericType: true } type)
+        if (contract.IsGenericType)
         {
-            Problem(property, $"Property {property.Name} is not a stream. A stream is an instance property of type " +
-                "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>.");
-            return null;
+            Problem(ContractRules.NotGeneric, contract,
+                $"Contract {contract.Name} is generic. A contract has no type parameters: declare one for each type.");
         }
 
-        var definition = type.OriginalDefinition;
-        StreamKind kind;
-        if (Is(definition, _values.State))
-            kind = StreamKind.State;
-        else if (Is(definition, _values.Editable))
-            kind = StreamKind.Editable;
-        else if (Is(definition, _values.Events))
-            kind = StreamKind.Events;
-        else if (Is(definition, _values.KeyedList))
-            kind = StreamKind.KeyedList;
-        else
+        if (!IsAccessible(contract))
         {
-            Problem(property, $"Property {property.Name} is not a stream. A stream is an instance property of type " +
-                "IOahuState<T>, IOahuEditable<T>, IOahuEvents<T> or IOahuKeyedList<T>.");
-            return null;
+            Problem(ContractRules.Accessible, contract,
+                $"Contract {contract.Name} is not accessible to generated code. A contract is public or internal and not " +
+                "file-local, and so is every type it is nested in: generated code is in a file of its own.");
         }
 
-        // Whether the property may be null is on the property's type as it is written, which the stream's kind above
-        // does not look at.
-        if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        foreach (var nested in contract.GetTypeMembers())
         {
-            // What to write in its place has to be a stream, so the message says to make the value nullable only where
-            // that gives one. It does not for a keyed list, whose value is its row and never null, nor for OahuUnit,
-            // which is never nullable, and where the value is nullable already there is nothing to make.
-            var of = type.TypeArguments[0];
-            var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
-                (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
-            Problem(property, $"Stream {property.Name} is nullable. A stream is never null: " +
-                (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
-                    ? $"write {definition.Name}<T>, without the `?`."
-                    : $"for a value that may be absent, make the value nullable, as in {definition.Name}<T?>."));
-            return null;
+            Problem(ContractRules.NoNestedTypes, nested,
+                $"Contract {contract.Name} declares the type {nested.Name}. A contract declares no type inside it: " +
+                "declare its records, unions and enums beside it.");
         }
 
-        if (Value(type.TypeArguments[0], property) is not { } value)
-            return null;
+        if (IsPartial(contract))
+        {
+            Problem(ContractRules.OneDeclaration, contract,
+                $"Contract {contract.Name} is partial. A contract is one declaration, so that its members have one order.");
+        }
 
-        var stream = new StreamModel(streams.Count, kind, property.Name, value);
-        streams.Add(stream);
-        return stream;
+        foreach (var extended in contract.Interfaces)
+        {
+            Problem(ContractRules.OneDeclaration, contract,
+                $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
+                "declare every member on the contract itself.");
+        }
     }
 
+    // Whether the type and every type it is nested in are public or internal, and not file-local.
+    private static bool IsAccessible(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            if (current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal) || current.IsFileLocal)
+                return false;
+        }
+
+        return true;
+    }
+
+    // A contract is read where it is declared, so its syntax is there.
+    private bool IsPartial(INamedTypeSymbol type) =>
+        type.DeclaringSyntaxReferences.Length > 1 || type.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(_cancellationToken) is TypeDeclarationSyntax declaration &&
+            declaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.PartialKeyword)));
+
+    // The rules every member keeps, whatever it is. Returns whether it keeps them.
+    private bool CheckMember(ISymbol member, string what)
+    {
+        var kept = true;
+        if (member.IsStatic)
+        {
+            Problem(ContractRules.StreamsAndMethodsOnly, member,
+                $"{what} {member.Name} is static. A contract has no static members.");
+            kept = false;
+        }
+        else if (!member.IsAbstract)
+        {
+            Problem(ContractRules.NoDefaultImplementations, member,
+                $"{what} {member.Name} has a body. A contract's members have no default implementations: the view model " +
+                "implements every member.");
+            kept = false;
+        }
+
+        if (member.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
+        {
+            Problem(ContractRules.AccessibleMembers, member,
+                $"{what} {member.Name} is not accessible to generated code. A member is public, internal or protected " +
+                "internal.");
+            kept = false;
+        }
+
+        return kept;
+    }
+
+    // Reads a stream, and lists an editable's edit among the members. Returns whether it is a stream, whatever its value.
+    private bool ReadStream(
+        IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, List<(ISymbol Member, int EditedStream)> declared)
+    {
+        if (property.IsIndexer)
+        {
+            Problem(ContractRules.StreamsAndMethodsOnly, property,
+                "A contract declares no indexer. Use a keyed list or a method.");
+            return false;
+        }
+
+        var kept = CheckMember(property, "Stream");
+        StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
+        if (kind is null)
+        {
+            Problem(ContractRules.StreamsAndMethodsOnly, property,
+                $"Property {property.Name} is not a stream. A contract's property is a stream: its type is {StreamTypes}. " +
+                "For something the screen asks for, declare a method.");
+            return false;
+        }
+
+        if (property.SetMethod is { } setter)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Stream {property.Name} has {(setter.IsInitOnly ? "an init accessor" : "a setter")}. A stream is a get-only property.");
+            kept = false;
+        }
+
+        if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        {
+            // A row and OahuUnit are never nullable, and a value that is nullable already cannot be made so. Such a
+            // stream is not told to make its value nullable.
+            var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
+            var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+                (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
+            Problem(ContractRules.StreamShape, property,
+                $"Stream {property.Name} is nullable. A stream is never null: " +
+                (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
+                    ? $"write {property.Type.Name}<T>, without the `?`."
+                    : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
+            kept = false;
+        }
+
+        // Whether a property returns by reference is on the property, not on its type, so the stream's kind passes it.
+        if (property.ReturnsByRef || property.ReturnsByRefReadonly)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Stream {property.Name} returns by reference. A stream's property returns the stream itself: write it " +
+                $"without `{(property.ReturnsByRefReadonly ? "ref readonly" : "ref")}`.");
+            kept = false;
+        }
+
+        var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+        if (!kept || value is null)
+            return true;
+
+        var number = streams.Count;
+        streams.Add(new StreamModel(number, kind.Value, property.Name, value));
+        if (kind == StreamKind.Editable)
+            declared.Add((property, number));
+        return true;
+    }
+
+    private StreamKind? StreamKindOf(INamedTypeSymbol definition)
+    {
+        if (Is(definition, _values.State))
+            return StreamKind.State;
+        if (Is(definition, _values.Editable))
+            return StreamKind.Editable;
+        if (Is(definition, _values.Events))
+            return StreamKind.Events;
+        if (Is(definition, _values.KeyedList))
+            return StreamKind.KeyedList;
+        return null;
+    }
+
+    // Reads a method, and lists it among the members if it keeps every rule.
     private void ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
     {
-        if (method.IsStatic || method.IsGenericMethod)
+        var kept = CheckMember(method, "Method");
+        if (method.IsGenericMethod)
         {
-            Problem(method, $"Method {method.Name} is {(method.IsStatic ? "static" : "generic")}. A contract's methods are " +
-                "instance methods with no type parameters.");
-            return;
+            Problem(ContractRules.NoGenericMethods, method,
+                $"Method {method.Name} is generic. Every type a method takes is known when the contract is generated: " +
+                "declare one method for each type, or take a union.");
+            kept = false;
         }
 
-        // Whether a method returns by reference, and whether its Task may be null, are on the method and not on the
-        // type it returns, so the type alone would pass both for a Task.
-        var byReference = method.ReturnsByRef || method.ReturnsByRefReadonly;
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
-        if (byReference || (!method.ReturnsVoid && !returnsTask))
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask))
         {
-            Problem(method, $"Method {method.Name} returns {(byReference ? "by reference" : method.ReturnType.ToDisplayString())}. " +
-                "A contract's method returns void or Task.");
-            return;
-        }
-
-        // A variable argument list is on the method and is none of its parameters, so they alone would pass it.
-        if (method.IsVararg)
-        {
-            Problem(method, $"Method {method.Name} takes a variable argument list. A method's parameters are the ones it " +
-                "declares, each with no modifier.");
-            return;
-        }
-
-        // The token too: native code always sends the value, once, and nothing comes back through a parameter.
-        foreach (var parameter in method.Parameters)
-        {
-            var what = parameter.RefKind != RefKind.None ? "is passed by reference"
-                : parameter.IsParams ? "is params"
-                : parameter.IsOptional ? "is optional"
-                : null;
-            if (what is not null)
-            {
-                Problem(parameter, $"Parameter {parameter.Name} of method {method.Name} {what}. A method's parameter has no " +
-                    "modifier and no default value.");
-                return;
-            }
+            Problem(ContractRules.MethodReturns, method,
+                $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
+                "A method returns void or Task: publish a result through a stream.");
+            kept = false;
         }
 
         var parameters = method.Parameters;
-        var takesToken = parameters.Length > 0 && Is(parameters[parameters.Length - 1].Type, _values.CancellationToken);
-        if (takesToken)
-            parameters = parameters.RemoveAt(parameters.Length - 1);
-
-        if (parameters.Length > 1)
+        var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
+        foreach (var token in tokens)
         {
-            Problem(method, $"Method {method.Name} takes {parameters.Length} values. A method takes one value at most: " +
-                "take a record of them.");
-            return;
+            string? why = null;
+            if (tokens.Length > 1)
+                why = "takes more than one token";
+            else if (!SymbolEqualityComparer.Default.Equals(token, parameters[parameters.Length - 1]))
+                why = "takes its token before its value";
+            else if (method.ReturnsVoid)
+                why = "returns void and takes a token: its work is over when it returns, so there is nothing to cancel";
+            else if (token.HasExplicitDefaultValue || token.IsOptional)
+                why = "gives its token a default value";
+            if (why is not null)
+            {
+                Problem(ContractRules.Token, token,
+                    $"Method {method.Name} {why}. A Task method may take one CancellationToken, as its last parameter, " +
+                    "with no default value.");
+                kept = false;
+            }
         }
 
-        ParameterModel? value = null;
-        if (parameters.Length == 1)
+        if (method.IsVararg)
         {
-            if (Value(parameters[0].Type, parameters[0]) is not { } type)
-                return;
-            value = new ParameterModel(parameters[0].Name, type);
+            Problem(ContractRules.NoParameterModifiers, method,
+                $"Method {method.Name} takes a variable argument list. A method's parameters are the ones it declares, " +
+                "each with no modifier: native code sends one value at most.");
+            kept = false;
         }
 
-        members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask, takesToken));
+        var values = parameters.Where(parameter => !Is(parameter.Type, _values.CancellationToken)).ToArray();
+        foreach (var parameter in parameters)
+        {
+            if (parameter.RefKind != RefKind.None || parameter.IsParams)
+            {
+                Problem(ContractRules.NoParameterModifiers, parameter,
+                    $"Parameter {parameter.Name} of {method.Name} is {(parameter.IsParams ? "params" : parameter.RefKind.ToString().ToLowerInvariant())}. " +
+                    "A parameter has no modifier: nothing comes back through a parameter, and the value is sent once.");
+                kept = false;
+            }
+        }
+
+        foreach (var parameter in values)
+        {
+            if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
+            {
+                Problem(ContractRules.NoOptionalParameters, parameter,
+                    $"Parameter {parameter.Name} of {method.Name} is optional. Native code always sends the value: take a " +
+                    "nullable value and treat null as not given, or declare a second method.");
+                kept = false;
+            }
+        }
+
+        if (values.Length > 1)
+        {
+            Problem(ContractRules.OneValue, method,
+                $"Method {method.Name} takes {values.Length} values. A method takes one value at most: take a record of them.");
+            kept = false;
+        }
+
+        // Every value is read, so that each one that is not a value is reported, whatever else is wrong.
+        var types = values.Select(parameter => Value(parameter.Type, parameter, unitAllowed: false)).ToArray();
+        if (types.Any(type => type is null))
+            kept = false;
+
+        var value = values.Length == 1 && types[0] is { } only ? new ParameterModel(values[0].Name, only) : null;
+
+        if (kept)
+        {
+            members.Add(new MemberModel(members.Count, MemberKind.Method, method.Name, value, null, returnsTask,
+                tokens.Length == 1));
+        }
+    }
+
+    // No two streams or methods have equal names, compared ignoring letter case and underscores.
+    private void CheckMemberNames(List<ISymbol> named)
+    {
+        foreach (var group in named.GroupBy(member => ContractNames.Key(member.Name), StringComparer.Ordinal))
+        {
+            var first = group.First();
+            foreach (var other in group.Skip(1))
+            {
+                Problem(ContractRules.MemberNames, other,
+                    $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
+                    "case and underscores. Native code calls and names each by its name alone: give each its own name.");
+            }
+        }
+    }
+
+    private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
+
+    // No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and
+    // underscores. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the
+    // stream or parameter through which it reaches the second.
+    private void CheckTypeNames()
+    {
+        Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
+        foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
+        {
+            var first = group.First();
+            foreach (var other in group.Skip(1))
+            {
+                reachedFrom ??= ReachedFrom();
+                Problem(ContractRules.TypeNames, reachedFrom[other],
+                    $"Contract {_contract.Name} uses the types {first.ToDisplayString()} and {other.ToDisplayString()}, " +
+                    "whose names are equal compared ignoring letter case and underscores. Native code names a type by its " +
+                    "name alone: rename one.");
+            }
+        }
+    }
+
+    // The contract's own stream or parameter through which each type is reached. A type is listed after the type whose
+    // field first reached it, so one pass in that order finds them all.
+    private Dictionary<INamedTypeSymbol, ISymbol> ReachedFrom()
+    {
+        var reachedFrom = new Dictionary<INamedTypeSymbol, ISymbol>(SymbolEqualityComparer.Default);
+        foreach (var type in _order)
+        {
+            var through = _reachedThrough[type];
+            reachedFrom.Add(type, Reached(through) is { } holder ? reachedFrom[holder] : through);
+        }
+
+        return reachedFrom;
     }
 
     // The type of a value, or null when it is not one, after reporting why.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where)
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where), where);
+            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where), where);
+            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false));
 
         switch (type.SpecialType)
         {
@@ -306,30 +551,39 @@ internal sealed class ContractModelBuilder
             if (Is(named, _values.Color))
                 return new ValueTypeModel(ValueKind.Color, false);
             if (Is(named, _values.Unit))
-                return new ValueTypeModel(ValueKind.Unit, false);
+            {
+                if (unitAllowed)
+                    return new ValueTypeModel(ValueKind.Unit, false);
+                Problem(ContractRules.NoValueOutsideEvents, where,
+                    "OahuUnit is only ever the whole type of an events stream. A method with no value declares no " +
+                    "parameter, and a value with no fields is a record with none.");
+                return null;
+            }
+
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
-                return Value(named.TypeArguments[0], where) is { } item ? new ValueTypeModel(ValueKind.List, false, item) : null;
+            {
+                return Value(named.TypeArguments[0], where, unitAllowed: false) is { } item
+                    ? new ValueTypeModel(ValueKind.List, false, item)
+                    : null;
+            }
+
             if (Named(named, where) is { } name)
                 return new ValueTypeModel(ValueKind.Named, false, Name: name);
             return null;
         }
 
-        Problem(where, $"{type.ToDisplayString()} is not a type a contract value may have.");
+        NotAValue(type, where);
         return null;
     }
 
-    private ValueTypeModel? Nullable(ValueTypeModel? value, ISymbol where)
-    {
-        if (value is null)
-            return null;
-        if (value.IsNullable)
-        {
-            Problem(where, "A nullable value's type is never itself nullable.");
-            return null;
-        }
+    // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
+    private static ValueTypeModel? Nullable(ValueTypeModel? value) => value is null ? null : value with { IsNullable = true };
 
-        return value with { IsNullable = true };
-    }
+    private void NotAValue(ITypeSymbol type, ISymbol where) =>
+        Problem(ContractRules.NotAValue, where,
+            $"{type.ToDisplayString()} is not a type a contract value may have. A value is a bool, an int, a long, a " +
+            "double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of " +
+            "values, or a nullable value of one of them.");
 
     // The name of an enum, a record or a union, which is read and listed the first time it is reached; or null after
     // reporting why the type is none of them.
@@ -347,8 +601,9 @@ internal sealed class ContractModelBuilder
                 kind = NamedKind.Union;
             else if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
             {
-                Problem(where, $"{type.ToDisplayString()} is a case of the union {union.Name}. A value's type is the union, " +
-                    "not one of its cases.");
+                Problem(ContractRules.CaseAlone, where,
+                    $"{type.ToDisplayString()} is a case of the union {union.Name}. A case is never used on its own: use " +
+                    "the union, or a separate record with the same fields.");
                 return null;
             }
             else
@@ -356,12 +611,13 @@ internal sealed class ContractModelBuilder
         }
         else
         {
-            Problem(where, $"{type.ToDisplayString()} is not a type a contract value may have.");
+            NotAValue(type, where);
             return null;
         }
 
         _order.Add(type);
         _types.Add(type, null);
+        _reachedThrough.Add(type, where);
         if (kind == NamedKind.Enum)
         {
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
@@ -389,7 +645,7 @@ internal sealed class ContractModelBuilder
             var reading = _reading.Peek();
             if (reading.NextField(_cancellationToken) is { } parameter)
             {
-                if (Value(parameter.Type, parameter) is { } type)
+                if (Value(parameter.Type, parameter, unitAllowed: false) is { } type)
                     reading.Add(new FieldModel(parameter.Name, type));
             }
             else
@@ -475,7 +731,39 @@ internal sealed class ContractModelBuilder
     }
 
     private static bool Is(ITypeSymbol? type, INamedTypeSymbol? known) =>
-        known is not null && SymbolEqualityComparer.Default.Equals(type, known);
+        known is not null && SymbolEqualityComparer.Default.Equals(type?.OriginalDefinition ?? type, known.OriginalDefinition);
 
-    private void Problem(ISymbol symbol, string message) => _problems.Add(new ModelProblem(symbol, message));
+    private void Problem(string rule, ISymbol symbol, string message) =>
+        _problems.Add(new ModelProblem(rule, symbol, message, Uses(symbol)));
+
+    // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
+    // through, then what the type that has that field was, and so on to the contract's own stream or parameter.
+    private IEnumerable<ISymbol> Uses(ISymbol symbol)
+    {
+        // The type is found now, and the way to it when it is asked for: what reached a type never changes.
+        return Reached(symbol) is { } reached ? Way(reached) : [];
+
+        IEnumerable<ISymbol> Way(INamedTypeSymbol? type)
+        {
+            while (type is not null)
+            {
+                var through = _reachedThrough[type];
+                yield return through;
+                type = Reached(through);
+            }
+        }
+    }
+
+    // The type the contract reached that is the symbol or holds it, or null for the contract and its own members.
+    private INamedTypeSymbol? Reached(ISymbol symbol)
+    {
+        for (var type = symbol as INamedTypeSymbol ?? symbol.ContainingType; type is not null && !Is(type, _contract);
+            type = type.ContainingType)
+        {
+            if (_reachedThrough.ContainsKey(type))
+                return type;
+        }
+
+        return null;
+    }
 }

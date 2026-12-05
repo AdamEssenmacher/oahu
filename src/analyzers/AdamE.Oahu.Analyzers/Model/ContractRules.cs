@@ -1,0 +1,46 @@
+namespace AdamE.Oahu.Analyzers.Model;
+
+/// <summary>
+/// The rules the contract model checks as it reads a contract, each the ID of the analyzer's diagnostic for it. The
+/// contracts page states each rule.
+/// </summary>
+internal static class ContractRules
+{
+    internal const string NotGeneric = "OAHU004";
+    internal const string Accessible = "OAHU005";
+    internal const string NoNestedTypes = "OAHU006";
+    internal const string OneDeclaration = "OAHU007";
+    internal const string StreamsAndMethodsOnly = "OAHU008";
+    internal const string StreamShape = "OAHU009";
+    internal const string NoDefaultImplementations = "OAHU010";
+    internal const string AccessibleMembers = "OAHU011";
+    internal const string MethodReturns = "OAHU012";
+    internal const string OneValue = "OAHU013";
+    internal const string Token = "OAHU014";
+    internal const string NoParameterModifiers = "OAHU015";
+    internal const string NoOptionalParameters = "OAHU016";
+    internal const string NoGenericMethods = "OAHU017";
+    internal const string MemberNames = "OAHU018";
+    internal const string NotAValue = "OAHU019";
+    internal const string CaseAlone = "OAHU020";
+    internal const string NoValueOutsideEvents = "OAHU021";
+    internal const string TypeNames = "OAHU022";
+}
+
+/// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>
+internal static class ContractNames
+{
+    /// <summary>The name with ASCII letters in lower case and underscores removed: equal keys are equal names.</summary>
+    internal static string Key(string name)
+    {
+        var key = new System.Text.StringBuilder(name.Length);
+        foreach (var c in name)
+        {
+            if (c == '_')
+                continue;
+            key.Append(c is >= 'A' and <= 'Z' ? (char)(c + ('a' - 'A')) : c);
+        }
+
+        return key.ToString();
+    }
+}
