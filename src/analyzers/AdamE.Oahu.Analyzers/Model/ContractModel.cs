@@ -5,8 +5,10 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <summary>
 /// A contract as the generators see it: its native name, its streams and members in their numbering, and the records,
 /// unions and enums it reaches, with its canonical signature and contract hash. The native code generator and the C#
-/// generator read this one model. A fact that only the C# generator reads is marked <see cref="CSharpOnlyAttribute"/>
-/// and is not in the signature. The model holds no symbol, and two models read from the same contract are equal.
+/// generator read this one model: the C# generator from the contract's symbols, and the native code generator from
+/// the signature. A fact that only the C# generator reads is marked <see cref="CSharpOnlyAttribute"/>. It is not in
+/// the signature, and is empty or false in a model read from one. The model holds no symbol, and two models read from
+/// the same contract are equal.
 /// </summary>
 /// <param name="NativeName">The interface's name without a leading <c>I</c> that an upper-case letter follows.</param>
 /// <param name="Streams">The streams, by number: in declaration order.</param>

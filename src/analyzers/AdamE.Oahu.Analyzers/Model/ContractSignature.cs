@@ -7,21 +7,66 @@ using System.Text;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
+/// <summary>Why a text is not a signature, and the line of it that says so, counted from 1.</summary>
+internal sealed record SignatureProblem(int Line, string Message);
+
 /// <summary>
 /// The canonical signature of a contract, and its hash. The signature is what the native code is generated from, as
 /// UTF-8 text: a line for the contract, then one for each stream, each member and each named type, in that order,
-/// separated by a line feed. The hash is the first 8 bytes of the signature's SHA-256, read big-endian.
+/// separated by a line feed. The hash is the first 8 bytes of the signature's SHA-256, read big-endian. A signature is
+/// read back into the model it was written from, less what only the C# generator reads. Nothing here uses the
+/// compiler, so a tool that has no compiler can read a signature.
 /// </summary>
-internal static class ContractSignature
+internal static partial class ContractSignature
 {
     /// <summary>The version the signature starts with. It goes up when the wire format or this text changes.</summary>
     internal const int Version = 1;
+
+    private const string ListWord = "list";
+
+    // The word for each value that is not a list or a named type. Each starts with a lower-case letter, as "list" does,
+    // and a named type's name starts with an upper-case one, so a name in a signature is never one of these words.
+    private static readonly (ValueKind Kind, string Word)[] ValueWords =
+    [
+        (ValueKind.Bool, "bool"),
+        (ValueKind.Int, "int"),
+        (ValueKind.Long, "long"),
+        (ValueKind.Double, "double"),
+        (ValueKind.String, "string"),
+        (ValueKind.Instant, "instant"),
+        (ValueKind.Duration, "duration"),
+        (ValueKind.Color, "color"),
+        (ValueKind.Unit, "unit"),
+    ];
+
+    private static readonly (StreamKind Kind, string Word)[] StreamWords =
+    [
+        (StreamKind.State, "state"),
+        (StreamKind.Editable, "editable"),
+        (StreamKind.Events, "events"),
+        (StreamKind.KeyedList, ListWord),
+    ];
+
+    /// <summary>The word the signature writes for a kind of value, or null for a named type, which is written by its name.</summary>
+    internal static string? Word(ValueKind kind)
+    {
+        if (kind == ValueKind.List)
+            return ListWord;
+
+        foreach (var (known, word) in ValueWords)
+        {
+            if (known == kind)
+                return word;
+        }
+
+        return null;
+    }
 
     internal static string Of(ContractModel contract)
     {
         var lines = new List<string> { $"oahu {Version.ToString(CultureInfo.InvariantCulture)} contract {contract.NativeName}" };
         foreach (var stream in contract.Streams)
-            lines.Add($"stream {Number(stream.Number)} {StreamKindName(stream.Kind)} {stream.Name}: {Type(stream.Type)}");
+            lines.Add($"stream {Number(stream.Number)} {StreamWord(stream.Kind)} {stream.Name}: {Type(stream.Type)}");
 
         foreach (var member in contract.Members)
         {
@@ -54,13 +99,16 @@ internal static class ContractSignature
 
     private static string Number(int number) => number.ToString(CultureInfo.InvariantCulture);
 
-    private static string StreamKindName(StreamKind kind) => kind switch
+    private static string StreamWord(StreamKind kind)
     {
-        StreamKind.State => "state",
-        StreamKind.Editable => "editable",
-        StreamKind.Events => "events",
-        _ => "list",
-    };
+        foreach (var (known, word) in StreamWords)
+        {
+            if (known == kind)
+                return word;
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(kind), kind, "The signature has no word for this kind of stream.");
+    }
 
     private static string Body(NamedTypeModel type) => type.Kind switch
     {
@@ -76,17 +124,10 @@ internal static class ContractSignature
     {
         var name = type.Kind switch
         {
-            ValueKind.Bool => "bool",
-            ValueKind.Int => "int",
-            ValueKind.Long => "long",
-            ValueKind.Double => "double",
-            ValueKind.String => "string",
-            ValueKind.Instant => "instant",
-            ValueKind.Duration => "duration",
-            ValueKind.Color => "color",
-            ValueKind.Unit => "unit",
-            ValueKind.List => $"list<{Type(type.Item!)}>",
-            _ => type.Name!,
+            ValueKind.List => $"{ListWord}<{Type(type.Item!)}>",
+            ValueKind.Named => type.Name!,
+            _ => Word(type.Kind)
+                ?? throw new ArgumentOutOfRangeException(nameof(type), type.Kind, "The signature has no word for this kind of value."),
         };
         return type.IsNullable ? name + "?" : name;
     }
