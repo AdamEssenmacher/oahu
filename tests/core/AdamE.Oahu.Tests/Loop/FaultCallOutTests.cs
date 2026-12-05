@@ -78,7 +78,9 @@ public sealed class FaultCallOutTests
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's IsOnThread");
 
-    public static TheoryData<string, Raised> SinkSites => Cross("the sink's HandleFatalFault");
+    public static TheoryData<string, Raised> SinkSites => Cross(
+        "the sink's HandleFatalFault",
+        "the sink's HandleFatalFault as it is told of a call from value code");
 
     [Theory]
     [MemberData(nameof(TurnSites))]
@@ -814,13 +816,34 @@ public sealed class FaultCallOutTests
     [MemberData(nameof(SinkSites))]
     public void A_fault_raised_inside_what_the_handling_of_a_fault_calls_ends_the_app_there_too(string site, Raised raised)
     {
-        Assert.Equal("the sink's HandleFatalFault", site);
         using var scene = new Scene(raised);
         var host = scene.Host;
-        var first = new InvalidOperationException("The first fault.");
+        Exception first;
+        Exception? escaped;
         scene.Handling = scene.FaultAndPump;
 
-        var escaped = Record.Exception(() => host.Loop.RaiseFault(first));
+        if (site == "the sink's HandleFatalFault")
+        {
+            first = new InvalidOperationException("The first fault.");
+            escaped = Record.Exception(() => host.Loop.RaiseFault(first));
+        }
+        else
+        {
+            // A codec that unsubscribes its stream as it writes the replay: the call is refused, and the sink is told
+            // of that while the codec is still running, so whatever its pump reaches finds value code running.
+            Assert.Equal("the sink's HandleFatalFault as it is told of a call from value code", site);
+            var sent = 0;
+            Streams? exporter = null;
+            exporter = new Streams(_ => exporter!.Unsubscribe(0), new StateSource<int>(1));
+            using var closing = exporter;
+            exporter.Connect(new CallbackSink(() => sent++));
+            escaped = Record.Exception(() => exporter.Subscribe(0));
+
+            // The refused call did nothing, and the codec's message was handed over.
+            first = host.Sink.Faults.First(fault => fault.Message.StartsWith("An exporter was used while", StringComparison.Ordinal));
+            Assert.Equal(1, exporter.SubscribedCount);
+            Assert.Equal(1, sent);
+        }
 
         Assert.Null(escaped);
         var inner = scene.AssertRaisedInside(first);

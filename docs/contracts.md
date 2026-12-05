@@ -539,6 +539,19 @@ What an author must still not do: give a record of a contract its own `Equals` t
 
 Comparing costs time linear in the size of the value: on each change, the new value is compared with the last one delivered, field by field and item by item. Two copies of one list, such as an unchanged list field of a record copied with `with`, compare at once, without looking at their items. A list's hash code is linear too, and is not cached. A large list that changes often belongs in a [keyed list](#keyed-lists), whose changes cost what they change.
 
+## Value code only reads
+
+**Code that Oahu calls to read or build a value must not use Oahu, and must not run a nested run loop.** That code is a value's `Equals` and `GetHashCode`, a row's `Key`, a state's `Current`, a record's constructor and its getters as a codec reads or writes it, the enumeration of a batch, an editable source's accept function and a derived state's function. It reads what it is given and returns. It does not change a source, subscribe to one, call an exporter, close a screen or show a dialog.
+
+Where Oahu sees the rule broken, it refuses what that code attempted, the way that operation refuses any misuse:
+
+- **A source throws an `InvalidOperationException`** to the code that called it, where the [loop](loop.md#sources-and-their-loop) says a source checks.
+- **An exporter raises a [fault](architecture.md#other-operations) and does nothing.** While an exporter reads a method's argument or writes a stream's value, every way into an exporter of the same loop is refused: connecting it, subscribing, unsubscribing, running a member, disposing it, and a value a stream delivers to it. It makes no difference which screen's exporter is called, or whether the code called it or ran a nested run loop that let the call in.
+
+Where Oahu does not see it, what happens is not specified, except that Oahu's own state stays consistent.
+
+The screen is not value code, and neither is a method. The screen may call in while it receives a message, and a method may let the screen call again, once its argument has been read.
+
 ## No value
 
 `OahuUnit` is the type of a stream that carries no value: `IOahuEvents<OahuUnit>`. That is the only place a contract may use it. It is never:

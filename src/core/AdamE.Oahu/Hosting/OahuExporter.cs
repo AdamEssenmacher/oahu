@@ -21,6 +21,13 @@ namespace AdamE.Oahu.Hosting;
 /// and the app goes on.
 /// </para>
 /// <para>
+/// The code an exporter runs to read or write a value only reads: a method's argument reader, and a stream's codec.
+/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="Connect"/>,
+/// <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
+/// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
+/// a message, and from a method once its argument has been read.
+/// </para>
+/// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
 /// changed has reached the screen. A call is outermost when no other call across the seam is in progress on the
 /// thread, in either direction, for any exporter, and no delivery turn is running. A call the native side makes while
@@ -243,7 +250,7 @@ public abstract class OahuExporter : IDisposable
     /// The host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
     /// cancelled, here, on this thread: what is registered on it runs before this returns. A second call does nothing.
-    /// A call on another thread is a fault and ends nothing.
+    /// A call on another thread, or while code that reads or writes a value is running, is a fault and ends nothing.
     /// </para>
     /// <para>
     /// What a callback registered on the token throws is a failure, as it is when a method throws: every callback
@@ -263,7 +270,7 @@ public abstract class OahuExporter : IDisposable
 
         try
         {
-            _loop.CheckThread(OffThreadMessage);
+            _loop.CheckExporterCall(OffThreadMessage);
         }
         catch (OahuFaultException)
         {
@@ -461,8 +468,8 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask(ReadOnlySpan<byte> argument, Func<CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
-        var closing = Closing();
         StartCall(argument);
+        var closing = Closing();
         Task? task;
         try
         {
@@ -494,10 +501,8 @@ public abstract class OahuExporter : IDisposable
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, CancellationToken, Task> method)
     {
         ArgumentNullException.ThrowIfNull(method);
-
-        // Before the value is read: a reader that closes the screen cancels the token the method is given.
-        var closing = Closing();
         var value = StartCall(argument, read);
+        var closing = Closing();
         Task? task;
         try
         {
@@ -534,7 +539,12 @@ public abstract class OahuExporter : IDisposable
         try
         {
             var reader = new OahuReader(argument);
-            var value = read(ref reader);
+            T value;
+
+            // The reader is value code: while it runs, nothing gets into an exporter.
+            using (_loop.EnterValueCode())
+                value = read(ref reader);
+
             reader.EnsureEnd();
             return value;
         }
@@ -566,7 +576,8 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // The source of the screen's token, made at the first call that takes it. The dispose cancels it.
+    // The source of the screen's token, made at the first call that takes it, once its argument has read. The dispose
+    // cancels it.
     private CancellationTokenSource Closing() => _closing ??= new CancellationTokenSource();
 
     // A cancellation is expected once the screen's token is cancelled, whatever token it carries.
@@ -646,13 +657,13 @@ public abstract class OahuExporter : IDisposable
     private Subscription Opening() =>
         _opening ?? throw new InvalidOperationException("Forward and ForwardList are called from OpenStream only.");
 
-    // Checks the thread and marks the start of a call from the native side. False when the caller is on another
-    // thread: the check reported that fault, and the call does nothing.
+    // Checks the caller and marks the start of a call from the native side. False when the caller is on another
+    // thread, or is code that reads or writes a value: the check reported that fault, and the call does nothing.
     private bool TryEnter(out bool outermost)
     {
         try
         {
-            _loop.CheckThread(OffThreadMessage);
+            _loop.CheckExporterCall(OffThreadMessage);
         }
         catch (OahuFaultException)
         {
@@ -670,7 +681,8 @@ public abstract class OahuExporter : IDisposable
     {
         try
         {
-            _loop.CheckThread(OffThreadMessage);
+            // A value delivered while value code runs was delivered by that code, or by something it let in.
+            _loop.CheckExporterCall(OffThreadMessage);
             if (_disposed || subscription.Stopped)
                 return;
 
@@ -678,11 +690,11 @@ public abstract class OahuExporter : IDisposable
             var writer = _writers.TryPop(out var pooled) ? pooled : new OahuWriter();
             try
             {
-                var message = encoder.Encode(writer, value);
-
-                // The codec is the contract's code and may have ended the stream or the exporter.
-                if (_disposed || subscription.Stopped)
-                    return;
+                // The codec is value code: while it runs, nothing gets into an exporter, so the stream is still
+                // subscribed when it returns. The sink is not: it may call in as it receives the message.
+                ReadOnlySpan<byte> message;
+                using (_loop.EnterValueCode())
+                    message = encoder.Encode(writer, value);
 
                 _loop.EnterNativeCall();
                 try

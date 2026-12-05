@@ -20,8 +20,7 @@ public sealed class ExporterMemberTests
     private const int Find = 5;
     private const int CallsNothing = 6;
     private const int CallsTwice = 7;
-    private const int FindClosing = 8;
-    private const int AddAfterACall = 9;
+    private const int AddAfterACall = 8;
 
     private static readonly byte[] NoValue = [];
 
@@ -96,12 +95,12 @@ public sealed class ExporterMemberTests
     }
 
     [Fact]
-    public void An_argument_that_does_not_read_names_its_own_member_also_after_its_reader_let_the_screen_call_another()
+    public void An_argument_that_does_not_read_names_its_own_member_also_after_the_exporter_ran_another_first()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
 
-        // The reader runs member Increment, then finds no bytes for its own value.
+        // CallMember runs member Increment, then calls its own method, whose reader finds no bytes for its value.
         screen.Exporter.Run(AddAfterACall, NoValue);
 
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
@@ -496,25 +495,6 @@ public sealed class ExporterMemberTests
         pending.SetException(broken);
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
-    }
-
-    [Fact]
-    public void A_reader_that_closes_the_screen_in_the_first_call_that_takes_the_token_gives_the_method_a_cancelled_token()
-    {
-        using var host = new LoopHarness();
-        var screen = new Screen();
-        var tokens = new List<CancellationToken>();
-        screen.ViewModel.RefreshTask = token =>
-        {
-            tokens.Add(token);
-            return Task.CompletedTask;
-        };
-
-        screen.Exporter.Run(FindClosing, StringBytes("a"));
-
-        Assert.Equal(["Find:a"], screen.ViewModel.Calls);
-        Assert.True(Assert.Single(tokens).IsCancellationRequested);
-        AssertNothingWentWrong(host);
     }
 
     [Theory]
@@ -1028,27 +1008,9 @@ public sealed class ExporterMemberTests
                     Call(argument, viewModel.Increment);
                     break;
                 case AddAfterACall:
-                    // A reader that has the screen call another member before it reads its own value.
-                    Call(
-                        argument,
-                        (ref OahuReader reader) =>
-                        {
-                            Run(Increment, NoValue);
-                            return reader.ReadInt();
-                        },
-                        viewModel.Add);
-                    break;
-                case FindClosing:
-                    // A reader that closes the screen as it reads, on the first call that takes the token.
-                    CallTask(
-                        argument,
-                        (ref OahuReader reader) =>
-                        {
-                            var text = reader.ReadString();
-                            Dispose();
-                            return text;
-                        },
-                        viewModel.Find);
+                    // An exporter that runs another member itself before it calls this member's method.
+                    Run(Increment, NoValue);
+                    Call(argument, static (ref OahuReader reader) => reader.ReadInt(), viewModel.Add);
                     break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.
