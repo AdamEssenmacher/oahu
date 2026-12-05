@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 using Xunit.v3;
 
@@ -66,6 +67,56 @@ public sealed class CultureReadCheckTests
             ["AdamE.Oahu.Tests.Loop.CultureReadCheckTests.Prints read the culture's number format"],
             found.Where(static read => read.EndsWith("number format", StringComparison.Ordinal)));
         Assert.Empty(CultureReads.Take(id));
+    }
+
+    [Fact]
+    public void A_record_writes_its_members_for_whoever_called_its_ToString()
+    {
+        // One of Oahu's own records. The compiler gives a record a method that writes its members, which ToString
+        // calls: the index is formatted there, in Oahu's assembly, to answer the test.
+        var removed = new ListOp<KeyedListSourceTests.Row>.Remove(-1);
+        var id = TestContext.Current.Test!.UniqueID;
+
+        Assert.Equal("Remove { Index = -1 }", removed.ToString());
+        Assert.Equal("It was Remove { Index = -1 }.", $"It was {removed}.");
+        Assert.Empty(CultureReads.Take(id));
+
+        // Printed by Oahu into a message of its own, which the tests' assembly stands in for: found, as the read of
+        // the method that asked for the text, and not lost at the record's own method.
+        CultureReads.Watch("a test that does not exist", s_tests);
+        Assert.Equal("The value is Remove { Index = -1 }.", Prints(removed));
+        var found = CultureReads.Unwatch("a test that does not exist");
+
+        Assert.Equal(
+            ["AdamE.Oahu.Tests.Loop.CultureReadCheckTests.Prints read the culture's number format"],
+            found.Where(static read => read.EndsWith("number format", StringComparison.Ordinal)));
+        Assert.Empty(CultureReads.Take(id));
+    }
+
+    [Fact]
+    public void A_method_that_only_has_the_name_of_a_records_is_judged_as_any_other()
+    {
+        // The tests' own assembly stands in for Oahu's. This method writes no record's members, so it is the reader.
+        CultureReads.Watch("a test that does not exist", s_tests);
+        Assert.Equal("-1", PrintMembers(-1));
+        var found = CultureReads.Unwatch("a test that does not exist");
+
+        Assert.Equal(
+            ["AdamE.Oahu.Tests.Loop.CultureReadCheckTests.PrintMembers read the culture's number format"],
+            found.Where(static read => read.EndsWith("number format", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void Code_of_the_apps_is_the_apps_whatever_its_namespace_is_called()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(-1);
+
+        // The namespace begins as the runtime's namespaces do. What decides is whose assembly the code is in.
+        var text = OahuState.Derive(source, Systematic.App.Formats.WithTheCultureOfTheThread);
+        Assert.Equal("-1", text.Current);
+
+        Assert.Empty(CultureReads.Take(TestContext.Current.Test!.UniqueID));
     }
 
     [Theory]
@@ -227,6 +278,9 @@ public sealed class CultureReadCheckTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string PrintMembers(int value) => value.ToString(CultureInfo.CurrentCulture);
 
     private static void Read(string what)
     {
