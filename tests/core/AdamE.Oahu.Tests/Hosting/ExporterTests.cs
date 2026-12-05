@@ -706,6 +706,81 @@ public sealed class ExporterTests
             Assert.Same(error, fault.InnerException);
     }
 
+    // A stream that is not Oahu's own may keep the observer it was given, and use it after the subscription has ended.
+    // What it does then is checked as it was before: the observer has let go of the screen, not of the loop.
+    [Theory]
+    [InlineData("unsubscribed")]
+    [InlineData("disposed")]
+    public void A_stream_that_delivers_after_its_subscription_ended_sends_nothing_and_is_no_fault(string ended)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+
+        screen.ViewModel.Custom.Send(5);
+
+        Assert.Empty(screen.Sink.Messages);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("unsubscribed")]
+    [InlineData("disposed")]
+    public void A_stream_that_delivers_on_another_thread_after_its_subscription_ended_is_still_one_fault(string ended)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+
+        var worker = new Thread(() => screen.ViewModel.Custom.Send(5));
+        worker.Start();
+        worker.Join();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            "An exporter was used on a thread other than its loop's. An exporter is used on the UI thread only.",
+            fault.Message);
+        Assert.Empty(screen.Sink.Messages);
+    }
+
+    [Theory]
+    [InlineData("unsubscribed", false)]
+    [InlineData("unsubscribed", true)]
+    [InlineData("disposed", false)]
+    [InlineData("disposed", true)]
+    public void A_stream_that_completes_or_fails_after_its_subscription_ended_is_still_a_fault(string ended, bool fails)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+        var error = new InvalidOperationException("The stream failed.");
+
+        if (fails)
+            screen.ViewModel.Custom.Fail(error);
+        else
+            screen.ViewModel.Custom.Complete();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            fails
+                ? "Stream 7 failed. A stream of a contract never fails."
+                : "Stream 7 completed. A stream of a contract never completes.",
+            fault.Message);
+        if (fails)
+            Assert.Same(error, fault.InnerException);
+    }
+
+    // Subscribes the stream that keeps its observer, and ends the subscription in the way named.
+    private static void End(Screen screen, string ended)
+    {
+        screen.ViewModel.Custom.KeepsItsObserver = true;
+        screen.Exporter.Subscribe(Custom);
+        if (ended == "unsubscribed")
+            screen.Exporter.Unsubscribe(Custom);
+        else
+            screen.Exporter.Dispose();
+    }
+
     [Fact]
     public void A_value_that_does_not_encode_is_a_fault_and_sends_nothing()
     {
@@ -826,6 +901,9 @@ public sealed class ExporterTests
 
         public Action? OnDispose { get; set; }
 
+        /// <summary>Whether it keeps the observer it was given once the subscription is disposed.</summary>
+        public bool KeepsItsObserver { get; set; }
+
         public IDisposable Subscribe(IObserver<int> observer)
         {
             _observer = observer;
@@ -842,7 +920,8 @@ public sealed class ExporterTests
         {
             public void Dispose()
             {
-                stream._observer = null;
+                if (!stream.KeepsItsObserver)
+                    stream._observer = null;
                 stream.OnDispose?.Invoke();
             }
         }

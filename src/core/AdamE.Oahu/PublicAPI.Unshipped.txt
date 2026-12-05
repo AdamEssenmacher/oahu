@@ -10,6 +10,7 @@ AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
 AdamE.Oahu.Hosting.OahuExporter.Call(System.ReadOnlySpan<byte> argument, System.Action! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallEdit<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, int stream, AdamE.Oahu.IOahuEditable<T>! editable) -> void
 AdamE.Oahu.Hosting.OahuExporter.Call<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Action<T>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.Tasks.Task!>! method) -> void
