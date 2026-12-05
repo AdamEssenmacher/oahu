@@ -12,6 +12,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed partial class ContractModelBuilder
 {
     // The first of the rules a name breaks: ASCII, then how it starts, then, for a type, its first letter's case.
+    // The signature leans on the last one: it writes a built-in value by a word that starts with a lower-case letter
+    // and a type by its name, so a type named unit or @int would be written as the built-in value.
     private void CheckName(ISymbol symbol, string what, bool isType = false)
     {
         var name = symbol.Name;

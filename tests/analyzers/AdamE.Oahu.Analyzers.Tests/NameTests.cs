@@ -1,3 +1,4 @@
+using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -117,6 +118,46 @@ public sealed class NameTests
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    public static TheoryData<string, string> NamedAsABuiltIn => new MatrixTheoryData<string, string>(
+        ["bool", "int", "long", "double", "string", "instant", "duration", "color", "unit"],
+        ["public sealed record NAME(int N);", "public enum NAME { One }", "public abstract record NAME { public sealed record A(int N) : NAME; }"]);
+
+    // The signature writes a built-in value by a word that starts with a lower-case letter, and a record, union or enum by
+    // its name. A type with such a word for its name would be written as the built-in value: Lap(@int A, int B) and
+    // Lap(int A, @int B) would have one signature and one hash. A type's name starts with an upper-case letter, so there
+    // is no model of such a contract to write.
+    [Theory]
+    [MemberData(nameof(NamedAsABuiltIn))]
+    public void A_type_named_as_the_signature_writes_a_built_in_value_is_refused(string word, string declaration)
+    {
+        var source = $$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Lap> Lap { get; }
+            }
+
+            public sealed record Lap(@{{word}} A, int B);
+
+            {{declaration.Replace("NAME", "@" + word, StringComparison.Ordinal)}}
+            """;
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.DoesNotContain(
+            compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IScreen")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal([$"{ContractRules.TypeNameCase} {word}"], problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
     }
 
     // Two contracts with one native name are a problem of each: each is reported on its own interface, in a build and in
