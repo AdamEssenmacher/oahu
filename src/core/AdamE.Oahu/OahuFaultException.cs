@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace AdamE.Oahu;
 
 /// <summary>
@@ -22,6 +24,11 @@ namespace AdamE.Oahu;
 /// </remarks>
 public sealed class OahuFaultException : InvalidOperationException
 {
+    // Where the rule was broken, for a fault the loop found itself: the frames, not their text. Making the text reads
+    // the thread's UI culture, which is the app's and can block or throw, so it waits until StackTrace is read: by the
+    // sink or by what it hands the fault to, once the sink has it.
+    private readonly StackTrace? _where;
+
     internal object? DiagnosticOrigin { get; init; }
 
     internal OahuFaultException(string message)
@@ -29,8 +36,39 @@ public sealed class OahuFaultException : InvalidOperationException
     {
     }
 
+    internal OahuFaultException(string message, StackTrace? where)
+        : base(message)
+    {
+        _where = where;
+    }
+
     internal OahuFaultException(string message, Exception fault)
         : base(message, fault)
     {
     }
+
+    /// <summary>
+    /// The stack trace: for a fault Oahu found itself, the call that broke the rule, and otherwise where this exception
+    /// was thrown.
+    /// </summary>
+    /// <remarks>
+    /// Oahu records where a rule was broken without making its text, which reads the thread's UI culture, so that a
+    /// culture that blocks or throws cannot keep the fault from the sink. The text is made when this is read. An
+    /// exception that was then thrown again also has the trace of that throw, after the one recorded.
+    /// </remarks>
+    public override string? StackTrace
+    {
+        get
+        {
+            var thrown = base.StackTrace;
+            if (_where is null)
+                return thrown;
+
+            var where = _where.ToString().TrimEnd();
+            return thrown is null ? where : where + Environment.NewLine + PreviousLocation + Environment.NewLine + thrown;
+        }
+    }
+
+    // What the runtime writes between the trace it recorded and the trace of a later throw.
+    private const string PreviousLocation = "--- End of stack trace from previous location ---";
 }

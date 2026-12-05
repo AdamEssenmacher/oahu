@@ -44,9 +44,14 @@ namespace AdamE.Oahu.Tests.Loop;
 /// ordinal.
 /// </para>
 /// <para>
-/// The UI culture is left alone. On CoreCLR the runtime reads the UI culture's name as it records a stack trace, which
-/// the loop does for a fault it reports with one. That read is the subject of issue 221, and this check would fail
-/// every such test until it is settled. The same culture can be made the UI culture here once it is.
+/// The UI culture is not watched here. The runtime reads the UI culture's name whenever it takes a text from its own
+/// resources: the message of an exception it makes, such as the one an argument check throws, and the text of a stack
+/// trace. The exceptions Oahu throws to a caller whose call is wrong are answered in the caller's own culture, on the
+/// caller's own thread, and no fault waits on them, so watching the UI culture everywhere would find them all and
+/// show nothing that matters. Where it matters is between a fault and the sink: the sink must have the fault before any
+/// of the app's code runs. That is tested where it holds, under a UI culture whose name cannot be read, for each way
+/// the loop finds a fault and for a string from the native side that is not well-formed UTF-8, and by the end-process
+/// probe, with a thread whose cultures block.
 /// </para>
 /// </remarks>
 internal static class CultureReads

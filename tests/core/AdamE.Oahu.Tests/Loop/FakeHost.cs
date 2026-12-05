@@ -182,8 +182,18 @@ internal sealed class RecordingFaultSink : IOahuFaultSink
 
     public void HandleFatalFault(Exception cause)
     {
+        // The fault first, then its trace, as a host's sink logs it: reading the trace makes its text, which reads the
+        // thread's UI culture, and that can throw.
+        int recorded;
         lock (_gate)
-            _faults.Add((cause, Environment.CurrentManagedThreadId, cause.StackTrace));
+        {
+            recorded = _faults.Count;
+            _faults.Add((cause, Environment.CurrentManagedThreadId, null));
+        }
+
+        var trace = cause.StackTrace;
+        lock (_gate)
+            _faults[recorded] = (cause, Environment.CurrentManagedThreadId, trace);
         RuleFaults.Check(cause, _test);
         Handling?.Invoke();
         if (Throws)

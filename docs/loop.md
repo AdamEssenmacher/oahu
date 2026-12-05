@@ -198,7 +198,7 @@ A **fault** is a broken rule of the seam, as the [architecture](architecture.md#
 
 The loop reads nothing of the fault before it hands it over. Its `Message` and `ToString` are the app's code, which can block or raise another fault.
 
-When the loop checks a rule, such as the thread, it reports one `OahuFaultException`, with the stack trace of the call that broke the rule, and has the sink end the app with it. Where the sink returns, as a test's does, the loop then throws another with the same message to that call. If that code throws it again, or lets it go from an entry, it is not reported a second time.
+When the loop checks a rule, such as the thread, it reports one `OahuFaultException`, with the stack trace of the call that broke the rule, and has the sink end the app with it. The loop takes the trace's frames and does not make its text: that reads the thread's UI culture, which is the app's and can block or throw. The text is made when the fault's `StackTrace` is read, by the sink or by what it hands the fault to, once the sink has it. Where the sink returns, as a test's does, the loop then throws another with the same message to that call. If that code throws it again, or lets it go from an entry, it is not reported a second time.
 
 ### How the process ends
 
@@ -219,10 +219,9 @@ What a codec lets go from the writer is named by its type alone. `OahuWriter` th
 Some limits are the runtime's, so the default reads nothing of the fault and runs no handlers, but it cannot promise that no code of the app's runs on the way:
 
 - On NativeAOT, `FailFast` waits for another thread that is already writing crash information.
-- On CoreCLR, recording the stack trace of a fault of Oahu's own reads the UI culture, before the sink has the fault. A culture of the app's that blocks there keeps that fault from reaching the sink.
 - A fault raised on a background thread once the app's last foreground thread has returned is too late. The runtime is ending the process by then, and nothing the loop does holds it.
 
-The core's tests start a child process and check its output and exit for each scenario: a fault in a turn and on another thread, the default sink, an app that marks exceptions handled, two threads at once, a fault whose text blocks or raises another, a sink that reads the fault's text once where a second read would block, a culture whose formats and name block, and a sink that throws. CI runs them on .NET 11 CoreCLR and NativeAOT on Linux, Windows and macOS. Device behavior remains unverified.
+The core's tests start a child process and check its output and exit for each scenario: a fault in a turn and on another thread, the default sink, an app that marks exceptions handled, two threads at once, a fault whose text blocks or raises another, a sink that reads the fault's text once where a second read would block, a culture whose formats and name block, a rule broken on a thread whose culture blocks, and a sink that throws. CI runs them on .NET 11 CoreCLR and NativeAOT on Linux, Windows and macOS. Device behavior remains unverified.
 
 ### After a fault
 
