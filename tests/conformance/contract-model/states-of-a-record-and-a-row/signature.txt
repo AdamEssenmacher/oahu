@@ -1,0 +1,5 @@
+oahu 1 contract ItemViewModel
+stream 0 state Item: Item
+stream 1 state Row: ItemRow
+type Item = record {Key: string}
+type ItemRow = keyed record {Key: string}

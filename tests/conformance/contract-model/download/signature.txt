@@ -1,0 +1,9 @@
+oahu 1 contract DownloadViewModel
+stream 0 state FileName: string
+stream 1 state Status: DownloadStatus
+stream 2 events Messages: string
+member 0 method Cancel()
+member 1 method SaveTo(destination: Destination)
+member 2 method Retry()
+type DownloadStatus = enum {Waiting, Running, Done, Failed}
+type Destination = record {Folder: string, Overwrite: bool}
