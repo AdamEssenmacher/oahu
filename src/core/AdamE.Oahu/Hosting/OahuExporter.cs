@@ -743,6 +743,13 @@ public abstract class OahuExporter : IDisposable
 
                 _sink!.Receive(stream, message);
             }
+            catch (Exception fault)
+            {
+                // Raised while the message is still in progress, so that its end finds the loop faulted and drops what
+                // waited. Raised after it, the end would first give the dispatcher a post for that work, and a
+                // dispatcher's TryPost is code of the app: it could have more reach the screen before the app ends.
+                _loop.RaiseFault(fault);
+            }
             finally
             {
                 // The writer goes back first: the end of the call can call the dispatcher, which is code of the app.
