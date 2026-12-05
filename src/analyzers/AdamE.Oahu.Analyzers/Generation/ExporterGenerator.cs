@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -38,13 +39,36 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     // so it is used inside the reading only and is never a step's output; the table lets it go with its compilation.
     private static readonly ConditionalWeakTable<Compilation, ValuesOf> Values = new();
 
+    private readonly Builder _build;
+    private readonly Func<ContractModel, string> _emit;
+
+    /// <summary>The generator, as the compiler makes it.</summary>
+    public ExporterGenerator()
+        : this(static (contract, values, cancellation) => ContractModelBuilder.Build(contract, values, cancellation), ExporterEmitter.Emit)
+    {
+    }
+
+    /// <summary>
+    /// The generator with a builder and an emitter of the caller's, so that a test can make either fail as a defect
+    /// in it would.
+    /// </summary>
+    internal ExporterGenerator(Builder build, Func<ContractModel, string> emit)
+    {
+        _build = build;
+        _emit = emit;
+    }
+
+    /// <summary>Reads a contract's model and its problems, as <see cref="ContractModelBuilder.Build"/> does.</summary>
+    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Builder(
+        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation);
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var readings = context.SyntaxProvider.ForAttributeWithMetadataName(
                 "AdamE.Oahu.OahuContractAttribute",
                 static (node, _) => node is InterfaceDeclarationSyntax,
-                static (attributed, cancellation) => Read(attributed, cancellation))
+                (attributed, cancellation) => Read(attributed, cancellation))
             .WithTrackingName(ReadingsStep)
             .Where(static reading => reading is not null)
             .Select(static (reading, _) => reading!);
@@ -60,8 +84,18 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (pair, _) => pair.Left.Model!)
             .WithTrackingName(ContractsStep);
 
-        context.RegisterSourceOutput(contracts, static (output, model) =>
-            output.AddSource(ExporterEmitter.HintName(model), ExporterEmitter.Emit(model)));
+        // A failure in writing one exporter is that contract's error, and the others are written.
+        context.RegisterSourceOutput(contracts, (output, model) =>
+        {
+            try
+            {
+                output.AddSource(ExporterEmitter.HintName(model), _emit(model));
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
+            }
+        });
 
         // The error for each contract with no exporter, as text. A contract with its exporter gives none, so the
         // output below has nothing to run for it.
@@ -75,37 +109,49 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         // no exporter, and that is what lets it place the error in the contract's syntax tree, where a #pragma reaches
         // it. The output that writes files is not joined to the compilation, and stays cached.
         context.RegisterSourceOutput(refusals.Combine(context.CompilationProvider), static (output, pair) =>
-            output.ReportDiagnostic(NoExporter.Report(pair.Left, pair.Right, ValuesIn(pair.Right)!, output.CancellationToken)));
+            output.ReportDiagnostic(NoExporter.Report(pair.Left, pair.Right, () => ValuesIn(pair.Right), output.CancellationToken)));
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
-    // only their text goes on.
-    private static ContractReading? Read(GeneratorAttributeSyntaxContext attributed, CancellationToken cancellation)
+    // only their text goes on. A failure in the reading is that contract's error, and the others are read.
+    private ContractReading? Read(GeneratorAttributeSyntaxContext attributed, CancellationToken cancellation)
     {
         if (attributed.TargetSymbol is not INamedTypeSymbol contract || attributed.TargetNode is not InterfaceDeclarationSyntax declaration)
             return null;
 
-        var compilation = attributed.SemanticModel.Compilation;
-        var values = ValuesIn(compilation);
-        if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract, attributed.Attributes[0].AttributeClass))
-            return null;
+        try
+        {
+            var compilation = attributed.SemanticModel.Compilation;
+            var values = ValuesIn(compilation);
+            if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract, attributed.Attributes))
+                return null;
 
-        var (model, problems) = ContractModelBuilder.Build(contract, values, cancellation);
-        return new ContractReading(
-            ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
-            model,
-            model is null ? NoExporter.Read(contract, declaration, problems, compilation, cancellation) : null);
+            var (model, problems) = _build(contract, values, cancellation);
+            return new ContractReading(
+                ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
+                model,
+                model is null ? NoExporter.Read(contract, declaration, problems, compilation, cancellation) : null);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            return new ContractReading(
+                ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
+                null,
+                NoExporter.Unread(contract, declaration, failure));
+        }
     }
 
     // Whether the declaration is the one that has the contract's first attribute. An interface declared twice, or a
     // partial one with the attribute on two of its parts, is one contract with a compiler's error, and the compiler
     // gives each of those declarations to be read. It is read at one, so that it is not taken for two contracts
     // with one native name.
-    private static bool HasFirstAttribute(InterfaceDeclarationSyntax declaration, INamedTypeSymbol contract, INamedTypeSymbol? attribute)
+    private static bool HasFirstAttribute(
+        InterfaceDeclarationSyntax declaration, INamedTypeSymbol contract, ImmutableArray<AttributeData> attributes)
     {
+        var attribute = attributes.FirstOrDefault()?.AttributeClass;
         var first = contract.GetAttributes()
-            .First(candidate => SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute))
-            .ApplicationSyntaxReference;
+            .FirstOrDefault(candidate => SymbolEqualityComparer.Default.Equals(candidate.AttributeClass, attribute))
+            ?.ApplicationSyntaxReference;
         return first is not null && first.SyntaxTree == declaration.SyntaxTree &&
             declaration.AttributeLists.Any(list => list.Span.Contains(first.Span));
     }
@@ -139,7 +185,8 @@ internal sealed record ContractReading(string NameKey, ContractModel? Model, Ref
     private const string Global = "global::";
 
     /// <summary>The interface as the compiler's errors write it, such as <c>App.IScreen</c>.</summary>
-    public string Contract => Model is not null ? Model.QualifiedName.Substring(Global.Length) : Refused!.Contract;
+    public string Contract => Model is null ? Refused!.Contract :
+        Model.QualifiedName.StartsWith(Global, StringComparison.Ordinal) ? Model.QualifiedName.Substring(Global.Length) : Model.QualifiedName;
 
     /// <summary>The contract's native name.</summary>
     public string NativeName => Model?.NativeName ?? Refused!.NativeName;

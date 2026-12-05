@@ -36,13 +36,27 @@ When a C# project references the `AdamE.Oahu` package, the package's generator w
 var exporter = new DownloadViewModelExporter(viewModel);
 ```
 
-A contract with a problem has no exporter. The analyzer reports each problem as an error, where the problem is. The generator reports one error of its own on the contract's name, `OAHU900`. That number is the generator's: it is not one of the rules of a contract. The error names the exporter that does not exist and quotes the contract's problems, each with its rule, what it is on, its file and line, and what is wrong:
+A contract with a problem has no exporter. The analyzer reports each problem as an error, where the problem is. The generator reports one error of its own on the contract's name, `OAHU900`. That number is the generator's: it is not one of the rules of a contract. The error names the exporter that does not exist and quotes the contract's problems, each with its rule, what it is on, its file and line, and what is wrong. For this contract in `Contract.cs`, whose method returns a value:
+
+```csharp
+using AdamE.Oahu;
+
+namespace App;
+
+[OahuContract]
+public interface IScreen
+{
+    int Count();
+}
+```
+
+a build prints:
 
 ```text
 Contract.cs(6,18): error OAHU900: No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU012 on method App.IScreen.Count() at Contract.cs(8,9): Method Count returns int. A method returns void or Task: publish a result through a stream.
 ```
 
-A build prints each path in full. The error quotes three problems at most and says how many more there are. Those are quoted in their turn when the first are fixed, so a build's log leads to every one. A problem of a record, union or enum that the project takes from another assembly is quoted with the place in this project that reaches it. Two contracts with one native name have no exporter either, and each has the error.
+A build prints each path in full. The error quotes three problems at most and says how many more there are. Those are quoted in their turn when the first are fixed, so a build's log leads to every one. A problem of a record, union or enum that the project takes from another assembly is quoted with the place in this project that reaches it. Two contracts with one native name have no exporter either, and each has the error. If the generator itself fails on one contract, that contract has this error too: it says that the failure is a defect in the generator and gives the failure's text, and the project's other contracts get their exporters.
 
 The generator's error is there for the build's log. The app names the exporter, so the compiler also reports that it cannot find the type, `CS0246`, wherever the app names it. When the app names the exporter in a declaration, such as the type of a field, a command-line build stops at the compiler's error and does not print what the analyzer found. It still prints the generator's error, which gives the reason. When the app names the exporter only inside a method, the build prints the analyzer's errors as well, so a problem is in the log twice: once where it is, and once on the contract. A build whose source has a syntax error prints the compiler's errors and neither of the others.
 

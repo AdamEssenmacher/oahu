@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -20,6 +21,12 @@ namespace AdamE.Oahu.Analyzers.Generation;
 /// has an error, and a field whose type is the missing exporter is one. A generator's error is printed whatever else
 /// fails, so this one is what such a build's log has, and it is written for a reader who has only the log. A contract
 /// with an exporter has no part in any of this: nothing here is made for it and nothing here is kept of it.
+/// <para>
+/// Nothing the generator runs lets an exception out. A generator that throws writes no file at all, so every
+/// exporter of the project would be gone for a failure in one contract. A failure in reading a contract, in writing
+/// its exporter or in placing this error is a defect in the generator, and is reported as this error on that contract
+/// with what there is to say, the failure's own text included.
+/// </para>
 /// </remarks>
 internal static class NoExporter
 {
@@ -60,14 +67,44 @@ internal static class NoExporter
             quoted.Add(Quote(problem, on, location));
         }
 
-        return new Refused(
+        return Of(
+            contract,
+            declaration,
+            quoted.ToImmutable(),
+            problems.Length,
+            problems.IsEmpty ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator." : null);
+    }
+
+    /// <summary>
+    /// What a reading keeps of a contract whose reading failed: its names, where its name is written, and the failure.
+    /// </summary>
+    internal static Refused Unread(INamedTypeSymbol contract, InterfaceDeclarationSyntax declaration, Exception failure) =>
+        Of(contract, declaration, default, 0, Defect("read the contract", failure));
+
+    private static Refused Of(
+        INamedTypeSymbol contract, InterfaceDeclarationSyntax declaration, EquatableArray<string> problems, int count, string? failure) =>
+        new(
             contract.ToDisplayString(),
             ContractModelBuilder.NativeName(contract.Name),
             declaration.SyntaxTree.FilePath,
             declaration.Identifier.Span.Start,
             declaration.Identifier.Span.Length,
-            quoted.ToImmutable(),
-            problems.Length);
+            problems,
+            count,
+            failure);
+
+    /// <summary>
+    /// The error for a contract whose exporter the emitter failed to write. The output that writes files has no
+    /// compilation, so the error has no place in a file.
+    /// </summary>
+    internal static Diagnostic NotWritten(ContractModel model, Exception failure)
+    {
+        const string Global = "global::";
+        var contract = model.QualifiedName.StartsWith(Global, StringComparison.Ordinal)
+            ? model.QualifiedName.Substring(Global.Length)
+            : model.QualifiedName;
+        return Diagnostic.Create(
+            Rule, Location.None, Message(contract, Exporter(model.NativeName), [], 0, Defect("wrote the exporter", failure)));
     }
 
     /// <summary>
@@ -88,7 +125,8 @@ internal static class NoExporter
             reading.Refused?.Length ?? 0,
             clashes,
             reading.Refused?.Problems ?? default,
-            (reading.Refused?.Count ?? 0) + (clashes ? 1 : 0));
+            (reading.Refused?.Count ?? 0) + (clashes ? 1 : 0),
+            reading.Refused?.Failure);
     }
 
     /// <summary>
@@ -97,60 +135,139 @@ internal static class NoExporter
     /// kept by nothing. A clash of native names is the builder's problem, asked for here with all the compilation's
     /// contracts, as the analyzer asks.
     /// </summary>
-    internal static Diagnostic Report(Refusal refusal, Compilation compilation, ContractValues values, CancellationToken cancellation)
+    /// <remarks>
+    /// It lets no exception out. If placing the error fails, the error is reported with no place and with the text
+    /// the refusal has, and says that it failed.
+    /// </remarks>
+    /// <param name="refusal">The error, as text.</param>
+    /// <param name="compilation">The compilation the error is reported to.</param>
+    /// <param name="values">Gives the compilation's values, or null when it has none. It is asked for a clash only.</param>
+    /// <param name="cancellation">Ends the report when the run is cancelled.</param>
+    /// <returns>The error.</returns>
+    internal static Diagnostic Report(Refusal refusal, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
     {
+        try
+        {
+            return Placed(refusal, compilation, values, cancellation);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            var quoted = new List<string>(Quoted + 1);
+            if (refusal.Clashes)
+                quoted.Add(UnnamedClash(refusal.Contract, null));
+
+            quoted.AddRange(refusal.Problems);
+            var failures = Defect("placed this error", failure);
+            return Diagnostic.Create(
+                Rule,
+                Location.None,
+                Message(
+                    refusal.Contract,
+                    refusal.Exporter,
+                    quoted.Take(Quoted).ToArray(),
+                    refusal.Count,
+                    refusal.Failure is null ? failures : refusal.Failure + " " + failures));
+        }
+    }
+
+    private static Diagnostic Placed(Refusal refusal, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
+    {
+        cancellation.ThrowIfCancellationRequested();
         var location = refusal.Path is null ? null : Find(refusal, compilation, cancellation);
         var quoted = new List<string>(Quoted + 1);
         if (refusal.Clashes)
         {
-            var clash = ContractModelBuilder.NativeNameClashes(values.Contracts(cancellation))
-                .FirstOrDefault(problem => problem.Symbol.ToDisplayString() == refusal.Contract)
-                ?? throw new System.InvalidOperationException(
-                    $"The generator read contract {refusal.Contract} as one of several with one native name, and the " +
-                    "builder names no such clash for it. The two compare native names by one key.");
-            var (on, at) = clash.Place((INamedTypeSymbol)clash.Symbol, compilation);
-            quoted.Add(Quote(clash, on, at));
+            var contracts = values()?.Contracts(cancellation).ToArray() ?? [];
+            var clash = ContractModelBuilder.NativeNameClashes(contracts)
+                .FirstOrDefault(problem => problem.Symbol.ToDisplayString() == refusal.Contract);
+            if (clash is { Symbol: INamedTypeSymbol contract })
+            {
+                var (on, at) = clash.Place(contract, compilation);
+                quoted.Add(Quote(clash, on, at));
 
-            // A contract with a model keeps no place, so that its reading is the same wherever an edit moves it. It is
-            // without an exporter only by a clash, and the clash is on its name, which is where this error goes.
-            location ??= at;
+                // A contract with a model keeps no place, so that its reading is the same wherever an edit moves it.
+                // It is without an exporter only by a clash, and the clash is on its name, which is where this error
+                // goes.
+                location ??= at;
+            }
+            else
+            {
+                // The pipeline found the clash by the contracts' keys, and the builder, asked with the compilation's
+                // contracts, names none for this one. The two compare by one key, so this is a defect. The contract
+                // has no exporter all the same, and the error says what is known.
+                location ??= contracts.FirstOrDefault(candidate => candidate.ToDisplayString() == refusal.Contract)?.Locations
+                    .FirstOrDefault(candidate => candidate.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree));
+                quoted.Add(UnnamedClash(refusal.Contract, location));
+            }
         }
 
         quoted.AddRange(refusal.Problems);
         return Diagnostic.Create(
             Rule,
             location ?? Location.None,
-            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count));
+            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Failure));
     }
 
-    /// <summary>The error's text. It is one line: a build log ends a message at a line's end.</summary>
-    internal static string Message(string contract, string exporter, IReadOnlyList<string> quoted, int count)
+    /// <summary>
+    /// The error's text. It is one line: a build log ends a message at a line's end. A failure of the generator's
+    /// own, when there is one, is said last.
+    /// </summary>
+    internal static string Message(string contract, string exporter, IReadOnlyList<string> quoted, int count, string? failure = null)
     {
         var text = new StringBuilder();
         text.Append("No exporter is generated for contract ").Append(contract)
             .Append(", so the type ").Append(exporter)
-            .Append(" does not exist, and that is the cause of each compiler error that names it, such as CS0246. ");
-        if (count == 1)
+            .Append(" does not exist, and that is the cause of each compiler error that names it, such as CS0246.");
+        if (count > 0)
         {
-            text.Append("The contract has 1 problem, and gets its exporter when it is fixed. Problem: ").Append(quoted[0]);
-            return text.ToString();
+            var all = count.ToString(CultureInfo.InvariantCulture);
+            if (count == 1)
+                text.Append(" The contract has 1 problem, and gets its exporter when it is fixed.");
+            else
+                text.Append(" The contract has ").Append(all).Append(" problems, and gets its exporter when they are fixed.");
+
+            for (var index = 0; index < quoted.Count; index++)
+            {
+                if (count == 1)
+                {
+                    text.Append(" Problem: ").Append(quoted[index]);
+                }
+                else
+                {
+                    text.Append(" Problem ").Append((index + 1).ToString(CultureInfo.InvariantCulture)).Append(" of ").Append(all)
+                        .Append(": ").Append(quoted[index]);
+                }
+            }
+
+            var more = count - quoted.Count;
+            if (more == 1)
+                text.Append(" The other 1 is quoted here when these are fixed: build again.");
+            else if (more > 1)
+                text.Append(" The other ").Append(more.ToString(CultureInfo.InvariantCulture)).Append(" are quoted here when these are fixed: build again.");
         }
 
-        var all = count.ToString(CultureInfo.InvariantCulture);
-        text.Append("The contract has ").Append(all).Append(" problems, and gets its exporter when they are fixed.");
-        for (var index = 0; index < quoted.Count; index++)
-        {
-            text.Append(" Problem ").Append((index + 1).ToString(CultureInfo.InvariantCulture)).Append(" of ").Append(all)
-                .Append(": ").Append(quoted[index]);
-        }
-
-        var more = count - quoted.Count;
-        if (more == 1)
-            text.Append(" The other 1 is quoted here when these are fixed: build again.");
-        else if (more > 1)
-            text.Append(" The other ").Append(more.ToString(CultureInfo.InvariantCulture)).Append(" are quoted here when these are fixed: build again.");
+        if (failure is not null)
+            text.Append(' ').Append(failure);
 
         return text.ToString();
+    }
+
+    // What the error says of a failure of the generator's own. The failure's text is last and on one line, whatever it
+    // holds.
+    private static string Defect(string doing, Exception failure) =>
+        $"The generator failed while it {doing}, which is a defect in Oahu's generator and may be no problem of the " +
+        $"contract's. The failure: {failure.GetType().Name}: {OneLine(failure.Message)}";
+
+    private static string OneLine(string text) =>
+        string.Join(" ", text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()));
+
+    // The clash as the error quotes it when the builder names none for the contract.
+    private static string UnnamedClash(string contract, Location? location)
+    {
+        var at = location is { IsInSource: true } ? $" at {Place(location)}" : "";
+        return $"{ContractRules.NativeNames} on interface {contract}{at}: The generator read this contract as one of several " +
+            "with one native name, compared ignoring letter case and underscores, and found no other contract with that " +
+            "name in the project. That is a defect in Oahu's generator, and may be no problem of the contract's.";
     }
 
     // One problem as the error quotes it: the rule, what the problem is of, where, and the builder's message. A problem
@@ -231,8 +348,16 @@ internal static class NoExporter
 /// <param name="Length">The length of the interface's name there.</param>
 /// <param name="Problems">The first of the contract's problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has.</param>
+/// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 internal sealed record Refused(
-    string Contract, string NativeName, string Path, int Start, int Length, EquatableArray<string> Problems, int Count);
+    string Contract,
+    string NativeName,
+    string Path,
+    int Start,
+    int Length,
+    EquatableArray<string> Problems,
+    int Count,
+    string? Failure);
 
 /// <summary>
 /// The error for one contract with no exporter: what its text is made of, and how to find the contract's name in the
@@ -247,6 +372,7 @@ internal sealed record Refused(
 /// <param name="Clashes">Whether another contract of the compilation has this one's native name.</param>
 /// <param name="Problems">The first of the contract's own problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has, the clash among them.</param>
+/// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 internal sealed record Refusal(
     string Contract,
     string Exporter,
@@ -255,4 +381,5 @@ internal sealed record Refusal(
     int Length,
     bool Clashes,
     EquatableArray<string> Problems,
-    int Count);
+    int Count,
+    string? Failure);

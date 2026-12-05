@@ -530,6 +530,194 @@ public sealed class NoExporterTests
                 StringComparison.Ordinal);
     }
 
+    // ---- A failure of the generator's own is one contract's error. A generator that lets an exception out writes no
+    // file at all, so every exporter of the project would be gone for it.
+
+    private const string GoodAndBad =
+        Usings + "namespace A;\n[OahuContract] public interface IGood { void Go(); }\n[OahuContract] public interface IBad { void Go(); }";
+
+    private const string Opening =
+        "No exporter is generated for contract A.IBad, so the type BadExporter does not exist, and that is the cause of " +
+        "each compiler error that names it, such as CS0246.";
+
+    [Fact]
+    public void A_failure_in_reading_one_contract_is_that_contracts_error_and_the_others_get_their_exporters()
+    {
+        var run = RunWith(
+            new ExporterGenerator(
+                (contract, values, cancellation) => contract.Name == "IBad"
+                    ? throw new InvalidOperationException("The builder\r\n  broke.")
+                    : ContractModelBuilder.Build(contract, values, cancellation),
+                ExporterEmitter.Emit),
+            GoodAndBad);
+
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
+        Assert.Equal("IBad", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(
+            Opening + " The generator failed while it read the contract, which is a defect in Oahu's generator and may be " +
+            "no problem of the contract's. The failure: InvalidOperationException: The builder broke.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void A_failure_in_writing_one_exporter_is_that_contracts_error_and_the_others_get_their_exporters()
+    {
+        var run = RunWith(
+            new ExporterGenerator(
+                (contract, values, cancellation) => ContractModelBuilder.Build(contract, values, cancellation),
+                model => model.NativeName == "Bad" ? throw new InvalidOperationException("The emitter\nbroke.") : ExporterEmitter.Emit(model)),
+            GoodAndBad);
+
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
+        Assert.Equal(Location.None, error.Location);
+        Assert.Equal(
+            Opening + " The generator failed while it wrote the exporter, which is a defect in Oahu's generator and may be " +
+            "no problem of the contract's. The failure: InvalidOperationException: The emitter broke.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
+    public void A_reading_with_no_model_and_no_problem_is_that_contracts_error_and_says_so()
+    {
+        var run = RunWith(
+            new ExporterGenerator(
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, []) : ContractModelBuilder.Build(contract, values, cancellation),
+                ExporterEmitter.Emit),
+            GoodAndBad);
+
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal("IBad", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(
+            Opening + " The contract's reading gave no model and named no problem, which is a defect in Oahu's generator.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A cancelled run is not a failure: it is the compiler's to end, and nothing reports it as a contract's error.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_cancelled_reading_or_writing_is_not_reported_as_a_contracts_error(bool reading)
+    {
+        var generator = new ExporterGenerator(
+            (contract, values, cancellation) => reading ? throw new OperationCanceledException() : ContractModelBuilder.Build(contract, values, cancellation),
+            model => throw new OperationCanceledException());
+        var compilation = GeneratorCompilations.Create(GoodAndBad);
+        var driver = CSharpGeneratorDriver.Create(
+                [generator.AsSourceGenerator()], parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options)
+            .RunGeneratorsAndUpdateCompilation(compilation, out _, out var diagnostics, TestContext.Current.CancellationToken);
+
+        Assert.IsType<OperationCanceledException>(driver.GetRunResult().Results.Single().Exception);
+        Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == NoExporter.Id);
+    }
+
+    // The pipeline finds a clash by the contracts' keys, and the report asks the builder for its text. This makes the
+    // two disagree: a refusal that says the contract clashes, in a compilation where it is alone.
+    [Fact]
+    public void A_clash_the_builder_does_not_name_is_reported_with_what_is_known_and_says_that_it_is_a_defect()
+    {
+        var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
+        var values = ContractValues.Create(compilation)!;
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, 0, 0, Clashes: true, default, 1, null);
+        const string Says =
+            "The generator read this contract as one of several with one native name, compared ignoring letter case and " +
+            "underscores, and found no other contract with that name in the project. That is a defect in Oahu's generator, " +
+            "and may be no problem of the contract's.";
+
+        var error = NoExporter.Report(refusal, compilation, () => values, TestContext.Current.CancellationToken);
+
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
+        Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(
+            "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
+            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter " +
+            "when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + Says,
+            error.GetMessage(CultureInfo.InvariantCulture));
+
+        // Without the compilation's values, or for a contract the compilation does not have, the error has no place.
+        foreach (var (unplaced, given) in new[] { (refusal, (ContractValues?)null), (refusal with { Contract = "B.IMissing" }, values) })
+        {
+            error = NoExporter.Report(unplaced, compilation, () => given, TestContext.Current.CancellationToken);
+            Assert.Equal(Location.None, error.Location);
+            Assert.EndsWith($" Problem: OAHU043 on interface {unplaced.Contract}: " + Says, error.GetMessage(CultureInfo.InvariantCulture));
+        }
+
+        // A contract with problems of its own has the error where it was read, and its problems after the clash.
+        var name = compilation.SyntaxTrees.Single().GetRoot(TestContext.Current.CancellationToken)
+            .DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier.Span;
+        error = NoExporter.Report(
+            refusal with { Path = "Source0.cs", Start = name.Start, Length = name.Length, Problems = ImmutableArray.Create("First."), Count = 2 },
+            compilation,
+            () => values,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(name, error.Location.SourceSpan);
+        Assert.EndsWith(" Problem 1 of 2: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + Says + " Problem 2 of 2: First.", error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Placing the error fails here: the refusal says its contract's name starts before its file does.
+    [Fact]
+    public void A_failure_in_placing_the_error_reports_it_with_no_place_and_the_text_it_has()
+    {
+        var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
+        var refusal = new Refusal(
+            "A.IScreen", "ScreenExporter", "Source0.cs", -1, 7, Clashes: true, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
+
+        var error = NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), TestContext.Current.CancellationToken);
+
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
+        Assert.Equal(Location.None, error.Location);
+        var text = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith(
+            "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
+            "cause of each compiler error that names it, such as CS0246. The contract has 3 problems, and gets its exporter " +
+            "when they are fixed. Problem 1 of 3: OAHU043 on interface A.IScreen: The generator read this contract as one of ",
+            text);
+        Assert.Contains(
+            " Problem 2 of 3: First. Problem 3 of 3: Second. The reading failed. The generator failed while it placed this " +
+            "error, which is a defect in Oahu's generator and may be no problem of the contract's. The failure: " +
+            "ArgumentOutOfRangeException: ",
+            text);
+        Assert.DoesNotContain('\n', text);
+
+        // The same when it is the compilation's values that fail.
+        error = NoExporter.Report(
+            refusal with { Start = 0, Problems = default, Count = 1, Failure = null },
+            compilation,
+            () => throw new InvalidOperationException("No values."),
+            TestContext.Current.CancellationToken);
+        Assert.Equal(Location.None, error.Location);
+        Assert.EndsWith(
+            " and may be no problem of the contract's. The generator failed while it placed this error, which is a defect in " +
+            "Oahu's generator and may be no problem of the contract's. The failure: InvalidOperationException: No values.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A cancelled report is the compiler's to end.
+    [Fact]
+    public void A_cancelled_report_is_not_turned_into_an_error()
+    {
+        var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, 0, 0, Clashes: true, default, 1, null);
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));
+    }
+
+    private static Generated RunWith(ExporterGenerator generator, params string[] sources)
+    {
+        var compilation = GeneratorCompilations.Create(sources);
+        return Generated.Run(
+            compilation,
+            CSharpGeneratorDriver.Create(
+                [generator.AsSourceGenerator()],
+                parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
+                driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true)));
+    }
+
     // The compilation's contracts, as the analyzer lists them: an interface declared twice is one of them once.
     private static List<INamedTypeSymbol> Contracts(CSharpCompilation compilation) =>
         ContractValues.Create(compilation) is { } values ? [.. values.Contracts(TestContext.Current.CancellationToken)] : [];

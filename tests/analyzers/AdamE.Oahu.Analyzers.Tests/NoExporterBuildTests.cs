@@ -17,17 +17,9 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </remarks>
 public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds builds) : IClassFixture<NoExporterBuildTests.Builds>
 {
-    private const string Contract = """
-        using AdamE.Oahu;
-
-        namespace App;
-
-        [OahuContract]
-        public interface IScreen
-        {
-            int Count();
-        }
-        """;
+    // The contract is the contracts page's own: the one its example of the error is for. Every build here is of it.
+    private static readonly string Page = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Docs", "contracts.md"));
+    private static readonly string Contract = Fenced("csharp", "public interface IScreen");
 
     // The app holds its exporter in a field: the ordinary way, and a declaration that names the missing type.
     private const string HeldInAField = """
@@ -117,6 +109,34 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         Assert.True(build.ExitCode == 0, build.Output);
         Assert.Empty(build.Errors);
     }
+
+    // The page shows the error as a build prints it, with each path cut to the file's name. So the page cannot say
+    // one thing and the generator another.
+    [Fact]
+    public async Task The_contracts_page_shows_the_error_as_the_build_prints_it_for_the_pages_contract()
+    {
+        Assert.Contains("int Count();", Contract);
+        var build = await builds.Of("field");
+        var error = Assert.Single(build.Errors, error => error.Id == NoExporter.Id);
+        var folder = Path.GetDirectoryName(error.File) + Path.DirectorySeparatorChar;
+
+        Assert.Equal(
+            Fenced("text", $"error {NoExporter.Id}:"),
+            $"{error.File}({error.Line},{error.Column}): error {error.Id}: {error.Message}".Replace(folder, "", StringComparison.Ordinal));
+    }
+
+    // The one fenced block of the page in that language that has the text, without its fence.
+    private static string Fenced(string language, string having)
+    {
+        var blocks = FencedBlock().Matches(Page)
+            .Where(block => block.Groups["language"].Value == language && block.Groups["body"].Value.Contains(having, StringComparison.Ordinal))
+            .Select(block => block.Groups["body"].Value.ReplaceLineEndings("\n").TrimEnd('\n'))
+            .ToArray();
+        return Assert.Single(blocks);
+    }
+
+    [GeneratedRegex(@"^```(?<language>\w+)\r?\n(?<body>.*?)^```\r?$", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex FencedBlock();
 
     // The generator's error is on the contract's name, and its text has the problem's rule, what it is on, its file and
     // line, and the builder's message: a reader of the log needs no editor and no second build.
