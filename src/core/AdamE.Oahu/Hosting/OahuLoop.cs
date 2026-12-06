@@ -182,6 +182,10 @@ public sealed class OahuLoop : IDisposable
     // since the loop's thread may run what a worker posted before the worker's TryPost returns. The loop's thread only.
     private bool _insideTryPost;
 
+    // What runs once what is being delivered now has reached the screen, each with what the loop calls in its place
+    // when it drops it, as WhenDelivered says. The loop's thread only.
+    private List<(Action Run, Action Dropped)>? _whenDelivered;
+
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
@@ -379,6 +383,12 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
+    /// Whether the loop was disposed or has stopped: it delivers nothing more, and a turn that is running ends after
+    /// the entry it is running. A loop that is only faulted is neither. Any thread.
+    /// </summary>
+    internal bool IsDisposedOrStopped => Is(Disposed | Stopped);
+
+    /// <summary>
     /// How the loop ends the process itself, when the sink threw as it handled a fault or handling it went wrong in a way
     /// it does not expect: <see cref="Environment.FailFast(string)"/>. Only the core's tests replace it, to see that it
     /// was called.
@@ -537,8 +547,10 @@ public sealed class OahuLoop : IDisposable
     /// that what the call changed has reached the native side when it returns.
     /// </summary>
     /// <remarks>
-    /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
-    /// pass: none of it ran inside the call. A turn is posted too, if entries are still queued.
+    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
+    /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
+    /// ran inside the call. A turn is posted too, if entries are still queued.
     /// </remarks>
     /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
@@ -550,20 +562,93 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            if (--_nativeCalls == 0 && !_turnRunning)
-                ReleaseDeferred();
+            try
+            {
+                // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop
+                // posts when the message's call ends, and the actions wait for that turn's end.
+                if (drain && !_turnRunning && _whenDelivered is not null)
+                {
+                    // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn.
+                    // They throw nothing, as WhenDelivered requires. Should one throw all the same, as for want of
+                    // memory, the run still ends and the call is still counted out, so the loop is not left in a run
+                    // that holds every later turn and all posted work back for good.
+                    _turnRunning = true;
+                    try
+                    {
+                        RunWhenDelivered();
+                    }
+                    finally
+                    {
+                        _turnRunning = false;
+                    }
+                }
+            }
+            finally
+            {
+                if (--_nativeCalls == 0 && !_turnRunning)
+                    ReleaseDeferred();
+            }
         }
     }
 
-    // Once the last native call has ended outside a run: posts a turn for entries still queued, as a posted turn that
-    // arrived while value code ran delivered none of them, then posts again the work the dispatcher reached meanwhile.
-    // On a loop that has ended, drops them all.
+    /// <summary>
+    /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
+    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain. A
+    /// message handed out outside a run has no drain, so inside one the action waits for the end of the turn the loop
+    /// posts when the message's call ends. The loop's thread only, inside a turn or a native call.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The actions are the last phase of the delivery, and run before it has ended: before the turn has, or before the
+    /// outermost native call has, as a run of their own. So what the dispatcher reaches while they run, as in a nested
+    /// run loop their code pumps, waits as it does inside any run. Posted work is posted again once they have run, and
+    /// entries they queue are delivered in a turn the loop then posts. Nothing that the dispatcher reaches while they run
+    /// is delivered before they have seen what the delivery left.
+    /// </para>
+    /// <para>
+    /// The actions run in the order given, each once. An action must not throw: it raises what goes wrong as a fault
+    /// itself. One given while they run waits for the next such point, which the turn the loop then posts reaches.
+    /// </para>
+    /// <para>
+    /// A loop that ends drops the actions that have not run, where it drops its queue: no delivery is left for them
+    /// to wait for, and the loop must not keep what they belong to. It calls <paramref name="dropped"/> for each
+    /// then, once, on its own thread, so that what an action belongs to keeps nothing for a run that will not come.
+    /// The loop drops its work inside a turn, a source's operation or a source's binding lock, so
+    /// <paramref name="dropped"/> is Oahu's own code, runs none of the app's, and does not throw. An action that
+    /// runs looks for itself whether the loop still takes work.
+    /// </para>
+    /// </remarks>
+    /// <param name="action">What runs once the delivery has reached the screen.</param>
+    /// <param name="dropped">What the loop calls in its place when it ends first.</param>
+    internal void WhenDelivered(Action action, Action dropped)
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        (_whenDelivered ??= []).Add((action, dropped));
+    }
+
+    // Runs the actions given to WhenDelivered. The caller has a run in progress.
+    private void RunWhenDelivered()
+    {
+        Debug.Assert(_turnRunning, "The actions run before the delivery has ended.");
+        if (_whenDelivered is not { } actions)
+            return;
+
+        _whenDelivered = null;
+        foreach (var (run, _) in actions)
+            run();
+    }
+
+    // Once a run or the last native call has ended: posts a turn for entries still queued, as a posted turn that
+    // arrived while value code ran delivered none of them, and for actions given to WhenDelivered that have not run,
+    // as those given while the last phase ran or during a message handed out outside a run. Then posts again the work
+    // the dispatcher reached meanwhile. On a loop that has ended, drops them all.
     private void ReleaseDeferred()
     {
         if (DropWorkIfEnded())
             return;
 
-        if (_queue.Count > 0)
+        if (_queue.Count > 0 || _whenDelivered is not null)
             PostTurn();
         PostWaiting();
     }
@@ -808,8 +893,9 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The loop's thread only, on a loop that takes no more work. It is what that thread does wherever it finds the
-    // loop ended: it drops the waiting work and the queue, and has Oahu's own sources drop what they hold for the
-    // loop. A run in progress on a loop that is only faulted keeps the queue, which RunTurn still finishes.
+    // loop ended: it drops the waiting work, the queue and what waits for a delivery to reach the screen, and has
+    // Oahu's own sources drop what they hold for the loop. A run in progress on a loop that is only faulted keeps the
+    // queue, which RunTurn still finishes, and what waits for the end of that run.
     //
     // It runs none of the app's code, and no code of a state that is not Oahu's own, so it is safe inside a turn, a
     // source's operation or a source's binding lock.
@@ -817,7 +903,18 @@ public sealed class OahuLoop : IDisposable
     {
         _waiting.Clear();
         if (!_turnRunning || Is(Disposed | Stopped))
+        {
             DropEntries();
+
+            // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
+            // has ended must not keep them, and the exporter must not keep what it held for them.
+            if (_whenDelivered is { } waiting)
+            {
+                _whenDelivered = null;
+                foreach (var (_, dropped) in waiting)
+                    dropped();
+            }
+        }
 
         if (_dropOnEnd is { } drops)
         {
@@ -1039,17 +1136,35 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            _turnRunning = false;
-            _countKeyedListOperations = counted;
-            DeliveryLimitExceeded = false;
-            DropWorkIfEnded();
-
-            // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
-            // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
-            // call is in progress the work goes on waiting, for the outermost call's return.
-            if (_nativeCalls == 0)
-                PostWaiting();
+            // The last phase of the delivery, while the run is still in progress. Inside a native call it waits for
+            // the outermost call's return. An action that throws all the same, against WhenDelivered's rule, still
+            // lets the run end below, as in the native call's exit.
+            try
+            {
+                if (_nativeCalls == 0)
+                    RunWhenDelivered();
+            }
+            finally
+            {
+                EndTurn(counted);
+            }
         }
+    }
+
+    // The end of a run: it is no longer in progress, what it dropped and released is done, and the work the dispatcher
+    // reached during it is posted again.
+    private void EndTurn(bool counted)
+    {
+        _turnRunning = false;
+        _countKeyedListOperations = counted;
+        DeliveryLimitExceeded = false;
+        DropWorkIfEnded();
+
+        // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later pass.
+        // Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native call is in
+        // progress the work goes on waiting, for the outermost call's return.
+        if (_nativeCalls == 0)
+            ReleaseDeferred();
     }
 
     /// <summary>The end of value code that <see cref="EnterValueCode"/> started.</summary>

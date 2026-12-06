@@ -161,7 +161,7 @@ public sealed class ExporterMemberTests
 
     [Theory]
     [InlineData(CallsNothing, "CallMember called no method for member 6: the contract has no member with that number, or the exporter called nothing for it.")]
-    [InlineData(CallsTwice, "CallMember called a second method for one member. It calls Call or CallTask once for each member.")]
+    [InlineData(CallsTwice, "CallMember called a second method for one member. It calls Call, CallTask or CallEdit once for each member.")]
     public void An_exporter_that_calls_no_method_or_two_for_a_member_is_a_fault(int member, string message)
     {
         using var host = new LoopHarness();
@@ -191,7 +191,7 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(CallsTwice, NoValue);
 
         Assert.Equal(
-            "CallMember called a second method for one member. It calls Call or CallTask once for each member.",
+            "CallMember called a second method for one member. It calls Call, CallTask or CallEdit once for each member.",
             Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
         Assert.Equal([nameof(ViewModel.Increment), nameof(ViewModel.Add)], screen.ViewModel.Calls);
 
@@ -239,7 +239,7 @@ public sealed class ExporterMemberTests
         // fault, so the caller is told where it may call from.
         var thrown = Assert.Throws<InvalidOperationException>(exporter.CallOutside);
 
-        Assert.Equal("Call and CallTask are called from CallMember only.", thrown.Message);
+        Assert.Equal("Call, CallTask and CallEdit are called from CallMember only.", thrown.Message);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -254,7 +254,7 @@ public sealed class ExporterMemberTests
         // Not a fault, and not Oahu's type for one: no call from the native side is in progress, so it goes to the code
         // that called.
         Assert.IsNotType<OahuFaultException>(thrown);
-        Assert.Equal("Call and CallTask are called from CallMember only.", thrown.Message);
+        Assert.Equal("Call, CallTask and CallEdit are called from CallMember only.", thrown.Message);
         Assert.Empty(screen.ViewModel.Calls);
         Assert.Empty(host.Sink.Faults);
     }

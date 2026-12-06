@@ -75,6 +75,8 @@ public sealed class FaultCallOutTests
         "the failure sink",
         "a token's callback in an exporter's dispose",
         "the failure sink as a token's callback fails in an exporter's dispose",
+        "an editable's Edit",
+        "an editable's Current in the check of its settlement",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's TryPost as the end of a message handed out posts a turn again",
@@ -744,6 +746,29 @@ public sealed class FaultCallOutTests
                     finished = () =>
                     {
                         Assert.Equal(0, exporter.SubscribedCount);
+                        Assert.Empty(host.Failures.Failures);
+                    };
+                    break;
+                }
+
+            case "an editable's Edit":
+            case "an editable's Current in the check of its settlement":
+                {
+                    var editable = new EditableState(1);
+                    var exporter = new Streams(editable) { Editable = editable };
+                    exporter.Connect(new CallbackSink(() => received++));
+                    exporter.Subscribe(0);
+                    if (site == "an editable's Edit")
+                        editable.Editing = scene.FaultAndPump;
+                    else
+                        editable.Edited = () => editable.Reading = scene.FaultAndPump;
+                    other = exporter;
+                    operation = () => exporter.Run(3, [4]);
+                    finished = () =>
+                    {
+                        // Proposed, settled and delivered, inside the call.
+                        Assert.Equal(2, editable.Current);
+                        Assert.Equal(2, received);
                         Assert.Empty(host.Failures.Failures);
                     };
                     break;
@@ -1461,6 +1486,52 @@ public sealed class FaultCallOutTests
         }
     }
 
+    // An editable that is not Oahu's own, which delivers an edit at once, and whose code runs what the test gives it.
+    private sealed class EditableState(int value) : IOahuEditable<int>
+    {
+        private readonly List<IObserver<int>> _observers = [];
+        private int _value = value;
+
+        /// <summary>Runs inside <see cref="Edit"/>, before the value changes.</summary>
+        public Action? Editing { get; set; }
+
+        /// <summary>Runs at the end of <see cref="Edit"/>.</summary>
+        public Action? Edited { get; set; }
+
+        /// <summary>Runs inside <see cref="Current"/>.</summary>
+        public Action? Reading { get; set; }
+
+        public int Current
+        {
+            get
+            {
+                Reading?.Invoke();
+                return _value;
+            }
+        }
+
+        public void Edit(int value)
+        {
+            Editing?.Invoke();
+            _value = value;
+            foreach (var observer in _observers.ToArray())
+                observer.OnNext(value);
+            Edited?.Invoke();
+        }
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            _observers.Add(observer);
+            observer.OnNext(_value);
+            return new Subscription(this, observer);
+        }
+
+        private sealed class Subscription(EditableState state, IObserver<int> observer) : IDisposable
+        {
+            public void Dispose() => state._observers.Remove(observer);
+        }
+    }
+
     // A value whose comparison runs what the test gives it.
     private sealed class Touchy(int number, Action? comparing = null) : IEquatable<Touchy>
     {
@@ -1547,6 +1618,9 @@ public sealed class FaultCallOutTests
         /// <summary>The method that member 2 calls, with the screen's token.</summary>
         public Func<CancellationToken, Task>? TaskMethod { get; set; }
 
+        /// <summary>The editable that member 3 edits: stream 0.</summary>
+        public IOahuEditable<int>? Editable { get; set; }
+
         /// <summary>How many times a method ran.</summary>
         public int Ran { get; private set; }
 
@@ -1573,6 +1647,9 @@ public sealed class FaultCallOutTests
                         Ran++;
                         return TaskMethod!(token);
                     });
+                    break;
+                case 3:
+                    CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), 0, Editable!);
                     break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.

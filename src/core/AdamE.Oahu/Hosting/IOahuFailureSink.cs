@@ -1,7 +1,7 @@
 namespace AdamE.Oahu.Hosting;
 
 /// <summary>
-/// Where an <see cref="OahuLoop"/> reports a failure: a method the screen called that threw, or whose
+/// Where an <see cref="OahuLoop"/> reports a failure: a method or an edit the screen called that threw, a method whose
 /// <see cref="Task"/> failed or was cancelled, or a callback on the screen's token that threw as the screen closed. A
 /// failure does not end the app.
 /// </summary>
@@ -23,8 +23,8 @@ public interface IOahuFailureSink
     /// <remarks>
     /// <para>
     /// The loop calls it on its own thread, the UI thread, once for each failure: inside the call from the native side
-    /// when the method threw or its <see cref="Task"/> had already ended when it returned, and otherwise in a later
-    /// pass of the run loop, after the <see cref="Task"/> has ended. For a callback on the screen's token, it is
+    /// when the method or the edit threw, or the method's <see cref="Task"/> had already ended when it returned, and
+    /// otherwise in a later pass of the run loop, after the <see cref="Task"/> has ended. For a callback on the screen's token, it is
     /// inside <see cref="OahuExporter.Dispose()"/>.
     /// </para>
     /// <para>
@@ -32,12 +32,12 @@ public interface IOahuFailureSink
     /// </para>
     /// </remarks>
     /// <param name="exception">
-    /// What the method threw, or what awaiting its <see cref="Task"/> throws: for a <see cref="Task"/> that failed with
-    /// several exceptions, the first of them. A fault the loop has already reported, which the method let go, is not a
-    /// failure, so the first exception that is not one is reported instead, if there is one. Once the screen's token is
-    /// cancelled, for a method that takes it, the same holds for an <see cref="OperationCanceledException"/>. Or what a
-    /// callback registered on the screen's token threw when the exporter was disposed, as
-    /// <see cref="OahuExporter.Dispose()"/> says.
+    /// What the method or the edit threw, or what awaiting the method's <see cref="Task"/> throws: for a
+    /// <see cref="Task"/> that failed with several exceptions, the first of them. A fault the loop has already
+    /// reported, which the method let go, is not a failure, so the first exception that is not one is reported instead,
+    /// if there is one. Once the screen's token is cancelled, for a method that takes it, the same holds for an
+    /// <see cref="OperationCanceledException"/>. Or what a callback registered on the screen's token threw when the
+    /// exporter was disposed, as <see cref="OahuExporter.Dispose()"/> says.
     /// </param>
     void ReportFailure(Exception exception);
 }
