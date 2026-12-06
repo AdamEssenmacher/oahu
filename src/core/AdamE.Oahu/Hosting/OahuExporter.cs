@@ -250,8 +250,11 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// The host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
-    /// cancelled, here, on this thread: what is registered on it runs before this returns. A second call does nothing.
-    /// A call on another thread, or while code that reads or writes a value is running, is a fault and ends nothing.
+    /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, unless it
+    /// was registered to run in another <see cref="SynchronizationContext"/>, which .NET then runs it through while
+    /// this waits. A call on another thread, while code that reads or writes a value is running, or from inside the
+    /// dispatcher's <see cref="IOahuDispatcher.TryPost"/> on this thread, is a fault and ends nothing, and so is a
+    /// second call made there. A second call made where a call is allowed does nothing.
     /// </para>
     /// <para>
     /// What a callback registered on the token throws is a failure, as it is when a method throws: every callback
@@ -268,9 +271,7 @@ public abstract class OahuExporter : IDisposable
     /// </remarks>
     public void Dispose()
     {
-        if (_disposed)
-            return;
-
+        // First, as every way in does: a second call is checked as the first was.
         try
         {
             _loop.CheckExporterCall(OffThreadMessage);
@@ -280,6 +281,9 @@ public abstract class OahuExporter : IDisposable
             // Reported by the check.
             return;
         }
+
+        if (_disposed)
+            return;
 
         GC.SuppressFinalize(this);
         _disposed = true;
@@ -381,13 +385,15 @@ public abstract class OahuExporter : IDisposable
     protected abstract void CallMember(int member, ReadOnlySpan<byte> argument);
 
     /// <summary>Calls a method that takes no value and returns nothing.</summary>
-    /// <remarks>Called from <see cref="CallMember"/> only. What the method throws is a failure.</remarks>
+    /// <remarks>
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="method"/> is a fault that names the member.
+    /// What the method throws is a failure.
+    /// </remarks>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it: it must have no bytes.</param>
     /// <param name="method">Calls the view model's method.</param>
     protected void Call(ReadOnlySpan<byte> argument, Action method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        StartCall(argument);
+        StartCall(argument, method, nameof(Call));
         try
         {
             method();
@@ -400,8 +406,9 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Calls a method that takes a value and returns nothing.</summary>
     /// <remarks>
-    /// Called from <see cref="CallMember"/> only. A value that does not read is a fault, and the method is not called.
-    /// What the method throws is a failure.
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="read"/> or <paramref name="method"/> is a
+    /// fault that names the member. A value that does not read is a fault, and the method is not called. What the
+    /// method throws is a failure.
     /// </remarks>
     /// <typeparam name="T">The type of the method's value.</typeparam>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it.</param>
@@ -409,8 +416,7 @@ public abstract class OahuExporter : IDisposable
     /// <param name="method">Calls the view model's method with the value.</param>
     protected void Call<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Action<T> method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        var value = StartCall(argument, read);
+        var value = StartCall(argument, read, method, nameof(Call));
         try
         {
             method(value);
@@ -423,15 +429,15 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Calls a method that takes no value and returns a <see cref="Task"/>.</summary>
     /// <remarks>
-    /// Called from <see cref="CallMember"/> only. What the method throws, and a <see cref="Task"/> that fails or is
-    /// cancelled, is a failure. A <see cref="Task"/> that is null is a fault.
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="method"/> is a fault that names the member.
+    /// What the method throws, and a <see cref="Task"/> that fails or is cancelled, is a failure. A <see cref="Task"/>
+    /// that is null is a fault.
     /// </remarks>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it: it must have no bytes.</param>
     /// <param name="method">Calls the view model's method.</param>
     protected void CallTask(ReadOnlySpan<byte> argument, Func<Task> method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        StartCall(argument);
+        StartCall(argument, method, nameof(CallTask));
         Task? task;
         try
         {
@@ -448,9 +454,10 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>Calls a method that takes a value and returns a <see cref="Task"/>.</summary>
     /// <remarks>
-    /// Called from <see cref="CallMember"/> only. A value that does not read is a fault, and the method is not called.
-    /// What the method throws, and a <see cref="Task"/> that fails or is cancelled, is a failure. A
-    /// <see cref="Task"/> that is null is a fault.
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="read"/> or <paramref name="method"/> is a
+    /// fault that names the member. A value that does not read is a fault, and the method is not called. What the
+    /// method throws, and a <see cref="Task"/> that fails or is cancelled, is a failure. A <see cref="Task"/> that is
+    /// null is a fault.
     /// </remarks>
     /// <typeparam name="T">The type of the method's value.</typeparam>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it.</param>
@@ -458,8 +465,7 @@ public abstract class OahuExporter : IDisposable
     /// <param name="method">Calls the view model's method with the value.</param>
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, Task> method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        var value = StartCall(argument, read);
+        var value = StartCall(argument, read, method, nameof(CallTask));
         Task? task;
         try
         {
@@ -479,17 +485,16 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="Task"/>.
     /// </summary>
     /// <remarks>
-    /// Called from <see cref="CallMember"/> only. The token is cancelled when the exporter is disposed. What the method
-    /// throws, and a <see cref="Task"/> that fails or is cancelled, is a failure, except an
-    /// <see cref="OperationCanceledException"/> once the token is cancelled. A <see cref="Task"/> that is null is a
-    /// fault.
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="method"/> is a fault that names the member.
+    /// The token is cancelled when the exporter is disposed. What the method throws, and a <see cref="Task"/> that
+    /// fails or is cancelled, is a failure, except an <see cref="OperationCanceledException"/> once the token is
+    /// cancelled. A <see cref="Task"/> that is null is a fault.
     /// </remarks>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it: it must have no bytes.</param>
     /// <param name="method">Calls the view model's method with the token.</param>
     protected void CallTask(ReadOnlySpan<byte> argument, Func<CancellationToken, Task> method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        StartCall(argument);
+        StartCall(argument, method, nameof(CallTask));
         var closing = Closing();
         Task? task;
         try
@@ -510,10 +515,11 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="Task"/>.
     /// </summary>
     /// <remarks>
-    /// Called from <see cref="CallMember"/> only. A value that does not read is a fault, and the method is not called.
-    /// The token is cancelled when the exporter is disposed. What the method throws, and a <see cref="Task"/> that
-    /// fails or is cancelled, is a failure, except an <see cref="OperationCanceledException"/> once the token is
-    /// cancelled. A <see cref="Task"/> that is null is a fault.
+    /// Called from <see cref="CallMember"/> only. A null <paramref name="read"/> or <paramref name="method"/> is a
+    /// fault that names the member. A value that does not read is a fault, and the method is not called. The token is
+    /// cancelled when the exporter is disposed. What the method throws, and a <see cref="Task"/> that fails or is
+    /// cancelled, is a failure, except an <see cref="OperationCanceledException"/> once the token is cancelled. A
+    /// <see cref="Task"/> that is null is a fault.
     /// </remarks>
     /// <typeparam name="T">The type of the method's value.</typeparam>
     /// <param name="argument">The argument, as <see cref="CallMember"/> received it.</param>
@@ -521,8 +527,7 @@ public abstract class OahuExporter : IDisposable
     /// <param name="method">Calls the view model's method with the value and the token.</param>
     protected void CallTask<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read, Func<T, CancellationToken, Task> method)
     {
-        ArgumentNullException.ThrowIfNull(method);
-        var value = StartCall(argument, read);
+        var value = StartCall(argument, read, method, nameof(CallTask));
         var closing = Closing();
         Task? task;
         try
@@ -538,10 +543,14 @@ public abstract class OahuExporter : IDisposable
         Observe(task, closing);
     }
 
-    // Checks that a method is called from CallMember, once, and that a method that takes no value was sent none.
-    private void StartCall(ReadOnlySpan<byte> argument)
+    // Checks that a method is called from CallMember, once, that it was given one, and that a method that takes no
+    // value was sent none.
+    private void StartCall(ReadOnlySpan<byte> argument, Delegate? method, string helper)
     {
         StartCall();
+        if (method is null)
+            throw NoMethod(helper);
+
         try
         {
             new OahuReader(argument).EnsureEnd();
@@ -552,11 +561,15 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    // Checks as above, then reads the whole argument as the method's value.
-    private T StartCall<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T> read)
+    // Checks as above, and that it was given a reader, then reads the whole argument as the method's value.
+    private T StartCall<T>(ReadOnlySpan<byte> argument, OahuReadFunc<T>? read, Delegate? method, string helper)
     {
-        ArgumentNullException.ThrowIfNull(read);
         StartCall();
+        if (read is null)
+            throw NoReader(helper);
+        if (method is null)
+            throw NoMethod(helper);
+
         try
         {
             var reader = new OahuReader(argument);
@@ -582,6 +595,8 @@ public abstract class OahuExporter : IDisposable
             $"Member {Number(_member)}'s argument is not its value in the wire format: {notTheValue.Message}",
             notTheValue);
 
+    // Inside CallMember, a fault Run raises, and outside it an exception for the code that called. Before anything
+    // else is checked, so that outside CallMember the caller is told that.
     private void StartCall()
     {
         switch (_call)
@@ -683,6 +698,14 @@ public abstract class OahuExporter : IDisposable
 
     private static OahuFaultException NoWriter(int stream, string method) =>
         new($"Stream {Number(stream)} has no writer: the exporter gave {method} a null one.");
+
+    // The faults for a null given to Call or CallTask, for the same reason. They are thrown inside CallMember, where
+    // Run raises them.
+    private OahuFaultException NoMethod(string helper) =>
+        new($"Member {Number(_member)} has no method: the exporter gave {helper} a null one.");
+
+    private OahuFaultException NoReader(string helper) =>
+        new($"Member {Number(_member)} has no argument reader: the exporter gave {helper} a null one.");
 
     // A number as a fault's message shows it, written without the app's culture. The native side sends the number,
     // so it can be negative, and .NET formats a negative number with the current culture's sign. Reading the culture
