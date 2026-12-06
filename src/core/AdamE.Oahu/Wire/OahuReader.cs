@@ -148,7 +148,7 @@ public ref struct OahuReader
     /// </exception>
     public int ReadIndex(int count)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+        ArgumentRange.ThrowIfLessThan(count, 1);
 
         var start = _offset;
         var value = ReadVarUInt();
