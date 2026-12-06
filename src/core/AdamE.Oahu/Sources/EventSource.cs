@@ -151,7 +151,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="hold"/> is zero or negative.</exception>
     public EventSource(int hold)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(hold);
+        ArgumentRange.ThrowIfNegativeOrZero(hold);
         _capacity = hold;
         _held = new Queue<T>();
     }
