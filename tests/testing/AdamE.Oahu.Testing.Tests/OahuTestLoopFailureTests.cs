@@ -173,7 +173,7 @@ public sealed class OahuTestLoopFailureTests
         public Task Load() => Pending.Task;
     }
 
-    private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter
+    private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter("ScreenViewModel", 0x53435245454E564DUL)
     {
         protected override IDisposable? OpenStream(int stream) => null;
 
