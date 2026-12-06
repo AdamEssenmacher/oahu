@@ -94,7 +94,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 
 | ID | Rule |
 | --- | --- |
-| `OAHU004` | A contract is not generic. |
+| `OAHU004` | A contract is not generic, nor declared in a generic type. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
