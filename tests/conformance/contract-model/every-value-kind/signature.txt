@@ -1,0 +1,9 @@
+oahu 1 contract KindsViewModel
+stream 0 state All: Everything
+stream 1 events Pinged: unit
+stream 2 state Origin: Point?
+stream 3 state Level: Level?
+member 0 method Set(values: list<Everything?>?)
+type Everything = record {Flag: bool, Count: int, Total: long, Ratio: double, Text: string, At: instant, Lasts: duration, Tint: color, MaybeCount: int?, MaybeText: string?, Numbers: list<int>, MaybeTexts: list<string?>, Grid: list<list<long>>, MaybeNumbers: list<int>?, Corner: Point}
+type Point = record {X: double, Y: double}
+type Level = enum {Low, High}

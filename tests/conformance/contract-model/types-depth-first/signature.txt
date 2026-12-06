@@ -1,0 +1,12 @@
+oahu 1 contract PairViewModel
+stream 0 state Pair: Pair
+member 0 method Choose(pick: Pick)
+type Pair = record {Left: Left, Right: Right}
+type Left = record {Inner: Inner}
+type Inner = record {Depth: int}
+type Right = record {Inner: Inner, Far: Far}
+type Far = record {Flag: bool}
+type Pick = union {First {Near: Near}, Second {Last: Last}}
+type Near = record {Deep: Deep}
+type Deep = record {Depth: int}
+type Last = record {Depth: int}

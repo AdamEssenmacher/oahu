@@ -1,0 +1,9 @@
+oahu 1 contract RenameViewModel
+stream 0 editable Title: string
+stream 1 state Busy: bool
+stream 2 editable Count: int
+member 0 method Save()
+member 1 edit Title: stream 0
+member 2 method Load()
+member 3 edit Count: stream 2
+member 4 method Rename(name: string)
