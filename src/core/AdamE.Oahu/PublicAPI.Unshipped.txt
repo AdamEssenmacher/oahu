@@ -2,23 +2,32 @@
 AdamE.Oahu.Hosting.IOahuDispatcher
 AdamE.Oahu.Hosting.IOahuDispatcher.IsOnThread.get -> bool
 AdamE.Oahu.Hosting.IOahuDispatcher.TryPost(System.Action! action) -> bool
+AdamE.Oahu.Hosting.IOahuFailureSink
+AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(System.Exception! exception) -> void
 AdamE.Oahu.Hosting.IOahuFaultSink
 AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> void
 AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
+AdamE.Oahu.Hosting.OahuExporter.Call(System.ReadOnlySpan<byte> argument, System.Action! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.Call<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Action<T>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, System.Func<System.Threading.Tasks.Task!>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
+AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
 AdamE.Oahu.Hosting.OahuExporter.Dispose() -> void
 AdamE.Oahu.Hosting.OahuExporter.Forward<T>(int stream, System.IObservable<T>! source, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! write) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.ForwardList<T>(int stream, AdamE.Oahu.IOahuKeyedList<T>! list, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.OahuExporter() -> void
+AdamE.Oahu.Hosting.OahuExporter.Run(int member, System.ReadOnlySpan<byte> argument) -> void
 AdamE.Oahu.Hosting.OahuExporter.Subscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuLoop
 AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
 AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
-AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink) -> void
+AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void
 AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void
@@ -150,6 +159,7 @@ AdamE.Oahu.Wire.OahuWriter.WriteString(string! value) -> void
 AdamE.Oahu.Wire.OahuWriter.WriteVarUInt(ulong value) -> void
 AdamE.Oahu.Wire.OahuWriter.WrittenCount.get -> int
 AdamE.Oahu.Wire.OahuWriter.WrittenSpan.get -> System.ReadOnlySpan<byte>
+abstract AdamE.Oahu.Hosting.OahuExporter.CallMember(int member, System.ReadOnlySpan<byte> argument) -> void
 abstract AdamE.Oahu.Hosting.OahuExporter.OpenStream(int stream) -> System.IDisposable?
 abstract AdamE.Oahu.ListOp<T>.<Clone>$() -> AdamE.Oahu.ListOp<T>!
 const AdamE.Oahu.Wire.OahuFormat.MaxNestingDepth = 64 -> int

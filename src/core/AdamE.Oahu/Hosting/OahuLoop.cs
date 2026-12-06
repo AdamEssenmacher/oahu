@@ -95,6 +95,16 @@ public sealed class OahuLoop : IDisposable
         "cause is a platform API that runs the action at once when called on the UI thread, such as MAUI's " +
         "MainThread.BeginInvokeOnMainThread or Android's Activity.RunOnUiThread.";
 
+    private const string ValueCodeMessage =
+        "An exporter was used while Oahu was running code that reads or writes a value. That code only reads: it " +
+        "must not use Oahu, and must not run a nested run loop.";
+
+    private const string InsideTryPostMessage =
+        "An exporter was used from inside IOahuDispatcher.TryPost. TryPost only queues the action: on the " +
+        "dispatcher's thread it must not call into an exporter, or run the run loop. A dispatcher that closes its " +
+        "screens as it stops taking work returns false first and disposes their exporters once TryPost has returned, " +
+        "or disposes the loop, which it may do inside TryPost.";
+
     private const string PostedWorkOffThreadMessage =
         "The dispatcher ran work posted to an Oahu loop off the loop's thread. IOahuDispatcher.TryPost must run each " +
         "action on the dispatcher's thread.";
@@ -128,6 +138,7 @@ public sealed class OahuLoop : IDisposable
 
     private readonly IOahuDispatcher _dispatcher;
     private readonly IOahuFaultSink _faultSink;
+    private readonly IOahuFailureSink _failureSink;
 
     // The faults already reported, so that a fault is reported once however many times it is raised. Weak, so that
     // reported exceptions other than the first are not kept alive. Safe to use from any thread.
@@ -165,11 +176,18 @@ public sealed class OahuLoop : IDisposable
     private bool _countKeyedListOperations;
     private int _observerDeliveries;
     private int _queuedKeyedListOperations;
-    private bool _posting;
+
+    // True while the loop's thread is inside the dispatcher's TryPost, for a post of this loop's. TryPost only queues:
+    // a run of the loop's that starts there, and a call into an exporter, are faults. A worker's post leaves it alone,
+    // since the loop's thread may run what a worker posted before the worker's TryPost returns. The loop's thread only.
+    private bool _insideTryPost;
 
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
+
+    // True while an exporter runs code that reads or writes a value. The loop's thread only.
+    private bool _valueCode;
 
     /// <summary>Creates the loop of the calling thread.</summary>
     /// <remarks>
@@ -179,21 +197,28 @@ public sealed class OahuLoop : IDisposable
     /// counts.
     /// </para>
     /// <para>
-    /// The loop calls <paramref name="dispatcher"/> and <paramref name="faultSink"/> as their documentation says, and
-    /// keeps them for its lifetime. One object may implement both.
+    /// The loop calls <paramref name="dispatcher"/>, <paramref name="faultSink"/> and <paramref name="failureSink"/>
+    /// as their documentation says, and keeps them for its lifetime. One object may implement all three.
     /// </para>
     /// </remarks>
     /// <param name="dispatcher">The thread the loop serves, and where it posts its turns.</param>
     /// <param name="faultSink">Where the loop reports faults, and what ends the app after one.</param>
-    /// <exception cref="ArgumentNullException"><paramref name="dispatcher"/> or <paramref name="faultSink"/> is null.</exception>
+    /// <param name="failureSink">
+    /// Where the loop reports failures: methods the screen called that threw, or whose <see cref="Task"/> failed or was
+    /// cancelled.
+    /// </param>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="dispatcher"/>, <paramref name="faultSink"/> or <paramref name="failureSink"/> is null.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The calling thread already has a loop that is not disposed, is already creating one, or is not the thread
     /// <paramref name="dispatcher"/> serves.
     /// </exception>
-    public OahuLoop(IOahuDispatcher dispatcher, IOahuFaultSink faultSink)
+    public OahuLoop(IOahuDispatcher dispatcher, IOahuFaultSink faultSink, IOahuFailureSink failureSink)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         ArgumentNullException.ThrowIfNull(faultSink);
+        ArgumentNullException.ThrowIfNull(failureSink);
 
         if (t_creatingLoop || ForCurrentThread is not null)
         {
@@ -214,6 +239,7 @@ public sealed class OahuLoop : IDisposable
 
             _dispatcher = dispatcher;
             _faultSink = faultSink;
+            _failureSink = failureSink;
             _postedTurn = RunPostedTurn;
             t_current = this;
         }
@@ -417,20 +443,23 @@ public sealed class OahuLoop : IDisposable
         }
 
         _queue.Enqueue(entry);
+        PostTurn();
+    }
+
+    // Posts a delivery turn, unless one is posted or running already.
+    private void PostTurn()
+    {
         if (_turnPosted || _turnRunning)
             return;
 
-        // Set before posting, so that a dispatcher that runs the turn inside TryPost still finds it set. _posting is
-        // how the posted turn knows it was run inside TryPost.
+        // Set before posting, so that a source changed from inside TryPost finds the turn posted and posts no other.
         _turnPosted = true;
-        _posting = true;
         var accepted = TryPostOrStop(_postedTurn);
-        _posting = false;
         if (!accepted)
             _turnPosted = false;
 
-        // A refusal stops the loop, and a turn run inside TryPost faults it: either way the queue goes. No turn is
-        // running here, since the loop posts only between turns.
+        // A refusal stops the loop, and a run started inside TryPost faults it: either way the queue goes. No turn is
+        // running here, since the loop posts a turn only between turns.
         DropWorkIfEnded();
     }
 
@@ -459,15 +488,7 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
             return;
 
-        PostWork(action);
-    }
-
-    private void PostWork(Action action)
-    {
-        var work = new PostedWork(this, action);
-        var accepted = TryPostOrStop(work.Run);
-        work.Returned();
-        if (!accepted && ReferenceEquals(t_current, this))
+        if (!TryPostOrStop(() => RunPostedWork(action)) && ReferenceEquals(t_current, this))
             DropWork();
     }
 
@@ -517,7 +538,7 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     /// <remarks>
     /// When the last native call ends, work the dispatcher reached during it is posted again, to run in a later
-    /// pass: none of it ran inside the call.
+    /// pass: none of it ran inside the call. A turn is posted too, if entries are still queued.
     /// </remarks>
     /// <param name="drain">What <see cref="EnterNativeCall"/> returned, or false for a message handed out.</param>
     internal void ExitNativeCall(bool drain)
@@ -530,8 +551,21 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             if (--_nativeCalls == 0 && !_turnRunning)
-                PostWaiting();
+                ReleaseDeferred();
         }
+    }
+
+    // Once the last native call has ended outside a run: posts a turn for entries still queued, as a posted turn that
+    // arrived while value code ran delivered none of them, then posts again the work the dispatcher reached meanwhile.
+    // On a loop that has ended, drops them all.
+    private void ReleaseDeferred()
+    {
+        if (DropWorkIfEnded())
+            return;
+
+        if (_queue.Count > 0)
+            PostTurn();
+        PostWaiting();
     }
 
     private void PostWaiting()
@@ -539,6 +573,36 @@ public sealed class OahuLoop : IDisposable
         while (_waiting.TryDequeue(out var waiting))
             Post(waiting);
     }
+
+    /// <summary>
+    /// Marks the start of value code: code an exporter runs to read or write a value, such as a method's argument
+    /// reader or a stream's codec. The loop's thread only.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Until what it returns is disposed, <see cref="CheckExporterCall"/> refuses every call. Value code only reads:
+    /// it must not use Oahu. Disposing puts back what was there, so value code that starts inside value code does
+    /// not end it early.
+    /// </para>
+    /// <para>
+    /// Value code is a run in one sense: a delivery turn or posted work that the dispatcher reaches while it runs, as
+    /// in a nested run loop the code pumps, waits. It always runs inside a turn or a native call, and what waited
+    /// waits for that to end, as it does there anyway. The end of value code releases nothing: releasing calls the
+    /// dispatcher, which is code of the app, and the caller is not done with what the value code gave it. So a
+    /// message an exporter hands out starts its native call before its codec runs, not after.
+    /// </para>
+    /// </remarks>
+    /// <returns>The end of the value code, to dispose on every way out of it.</returns>
+    internal ValueCode EnterValueCode()
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread first.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Value code runs inside a turn or a native call, whose end releases what waited.");
+        var outer = _valueCode;
+        _valueCode = true;
+        return new ValueCode(this, outer);
+    }
+
+    private void ExitValueCode(bool outer) => _valueCode = outer;
 
     /// <summary>
     /// Raises a fault unless the caller is on the loop's thread. Any thread.
@@ -556,11 +620,37 @@ public sealed class OahuLoop : IDisposable
         DropWorkIfEnded();
     }
 
+    /// <summary>
+    /// Raises a fault unless the caller may call into an exporter now: it is on the loop's thread, no value code is
+    /// running, and the thread is not inside the dispatcher's TryPost for a post of the loop's. Any thread.
+    /// </summary>
+    /// <remarks>
+    /// Every way into an exporter asks this first, so the one check covers them all, for every exporter of the loop.
+    /// The fault is reported and thrown as <see cref="CheckThread"/> does it.
+    /// </remarks>
+    /// <param name="offThreadMessage">The fault's message when the caller is on another thread.</param>
+    /// <exception cref="OahuFaultException">
+    /// The caller is not on the loop's thread, or is code that reads or writes a value, or something that code let
+    /// in by running a nested run loop, or is the dispatcher's TryPost.
+    /// </exception>
+    internal void CheckExporterCall(string offThreadMessage)
+    {
+        CheckThread(offThreadMessage);
+        if (_valueCode)
+            ThrowReported(ValueCodeMessage);
+        if (_insideTryPost)
+            ThrowReported(InsideTryPostMessage);
+    }
+
     private void ThrowIfOffThread(string message)
     {
-        if (_dispatcher.IsOnThread)
-            return;
+        if (!_dispatcher.IsOnThread)
+            ThrowReported(message);
+    }
 
+    // Reports a fault with the stack trace of this call, and throws a second one, marked as reported, to the caller.
+    private void ThrowReported(string message)
+    {
         var reported = new OahuFaultException(message);
         ExceptionDispatchInfo.SetCurrentStackTrace(reported);
         RaiseFault(reported);
@@ -597,6 +687,31 @@ public sealed class OahuLoop : IDisposable
             // formatted: that would run the app's code.
             FailFast(
                 EndMessage(fault) + " The loop could not hand it to the fault sink: " + TypeName(unexpected) + ".");
+        }
+    }
+
+    /// <summary>
+    /// Reports a failure to the failure sink, on the loop's thread. What the sink throws is a fault. An exception this
+    /// loop has reported as a fault already, such as the one a thread check threw to a method that let it go, is not
+    /// a failure too.
+    /// </summary>
+    /// <remarks>
+    /// It reports whether or not the loop has ended: a failure is not work given to the loop, and the call that
+    /// observed it is on the loop's thread now.
+    /// </remarks>
+    internal void ReportFailure(Exception failure)
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "A failure is observed on the loop's thread.");
+        if (_reported.TryGetValue(failure, out _))
+            return;
+
+        try
+        {
+            _failureSink.ReportFailure(failure);
+        }
+        catch (Exception fault)
+        {
+            RaiseFault(fault);
         }
     }
 
@@ -748,16 +863,19 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (_posting)
+        if (_insideTryPost)
         {
-            // Not run here: that would deliver during the call that queued the entry. The fault leaves the loop
-            // faulted, so Enqueue drops the queue once TryPost returns.
+            // Not run here: that would deliver during the call that posted, whether this turn was what it posted or
+            // the dispatcher ran an older post. The fault leaves the loop faulted, and its report on this thread drops
+            // the queue.
             RaiseTraced(PostedTurnRanInsideTryPostMessage);
             return;
         }
 
+        // Not inside a run, which delivers what is queued itself, and not while value code runs, which only reads:
+        // what is queued then waits for the end of the native call or the value code it is inside.
         _turnPosted = false;
-        if (_turnRunning)
+        if (_turnRunning || _valueCode)
             return;
         if (!TakesWork)
         {
@@ -770,7 +888,28 @@ public sealed class OahuLoop : IDisposable
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
     // loop stops. The owner-thread caller drops the queue at the end of its posting path.
+    //
+    // On the loop's thread the post is inside TryPost until it returns, and a post made from inside it puts back, as
+    // it returns, that the outer one still is. The thread's own loop says it is the loop's thread, with no call to
+    // IsOnThread, which is the dispatcher's code. A worker's post leaves the flag alone.
     private bool TryPostOrStop(Action action)
+    {
+        if (!ReferenceEquals(t_current, this))
+            return PostToDispatcher(action);
+
+        var outer = _insideTryPost;
+        _insideTryPost = true;
+        try
+        {
+            return PostToDispatcher(action);
+        }
+        finally
+        {
+            _insideTryPost = outer;
+        }
+    }
+
+    private bool PostToDispatcher(Action action)
     {
         bool accepted;
         try
@@ -787,7 +926,7 @@ public sealed class OahuLoop : IDisposable
         return accepted;
     }
 
-    private void RunPostedWork(Action action, bool ranInsideTryPost)
+    private void RunPostedWork(Action action)
     {
         if (!_dispatcher.IsOnThread)
         {
@@ -795,8 +934,9 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        if (ranInsideTryPost)
+        if (_insideTryPost)
         {
+            // Not run here, whether this work was what the call posted or the dispatcher ran an older post.
             RaiseTraced(PostedWorkRanInsideTryPostMessage);
             return;
         }
@@ -810,8 +950,8 @@ public sealed class OahuLoop : IDisposable
         // Posted work never runs inside a run. If one is in progress, as when an entry pumps a nested run loop, the work
         // waits and is posted again when that run ends. Nor does it run while a native call is in progress, as when
         // the native side pumps a nested run loop inside its call: it waits for the outermost call to return.
-        // Otherwise it starts a run of its own.
-        if (_turnRunning || _nativeCalls > 0)
+        // Nor while value code runs, which only reads. Otherwise it starts a run of its own.
+        if (_turnRunning || _nativeCalls > 0 || _valueCode)
         {
             _waiting.Enqueue(action);
             return;
@@ -904,16 +1044,10 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // One action given to Post. It knows the thread that is inside TryPost with it, if any, so that it can tell a
-    // dispatcher that runs it before TryPost returns to a caller on the loop's thread. Another thread may still be
-    // inside TryPost when the loop's thread runs the action, and that is allowed.
-    private sealed class PostedWork(OahuLoop loop, Action action)
+    /// <summary>The end of value code that <see cref="EnterValueCode"/> started.</summary>
+    internal readonly ref struct ValueCode(OahuLoop loop, bool outer)
     {
-        private int _postingThread = Environment.CurrentManagedThreadId;
-
-        public void Returned() => Volatile.Write(ref _postingThread, 0);
-
-        public void Run() =>
-            loop.RunPostedWork(action, Volatile.Read(ref _postingThread) == Environment.CurrentManagedThreadId);
+        /// <summary>Ends the value code: the loop is as it was when this one started.</summary>
+        public void Dispose() => loop.ExitValueCode(outer);
     }
 }
