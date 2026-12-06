@@ -2487,21 +2487,28 @@ public sealed class DerivedStateTests
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
-            var first = new StateSource<int>(1);
+
+            // The base of the first input counts each time it is attached.
+            var first = new HandWrittenState<int>(1);
+            var attached = 0;
+            first.Subscribing = () => attached++;
             var second = new StateSource<int>(1);
             var shallow = DeepThroughOtherStates(first, levels: 250);
             var deep = DeepThroughOtherStates(second, TooDeepFor512Kb);
             var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
 
-            // The first input does fit: watched alone on this stack, it works. Without that, the refusal below
-            // would come before anything was watched.
+            // The first input does fit: watched alone on this stack, it works.
             using (shallow.Subscribe(new RecordingObserver<int>()))
-                Assert.Equal(1, first.WatcherCount);
-            Assert.Equal(0, first.WatcherCount);
+                Assert.Equal(1, first.Observers);
+            Assert.Equal(0, first.Observers);
+            Assert.Equal(1, attached);
 
             Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
 
-            Assert.Equal(0, first.WatcherCount);
+            // The first input was attached before the second was refused, and that watch was released. Without the
+            // attachment, the refusal could have come before anything was watched, and nothing here would show it.
+            Assert.Equal(2, attached);
+            Assert.Equal(0, first.Observers);
             Assert.Equal(0, second.WatcherCount);
             Assert.Empty(host.Sink.Faults);
         });
