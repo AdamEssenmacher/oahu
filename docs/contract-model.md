@@ -107,7 +107,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU011` | A contract's member is public, internal or protected internal. |
 | `OAHU012` | A method returns `void` or `Task`. |
 | `OAHU013` | A method takes one value at most. |
-| `OAHU014` | A method's `CancellationToken` is its last parameter, the only one, with no default value, on a `Task` method. |
+| `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. |
 | `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
 | `OAHU016` | A method's value parameter is not optional. |
 | `OAHU017` | A method is not generic. |
