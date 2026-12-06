@@ -836,6 +836,63 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Failures.Failures);
     }
 
+    // A task's exceptions, in order: a fault this loop reported and threw to the method, which it let go; a
+    // cancellation; and a real failure.
+    [Theory]
+    [InlineData("before the close", "fault, failure", "failure")]
+    [InlineData("before the close", "fault, cancellation, failure", "cancellation")]
+    [InlineData("before the close", "fault, fault", "nothing")]
+    [InlineData("after the close", "fault, cancellation, failure", "failure")]
+    [InlineData("after the close", "cancellation, fault, failure", "failure")]
+    [InlineData("after the close", "fault, cancellation, fault", "nothing")]
+    public void A_task_reports_its_first_exception_that_is_not_a_fault_this_loop_reported(
+        string when,
+        string exceptions,
+        string reported)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var failure = new IOException("The disk is full.");
+        var cancellation = new OperationCanceledException("Cancelled.");
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            // A worker the method had change the screen's source: the fault is reported, and thrown to the worker.
+            var tasks = exceptions.Split(", ").Select(exception => exception switch
+            {
+                "fault" => Task.FromException(
+                    Assert.IsType<OahuFaultException>(
+                        Record.Exception(() => OtherThread.Run(() => screen.ViewModel.Count.Set(7))))),
+                "cancellation" => Task.FromException(cancellation),
+                _ => Task.FromException(failure),
+            }).ToArray();
+            if (when == "after the close")
+                screen.Exporter.Dispose();
+
+            // Ended when the method returns, so it is observed inside the call.
+            return Task.WhenAll(tasks);
+        };
+
+        screen.Exporter.Run(Refresh, NoValue);
+
+        // A fault the method let go is passed over, and so is a cancellation after the close: what is after them is
+        // still reported. Before the close a cancellation is a failure, so it is the first one left.
+        Assert.NotEmpty(host.Sink.Faults);
+        Assert.All(host.Sink.Faults, fault => Assert.IsType<OahuFaultException>(fault));
+        switch (reported)
+        {
+            case "failure":
+                Assert.Same(failure, Assert.Single(host.Failures.Failures));
+                break;
+            case "cancellation":
+                Assert.Same(cancellation, Assert.Single(host.Failures.Failures));
+                break;
+            default:
+                Assert.Empty(host.Failures.Failures);
+                break;
+        }
+    }
+
     [Fact]
     public void Another_loops_fault_that_the_method_lets_go_is_a_failure_of_this_one()
     {
@@ -935,6 +992,7 @@ public sealed class ExporterMemberTests
     [Theory]
     [InlineData("a context with a thread of its own")]
     [InlineData("the base context")]
+    [InlineData("a context whose Send is not supported, on the UI thread")]
     public void A_callback_registered_in_a_context_runs_where_its_Send_runs_it_and_its_failure_is_reported_on_the_UI_thread(
         string context)
     {
@@ -946,11 +1004,7 @@ public sealed class ExporterMemberTests
         var broke = new InvalidOperationException("A callback in a worker's context broke.");
         int? ranOn = null;
         OahuFaultException? refused = null;
-        OtherThread.Run(() =>
-        {
-            // A library on a worker with a context registers to be called back in that context.
-            SynchronizationContext.SetSynchronizationContext(
-                context == "the base context" ? new SynchronizationContext() : new ThreadOfItsOwnContext());
+        void Register() =>
             token.Register(
                 () =>
                 {
@@ -967,6 +1021,39 @@ public sealed class ExporterMemberTests
                     throw broke;
                 },
                 useSynchronizationContext: true);
+
+        if (context == "a context whose Send is not supported, on the UI thread")
+        {
+            // As WinUI's DispatcherQueueSynchronizationContext is: the UI thread's own context, current when the
+            // callback is registered and when the token is cancelled, whose Send throws.
+            var before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new NoSendContext());
+            try
+            {
+                Register();
+                screen.Exporter.Dispose();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(before);
+            }
+
+            // .NET calls Send even for the context that is current: the callback does not run, and what Send threw is
+            // the failure.
+            Assert.Null(ranOn);
+            var unsupported = Assert.IsType<NotSupportedException>(Assert.Single(host.Failures.Failures));
+            Assert.Equal(ui, host.Failures.ThreadOf(unsupported));
+            Assert.Equal(1, screen.ViewModel.Count.Current);
+            Assert.Empty(host.Sink.Faults);
+            return;
+        }
+
+        OtherThread.Run(() =>
+        {
+            // A library on a worker with a context registers to be called back in that context.
+            SynchronizationContext.SetSynchronizationContext(
+                context == "the base context" ? new SynchronizationContext() : new ThreadOfItsOwnContext());
+            Register();
         });
 
         screen.Exporter.Dispose();
@@ -1259,7 +1346,14 @@ public sealed class ExporterMemberTests
     private static byte[] StringBytes(string value) =>
         new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
 
-    // A context that runs what is sent to it on a thread of its own, and waits for it, as a UI framework's does.
+    // A context whose Send is not supported, as WinUI's DispatcherQueueSynchronizationContext's is not.
+    private sealed class NoSendContext : SynchronizationContext
+    {
+        public override void Send(SendOrPostCallback d, object? state) =>
+            throw new NotSupportedException("Send not supported");
+    }
+
+    // A context that runs what is sent to it on a thread of its own, and waits for it, as some UI frameworks' do.
     private sealed class ThreadOfItsOwnContext : SynchronizationContext
     {
         public override void Send(SendOrPostCallback d, object? state)
