@@ -611,6 +611,13 @@ internal sealed partial class ContractModelBuilder
             "double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of " +
             "values, or a nullable value of one of them.");
 
+    // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
+    // declared in a generic type generic, and that is what both branches ask.
+    private void NotGeneric(INamedTypeSymbol type, ISymbol where) =>
+        Problem(ContractRules.NotGenericValues, where,
+            $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
+            "an enum are neither: declare one for each type.");
+
     // The name of an enum, a record or a union, which is read and listed the first time it is reached; or null after
     // reporting why the type is none of them.
     private string? Named(INamedTypeSymbol type, ISymbol where)
@@ -620,14 +627,20 @@ internal sealed partial class ContractModelBuilder
 
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
+        {
+            if (type.IsGenericType)
+            {
+                NotGeneric(type, where);
+                return null;
+            }
+
             kind = NamedKind.Enum;
+        }
         else if (_values.IsRecord(type, _cancellationToken))
         {
             if (type.IsGenericType)
             {
-                Problem(ContractRules.NotGenericValues, where,
-                    $"{type.ToDisplayString()} is generic. A record, a union and a union's case are not generic: declare " +
-                    "one for each type.");
+                NotGeneric(type, where);
                 return null;
             }
 

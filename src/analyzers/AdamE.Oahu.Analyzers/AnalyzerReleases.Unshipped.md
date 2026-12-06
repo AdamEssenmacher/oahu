@@ -24,7 +24,7 @@ OAHU019 | Contracts | Error | A value has a type a contract value may not have.
 OAHU020 | Contracts | Error | A union's case is used on its own.
 OAHU021 | Contracts | Error | OahuUnit is used other than as the whole type of an events stream.
 OAHU022 | Contracts | Error | Two types a contract uses have equal names, ignoring letter case and underscores.
-OAHU023 | Contracts | Error | A record, a union or a union's case is generic.
+OAHU023 | Contracts | Error | A record, a union, a union's case or an enum is generic, or declared in a generic type.
 OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a type it is nested in, is not public or internal, is file-local, or is not accessible from the contract's assembly.
 OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, such as a stored property, a field or a field-like event, or redeclares a positional property.
 OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.

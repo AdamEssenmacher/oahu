@@ -283,6 +283,12 @@ public sealed class ContractModelTests
         { "event System.Action Changed { add { } remove { } }", "OAHU008", "Changed is not a stream or a method." },
         { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
         { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
+        { "IOahuState<System.DateOnly> Day { get; }", "OAHU019", "System.DateOnly is not a type a contract value may have." },
+        {
+            "IOahuState<Other.Outer<int>.Mode> Mode { get; }", "OAHU023",
+            "Other.Outer<int>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
+            "are neither: declare one for each type."
+        },
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
@@ -309,7 +315,7 @@ public sealed class ContractModelTests
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
-        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); }"), "Base.IScreen");
+        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); public static class Outer<T> { public enum Mode { One } } }"), "Base.IScreen");
 
         Assert.Null(model);
         var problem = Assert.Single(problems);
@@ -1193,6 +1199,41 @@ public sealed class ContractModelTests
     }
 
     private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
+
+    // The compiler's mark on an equality operator tells a compiled record struct from an ordinary struct, and asks
+    // nothing more: a struct the compilation declares, or a class of a compiled assembly, whose operator is marked by
+    // hand is no record.
+    [Theory]
+    [InlineData("struct", false)]
+    [InlineData("class", true)]
+    public void An_equality_operator_marked_by_hand_makes_no_record(string kind, bool compiled)
+    {
+        var source = $$"""
+            using System.Runtime.CompilerServices;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface ITally
+            {
+                IOahuState<Tally> Shown { get; }
+            }
+
+            public {{kind}} Tally
+            {
+                [CompilerGenerated] public static bool operator ==(Tally left, Tally right) => true;
+                [CompilerGenerated] public static bool operator !=(Tally left, Tally right) => false;
+                public override bool Equals(object? other) => false;
+                public override int GetHashCode() => 0;
+            }
+            """;
+
+        var (model, problems) = Build(compiled ? OverCompiledTypes(source) : Compile(source), "ITally");
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal("OAHU019", problem.Rule);
+        Assert.StartsWith("Tally is not a type a contract value may have.", problem.Message, StringComparison.Ordinal);
+    }
 
     private static ContractModel FromSource(string source) => Model(Compile(source));
 
