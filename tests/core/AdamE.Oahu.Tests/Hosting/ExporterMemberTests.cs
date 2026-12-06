@@ -893,6 +893,57 @@ public sealed class ExporterMemberTests
         }
     }
 
+    [Theory]
+    [InlineData("before the close")]
+    [InlineData("after the close")]
+    public void A_task_failure_is_reported_under_a_UI_culture_whose_name_cannot_be_read(string when)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var failure = new IOException("The disk is full.");
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            if (when == "after the close")
+                screen.Exporter.Dispose();
+
+            // Ended when the method returns, so it is observed inside the call, under that culture.
+            return Task.FromException(failure);
+        };
+
+        // Task.Exception builds an AggregateException, whose message reads the UI culture's name. The failure is
+        // what awaiting the task throws, which builds nothing, so the culture is not read.
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue)));
+
+        Assert.Same(failure, Assert.Single(host.Failures.Failures));
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.FailFasts);
+    }
+
+    [Fact]
+    public void A_method_that_awaits_WhenAll_lets_go_only_its_first_exception()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var failure = new IOException("The disk is full.");
+        screen.ViewModel.RefreshTask = async _ =>
+        {
+            // A worker the method had change the screen's source: the fault is reported, and thrown to the worker.
+            var fault = Task.FromException(
+                Assert.IsType<OahuFaultException>(
+                    Record.Exception(() => OtherThread.Run(() => screen.ViewModel.Count.Set(7)))));
+
+            // Awaiting the combined task throws its first exception only, so the method's task holds the fault alone.
+            await Task.WhenAll(fault, Task.FromException(failure));
+        };
+
+        screen.Exporter.Run(Refresh, NoValue);
+
+        // The fault is passed over, and nothing is left: the failure behind it is lost in the method, not by Oahu.
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Empty(host.Failures.Failures);
+    }
+
     [Fact]
     public void Another_loops_fault_that_the_method_lets_go_is_a_failure_of_this_one()
     {
@@ -1078,6 +1129,45 @@ public sealed class ExporterMemberTests
             Assert.Equal(refused.Message, Assert.Single(host.Sink.Faults).Message);
             Assert.Equal(1, screen.ViewModel.Count.Current);
         }
+    }
+
+    [Fact]
+    public void A_callback_registered_after_the_close_runs_inside_Register_whatever_its_context_and_throws_there()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        screen.Exporter.Dispose();
+        var ui = Environment.CurrentManagedThreadId;
+        var broke = new InvalidOperationException("A callback registered after the close broke.");
+        int? ranOn = null;
+
+        // The token is cancelled already, and the UI thread's context does not support Send, as WinUI's does not.
+        var before = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new NoSendContext());
+        Exception? thrown;
+        try
+        {
+            thrown = Record.Exception(() => token.Register(
+                () =>
+                {
+                    ranOn = Environment.CurrentManagedThreadId;
+                    throw broke;
+                },
+                useSynchronizationContext: true));
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(before);
+        }
+
+        // .NET runs it at once, inside Register, on the thread that registers it, and does not go through the
+        // context: what it throws comes out of Register, to the code that registered it, and is no failure of the
+        // close's.
+        Assert.Equal(ui, ranOn);
+        Assert.Same(broke, thrown);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Theory]
