@@ -25,6 +25,7 @@ public sealed class SourceAndCompiledTests
     // only.
     private static readonly string[] NestedInAType =
     [
+        "a contract nested in a generic type",
         "a contract nested in a private type",
         "a contract nested in a file-local type",
         "a public contract nested in a private type",

@@ -226,6 +226,8 @@ public sealed partial class ContractModelTests
         { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
         { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
         { "IOahuState<System.DateOnly> Day { get; }", "OAHU019", "System.DateOnly is not a type a contract value may have." },
+        { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Case Result.Done is generic. A union's case is not generic." },
+        { "static abstract string Shown { get; }", "OAHU008", "Property Shown is not a stream." },
         {
             "IOahuState<Other.Outer<int>.Mode> Mode { get; }", "OAHU023",
             "Other.Outer<int>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
@@ -257,7 +259,8 @@ public sealed partial class ContractModelTests
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
-        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); public static class Outer<T> { public enum Mode { One } } }"), "Base.IScreen");
+        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); public static class Outer<T> { public enum Mode { One } } " +
+            "public abstract record Result { public sealed record Done<T>(int Count) : Result; } }"), "Base.IScreen");
 
         Assert.Null(model);
         var problem = Assert.Single(problems);
@@ -1101,6 +1104,23 @@ public sealed partial class ContractModelTests
         var problem = Assert.Single(problems);
         Assert.Equal("OAHU019", problem.Rule);
         Assert.StartsWith("Tally is not a type a contract value may have.", problem.Message, StringComparison.Ordinal);
+    }
+
+    // Roslyn calls a contract declared in a generic type generic, and the problem says it may be either.
+    [Fact]
+    public void A_contract_declared_in_a_generic_type_is_told_it_may_be_either()
+    {
+        var (model, problems) = Build(
+            Compile("using AdamE.Oahu;\npublic static class Outer<T> { [OahuContract] public interface IInner { IOahuState<int> Count { get; } } }"),
+            "Outer`1+IInner");
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal("OAHU004", problem.Rule);
+        Assert.Equal(
+            "Contract IInner is generic, or declared in a generic type. Neither a contract nor a type it is nested in has " +
+            "type parameters: declare one for each type.",
+            problem.Message);
     }
 
     private static ContractModel FromSource(string source) => Model(Compile(source));

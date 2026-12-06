@@ -221,7 +221,8 @@ internal sealed class ContractModelBuilder
         if (contract.IsGenericType)
         {
             Problem(ContractRules.NotGeneric, contract,
-                $"Contract {contract.Name} is generic. A contract has no type parameters: declare one for each type.");
+                $"Contract {contract.Name} is generic, or declared in a generic type. Neither a contract nor a type it is nested " +
+                "in has type parameters: declare one for each type.");
         }
 
         if (!IsAccessible(contract))
@@ -310,7 +311,6 @@ internal sealed class ContractModelBuilder
             return false;
         }
 
-        var kept = CheckMember(property, "Stream");
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
         if (kind is null)
         {
@@ -319,6 +319,8 @@ internal sealed class ContractModelBuilder
                 "For something the screen asks for, declare a method.");
             return false;
         }
+
+        var kept = CheckMember(property, "Stream");
 
         if (property.SetMethod is { } setter)
         {
@@ -672,6 +674,18 @@ internal sealed class ContractModelBuilder
         _order.Add(type);
         _types.Add(type, null);
         _reachedThrough.Add(type, (where, _reading.Count > 0 ? _reading.Peek().Type : null));
+        if (kind == NamedKind.Union)
+        {
+            foreach (var @case in ContractValues.UnionCases(type))
+            {
+                if (@case.IsGenericType)
+                {
+                    Problem(ContractRules.NotGenericValues, @case,
+                        $"Case {type.Name}.{@case.Name} is generic. A union's case is not generic.");
+                }
+            }
+        }
+
         if (kind == NamedKind.Enum)
         {
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
