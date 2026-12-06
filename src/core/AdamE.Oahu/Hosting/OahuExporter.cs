@@ -904,16 +904,20 @@ public abstract class OahuExporter : IDisposable
         var closed = closing is { IsCancellationRequested: true };
         if (task.IsCanceled)
         {
-            // What awaiting it throws, which is a cancellation of the runtime's, never a fault.
+            // What awaiting it throws, which is a cancellation of the runtime's, never a fault. For a task that holds
+            // no exception of its own, as Task.FromCanceled makes, the runtime builds that exception, and its message
+            // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. That
+            // is #234's case.
             if (!closed)
                 loop.ReportFailure(Thrown(task));
 
             return;
         }
 
-        // What awaiting it throws is its first exception, and nothing is built to throw it. Task.Exception builds an
-        // AggregateException, whose message reads the UI culture, so the rest are looked at only when the first is
-        // passed over: an ordinary failure is reported whatever the app's UI culture does.
+        // Faulted. What awaiting it throws is its first exception, and nothing is built to throw it. Task.Exception
+        // builds an AggregateException, whose message reads the UI culture, so the rest are looked at only when the
+        // first is passed over: a faulted task whose first exception is an ordinary failure has it reported whatever
+        // the app's UI culture does.
         var first = Thrown(task);
         if (!PassedOver(loop, first, closed))
         {
