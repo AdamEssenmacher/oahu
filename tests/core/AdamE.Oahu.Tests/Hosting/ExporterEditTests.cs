@@ -1336,7 +1336,7 @@ public sealed class ExporterEditTests
         public Action? FreshEdited { get; set; }
     }
 
-    private sealed class EditsExporter(ViewModel viewModel) : OahuExporter
+    private sealed class EditsExporter(ViewModel viewModel) : OahuExporter("EditsViewModel", 0x4544495453564D31UL)
     {
         protected override IDisposable? OpenStream(int stream) => stream switch
         {
