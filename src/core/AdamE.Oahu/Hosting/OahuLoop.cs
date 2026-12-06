@@ -940,7 +940,9 @@ public sealed class OahuLoop : IDisposable
             thread.IsBackground = false;
 
         // The sink has the fault before anything of the fault's own is read: its Message and ToString are the app's
-        // code, and can raise another fault.
+        // code, and can raise another fault. Nothing on the fault's way here runs the app's code or reads the thread's
+        // cultures. Hooks the app put on the runtime itself, first-chance handlers and event listeners on the runtime's
+        // event sources, run wherever the runtime runs them, and are outside that: docs/loop.md says so.
         try
         {
             _faultSink.HandleFatalFault(fault);

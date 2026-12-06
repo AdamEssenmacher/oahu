@@ -198,6 +198,8 @@ A **fault** is a broken rule of the seam, as the [architecture](architecture.md#
 
 The loop reads nothing of the fault before it hands it over. Its `Message` and `ToString` are the app's code, which can block or raise another fault.
 
+**Before the sink has the fault, the loop runs none of the app's code and asks for none.** On a fault's way to the sink there is no callback, codec or observer of the app's, and nothing that reads the thread's culture or UI culture, which the runtime reads when it is asked for a text. Hooks that the app installs on the runtime itself, for the whole process, are outside this: a first-chance exception handler runs at every throw, and an in-process `EventListener` on one of the runtime's event sources runs wherever the runtime writes the event. Oahu throws on some of a fault's ways, as the wire reader throws `OahuFormatException` for bytes it rejects, and it uses the runtime's shared buffers and formatting, so such a hook can run before the sink has the fault.
+
 When the loop checks a rule, such as the thread, it reports one `OahuFaultException`, with the stack trace of the call that broke the rule, and has the sink end the app with it. The loop takes the trace's frames and does not make its text: that reads the thread's UI culture, which is the app's and can block or throw. The text is made when the fault's `StackTrace` is read, by the sink or by what it hands the fault to, once the sink has it. Where the sink returns, as a test's does, the loop then throws another with the same message to that call. If that code throws it again, or lets it go from an entry, it is not reported a second time.
 
 ### How the process ends

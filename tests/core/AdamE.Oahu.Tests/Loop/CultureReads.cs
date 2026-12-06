@@ -54,10 +54,13 @@ namespace AdamE.Oahu.Tests.Loop;
 /// resources: the message of an exception it makes, such as the one an argument check throws, and the text of a stack
 /// trace. The exceptions Oahu throws to a caller whose call is wrong are answered in the caller's own culture, on the
 /// caller's own thread, and no fault waits on them, so watching the UI culture everywhere would find them all and
-/// show nothing that matters. Where it matters is between a fault and the sink: the sink must have the fault before any
-/// of the app's code runs. That is tested where it holds, under a UI culture whose name cannot be read, for each way
-/// the loop finds a fault and for a string from the native side that is not well-formed UTF-8, and by the end-process
-/// probe, with a thread whose cultures block.
+/// show nothing that matters. Where it matters is between a fault and the sink: the sink must have the fault before
+/// Oahu runs any of the app's code or asks for it, and the thread's cultures are the app's code that the runtime runs
+/// when Oahu asks it for a text. Hooks the app installs on the runtime itself, such as a first-chance exception handler
+/// or an event listener on the runtime's event sources, are outside that, as the loop's page says. That is tested
+/// where it holds, under a UI culture whose name cannot be read, for each way the loop finds a fault and for a string
+/// from the native side that is not well-formed UTF-8, and by the end-process probe, with a thread whose cultures
+/// block.
 /// </para>
 /// </remarks>
 internal static class CultureReads
