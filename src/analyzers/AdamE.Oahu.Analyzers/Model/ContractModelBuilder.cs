@@ -65,10 +65,13 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
             ? (on, location, Message)
             : (on, location, $"{Named(Symbol)}, in {Symbol.ContainingAssembly.Name}: {Message}");
 
-        // A type by its full name, and anything else by its type's and its own: a record's field as Widget.Ratio.
-        static string Named(ISymbol symbol) => symbol is INamedTypeSymbol type
-            ? type.ToDisplayString()
-            : symbol.ContainingType is { } holder ? $"{holder.ToDisplayString()}.{symbol.Name}" : symbol.Name;
+        // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
+        // and its own: a record's field as Widget.Ratio.
+        static string Named(ISymbol symbol) => symbol switch
+        {
+            INamedTypeSymbol or IMethodSymbol => symbol.ToDisplayString(),
+            _ => symbol.ContainingType is { } holder ? $"{holder.ToDisplayString()}.{symbol.Name}" : symbol.Name,
+        };
     }
 }
 
