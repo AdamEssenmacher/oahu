@@ -410,11 +410,21 @@ public sealed class OahuLoop : IDisposable
     /// fault raised afterwards, such as one from another thread, is still reported and still ends the app.
     /// </para>
     /// <para>
-    /// Called on another thread, it cannot touch the loop's thread: the queue is dropped when the turn running then
-    /// stops, or else the next time code on the loop's thread uses a bound source in an operation that checks its
-    /// thread, queues work on the loop, runs a turn or work posted earlier, or looks for its loop. The next lookup
-    /// or creation of a loop on that thread also clears the old registration. What Oahu's own sources hold for the
-    /// loop, such as the occurrences an event source holds for its first observer, is dropped with the queue.
+    /// What the loop holds belongs to its thread, and only that thread can drop it. So the first call on another
+    /// thread posts one drop to the loop's thread through the dispatcher's <see cref="IOahuDispatcher.TryPost"/>, as a
+    /// UI framework posts its own shutdown to its thread. The drop runs in the next pass of the thread's run loop,
+    /// wherever the thread is then, even inside a turn or in a nested run loop: dropping delivers nothing. The thread
+    /// drops sooner if it finds the loop ended first: when the turn running then stops, or when code on the thread
+    /// uses a bound source in an operation that checks its thread, queues or posts work on the loop, runs a turn or
+    /// work posted earlier, or looks for its loop. What Oahu's own sources hold for the loop, such as the occurrences
+    /// an event source holds for its first observer, is dropped with the queue. The next lookup or creation of a loop
+    /// on that thread clears the old registration.
+    /// </para>
+    /// <para>
+    /// A dispatcher that refuses the drop, or throws, has stopped taking work, so nothing more runs on that thread for
+    /// the loop to drop: this ignores it, throws nothing, and does not mark the loop stopped. A dispatcher that runs
+    /// the drop off the loop's thread breaks the rule for all posted work, and it is the same fault as for other
+    /// posted work run there: nothing is dropped then.
     /// </para>
     /// <para>
     /// A loop that ends releases nothing that an observer holds. A derived state stops watching its inputs when its
@@ -422,8 +432,9 @@ public sealed class OahuLoop : IDisposable
     /// a screen, its exporter does when it is disposed.
     /// </para>
     /// <para>
-    /// Disposing a loop again does nothing, except that the first call on the loop's thread, after one on another
-    /// thread, drops there what that one could not touch.
+    /// Disposing a loop again does nothing and posts nothing, except that the first call on the loop's thread, after
+    /// one on another thread, drops there what that one could not touch. A call on the loop's own thread drops at
+    /// once and posts nothing.
     /// </para>
     /// </remarks>
     public void Dispose()
