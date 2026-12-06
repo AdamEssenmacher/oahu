@@ -13,7 +13,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// The contract model, its canonical signature and its hash: the vectors in tests/conformance/contract-model, each
 /// read with the types it uses in source and in a compiled assembly, and what the signature covers and leaves out.
 /// </summary>
-public sealed class ContractModelTests
+public sealed partial class ContractModelTests
 {
     private static readonly string VectorsDirectory = Path.Combine(AppContext.BaseDirectory, "ContractModel");
 

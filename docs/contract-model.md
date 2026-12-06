@@ -1,6 +1,6 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
+> **Status:** the model, its canonical signature and the contract hash exist, and a signature is read back into its model, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports the rules of a contract's shape and of the declarations of its values. The rules for values across types and for names, and the C# generator, are the rest of it. The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
@@ -40,6 +40,8 @@ A record or a union that implements `IOahuKeyed` is a **row**, as [Rows and keys
 
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
 
+A value's type has at most 8 lists, one inside another, as [Lists](contracts.md#lists) says: `list<list<int>>` is two. A nullable list is a list, and `?` adds none. A record or a union between two lists is a type of its own, whose lists are counted on their own. The model cannot hold a deeper type, so whatever goes from a list to its item, in the model and in the code generated from it, goes through 8 at most. A contract with a ninth is a problem where the type is, and there is no model of it.
+
 ## The canonical signature
 
 The signature covers everything the native code is generated from, and nothing else. A change to a contract that changes the native code generated from it changes the signature, and so the hash, and no other change to a contract does. A change to a generator is not a change to a contract: it changes the generated code and leaves the signature as it is. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
@@ -67,9 +69,33 @@ type Destination = record {Folder: string, Overwrite: bool}
 - **A row.** A record or a union that is a row has `keyed ` before `record` or `union`: `type TaskRow = keyed record {Key: string, Done: bool}`.
 - **An enum.** `type`, its name, ` = enum {`, its members' names separated by `, `, and `}`.
 
+### Reading a signature
+
+A signature is read back into the model it was written from. That is how anything that has a contract's signature and not its C# symbols gets the contract. The native code generator of milestone 10 is the first.
+
+Only the text above is read, and nothing near it. Whatever is read writes back to the same text, character for character. So the hash of a signature that was read is the contract's hash, and no two texts are one contract. Anything else is refused, with the line that says so and why:
+
+- **Another version.** A first line that is not `oahu 1 contract ` and a name is refused, and for another version the reason names both. Nothing reads an older or a newer signature: both halves of an app are generated by one version of Oahu.
+- **Spacing.** One space where the text above has one, no carriage return, and no line feed after the last line.
+- **Numbers.** Streams, and members, are numbered from 0 in order, and a number is written without a `0` before it.
+- **Order of the lines.** Every stream, then every member, then every type.
+- **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
+- **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
+- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`, and is never nullable.
+- **`unit`.** `unit` is only ever the whole type of an events stream, and is never nullable.
+- **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
+- **Equal names.** No two streams and methods have equal names, no two types have, and no type has the contract's native name, compared ignoring letter case and underscores.
+- **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
+
+That last rule is how a type's name is told from a built-in value. Each word the signature writes for a built-in value, from `bool` to `unit`, and `list`, starts with a lower-case letter, so no type's name is one of those words.
+
+Each rule in [Rules](#rules) that a signature can break is one of these, and the reader refuses the text as the model refuses the contract. The others are about what a signature does not write, such as a member's accessibility, a method's return or a type's type parameters. A test lists every rule as one or the other, so a rule added later is not left out of the reader unnoticed.
+
+The model read from a signature has everything the signature has. It has none of [what only the C# generator reads](#what-only-the-c-generator-reads): each of those facts is empty or false in it.
+
 ## What only the C# generator reads
 
-The native code generator and the C# generator read one model. The C# generator also needs a few facts that native code is not generated from. The model holds them, each marked `[CSharpOnly]`, and the signature holds none of them, so changing one changes neither the signature nor the hash:
+The native code generator and the C# generator read one model: the C# generator reads it from the contract's symbols, and the native code generator from the signature. The C# generator also needs a few facts that native code is not generated from. The model holds them, each marked `[CSharpOnly]`, and the signature holds none of them, so changing one changes neither the signature nor the hash:
 
 - **A method's return and token.** Whether a method returns a `Task`, and whether it takes the screen's `CancellationToken`.
 - **Qualified names.** The contract interface, each record, union and enum, and each case of a union has its qualified name: the type as generated C# writes it. That is `global::`, then its namespaces and the types it is nested in, then its name, joined by dots, as in `global::App.Screens.BoardRow.Header` for the case `Header` of the union `BoardRow`. A type in the global namespace is `global::Name`. A namespace or a containing type whose name is a C# keyword is written with its `@`, as in `global::@namespace.Point`, so generated code writes a qualified name as it is. A case has its own qualified name and does not make it from its union's.
@@ -86,7 +112,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, no two vectors list one type's name with two lines, and no type has a contract's native name.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, the hash from the signature, and the model from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, no two vectors list one type's name with two lines, and no type has a contract's native name.
 
 ## Rules
 
@@ -127,6 +153,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
+| `OAHU044` | A value's type has at most 8 lists, one inside another. |
 
 ### Rules that only source shows
 
