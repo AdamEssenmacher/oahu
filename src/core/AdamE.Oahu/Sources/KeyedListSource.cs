@@ -39,7 +39,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> As <see cref="StateSource{T}"/>: an exception an observer throws is a fault of the
-/// loop, and the other observers still receive their batch.
+/// loop. Where the fault does not end the process, as in a test, the other observers still receive their batch.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of a row: a record, or a union of records, with a key.</typeparam>
@@ -335,8 +335,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// after the turn replays the current rows.
     /// The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
     /// <see cref="IObserver{T}.OnError"/>. An exception it throws as it receives the rows is a fault of the loop and is
-    /// not thrown here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and
-    /// then nothing is subscribed.
+    /// not thrown here: the observer stays subscribed.
     /// </remarks>
     /// <param name="observer">The observer.</param>
     /// <returns>The subscription. Disposing it stops delivery to the observer at once.</returns>
@@ -346,8 +345,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// Equals, while this source was working out or checking a batch. Nothing is subscribed.
     /// </exception>
     /// <exception cref="OahuFaultException">
-    /// The source is bound and the caller is not on its loop's thread; or the observer ran the loop's end of the app
-    /// as it received the rows. Nothing is subscribed.
+    /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
+    /// subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
     {
@@ -379,7 +378,10 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         }
         catch
         {
-            // The caller gets no subscription to dispose if building the replay or reporting a fault throws.
+            // Building the replay can throw, for want of memory, and so can the fault for the turn's delivery limit,
+            // before it is raised: the loop records its stack trace first, which needs memory and, on CoreCLR, reads
+            // the UI culture, which is the app's code. What the observer throws is a fault, and is not thrown. The
+            // caller gets no subscription to dispose then, so none may stay.
             subscription.Detach();
             throw;
         }

@@ -21,7 +21,7 @@ public sealed class LoopThreadTests
     {
         using var host = new LoopHarness();
 
-        var thrown = Assert.Throws<InvalidOperationException>(() => new OahuLoop(new FakeDispatcher(), new RecordingFaultSink()));
+        var thrown = Assert.Throws<InvalidOperationException>(() => new OahuLoop(new FakeDispatcher(), new RecordingFaultSink(), new RecordingFailureSink()));
 
         Assert.Contains("already has an Oahu loop", thrown.Message);
         Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
@@ -106,17 +106,21 @@ public sealed class LoopThreadTests
         FakeDispatcher? elsewhere = null;
         OtherThread.Run(() => elsewhere = new FakeDispatcher());
 
-        var thrown = Assert.Throws<InvalidOperationException>(() => new OahuLoop(elsewhere!, new RecordingFaultSink()));
+        var thrown = Assert.Throws<InvalidOperationException>(() => new OahuLoop(elsewhere!, new RecordingFaultSink(), new RecordingFailureSink()));
 
         Assert.Contains("thread its dispatcher serves", thrown.Message);
         Assert.Null(OahuLoop.ForCurrentThread);
     }
 
     [Fact]
-    public void A_loop_needs_a_dispatcher_and_a_fault_sink()
+    public void A_loop_needs_a_dispatcher_a_fault_sink_and_a_failure_sink()
     {
-        Assert.Throws<ArgumentNullException>("dispatcher", () => new OahuLoop(null!, new RecordingFaultSink()));
-        Assert.Throws<ArgumentNullException>("faultSink", () => new OahuLoop(new FakeDispatcher(), null!));
+        Assert.Throws<ArgumentNullException>(
+            "dispatcher", () => new OahuLoop(null!, new RecordingFaultSink(), new RecordingFailureSink()));
+        Assert.Throws<ArgumentNullException>(
+            "faultSink", () => new OahuLoop(new FakeDispatcher(), null!, new RecordingFailureSink()));
+        Assert.Throws<ArgumentNullException>(
+            "failureSink", () => new OahuLoop(new FakeDispatcher(), new RecordingFaultSink(), null!));
         Assert.Null(OahuLoop.ForCurrentThread);
     }
 
