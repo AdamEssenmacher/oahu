@@ -21,6 +21,12 @@ namespace AdamE.Oahu;
 /// <see cref="Hosting.OahuLoop.GetFirstFault"/> returns a fresh diagnostic exception for the first fault. An observer
 /// that throws this diagnostic raises a new fault, as it does with any other exception.
 /// </para>
+/// <para>
+/// For a fault Oahu found itself, the frames of the call that broke the rule are in the text of
+/// <see cref="StackTrace"/> only. It was never thrown, so <c>new StackTrace(fault)</c> and
+/// <see cref="Exception.TargetSite"/> see no frames, as for any exception that was not thrown. A crash reporter that
+/// builds its frames that way gets none from it, and reads <see cref="StackTrace"/> for them.
+/// </para>
 /// </remarks>
 public sealed class OahuFaultException : InvalidOperationException
 {
