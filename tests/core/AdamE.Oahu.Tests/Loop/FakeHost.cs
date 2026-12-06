@@ -33,6 +33,9 @@ internal sealed class FakeDispatcher : IOahuDispatcher
 
     public Action? BeforePost { get; set; }
 
+    /// <summary>Runs inside <see cref="TryPost"/> once the action is queued, before it returns.</summary>
+    public Action? AfterQueue { get; set; }
+
     /// <summary>Runs inside <see cref="IsOnThread"/>, before it answers.</summary>
     public Action? CheckingThread { get; set; }
 
@@ -60,6 +63,7 @@ internal sealed class FakeDispatcher : IOahuDispatcher
     public bool TryPost(Action action)
     {
         BeforePost?.Invoke();
+        bool inline;
         lock (_gate)
         {
             switch (Mode)
@@ -72,11 +76,18 @@ internal sealed class FakeDispatcher : IOahuDispatcher
                     throw new InvalidOperationException("The run loop has stopped.");
                 case PostMode.Queues:
                     _posted.Enqueue(action);
-                    return true;
+                    inline = false;
+                    break;
+                default:
+                    inline = true;
+                    break;
             }
         }
 
-        action();
+        if (inline)
+            action();
+        else
+            AfterQueue?.Invoke();
         return true;
     }
 
