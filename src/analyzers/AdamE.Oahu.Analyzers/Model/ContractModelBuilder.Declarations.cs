@@ -323,6 +323,8 @@ internal sealed partial class ContractModelBuilder
                     $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
         }
 
+        CheckPriorities(record, union, Takes);
+
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
@@ -334,6 +336,48 @@ internal sealed partial class ContractModelBuilder
                 Problem(ContractRules.FieldNames, other,
                     $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
                     "underscores. Native code could not tell them apart.");
+            }
+        }
+    }
+
+    // Generated code builds a record by calling the constructor that takes its fields with them, and a case passes its
+    // union's parameters to the union's constructor that takes them. A constructor of a higher
+    // [OverloadResolutionPriority] would take either call wherever the arguments convert to its parameters, as an int
+    // does to a long: the compiler looks at no constructor of a lower priority. So no constructor that could take the
+    // call has one above the constructor that takes the fields. Generated code can call those it can reach, and a case
+    // any of its union's.
+    private void CheckPriorities(INamedTypeSymbol record, INamedTypeSymbol? union, Func<IMethodSymbol, bool> takes)
+    {
+        var isUnion = record.IsAbstract && union is null;
+        if (record.IsAbstract && !isUnion)
+            return;
+
+        var callable = (isUnion
+                ? _values.Members(record).OfType<IMethodSymbol>().Where(member => member.MethodKind == MethodKind.Constructor)
+                : record.InstanceConstructors.Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            .ToArray();
+        var takers = callable.Where(takes).ToArray();
+        if (takers.Length == 0)
+            return;
+
+        var top = takers.Max(ContractValues.Priority);
+        foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
+            !takers.Contains(constructor, SymbolEqualityComparer.Default)))
+        {
+            var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other)})]";
+            if (isUnion)
+            {
+                Problem(ContractRules.DerivedRecords, other,
+                    $"Union {record.Name} has the constructor {other.ToDisplayString()} with {priority}, above the " +
+                    "constructor that takes its fields. Each case passes its union's parameters to that one, and this one " +
+                    "would take the call wherever they convert to its parameters: remove the attribute or lower it.");
+            }
+            else
+            {
+                Problem(ContractRules.OnePrimaryConstructor, other,
+                    $"{record.Name} has the constructor {other.ToDisplayString()} with {priority}, above the constructor " +
+                    "that takes its fields. Generated code builds the record by calling that one with its fields, and this " +
+                    "one would take the call wherever they convert to its parameters: remove the attribute or lower it.");
             }
         }
     }

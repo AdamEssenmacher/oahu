@@ -52,6 +52,7 @@ public sealed class SourceAndCompiledTests
         ["a case that passes a changed value"] = NoProblem,
         ["a case that passes a value with !"] = NoProblem,
         ["a case that passes another parameter"] = NoProblem,
+        ["a private union constructor of a higher overload resolution priority"] = NoProblem,
 
         // What is private does not show to another assembly, and a reference assembly leaves it out. Nor does what is
         // internal show to an assembly without friend access, as the contract's is here.
