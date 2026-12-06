@@ -76,8 +76,9 @@ internal static class CultureReads
     // Each read for a test that had ended, once, with the test.
     private static readonly ConcurrentDictionary<(string Test, string Read), bool> s_late = new();
 
-    // A read is recorded for its test or kept as late, and a test's end takes what was recorded for it, one at a time:
-    // so a read made as the test ends is in one or the other, and never left behind.
+    // A read is recorded for its test or kept as late, and what was recorded for a test is taken, one at a time: so a
+    // read made as the test takes its reads is in what is taken or in what is left for the next take. A test's end
+    // stops watching it before it takes, so a read made as the test ends is the test's or late, never left behind.
     private static readonly Lock s_gate = new();
 
     /// <summary>
@@ -98,13 +99,10 @@ internal static class CultureReads
     /// </summary>
     public static IReadOnlyList<string> Unwatch(string test)
     {
-        lock (s_gate)
-        {
-            if (s_watched.TryRemove(test, out var was) && ReferenceEquals(CultureInfo.CurrentCulture, was.Watched))
-                CultureInfo.CurrentCulture = was.Before;
+        if (s_watched.TryRemove(test, out var was) && ReferenceEquals(CultureInfo.CurrentCulture, was.Watched))
+            CultureInfo.CurrentCulture = was.Before;
 
-            return Take(test);
-        }
+        return Take(test);
     }
 
     /// <summary>
@@ -214,8 +212,11 @@ internal static class CultureReads
     }
 
     /// <summary>Takes what was recorded for the test.</summary>
-    public static IReadOnlyList<string> Take(string test) =>
-        s_found.TryRemove(test, out var found) ? [.. found.Distinct()] : [];
+    public static IReadOnlyList<string> Take(string test)
+    {
+        lock (s_gate)
+            return s_found.TryRemove(test, out var found) ? [.. found.Distinct()] : [];
+    }
 
     /// <summary>Takes the reads kept for the test after it ended, or for every test when none is named.</summary>
     public static IReadOnlyList<string> TakeLate(string? test = null)
