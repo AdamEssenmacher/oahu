@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -374,5 +375,46 @@ public sealed class ValueGraphTests
         Assert.Equal(
             "Value",
             diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+    }
+
+    // A long chain of records that leads to a record that holds itself has one cycle, and the way back is looked for
+    // from that record alone. A search from each record before it went over the rest of the chain, so the work grew
+    // with the square of the chain's length: 3,000 records took many times what the same chain does when it ends. Now
+    // the chain is walked once, on a small stack, and reading it allocates about as much as reading the chain that ends.
+    [Fact]
+    public void A_long_chain_that_leads_to_a_cycle_is_walked_once()
+    {
+        const int Length = 3_000;
+        var (looped, loopedBytes) = Read($"int End, T{Length} Again");
+        var (ended, endedBytes) = Read($"int End, T{Length}? Again");
+
+        Assert.Equal([$"{ContractRules.Cycles} T{Length}"], looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+        Assert.Empty(ended);
+        Assert.True(loopedBytes < 3 * endedBytes, $"The chain that loops allocated {loopedBytes} bytes, and the one that ends {endedBytes}.");
+
+        static (ImmutableArray<ModelProblem> Problems, long Allocated) Read(string end)
+        {
+            var source = new System.Text.StringBuilder(
+                "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+            for (var i = 0; i < Length; i++)
+                source.Append(System.Globalization.CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next);\n");
+            source.Append(System.Globalization.CultureInfo.InvariantCulture, $"public sealed record T{Length}({end});\n");
+            var compilation = CSharpCompilation.Create(
+                "Contracts",
+                [CSharpSyntaxTree.ParseText(source.ToString(), ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+                ValueDeclarationTests.References,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            var contract = compilation.GetTypeByMetadataName("IDeep")!;
+            var values = ContractValues.Create(compilation)!;
+
+            return ContractModelTests.OnASmallStack(() =>
+            {
+                // The first reading binds the compilation's symbols, which is the same work for both chains.
+                ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                var (_, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+                return (problems, GC.GetAllocatedBytesForCurrentThread() - before);
+            });
+        }
     }
 }

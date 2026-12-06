@@ -26,20 +26,37 @@ internal sealed partial class ContractModelBuilder
         var cycles = new Dictionary<INamedTypeSymbol, List<(Part Part, Holding Holding)>>(SymbolEqualityComparer.Default);
 
         // A record ends when every record it holds ends. A record that holds itself never ends, and neither does one
-        // that holds it, so the way back is looked for from the records that do not end: from none, when no rule is
-        // broken.
+        // that holds it. Of the records that do not end, those on a cycle are found in one walk, and the way back is
+        // looked for from each of those alone, within its own cycle: a record that only leads to a cycle has none, and
+        // any way back from a record stays among the records that reach it and that it reaches. With no rule broken,
+        // there is no record to walk.
         var records = parts.Where(pair => !pair.Key.IsAbstract).ToArray();
+        IEnumerable<INamedTypeSymbol> RecordsHeld(INamedTypeSymbol type) =>
+            parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
+                .Where(held => !held.IsAbstract);
         var ends = Closure(records, [], part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>()
             .Where(held => !held.IsAbstract));
-        foreach (var type in records.Select(pair => pair.Key).Where(type => !ends.Contains(type)))
+        var looped = OnCycles(
+            records.Select(pair => pair.Key).Where(type => !ends.Contains(type)),
+            type => RecordsHeld(type).Where(held => !ends.Contains(held)));
+        foreach (var type in records.Select(pair => pair.Key).Where(looped.ContainsKey))
         {
-            if (PathBack(type, parts, recordsOnly: true) is { } path)
+            var cycle = looped[type];
+            if (PathBack(type, parts, held => looped.TryGetValue(held, out var its) && its == cycle) is { } path)
                 cycles.Add(type, path);
         }
 
         // The records and unions that can be built: a record when everything it holds can, and a union when one of its
         // cases can; and the records that hold themselves, taken as built.
         var built = Closure(parts, cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
+
+        // A way back through a type that can be built is broken there: that type has a case that ends it. So a union
+        // that cannot be built is a cause, and not only a type that holds one, when it is on a cycle of the types that
+        // cannot be built.
+        var stuck = OnCycles(
+            parts.Keys.Where(type => !built.Contains(type)),
+            type => parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
+                .Where(held => !built.Contains(held)));
 
         foreach (var type in parts.Keys)
         {
@@ -57,9 +74,7 @@ internal sealed partial class ContractModelBuilder
             if (built.Contains(type) || !type.IsAbstract)
                 continue;
 
-            // A way back through a type that can be built is broken there: that type has a case that ends it. So only a
-            // way back through types that cannot be built makes the union a cause, and not only a type that holds one.
-            if (PathBack(type, parts, recordsOnly: false, past: built) is not null)
+            if (stuck.ContainsKey(type))
             {
                 var blocked = parts[type].Select(part =>
                     $"{part.Owner.Name}.{part.Fields.First(field => field.Type is { } held && !built.Contains(held)).Field.Name}");
@@ -109,7 +124,7 @@ internal sealed partial class ContractModelBuilder
     // parts needs. It holds for the types taken as given, and for a type with a part that needs nothing. A part gives
     // no needs when the rule can never hold through it. Each part counts the needs it still waits for, and each type
     // the rule comes to hold for is taken off the count of the parts that wait for it, so every field is looked at once.
-    private static HashSet<INamedTypeSymbol> Closure(
+    private HashSet<INamedTypeSymbol> Closure(
         IEnumerable<KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>> parts, IEnumerable<INamedTypeSymbol> taken,
         Func<Part, IEnumerable<INamedTypeSymbol>?> needs)
     {
@@ -139,6 +154,7 @@ internal sealed partial class ContractModelBuilder
 
         while (found.Count > 0)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             if (!waiting.TryGetValue(found.Dequeue(), out var forIt))
                 continue;
 
@@ -152,11 +168,77 @@ internal sealed partial class ContractModelBuilder
         return holds;
     }
 
-    // The shortest way from a type back to itself through the fields that hold records and unions, or through records
-    // alone, and never through a type it is told to go past; or null when there is none.
-    private static List<(Part Part, Holding Holding)>? PathBack(
-        INamedTypeSymbol start, Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, bool recordsOnly,
-        HashSet<INamedTypeSymbol>? past = null)
+    // The types on a cycle of the graph whose edges next gives, each with the number of its cycle: the types that each
+    // reach the others, Tarjan's strongly connected components of more than one type, or of one that holds itself.
+    // Found in one walk, which keeps its own stack, so that a long chain of types does not overflow the thread's.
+    private Dictionary<INamedTypeSymbol, int> OnCycles(
+        IEnumerable<INamedTypeSymbol> types, Func<INamedTypeSymbol, IEnumerable<INamedTypeSymbol>> next)
+    {
+        var index = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        var low = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        var open = new Stack<INamedTypeSymbol>();
+        var isOpen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var walk = new Stack<(INamedTypeSymbol Type, IEnumerator<INamedTypeSymbol> Next)>();
+        var cycles = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        foreach (var root in types)
+        {
+            if (index.ContainsKey(root))
+                continue;
+
+            Visit(root);
+            while (walk.Count > 0)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                var (type, edges) = walk.Peek();
+                if (edges.MoveNext())
+                {
+                    var held = edges.Current;
+                    if (!index.ContainsKey(held))
+                        Visit(held);
+                    else if (isOpen.Contains(held))
+                        low[type] = Math.Min(low[type], index[held]);
+                    continue;
+                }
+
+                walk.Pop();
+                if (walk.Count > 0)
+                    low[walk.Peek().Type] = Math.Min(low[walk.Peek().Type], low[type]);
+                if (low[type] != index[type])
+                    continue;
+
+                var members = new List<INamedTypeSymbol>();
+                INamedTypeSymbol member;
+                do
+                {
+                    member = open.Pop();
+                    isOpen.Remove(member);
+                    members.Add(member);
+                }
+                while (!SymbolEqualityComparer.Default.Equals(member, type));
+
+                if (members.Count > 1 || next(type).Contains(type, SymbolEqualityComparer.Default))
+                {
+                    foreach (var on in members)
+                        cycles.Add(on, index[type]);
+                }
+            }
+        }
+
+        return cycles;
+
+        void Visit(INamedTypeSymbol type)
+        {
+            index[type] = low[type] = index.Count;
+            open.Push(type);
+            isOpen.Add(type);
+            walk.Push((type, next(type).GetEnumerator()));
+        }
+    }
+
+    // The shortest way from a type back to itself through the fields that hold records and unions, and only through the
+    // types it is told to stay within; or null when there is none.
+    private List<(Part Part, Holding Holding)>? PathBack(
+        INamedTypeSymbol start, Dictionary<INamedTypeSymbol, ImmutableArray<Part>> parts, Func<INamedTypeSymbol, bool> within)
     {
         var cameFrom = new Dictionary<INamedTypeSymbol, (INamedTypeSymbol From, Part Part, Holding Holding)>(
             SymbolEqualityComparer.Default);
@@ -164,13 +246,13 @@ internal sealed partial class ContractModelBuilder
         queue.Enqueue(start);
         while (queue.Count > 0)
         {
+            _cancellationToken.ThrowIfCancellationRequested();
             var type = queue.Dequeue();
             foreach (var part in parts[type])
             {
                 foreach (var holding in part.Fields)
                 {
-                    if (holding.Type is not { } held || recordsOnly && held.IsAbstract || past?.Contains(held) == true ||
-                        cameFrom.ContainsKey(held))
+                    if (holding.Type is not { } held || !within(held) || cameFrom.ContainsKey(held))
                         continue;
 
                     cameFrom[held] = (type, part, holding);
