@@ -178,7 +178,7 @@ public sealed class LoopFaultTests
     {
         using var host = new LoopHarness();
 
-        var thrown = OtherThread.Catch(() => host.Loop.CheckThread("A source was changed off its loop's thread."));
+        var thrown = OtherThread.Catch(() => ChangeASourceOffItsLoopsThread(host.Loop));
 
         var caught = Assert.IsType<OahuFaultException>(thrown);
         var reported = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
@@ -187,16 +187,22 @@ public sealed class LoopFaultTests
         Assert.Equal(reported.Message, caught.Message);
 
         // The reported one has the trace of the call that broke the rule, and keeps it: it is never thrown.
-        Assert.Contains(
-            nameof(A_thread_check_on_another_thread_reports_one_exception_and_throws_another_to_the_caller),
-            reported.StackTrace);
+        Assert.Contains(nameof(ChangeASourceOffItsLoopsThread), reported.StackTrace);
         Assert.Equal(host.Sink.TraceWhenReported(reported), reported.StackTrace);
 
-        // The thrown one has the trace of its own unwinding, from the check.
-        Assert.Contains(nameof(OahuLoop.CheckThread), caught.StackTrace);
+        // The thrown one has the trace of its own unwinding, which is not the reported one's. It may not name the
+        // check, which the runtime can compile into its caller. It names the caller, which is never compiled into
+        // its own, so it came out of the check: one thrown by the code that called the caller would not name it.
+        Assert.NotEqual(reported.StackTrace, caught.StackTrace);
+        Assert.Contains(nameof(ChangeASourceOffItsLoopsThread), caught.StackTrace);
 
         Assert.Same(reported, host.Sink.TakeEnd());
     }
+
+    // Breaks the rule and does nothing else. It is not inlined, so its frame is in each trace of the check's.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ChangeASourceOffItsLoopsThread(OahuLoop loop) =>
+        loop.CheckThread("A source was changed off its loop's thread.");
 
     [Fact]
     public void A_thread_check_on_the_loops_thread_does_nothing()
