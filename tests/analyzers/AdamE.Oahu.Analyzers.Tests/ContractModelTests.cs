@@ -453,8 +453,13 @@ public sealed class ContractModelTests
         Assert.DoesNotContain(disabled.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8631");
         var (model, problems) = Build(disabled, "Rows.IScreen");
         Assert.Null(model);
-        var problem = Assert.Single(problems);
+        var problem = Assert.Single(problems, problem => problem.Rule != ContractRules.NullableReferenceTypes);
         Assert.Equal((ContractRules.StreamShape, "Shown", Row), (problem.Rule, problem.Symbol.Name, problem.Message));
+
+        // With nullable reference types disabled, the row and the contract are refused for it as well.
+        Assert.Equal(
+            ["Row", "IScreen"],
+            problems.Where(problem => problem.Rule == ContractRules.NullableReferenceTypes).Select(problem => problem.Symbol.Name));
 
         (model, problems) = Build(Compile(Source("IOahuKeyedList<Row?>? Shown { get; }", nullable: true)), "Rows.IScreen");
         Assert.Null(model);
