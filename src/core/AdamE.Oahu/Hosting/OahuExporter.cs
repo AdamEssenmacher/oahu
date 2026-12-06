@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using AdamE.Oahu.Wire;
@@ -288,10 +289,12 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="SynchronizationContext"/> on this thread, another context perhaps on a thread of its own. WinUI's
     /// <c>DispatcherQueueSynchronizationContext</c> does not support <c>Send</c> and throws
     /// <see cref="NotSupportedException"/>, so there such a callback does not run, and this reports that exception as a
-    /// failure; .NET calls <c>Send</c> even for a callback registered on this thread. A callback on this token never
-    /// needs <c>useSynchronizationContext</c>: the token is cancelled on the UI thread, so it can only move the
-    /// callback off that thread or, on WinUI, stop it from running. This is for a callback registered before this is
-    /// called. One registered after it, on the token already cancelled, runs at once inside
+    /// failure; .NET calls <c>Send</c> even for a callback registered on this thread. A callback that needs the UI
+    /// thread never needs <c>useSynchronizationContext</c>: the token is cancelled on the UI thread, so the default
+    /// registration runs it there, and registering with a context can only move it off that thread or, on WinUI, stop
+    /// it from running. A callback that must run on another thread, such as one releasing what that thread owns, can
+    /// register with that thread's context, if the context supports <c>Send</c>. This is for a callback registered
+    /// before this is called. One registered after it, on the token already cancelled, runs at once inside
     /// <see cref="CancellationToken.Register(Action, bool)"/>, on the thread that registers it, and not through any
     /// context; what it throws comes out of <c>Register</c>, and is not reported here.
     /// </para>
@@ -918,7 +921,19 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        var exceptions = task.Exception!.InnerExceptions;
+        // No public API gives the rest without building the AggregateException. If the UI culture throws as it is
+        // built, the search stops: what is after the first is not reported, and neither is what the culture threw,
+        // which is no failure of the method's.
+        ReadOnlyCollection<Exception> exceptions;
+        try
+        {
+            exceptions = task.Exception!.InnerExceptions;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
         for (var i = 1; i < exceptions.Count; i++)
         {
             if (!PassedOver(loop, exceptions[i], closed))
