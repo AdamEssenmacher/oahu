@@ -127,12 +127,6 @@ internal sealed partial class ContractModelBuilder
         foreach (var @case in cases)
         {
             CheckAccessible(@case);
-            if (@case.IsGenericType)
-            {
-                Problem(ContractRules.NotGenericValues, @case,
-                    $"Case {union.Name}.{@case.Name} is generic. A union's case is not generic.");
-            }
-
             if (!@case.IsSealed)
             {
                 Problem(ContractRules.Unions, @case,
