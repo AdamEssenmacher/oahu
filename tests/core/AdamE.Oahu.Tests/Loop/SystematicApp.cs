@@ -9,6 +9,8 @@ namespace Systematic.App;
 /// </summary>
 internal static class Formats
 {
+    // It ends in a later call than the read: a method that ended in the read could be left with a tail call, and be no
+    // frame when the read is made.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static string WithTheCultureOfTheThread(int value) => value.ToString(CultureInfo.CurrentCulture);
+    public static string WithTheCultureOfTheThread(int value) => value.ToString(CultureInfo.CurrentCulture).Trim();
 }

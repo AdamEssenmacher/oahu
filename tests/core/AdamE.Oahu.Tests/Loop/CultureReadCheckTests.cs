@@ -67,7 +67,8 @@ public sealed class CultureReadCheckTests
         var source = new StateSource<int>(-1);
 
         Assert.Equal("-1", (-1).ToString(CultureInfo.CurrentCulture));
-        var text = OahuState.Derive(source, static value => value.ToString(CultureInfo.CurrentCulture));
+        // The lambda ends in a later call than the read, so it is a frame when the read is made.
+        var text = OahuState.Derive(source, static value => value.ToString(CultureInfo.CurrentCulture).Trim());
         Assert.Equal("-1", text.Current);
 
         Assert.Empty(CultureReads.Take(TestContext.Current.Test!.UniqueID));
