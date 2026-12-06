@@ -108,17 +108,19 @@ public sealed class PlacementTests
         Assert.NotNull(problem.Place(contract, compilation).Location.SourceTree);
     }
 
-    // Every problem of every contract the compilation declares, a clash of native names included, where it is placed.
+    // Every problem of every contract the compilation declares, a clash of names across its contracts included, where it
+    // is placed.
     // A problem that more than one contract has, at one place with one message, is given once, as whatever reports the
     // problems gives it.
     internal static IEnumerable<(string Rule, Location Location, string Message)> Placed(Compilation compilation)
     {
         var values = ContractValues.Create(compilation)!;
-        var contracts = values.Contracts(TestContext.Current.CancellationToken).ToArray();
-        return ContractModelBuilder.NativeNameClashes(contracts)
-            .Select(clash => (clash.Rule, clash.Place((INamedTypeSymbol)clash.Symbol, compilation).Location, clash.Message))
-            .Concat(contracts.SelectMany(contract => ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Problems
-                .Select(problem => (problem.Rule, problem.Place(contract, compilation).Location, problem.Message))))
+        var read = values.Contracts(TestContext.Current.CancellationToken)
+            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken)))
+            .ToArray();
+        return read.SelectMany(contract => contract.Built.Problems.Select(problem => (contract.Contract, Problem: problem)))
+            .Concat(ContractModelBuilder.NativeNameClashes(read.Select(contract => (contract.Contract, contract.Built.Types))))
+            .Select(placed => (placed.Problem.Rule, placed.Problem.Place(placed.Contract, compilation).Location, placed.Problem.Message))
             .Distinct();
     }
 

@@ -49,8 +49,8 @@ public sealed class NoSettersTests
     [InlineData("IHiddenPositionalInit", "OAHU002 Key, OAHU025 Key", "OAHU002 Current, OAHU025 Current")]
     [InlineData("IReferencedInternalSetter", "OAHU001 Name, OAHU025 Name", "OAHU025 Current")]
     [InlineData("IMutableStruct", "OAHU003 MutableReading", "OAHU003 reading")]
-    [InlineData("IPrivateSetter", "OAHU001 Computed", "OAHU001 Computed")]
-    [InlineData("IReferencedPrivateSetter", "OAHU001 Computed", "")]
+    [InlineData("IPrivateSetterInSource", "OAHU001 Computed", "OAHU001 Computed")]
+    [InlineData("IPrivateSetterInValues", "OAHU001 Computed", "")]
     public async Task Each_contract_has_its_expected_diagnostics_in_source_and_with_referenced_values(
         string contract, string inSource, string referenced)
     {

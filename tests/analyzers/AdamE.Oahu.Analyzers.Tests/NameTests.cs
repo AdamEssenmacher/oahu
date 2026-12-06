@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,8 +9,8 @@ namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
 /// The rules of names, as the analyzer reports them: every name that reaches generated native code is ASCII and starts
-/// with a letter, a type's name starts with an upper-case letter, a union's cases have names of their own, and no two
-/// contracts of an assembly have one native name.
+/// with a letter, a type's name starts with an upper-case letter, a union's cases have names of their own, and a name in
+/// the module generated for an assembly's contracts is one thing.
 /// </summary>
 public sealed class NameTests
 {
@@ -89,6 +90,16 @@ public sealed class NameTests
         { "two contracts whose native names differ in letter case and underscores", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IS_CREEN\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 IS_CREEN", "OAHU043 IScreen"] },
         { "two contracts in two namespaces", ["namespace Names;", "namespace Names.Other\n{\n    [OahuContract]\n    public interface IScreen\n    {\n        IOahuState<int> Count { get; }\n    }\n}\n\nnamespace Names\n{", "public enum Level\n{\n    Low,\n    High,\n}", "public enum Level\n{\n    Low,\n    High,\n}\n}"], ["OAHU043 IScreen", "OAHU043 IScreen"] },
         { "two contracts whose names differ but not their native names' first letter", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface Iscreen\n{\n    IOahuState<int> Count { get; }\n}"], [] },
+        { "a type with another contract's native name", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOrder\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 Order"] },
+        { "a type whose name is another contract's native name in other letter case and underscores", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IO_RDER\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 Order"] },
+        { "a type reached through a field, with another contract's native name", ["string Last_Name);", "string Last_Name, Note Memo);\n\npublic sealed record Note(string Text);", "namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface INote\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 Order"] },
+        { "an enum with another contract's native name", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface ILevel\n{\n    IOahuState<int> Count { get; }\n}"], ["OAHU043 Level"] },
+        { "a union's case with another contract's native name, which its union scopes", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface ICircle\n{\n    IOahuState<int> Count { get; }\n}"], [] },
+        { "two types of one name in two contracts", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOther\n{\n    IOahuState<Other.Order> Current { get; }\n}\n\npublic static class Other\n{\n    public sealed record Order(int N);\n}"], ["OAHU043 Current", "OAHU043 Order"] },
+        { "two types of two contracts whose names differ in letter case and underscores", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOther\n{\n    IOahuState<Other.O_RDER> Current { get; }\n}\n\npublic static class Other\n{\n    public sealed record O_RDER(int N);\n}"], ["OAHU043 Current", "OAHU043 Order"] },
+        { "two contracts that use one type", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOther\n{\n    IOahuState<Order> Current { get; }\n}"], [] },
+        { "a type of one contract named as a union's case of another", ["namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOther\n{\n    IOahuState<Other.Circle> Current { get; }\n}\n\npublic static class Other\n{\n    public sealed record Circle(int N);\n}"], [] },
+        { "a contract that uses two types of one name, beside one that uses one of them", ["IOahuEvents<string> Messages { get; }", "IOahuEvents<string> Messages { get; }\n    IOahuState<Other.Order> Theirs { get; }", "namespace Names;", "namespace Names;\n\n[OahuContract]\npublic interface IOther\n{\n    IOahuState<Other.Order> Current { get; }\n}\n\npublic static class Other\n{\n    public sealed record Order(int N);\n}"], ["OAHU022 Theirs", "OAHU043 Current"] },
     };
 
     // Each broken contract, by what it breaks, for the tests that read it another way.
@@ -183,9 +194,7 @@ public sealed class NameTests
                 """)), cancellationToken: TestContext.Current.CancellationToken)],
             ValueDeclarationTests.References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var contracts = ContractValues.Create(compilation)!.Contracts(TestContext.Current.CancellationToken);
-
-        var messages = ContractModelBuilder.NativeNameClashes(contracts).Select(problem => problem.Message).ToArray();
+        var messages = Clashes(compilation).Select(clash => clash.Problem.Message).ToArray();
 
         Assert.Equal(count, messages.Length);
         var rest = count switch
@@ -234,5 +243,206 @@ public sealed class NameTests
         Assert.Equal(["OAHU043 First.cs IScreen"], await In(first));
         Assert.Equal(["OAHU043 Second.cs Screen"], await In(second));
         Assert.Empty(await In(alone));
+    }
+
+    // The rows that compare two contracts' names, which read the types of both.
+    public static TheoryData<string> AcrossContracts =>
+    [
+        "a type with another contract's native name",
+        "a type reached through a field, with another contract's native name",
+        "an enum with another contract's native name",
+        "a union's case with another contract's native name, which its union scopes",
+        "two types of one name in two contracts",
+        "two contracts that use one type",
+        "a type of one contract named as a union's case of another",
+        "a contract that uses two types of one name, beside one that uses one of them",
+    ];
+
+    // A clash across contracts is of the types' names, which a compiled assembly shows as source does: over the types
+    // compiled, as an assembly and as a reference assembly, each contract has the same diagnostics, on its own stream.
+    [Theory]
+    [MemberData(nameof(AcrossContracts))]
+    public async Task A_clash_across_contracts_is_the_same_over_compiled_types(string what)
+    {
+        var source = BrokenSources.Single(broken => broken.What == what).Source;
+        var inSource = Described(await ValueDeclarationTests.Diagnostics(source));
+
+        foreach (var reference in new[] { false, true })
+        {
+            var over = ContractModelTests.OverCompiledTypes(source, reference);
+            Assert.Equal(inSource, Described(await over.WithAnalyzers([new ContractAnalyzer()])
+                .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
+        }
+
+        static string[] Described(IEnumerable<Diagnostic> diagnostics) =>
+            [.. diagnostics.Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}: {diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture)}")
+                .Order(StringComparer.Ordinal)];
+    }
+
+    // A type with the native name of another contract names that contract, and counts the others of its native name,
+    // which clash with it as well; two types of one name in two contracts name one other contract and its type, and
+    // count the other types. So a message does not grow with how many clash.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(1000)]
+    public void A_clash_of_a_type_across_contracts_names_one_other_and_counts_the_rest(int count)
+    {
+        var named = Clashes(Compile(string.Concat(Enumerable.Range(0, count).Select(n => $$"""
+            namespace N{{n:D4}}
+            {
+                [AdamE.Oahu.OahuContract]
+                public interface IItem
+                {
+                    AdamE.Oahu.IOahuState<int> Count { get; }
+                }
+            }
+
+            """)) + """
+            [AdamE.Oahu.OahuContract]
+            public interface IUser
+            {
+                AdamE.Oahu.IOahuState<Item> Current { get; }
+            }
+
+            public sealed record Item(int N);
+            """));
+        var user = Assert.Single(named, clash => clash.Contract.Name == "IUser").Problem;
+        Assert.Equal((ContractRules.NativeNames, "Current"), (user.Rule, user.Symbol.Name));
+        var rest = count switch
+        {
+            1 => "contract N0000.IItem,",
+            2 => "contract N0000.IItem and 1 other contract,",
+            _ => $"contract N0000.IItem and {count - 1} other contracts,",
+        };
+        Assert.StartsWith($"Contract IUser uses the type Item, whose name is the native name of {rest}", user.Message, StringComparison.Ordinal);
+        Assert.InRange(user.Message.Length, 0, 300);
+
+        var typed = Clashes(Compile(string.Concat(Enumerable.Range(0, count + 1).Select(n => $$"""
+            namespace N{{n:D4}}
+            {
+                [AdamE.Oahu.OahuContract]
+                public interface IView{{n:D4}}
+                {
+                    AdamE.Oahu.IOahuState<Item> Current { get; }
+                }
+
+                public sealed record Item(int N);
+            }
+
+            """))));
+        Assert.Equal(count + 1, typed.Length);
+        var first = typed.Single(clash => clash.Contract.Name == "IView0000").Problem;
+        Assert.Equal((ContractRules.NativeNames, "Current"), (first.Rule, first.Symbol.Name));
+        var others = count switch
+        {
+            1 => "",
+            2 => ", and other contracts use 1 other type of that name",
+            _ => $", and other contracts use {count - 1} other types of that name",
+        };
+        Assert.StartsWith(
+            $"Contract N0000.IView0000 uses the type N0000.Item, and contract N0001.IView0001 uses the type N0001.Item{others}, whose names are equal",
+            first.Message, StringComparison.Ordinal);
+        Assert.All(typed, clash => Assert.InRange(clash.Problem.Message.Length, 0, 400));
+    }
+
+    // A type that two other contracts use is one type: a clash with it names it once, and counts no other.
+    [Fact]
+    public void A_type_that_two_other_contracts_use_is_counted_once()
+    {
+        var clashes = Clashes(Compile("""
+            namespace X
+            {
+                [AdamE.Oahu.OahuContract]
+                public interface IFirst { AdamE.Oahu.IOahuState<Item> Current { get; } }
+
+                public sealed record Item(int N);
+            }
+
+            namespace Y
+            {
+                [AdamE.Oahu.OahuContract]
+                public interface ISecond { AdamE.Oahu.IOahuState<Item> Current { get; } }
+
+                [AdamE.Oahu.OahuContract]
+                public interface IThird { AdamE.Oahu.IOahuState<Item> Current { get; } }
+
+                public sealed record Item(int N);
+            }
+            """));
+
+        Assert.Equal(
+            "Contract X.IFirst uses the type X.Item, and contract Y.ISecond uses the type Y.Item, whose names are equal " +
+            "compared ignoring letter case and underscores. Native code names a type by its name alone, and every " +
+            "contract's types are in one generated module: rename one.",
+            Assert.Single(clashes, clash => clash.Contract.Name == "IFirst").Problem.Message);
+        Assert.Equal(["IFirst", "ISecond", "IThird"], clashes.Select(clash => clash.Contract.Name).Order(StringComparer.Ordinal));
+    }
+
+    // A clash of two contracts' types is a problem of each contract, on its own stream, in a build and in the analysis of
+    // its own document.
+    [Fact]
+    public async Task Each_contract_whose_type_clashes_with_anothers_is_reported_in_its_own_document()
+    {
+        SyntaxTree Contract(string name, string path) => CSharpSyntaxTree.ParseText($$"""
+            using AdamE.Oahu;
+
+            namespace {{name}}s
+            {
+                [OahuContract]
+                public interface I{{name}}
+                {
+                    IOahuState<Item> Current { get; }
+                }
+
+                public sealed record Item(int N);
+            }
+            """, path: path, cancellationToken: TestContext.Current.CancellationToken);
+        var first = Contract("First", "First.cs");
+        var second = Contract("Second", "Second.cs");
+        var alone = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IOther
+            {
+                IOahuState<int> Count { get; }
+            }
+            """, path: "Other.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = CSharpCompilation.Create(
+            "Contracts", [first, second, alone], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable))
+            .WithAnalyzers([new ContractAnalyzer()]);
+
+        async Task<string[]> In(SyntaxTree? document) =>
+            [.. (document is null
+                    ? await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)
+                    : await analyzed.GetAnalyzerSemanticDiagnosticsAsync(
+                        analyzed.Compilation.GetSemanticModel(document), null, TestContext.Current.CancellationToken))
+                .Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.FilePath} {diagnostic.Location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+                .Order(StringComparer.Ordinal)];
+
+        Assert.Equal(["OAHU043 First.cs Current", "OAHU043 Second.cs Current"], await In(null));
+        Assert.Equal(["OAHU043 First.cs Current"], await In(first));
+        Assert.Equal(["OAHU043 Second.cs Current"], await In(second));
+        Assert.Empty(await In(alone));
+    }
+
+    private static CSharpCompilation Compile(string source) =>
+        CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+    // The clashes across the compilation's contracts, as the analyzer asks for them: with each contract's types.
+    private static (INamedTypeSymbol Contract, ModelProblem Problem)[] Clashes(Compilation compilation)
+    {
+        var values = ContractValues.Create(compilation)!;
+        return [.. ContractModelBuilder.NativeNameClashes(values.Contracts(TestContext.Current.CancellationToken)
+            .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
+            .ToArray())];
     }
 }
