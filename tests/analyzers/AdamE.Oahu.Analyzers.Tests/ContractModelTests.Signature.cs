@@ -216,9 +216,13 @@ public sealed partial class ContractModelTests
         { "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
         { "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
         { "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}", 13, "Case Row.B has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
+        { "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}", 13, "At column 25, case K_EY has the name of the field Key of its union Row, compared ignoring letter case and underscores. Native code writes each in its own casing, and could not tell them apart." },
         { "a row with a field named Id", "Tags: list<string?>?", "I_D: string", 13, "Row Row has the field Row.I_D. A row has no field named Id, compared ignoring letter case and underscores: native code can identify a row by its key under the name id." },
         { "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", 13, "Row Row has the field Row.B.id. A row has no field named Id, compared ignoring letter case and underscores: native code can identify a row by its key under the name id." },
         { "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
+        { "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
+        { "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}", 15, "Record Note holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
+        { "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}", 16, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
         { "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
         { "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}", 15, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
         { "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}", 13, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
@@ -266,6 +270,7 @@ public sealed partial class ContractModelTests
         { "a field named Key that is no string on a record that is no row", "{Text: string}", "{Text: string, Key: int}" },
         { "fields with equal names on two records", "{First: string,", "{Text: string, First: string," },
         { "a case with the name of a field", "Dog {}", "Name {}" },
+        { "a case named Key in a union that is no row", "Dog {}", "K_EY {}" },
         { "an enum member with the name of a case", "{Calm, Busy}", "{Calm, Busy, Cat}" },
     };
 
@@ -303,6 +308,28 @@ public sealed partial class ContractModelTests
         Assert.Equal(["Loop"], ContractValueGraph.HoldingThemselves(types).Select(type => type.Name));
         Assert.Empty(ContractValueGraph.NeverBuilt(types));
         Assert.Equal(["Choice"], ContractValueGraph.NeverBuilt([types[0], types[1] with { Fields = Field("Choice") }]).Select(type => type.Name));
+    }
+
+    // The rules across types look at each field a bounded number of times, so a long chain of types costs in
+    // proportion to its length. A chain of records or unions ending in one that holds itself is the longest walk:
+    // looking for a way back from each type in turn allocates about a gigabyte at this length.
+    [Theory]
+    [InlineData("record {{Next: {0}}}", "Record")]
+    [InlineData("union {{C {{Next: {0}}}}}", "Union")]
+    public void A_long_chain_of_types_that_ends_in_one_holding_itself_is_refused_in_proportion_to_its_length(string body, string what)
+    {
+        const int Length = 2000;
+        var signature = "oahu 1 contract Chain\nstream 0 state Start: T0\n" + string.Join("\n", Enumerable.Range(0, Length)
+            .Select(at => $"type T{at} = " + string.Format(CultureInfo.InvariantCulture, body, $"T{Math.Min(at + 1, Length - 1)}")));
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var (model, problem) = ContractSignature.Parse(signature);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Null(model);
+        Assert.Equal(2 + Length, problem!.Line);
+        Assert.StartsWith($"{what} T{Length - 1} ", problem.Message, StringComparison.Ordinal);
+        Assert.InRange(allocated, 0, 64L * 1024 * 1024);
     }
 
     // Each rule of the contract model, by its ID: the row of NotSignatures that shows the reader refusing a text that

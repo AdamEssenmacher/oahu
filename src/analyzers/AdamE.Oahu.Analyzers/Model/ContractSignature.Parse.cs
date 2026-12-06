@@ -36,6 +36,9 @@ internal static partial class ContractSignature
 
     private sealed class Reader(string signature)
     {
+        // The name of a row's key, a field of the row.
+        private const string KeyField = "Key";
+
         private readonly string[] _lines = signature.Split('\n');
 
         // Each use of a named type, with the line it is on, counted from 0.
@@ -225,6 +228,10 @@ internal static partial class ContractSignature
                     Fail("a union has at least one case.");
 
                 var caseKeys = new Dictionary<string, string>(StringComparer.Ordinal) { [ContractNames.Key(name)] = $"its union {name}" };
+
+                // A row's union has the field Key, which each case passes to it, so no case has that name either.
+                if (keyed && !caseKeys.ContainsKey(ContractNames.Key(KeyField)))
+                    caseKeys.Add(ContractNames.Key(KeyField), $"the field {KeyField} of its union {name}");
                 do
                 {
                     var start = _at;
@@ -459,7 +466,7 @@ internal static partial class ContractSignature
                 : [(row.Name, row.Fields)];
             foreach (var (name, fields) in parts)
             {
-                if (!fields.Any(field => field is { Name: "Key", Type: { Kind: ValueKind.String, IsNullable: false } }))
+                if (!fields.Any(field => field is { Name: KeyField, Type: { Kind: ValueKind.String, IsNullable: false } }))
                 {
                     Refuse(_line, $"{(row.Kind == NamedKind.Union ? "Case" : "Row")} {name} has no field `Key: string`, and " +
                         $"{row.Name} is a row. A row's key is a field of the row, a string that is never null, on each case " +
