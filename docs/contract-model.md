@@ -132,7 +132,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
-| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |
+| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 | `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
 | `OAHU040` | A name in a contract starts with a letter. |

@@ -16,8 +16,8 @@ These compilable C# inputs specify the expected analyzer results for **No setter
 | `IHiddenPositionalInit` | `Row.Card.Key`, hiding `Row.Key` | Refuse the declared `init` | Refuse the extra property on the case |
 | `IReferencedInternalSetter` | `InternalSetter.Name`, writable through `Rename` | Refuse the internal `set` | Refuse the redeclaration under **Records**: a consumer without friend access sees a property with no `init`, which the compiler's always has |
 | `IMutableStruct` | `MutableReading` | Refuse the mutable record struct | Refuse |
-| `IPrivateSetter` | `PrivateSetter.Computed` | Refuse the private `set` | Refuse (this value stays in source) |
-| `IReferencedPrivateSetter` | `ReferencedPrivateSetter.Computed` | Refuse the private `set` | Accept the visible get-only property |
+| `IPrivateSetterInSource` | `PrivateSetter.Computed` | Refuse the private `set` | Refuse (this value stays in source) |
+| `IPrivateSetterInValues` | `ReferencedPrivateSetter.Computed` | Refuse the private `set` | Accept the visible get-only property |
 
 The accepted contract exercises the compiler-generated positional `init` on a class, a readonly record struct and an implementation of `IHasKey.Key`, a computed getter, a get-only indexer, a static setter, an inherited positional property, and an abstract getter with a computed override. The mutable record `Unused` is in the same input files and is outside every contract. It should produce no contract diagnostic. In the referenced-values build, the plain public positional auto-property redeclared on `Label` has the same observable accessor shape as a compiler-generated positional property. The source build retains the declaration that distinguishes them.
 
