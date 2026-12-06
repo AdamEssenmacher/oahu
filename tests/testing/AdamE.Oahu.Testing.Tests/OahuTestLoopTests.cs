@@ -537,16 +537,24 @@ public sealed class OahuTestLoopTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void The_first_raised_fault_wins_when_a_later_fault_posts_first(bool finish)
+    public void The_first_raised_fault_wins_and_nothing_reads_it_on_the_way(bool finish)
     {
         using var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
+        var read = 0;
+        var first = new CallbackMessageException(() => read++);
         Exception? workerFault = null;
-        var first = new CallbackMessageException(() => workerFault = OnOtherThread(() => source.Set(2)));
         source.Subscribe(new Observer<int>(value =>
         {
             if (value == 1)
                 throw first;
+        }));
+
+        // A later observer of the same delivery has a worker fault too.
+        source.Subscribe(new Observer<int>(value =>
+        {
+            if (value == 1)
+                workerFault = OnOtherThread(() => source.Set(2));
         }));
         test.RunPosted();
         var context = ContextOf(test);
@@ -561,6 +569,7 @@ public sealed class OahuTestLoopTests
         var fault = Assert.Throws<OahuFaultException>(finish ? test.Finish : test.RunPosted);
         Assert.IsType<OahuFaultException>(workerFault);
         Assert.Same(first, fault.InnerException);
+        Assert.Equal(0, read);
         if (!finish)
             test.Finish();
     }
@@ -616,13 +625,13 @@ public sealed class OahuTestLoopTests
             second.Finish();
     }
 
-    private sealed class CallbackMessageException(Action whileReporting) : Exception
+    private sealed class CallbackMessageException(Action reading) : Exception
     {
         public override string Message
         {
             get
             {
-                whileReporting();
+                reading();
                 return "An observer failed.";
             }
         }

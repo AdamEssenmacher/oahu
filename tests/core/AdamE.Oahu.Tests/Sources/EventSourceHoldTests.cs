@@ -557,23 +557,6 @@ public sealed class EventSourceHoldTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    [Fact]
-    public void The_end_of_the_app_has_a_source_let_go_of_what_it_holds()
-    {
-        using var host = new LoopHarness();
-        var holding = new EventSource<object>(hold: 2);
-        holding.Publish(new object());
-
-        // A fault raised on another thread posts the end of the app, and nothing else is posted or queued.
-        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Elsewhere.")));
-        Assert.Equal(1, holding.HeldCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-
-        Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-
-        Assert.Equal(0, holding.HeldCount);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

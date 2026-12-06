@@ -17,6 +17,16 @@
 
     <ItemGroup>
         <ProjectReference Include="..\..\..\src\core\AdamE.Oahu\AdamE.Oahu.csproj" />
+
+        <!-- The tests of a fault's real end start this app. It is built first and not referenced. -->
+        <ProjectReference Include="..\AdamE.Oahu.EndProcessProbe\AdamE.Oahu.EndProcessProbe.csproj" ReferenceOutputAssembly="false" OutputItemType="EndProcessProbe" />
     </ItemGroup>
+
+    <!-- Tells the tests where the probe app was built. -->
+    <Target Name="NameTheEndProcessProbe" AfterTargets="ResolveProjectReferences" BeforeTargets="GetAssemblyAttributes">
+        <ItemGroup>
+            <AssemblyMetadata Include="EndProcessProbe" Value="@(EndProcessProbe->'%(FullPath)')" />
+        </ItemGroup>
+    </Target>
 
 </Project>
