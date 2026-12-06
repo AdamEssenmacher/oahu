@@ -259,6 +259,50 @@ public sealed class ValueDeclarationTests
         Assert.Equal("OAHU025 Stored", Described(Assert.Single(diagnostics)));
     }
 
+    // A referenced record's problem is reported once for each contract, on the first use through which it reaches the
+    // record. A #pragma around that use hides the report, and not the problem: the contract still has no model, and the
+    // analyzer does not move the report to a use the #pragma does not cover.
+    [Theory]
+    [InlineData("First", "")]
+    [InlineData("First", "Second")]
+    [InlineData("", "First")]
+    public async Task A_pragma_around_the_use_a_referenced_records_problem_is_on_hides_the_report_and_not_the_problem(
+        string reported, string suppressed)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public sealed record Stored(int Count)
+            {
+                public int Twice { get => Count * 2; set { } }
+            }
+            """, referenceOnly: true);
+
+        var source = $$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+            {{Use("First")}}
+            {{Use("Second")}}
+            }
+            """;
+        var diagnostics = await Diagnostics(source, values);
+
+        Assert.Equal(reported is "" ? [] : [$"OAHU001 {reported}"], diagnostics.Select(Described));
+
+        var compilation = Compile(source, values);
+        var contract = Assert.Single(ContractValues.Create(compilation)!.Contracts(TestContext.Current.CancellationToken));
+        var (model, problems) = ContractModelBuilder.Build(contract, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Null(model);
+        Assert.Equal(ContractRules.NoSetters, Assert.Single(problems).Rule);
+
+        string Use(string name) => name == suppressed
+            ? $"#pragma warning disable OAHU001\n    IOahuState<Referenced.Stored> {name} {{ get; }}\n#pragma warning restore OAHU001"
+            : $"    IOahuState<Referenced.Stored> {name} {{ get; }}";
+    }
+
     // Generated code is in the contract's assembly. What it does with a case is name it and build it from its fields, so
     // a case is accessible to that assembly, or the stream that uses its union is refused.
     [Theory]
