@@ -1,12 +1,16 @@
+using System;
 using System.Collections.Immutable;
+using System.Globalization;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>
 /// A contract as the generators see it: its native name, its streams and members in their numbering, and the records,
 /// unions and enums it reaches, with its canonical signature and contract hash. The native code generator and the C#
-/// generator read this one model. A fact that only the C# generator reads is marked <see cref="CSharpOnlyAttribute"/>
-/// and is not in the signature. The model holds no symbol, and two models read from the same contract are equal.
+/// generator read this one model: the C# generator from the contract's symbols, and the native code generator from
+/// the signature. A fact that only the C# generator reads is marked <see cref="CSharpOnlyAttribute"/>. It is not in
+/// the signature, and is empty or false in a model read from one. The model holds no symbol, and two models read from
+/// the same contract are equal.
 /// </summary>
 /// <param name="NativeName">The interface's name without a leading <c>I</c> that an upper-case letter follows.</param>
 /// <param name="Streams">The streams, by number: in declaration order.</param>
@@ -101,8 +105,45 @@ internal enum ValueKind
 
 /// <summary>
 /// The type of a value: a kind, whether it is nullable, a list's item type, or the name of the record, union or enum.
+/// A list's item may be a list, to <see cref="MaxLists"/> lists one inside another. No deeper type can be made, so
+/// whatever goes from a list to its item, as this record's equality does, goes no deeper than that.
 /// </summary>
-internal sealed record ValueTypeModel(ValueKind Kind, bool IsNullable, ValueTypeModel? Item = null, string? Name = null);
+internal sealed record ValueTypeModel(ValueKind Kind, bool IsNullable, ValueTypeModel? Item = null, string? Name = null)
+{
+    /// <summary>
+    /// The most lists a value's type has one inside another. A nullable list is a list, and a nullable value is not
+    /// one more. A record or union between two lists is another type, whose lists are counted on their own.
+    /// </summary>
+    internal const int MaxLists = 8;
+
+    private readonly int _lists = Counted(Item);
+    private readonly ValueTypeModel? _item = Item;
+
+    /// <summary>The rule, as each thing that refuses a deeper type says it.</summary>
+    internal static string ListsRule { get; } =
+        $"A value's type has at most {MaxLists.ToString(CultureInfo.InvariantCulture)} lists, one inside another.";
+
+    /// <summary>A list's item type. Setting it counts the lists again, so a copy is held to the rule too.</summary>
+    public ValueTypeModel? Item
+    {
+        get => _item;
+        init
+        {
+            _lists = Counted(value);
+            _item = value;
+        }
+    }
+
+    /// <summary>How many lists, one inside another, the type is: 0 for a value that is not a list.</summary>
+    internal int Lists => _lists;
+
+    // An item keeps its own count, so this is one addition, and nothing is walked to refuse a type.
+    private static int Counted(ValueTypeModel? item)
+    {
+        var lists = item is null ? 0 : item._lists + 1;
+        return lists <= MaxLists ? lists : throw new ArgumentException(ListsRule, nameof(item));
+    }
+}
 
 /// <summary>What a named type is.</summary>
 internal enum NamedKind

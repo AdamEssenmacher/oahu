@@ -576,15 +576,16 @@ internal sealed class ContractModelBuilder
         return reachedFrom;
     }
 
-    // The type of a value, or null when it is not one, after reporting why.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    // The type of a value, or null when it is not one, after reporting why. `lists` is how many lists the type is
+    // inside. One list too many is reported where it is met, and what it holds is not read.
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false));
+            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false, lists));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false));
+            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
 
         switch (type.SpecialType)
         {
@@ -620,7 +621,13 @@ internal sealed class ContractModelBuilder
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
-                return Value(named.TypeArguments[0], where, unitAllowed: false) is { } item
+                if (lists == ValueTypeModel.MaxLists)
+                {
+                    Problem(ContractRules.ListDepth, where, ValueTypeModel.ListsRule);
+                    return null;
+                }
+
+                return Value(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
