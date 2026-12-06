@@ -44,6 +44,7 @@ internal static class ContractRules
     internal const string ListItems = "OAHU036";
     internal const string Rows = "OAHU037";
     internal const string NullableReferenceTypes = "OAHU038";
+    internal const string ListDepth = "OAHU044";
 }
 
 /// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>
