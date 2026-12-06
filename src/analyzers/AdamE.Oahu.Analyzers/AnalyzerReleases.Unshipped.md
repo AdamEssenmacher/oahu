@@ -39,4 +39,4 @@ OAHU034 | Contracts | Error | A union a contract uses has no case that can be bu
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
-OAHU038 | Contracts | Error | Nullable reference types are not enabled where a contract or a value it uses is declared.
+OAHU038 | Contracts | Error | A reference type of a contract or of a value it uses has no nullable annotation.

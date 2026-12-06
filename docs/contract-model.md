@@ -157,7 +157,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
-| `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
+| `OAHU038` | No reference type among a contract's streams and its methods' parameters, or among the fields of a record, union or case it uses, is oblivious, with no nullable annotation. |
 | `OAHU044` | A value's type has at most 8 lists, one inside another. |
 
 ### Rules that only source shows
