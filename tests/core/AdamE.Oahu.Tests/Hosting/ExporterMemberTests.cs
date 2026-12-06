@@ -682,17 +682,22 @@ public sealed class ExporterMemberTests
     [InlineData("after dispose")]
     [InlineData("unknown")]
     [InlineData("an argument that does not read")]
+    [InlineData("a null method")]
+    [InlineData("a null reader")]
     public void A_fault_that_names_a_negative_member_is_written_without_reading_the_apps_culture(string rule)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
         if (rule == "after dispose")
             screen.Exporter.Dispose();
+        var nulls = new NullsExporter("Call, a value", rule == "a null method" ? "method" : "argument reader");
 
         var escaped = UnreadableCulture.Run(() =>
         {
             if (rule == "unknown")
                 screen.Exporter.Run(NegativeUnknown, NoValue);
+            else if (rule is "a null method" or "a null reader")
+                nulls.Run(NegativeAdd, NoValue);
             else
                 screen.Exporter.Run(NegativeAdd, NoValue);
         });
@@ -709,6 +714,12 @@ public sealed class ExporterMemberTests
                     "CallMember called no method for member -8: the contract has no member with that number, or the " +
                     "exporter called nothing for it.",
                     message);
+                break;
+            case "a null method":
+                Assert.Equal("Member -9 has no method: the exporter gave Call a null one.", message);
+                break;
+            case "a null reader":
+                Assert.Equal("Member -9 has no argument reader: the exporter gave Call a null one.", message);
                 break;
             default:
                 Assert.StartsWith("Member -9's argument is not its value in the wire format: The input ends ", message);
