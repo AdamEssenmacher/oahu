@@ -181,6 +181,14 @@ public sealed class CultureReadCheckTests
         App,
         "the compiler wrote neither it nor either ToString of its class")]
     [InlineData(
+        "a generic static method of the member writer's name and parameter in a record, given as the callback",
+        App,
+        "the compiler's member writer is an instance method with no type parameters")]
+    [InlineData(
+        "a generic method of the member writer's name and parameter in a record, given as the callback",
+        App,
+        "the compiler's member writer has no type parameters")]
+    [InlineData(
         "a static method of the member writer's name and parameter, given as the callback",
         App,
         "the compiler wrote neither it nor a ToString of its class")]
@@ -217,6 +225,10 @@ public sealed class CultureReadCheckTests
                 Printed(new NoRecord(-1)),
             "a method of the member writer's name and parameter in a class with a generic ToString too" =>
                 Printed(new NoRecordWithGenericText(-1)),
+            "a generic static method of the member writer's name and parameter in a record, given as the callback" =>
+                Derived(new StringBuilder(), WrittenWithAGenericWriter.PrintMembers<int>),
+            "a generic method of the member writer's name and parameter in a record, given as the callback" =>
+                Derived(new StringBuilder(), new WrittenWithAGenericWriterOfItsOwn(-1).PrintMembers<int>),
             "a static method of the member writer's name and parameter, given as the callback" =>
                 Derived(new StringBuilder(), PrintMembers),
             _ => throw new ArgumentException($"No frame is known as {frame}.", nameof(frame)),
@@ -697,6 +709,22 @@ public sealed class CultureReadCheckTests
     }
 
     private record Written(int Value);
+
+    // Records whose compiler wrote their member writer and ToString, each with a generic method of the writer's name
+    // and parameter: one static, and one of the record's own.
+    private sealed record WrittenWithAGenericWriter(int Value)
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static string PrintMembers<T>(StringBuilder builder) =>
+            builder.Append((-1).ToString(CultureInfo.CurrentCulture)).Append(typeof(T).Name).ToString();
+    }
+
+    private sealed record WrittenWithAGenericWriterOfItsOwn(int Value)
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public string PrintMembers<T>(StringBuilder builder) =>
+            builder.Append(Value.ToString(CultureInfo.CurrentCulture)).Append(typeof(T).Name).ToString();
+    }
 
     private readonly record struct WrittenStruct(int Value);
 
