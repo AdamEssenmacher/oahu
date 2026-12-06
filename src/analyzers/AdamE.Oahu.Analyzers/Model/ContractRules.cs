@@ -26,6 +26,7 @@ internal static class ContractRules
     internal const string NoValueOutsideEvents = "OAHU021";
     internal const string TypeNames = "OAHU022";
     internal const string NotGenericValues = "OAHU023";
+    internal const string ListDepth = "OAHU044";
 }
 
 /// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>
