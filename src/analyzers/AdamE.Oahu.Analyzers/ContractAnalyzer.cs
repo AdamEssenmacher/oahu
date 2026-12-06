@@ -82,7 +82,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.TypeNames, "The types a contract uses have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NotGenericValuesRule = new(
-        ContractRules.NotGenericValues, "A record, a union and a union's case are not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NotGenericValues, "A record, a union, a union's case and an enum are not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AccessibleValuesRule = new(
         ContractRules.AccessibleValues, "An enum, record or union a contract uses is public or internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
