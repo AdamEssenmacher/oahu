@@ -54,17 +54,18 @@ public sealed class OahuFaultException : InvalidOperationException
     /// <remarks>
     /// Oahu records where a rule was broken without making its text, which reads the thread's UI culture, so that a
     /// culture that blocks or throws cannot keep the fault from the sink. The text is made when this is read. An
-    /// exception that was then thrown again also has the trace of that throw, after the one recorded.
+    /// exception that was then thrown again also has the trace of that throw, after the one recorded. Where no frames
+    /// were recorded, as on NativeAOT without its stack trace data, the trace is that of a later throw alone, or none.
     /// </remarks>
     public override string? StackTrace
     {
         get
         {
             var thrown = base.StackTrace;
-            if (_where is null)
+            var where = _where?.ToString().TrimEnd();
+            if (string.IsNullOrEmpty(where))
                 return thrown;
 
-            var where = _where.ToString().TrimEnd();
             return thrown is null ? where : where + Environment.NewLine + PreviousLocation + Environment.NewLine + thrown;
         }
     }

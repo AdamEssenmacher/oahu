@@ -347,6 +347,26 @@ public sealed class LoopFaultTests
         Assert.StartsWith("   at " + typeof(LoopFaultTests).FullName + "." + nameof(ThrowAgain), parts[1], StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_fault_recorded_with_no_frames_has_no_trace_but_that_of_a_later_throw()
+    {
+        // As on NativeAOT with its stack trace data left out: the frames taken are none.
+        var none = new System.Diagnostics.StackTrace(skipFrames: 100_000, fNeedFileInfo: false);
+        Assert.Equal(0, none.FrameCount);
+        var fault = new OahuFaultException("A rule broken.", none);
+
+        // No trace, as for an exception never thrown, and so none in its text either.
+        Assert.Null(fault.StackTrace);
+        Assert.Equal($"{fault.GetType()}: {fault.Message}", fault.ToString());
+
+        // Thrown, it has the trace of that throw alone, with no line between traces before it.
+        var again = Assert.IsType<OahuFaultException>(Record.Exception(() => ThrowAgain(fault)));
+        Assert.StartsWith(
+            "   at " + typeof(LoopFaultTests).FullName + "." + nameof(ThrowAgain),
+            again.StackTrace,
+            StringComparison.Ordinal);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowAgain(Exception fault) => throw fault;
 
