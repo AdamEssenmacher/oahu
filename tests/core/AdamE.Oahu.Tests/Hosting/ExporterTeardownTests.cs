@@ -678,7 +678,7 @@ public sealed class ExporterTeardownTests
         }
     }
 
-    private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter
+    private sealed class ScreenExporter(ViewModel viewModel) : OahuExporter("TeardownViewModel", 0x54454152444F574EUL)
     {
         private ViewModel? _viewModel = viewModel;
 

@@ -17,10 +17,12 @@ AdamE.Oahu.Hosting.OahuExporter.CallTask(System.ReadOnlySpan<byte> argument, Sys
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.CancellationToken, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, AdamE.Oahu.Wire.OahuReadFunc<T>! read, System.Func<T, System.Threading.Tasks.Task!>! method) -> void
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
+AdamE.Oahu.Hosting.OahuExporter.ContractHash.get -> ulong
+AdamE.Oahu.Hosting.OahuExporter.ContractName.get -> string!
 AdamE.Oahu.Hosting.OahuExporter.Dispose() -> void
 AdamE.Oahu.Hosting.OahuExporter.Forward<T>(int stream, System.IObservable<T>! source, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! write) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.ForwardList<T>(int stream, AdamE.Oahu.IOahuKeyedList<T>! list, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> System.IDisposable!
-AdamE.Oahu.Hosting.OahuExporter.OahuExporter() -> void
+AdamE.Oahu.Hosting.OahuExporter.OahuExporter(string! contractName, ulong contractHash) -> void
 AdamE.Oahu.Hosting.OahuExporter.Run(int member, System.ReadOnlySpan<byte> argument) -> void
 AdamE.Oahu.Hosting.OahuExporter.Subscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
