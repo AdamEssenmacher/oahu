@@ -336,7 +336,7 @@ public sealed class ExporterGeneratorTests
     [Theory]
     [InlineData("[OahuContract] public interface IWriteFoo { IOahuState<FooExporter> Foo { get; } }\npublic sealed record FooExporter(int Value);")]
     [InlineData("[OahuContract] public interface IReadFoo { void Take(FooExporter foo); }\npublic sealed record FooExporter(int Value);")]
-    [InlineData("[OahuContract] public interface ICodec { IOahuEditable<Codec> Codec { get; } }\npublic sealed record Codec(int Value);")]
+    [InlineData("[OahuContract] public interface ICodecUser { IOahuEditable<Codec> Codec { get; } }\npublic sealed record Codec(int Value);")]
     [InlineData("[OahuContract] public interface IScreen { IOahuEditable<OpenStream> Stream { get; } void CallMember(Member member); }\npublic enum OpenStream { Forward, Call }\npublic sealed record Member(int ViewModel);")]
     public void A_type_named_as_something_of_the_exporter_still_compiles(string source)
     {
@@ -397,7 +397,7 @@ public sealed class ExporterGeneratorTests
             }
 
             [OahuContract]
-            internal interface IHidden
+            internal interface IHiddenValues
             {
                 IOahuEditable<Hidden> Hidden { get; }
 
@@ -431,7 +431,7 @@ public sealed class ExporterGeneratorTests
 
         var run = Generated.Run(GeneratorCompilations.Create(UsesSharedValues).AddReferences(reference));
 
-        Assert.Equal(["HiddenExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
+        Assert.Equal(["HiddenValuesExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
         Assert.Equal(inOne.Files.OrderBy(file => file.HintName), run.Files.OrderBy(file => file.HintName));
         run.AssertCompilesClean();
     }

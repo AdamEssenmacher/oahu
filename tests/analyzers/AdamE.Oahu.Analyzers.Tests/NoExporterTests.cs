@@ -142,7 +142,7 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
@@ -167,6 +167,45 @@ public sealed class NoExporterTests
                 readings.Select(reading => reading.Contract).Order(StringComparer.Ordinal));
 
             var reported = await Analyzed(run.Input);
+
+            // The pipeline finds the same clashes of names as the builder, asked with every contract and the types each
+            // uses, and counts as many for each contract. Each error counts its contract's clashes among its problems,
+            // and quotes the first of them first, each as the analyzer reports it and where.
+            var values = ContractValues.Create(run.Input);
+            var clashes = values is null ? [] : ContractModelBuilder.NativeNameClashes(contracts.Select(contract =>
+                    (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types)))
+                .ToArray();
+            Assert.Equal(
+                clashes.GroupBy(clash => ExporterGenerator.MetadataName(clash.Contract), StringComparer.Ordinal)
+                    .Select(group => new Clash(group.Key, group.Count()))
+                    .OrderBy(clash => clash.Name, StringComparer.Ordinal),
+                Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).SingleOrDefault().OrderBy(clash => clash.Name, StringComparer.Ordinal));
+            foreach (var group in clashes.GroupBy(clash => clash.Contract, SymbolEqualityComparer.Default))
+            {
+                clashing++;
+                var contract = (INamedTypeSymbol)group.Key!;
+                var reading = Assert.Single(readings, reading => reading.Contract == contract.ToDisplayString());
+                var problems = group.Count() + (reading.Refused?.Count ?? 0);
+                var text = Assert.Single(
+                        run.Diagnostics,
+                        diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
+                            $"No exporter is generated for contract {reading.Contract},", StringComparison.Ordinal))
+                    .GetMessage(CultureInfo.InvariantCulture);
+                Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}, ", text);
+                foreach (var (clash, index) in group.Take(NoExporter.Quoted).Select((clash, index) => (clash.Problem, index)))
+                {
+                    var analyzers = Assert.Single(
+                        reported, diagnostic => diagnostic.Id == clash.Rule && diagnostic.GetMessage(CultureInfo.InvariantCulture) == clash.Message);
+                    var line = analyzers.Location.GetMappedLineSpan();
+                    var label = problems == 1 ? " Problem: " : $" Problem {index + 1} of {problems}: ";
+                    Assert.Contains(label + clash.Rule + " on ", text);
+                    Assert.Contains(
+                        $" at {line.Path}({line.StartLinePosition.Line + 1},{line.StartLinePosition.Character + 1}): {clash.Message}" +
+                        (index + 1 < problems ? $" Problem {index + 2} of {problems}: " : ""),
+                        text);
+                }
+            }
+
             foreach (var reading in readings)
             {
                 if (reading.Refused is not { } refused)
@@ -197,12 +236,13 @@ public sealed class NoExporterTests
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
         Assert.True(counted >= 200, found);
         Assert.True(alone >= 150, found);
         Assert.True(withExporter >= 100, found);
+        Assert.True(clashing >= 30, found);
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
@@ -351,6 +391,146 @@ public sealed class NoExporterTests
             errors[1].GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // Every contract's native model and the types the contracts use are in one generated module. A type one contract
+    // uses that has another contract's native name is the user's problem alone: the other contract keeps its exporter.
+    // The clash is quoted on the use that reaches the type, and the error is on the contract's name.
+    [Fact]
+    public async Task A_type_with_another_contracts_native_name_refuses_the_contract_that_uses_it_and_is_quoted_at_the_use()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IPoint { void Go(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IShape { IOahuState<POINT> At { get; } }\npublic sealed record POINT(int X);");
+
+        Assert.Equal(["PointExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal("IShape", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("Source1.cs", error.Location.SourceTree.FilePath);
+        var text = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(
+            " The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on property B.IShape.At at Source1.cs(6,60): " +
+            "Contract B.IShape uses the type B.POINT, whose name is the native name of contract A.IPoint, compared",
+            text);
+        var analyzers = Assert.Single(await Analyzed(run.Input));
+        Assert.EndsWith(" Problem: " + analyzers.Id + " on property B.IShape.At at Source1.cs(6,60): " + analyzers.GetMessage(CultureInfo.InvariantCulture), text);
+    }
+
+    // Two types of one name that two contracts use are a problem of each contract, quoted at its own use. One type that
+    // two contracts use is one name in the module, and is none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Two_types_of_one_name_refuse_both_contracts_and_one_type_used_by_both_refuses_neither(bool oneType)
+    {
+        var item = oneType ? "S.Item" : "B.Item";
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IOne { void Take(S.Item item); }",
+            Usings + $"namespace B;\n[OahuContract] public interface ITwo {{ IOahuState<{item}> Item {{ get; }} }}\npublic sealed record Item(string Text);",
+            Usings + "namespace S;\npublic sealed record Item(int Count);");
+
+        if (oneType)
+        {
+            Assert.Empty(run.Diagnostics);
+            Assert.Equal(["OneExporter.g.cs", "TwoExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
+            Assert.Empty(Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
+            return;
+        }
+
+        Assert.Empty(run.Files);
+        Assert.Equal(
+            [new Clash("A.IOne", 1), new Clash("B.ITwo", 1)],
+            Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
+        var errors = run.Diagnostics.OrderBy(error => error.Location.SourceTree!.FilePath, StringComparer.Ordinal).ToArray();
+        Assert.Equal(
+            ["IOne", "ITwo"],
+            errors.Select(error => error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan)));
+        Assert.Contains(
+            " Problem: OAHU043 on parameter item of A.IOne.Take(S.Item) at Source0.cs(6,57): Contract A.IOne uses the type S.Item, " +
+            "and contract B.ITwo uses the type B.Item, whose names are equal",
+            errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(
+            " Problem: OAHU043 on property B.ITwo.Item at Source1.cs(6,59): Contract B.ITwo uses the type B.Item, " +
+            "and contract A.IOne uses the type S.Item, whose names are equal",
+            errors[1].GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Two types of one full name in two assemblies, which a project tells apart by extern aliases, are two types.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Types_of_one_full_name_in_two_assemblies_are_two_types(bool oneAssembly)
+    {
+        MetadataReference Library(string name) =>
+            GeneratorCompilations.Compile("namespace Lib;\npublic sealed record Item(int Count);").WithAssemblyName(name).ToMetadataReference();
+        var first = Library("First").WithAliases(["First"]);
+        var second = oneAssembly ? first.WithAliases(["Second"]) : Library("Second").WithAliases(["Second"]);
+        var run = Generated.Run(GeneratorCompilations.Create(
+                "extern alias First;\n" + Usings + "namespace A;\n[OahuContract] public interface IOne { void Take(First::Lib.Item item); }",
+                "extern alias Second;\n" + Usings + "namespace B;\n[OahuContract] public interface ITwo { void Take(Second::Lib.Item item); }")
+            .AddReferences(first, second));
+
+        Assert.Empty(run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        if (oneAssembly)
+        {
+            Assert.Empty(run.Diagnostics);
+            Assert.Equal(["OneExporter.g.cs", "TwoExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
+            return;
+        }
+
+        Assert.Empty(run.Files);
+        Assert.Equal([new Clash("A.IOne", 1), new Clash("B.ITwo", 1)], Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
+        Assert.All(run.Diagnostics, error => Assert.Contains(" whose names are equal compared ignoring letter case and underscores.", error.GetMessage(CultureInfo.InvariantCulture)));
+    }
+
+    // A contract's clashes are counted with its own problems, quoted first, in the builder's order: its native name,
+    // then each type it uses. A contract whose native name only a type of another's has keeps its exporter.
+    [Fact]
+    public void A_contracts_clashes_are_counted_with_its_problems_and_quoted_first()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }",
+            Usings + "namespace B;\n[OahuContract] public interface IScreen { IOahuState<Point> At { get; } int Broken(); }\npublic sealed record Point(int X);",
+            Usings + "namespace C;\n[OahuContract] public interface IPoint { void Go(); }");
+
+        Assert.Equal(["PointExporter.g.cs"], run.Files.Select(file => file.HintName));
+        Assert.Equal(
+            [new Clash("A.IScreen", 1), new Clash("B.IScreen", 2)],
+            Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
+        var errors = run.Diagnostics.OrderBy(error => error.Location.SourceTree!.FilePath, StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, errors.Length);
+        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at ", errors[0].GetMessage(CultureInfo.InvariantCulture));
+        var text = errors[1].GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(
+            " The contract has 3 problems, and gets its exporter when they are fixed. Problem 1 of 3: OAHU043 on interface B.IScreen at Source1.cs(6,33): " +
+            "Contract B.IScreen has the native name Screen, and so does A.IScreen, compared",
+            text);
+        Assert.Contains(
+            " Problem 2 of 3: OAHU043 on property B.IScreen.At at Source1.cs(6,61): Contract B.IScreen uses the type B.Point, whose name is the native name of contract C.IPoint, compared",
+            text);
+        Assert.Contains(" Problem 3 of 3: OAHU012 on method B.IScreen.Broken() at Source1.cs(6,77): ", text);
+    }
+
+    // Whether a contract clashes is the names of every contract and of the types each uses: renaming a type in one
+    // contract's file can take another contract's exporter, and renaming it back brings it again.
+    [Fact]
+    public void Renaming_a_type_of_one_contract_takes_another_contracts_exporter_and_renaming_it_back_brings_it()
+    {
+        const string Holder = Usings + "namespace B;\n[OahuContract] public interface IHolder { IOahuState<Held> Held { get; } }\npublic sealed record Held(int X);";
+        var first = Generated.Run(One, Holder);
+        Assert.Equal(["HolderExporter.g.cs", "OneExporter.g.cs"], first.Files.Select(file => file.HintName).Order());
+
+        var renamed = first.Input.ReplaceSyntaxTree(first.Input.SyntaxTrees[1], Parse(Holder.Replace("Held", "One"), first.Input.SyntaxTrees[1]));
+        var second = Generated.Run(renamed, first.Driver);
+        Assert.Equal(["OneExporter.g.cs"], second.Files.Select(file => file.HintName));
+        Assert.Equal([new Clash("B.IHolder", 1)], Outputs<EquatableArray<Clash>>(second, ExporterGenerator.ClashingStep).Single());
+        Assert.Equal("IHolder", second.Diagnostics.Single().Location.SourceTree!.GetText(TestContext.Current.CancellationToken)
+            .ToString(second.Diagnostics.Single().Location.SourceSpan));
+
+        var back = second.Input.ReplaceSyntaxTree(second.Input.SyntaxTrees[1], Parse(Holder, second.Input.SyntaxTrees[1]));
+        var third = Generated.Run(back, second.Driver);
+        Assert.Empty(third.Diagnostics);
+        Assert.Equal(first.Files.OrderBy(file => file.HintName), third.Files.OrderBy(file => file.HintName));
+    }
+
     // Two files can have one path, and an interface's name at the same place in each. The error is on the contract
     // that has no exporter, in that contract's file, whichever of the two the compilation has first: a #pragma in
     // the other file, before the other contract, does not reach it.
@@ -487,7 +667,7 @@ public sealed class NoExporterTests
         Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Id == "CS0579");
         Assert.Single(Contracts(run.Input));
         Assert.Single(Outputs<ContractReading>(run, ExporterGenerator.ReadingsStep));
-        Assert.Empty(Outputs<EquatableArray<string>>(run, ExporterGenerator.ClashingStep).Single());
+        Assert.Empty(Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
         Assert.Equal(1, run.Files.Count + run.Diagnostics.Count);
         Assert.DoesNotContain(run.Diagnostics, error => error.GetMessage(CultureInfo.InvariantCulture).Contains(ContractRules.NativeNames, StringComparison.Ordinal));
     }
@@ -560,9 +740,9 @@ public sealed class NoExporterTests
     {
         var first = Generated.Run(One, Two);
 
-        // A reading is the key of the name and the model, and no more.
+        // A reading is the names the contract is found and compared by, and the model, and no more.
         Assert.Equal(
-            ["NameKey", "Model", "Refused"],
+            ["Name", "NameKey", "Types", "Model", "Refused"],
             typeof(ContractReading).GetConstructors().Single().GetParameters().Select(parameter => parameter.Name));
         var readings = Outputs<ContractReading>(first, ExporterGenerator.ReadingsStep);
         Assert.Equal(2, readings.Count);
@@ -584,6 +764,7 @@ public sealed class NoExporterTests
             [IncrementalStepRunReason.Unchanged, IncrementalStepRunReason.Unchanged],
             second.Reasons(ExporterGenerator.ReadingsStep));
         Assert.All(second.Reasons(ExporterGenerator.ContractsStep), reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
+        Assert.All(second.Reasons(ExporterGenerator.ClashingStep), reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
         Assert.Empty(Outputs<Refusal>(second, ExporterGenerator.RefusalsStep));
 
         // Two outputs, one for each file. The output that reports the error has nothing to run for.
@@ -681,7 +862,7 @@ public sealed class NoExporterTests
             new ExporterGenerator(
                 (contract, values, cancellation) => contract.Name == "IBad"
                     ? throw new InvalidOperationException("The builder\r\n  broke.")
-                    : ContractModelBuilder.Build(contract, values, cancellation),
+                    : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -700,7 +881,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => ContractModelBuilder.Build(contract, values, cancellation),
+                (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 model => model.NativeName == "Bad" ? throw new InvalidOperationException("The emitter\nbroke.") : ExporterEmitter.Emit(model)),
             GoodAndBad);
 
@@ -719,7 +900,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, []) : ContractModelBuilder.Build(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -738,7 +919,7 @@ public sealed class NoExporterTests
     public void A_cancelled_reading_or_writing_is_not_reported_as_a_contracts_error(bool reading)
     {
         var generator = new ExporterGenerator(
-            (contract, values, cancellation) => reading ? throw new OperationCanceledException() : ContractModelBuilder.Build(contract, values, cancellation),
+            (contract, values, cancellation) => reading ? throw new OperationCanceledException() : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
             model => throw new OperationCanceledException());
         var compilation = GeneratorCompilations.Create(GoodAndBad);
         var driver = CSharpGeneratorDriver.Create(
@@ -749,52 +930,48 @@ public sealed class NoExporterTests
         Assert.DoesNotContain(diagnostics, diagnostic => diagnostic.Id == NoExporter.Id);
     }
 
-    // The pipeline finds a clash by the contracts' keys, and the report asks the builder for its text. This makes the
+    // The pipeline finds a clash by the keys of the names, and the report asks the builder for its text. This makes the
     // two disagree: a refusal that says the contract clashes, in a compilation where it is alone.
     [Fact]
     public void A_clash_the_builder_does_not_name_is_reported_with_what_is_known_and_says_that_it_is_a_defect()
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
         var values = ContractValues.Create(compilation)!;
-        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, Clashes: true, default, 1, null);
-        const string Says =
-            "The generator read this contract as one of several with one native name, compared ignoring letter case and " +
-            "underscores, and found no other contract with that name in the project. That is a defect in Oahu's generator, " +
-            "and may be no problem of the contract's.";
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, default, 1, null);
+        var name = compilation.SyntaxTrees.Single().GetRoot(TestContext.Current.CancellationToken)
+            .DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier.Span;
 
         var error = NoExporter.Report(refusal, compilation, () => values, TestContext.Current.CancellationToken);
 
         Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
-        Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(name, error.Location.SourceSpan);
         Assert.Equal(
             "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
             "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter " +
-            "when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + Says,
+            "when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash,
             error.GetMessage(CultureInfo.InvariantCulture));
 
-        // Without the compilation's values, or for a contract the compilation does not have, the error has no place.
-        foreach (var (unplaced, given) in new[] { (refusal, (ContractValues?)null), (refusal with { Contract = "B.IMissing" }, values) })
-        {
-            error = NoExporter.Report(unplaced, compilation, () => given, TestContext.Current.CancellationToken);
-            Assert.Equal(Location.None, error.Location);
-            Assert.EndsWith($" Problem: OAHU043 on interface {unplaced.Contract}: " + Says, error.GetMessage(CultureInfo.InvariantCulture));
-        }
+        // Without the compilation's values, the error is on the contract's name all the same, and quotes no clash.
+        error = NoExporter.Report(refusal, compilation, () => null, TestContext.Current.CancellationToken);
+        Assert.Equal(name, error.Location.SourceSpan);
+        Assert.EndsWith(" Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash, error.GetMessage(CultureInfo.InvariantCulture));
 
-        // A contract with problems of its own has the error on its name, found by the name the compilation declares
-        // it by, and its problems after the clash.
-        var name = compilation.SyntaxTrees.Single().GetRoot(TestContext.Current.CancellationToken)
-            .DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier.Span;
+        // A contract the compilation does not declare has no place, and its text all the same.
+        error = NoExporter.Report(refusal with { Contract = "B.IMissing", Name = "B.IMissing" }, compilation, () => values, TestContext.Current.CancellationToken);
+        Assert.Equal(Location.None, error.Location);
+        Assert.EndsWith(" Problem: OAHU043 on interface B.IMissing: " + UnquotedClash, error.GetMessage(CultureInfo.InvariantCulture));
+
+        // A contract's problems of its own are quoted after the clash.
         error = NoExporter.Report(
-            refusal with { Name = "A.IScreen", Problems = ImmutableArray.Create("First."), Count = 2 },
+            refusal with { Problems = ImmutableArray.Create("First."), Count = 2 },
             compilation,
             () => values,
             TestContext.Current.CancellationToken);
         Assert.Equal(name, error.Location.SourceSpan);
-        Assert.EndsWith(" Problem 1 of 2: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + Says + " Problem 2 of 2: First.", error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.EndsWith(" Problem 1 of 2: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash + " Problem 2 of 2: First.", error.GetMessage(CultureInfo.InvariantCulture));
 
-        // One the compilation declares no type for has no place, and its text all the same.
         error = NoExporter.Report(
-            new Refusal("B.IMissing", "MissingExporter", "B.IMissing", Clashes: false, ImmutableArray.Create("First."), 1, null),
+            new Refusal("B.IMissing", "MissingExporter", "B.IMissing", Clashes: 0, ImmutableArray.Create("First."), 1, null),
             compilation,
             () => values,
             TestContext.Current.CancellationToken);
@@ -802,13 +979,18 @@ public sealed class NoExporterTests
         Assert.EndsWith(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: First.", error.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    private const string UnquotedClash =
+        "The generator found that a name of this contract, its native name or the name of a type it uses, is a name of " +
+        "another contract's, compared ignoring letter case and underscores, and cannot quote the problem. That is a " +
+        "defect in Oahu's generator, and may be no problem of the contract's.";
+
     // Placing the error fails here: the compilation's values, which a clash is asked of, cannot be made.
     [Fact]
     public void A_failure_in_placing_the_error_reports_it_with_no_place_and_the_text_it_has()
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
         var refusal = new Refusal(
-            "A.IScreen", "ScreenExporter", "A.IScreen", Clashes: true, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
+            "A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
 
         var error = NoExporter.Report(
             refusal, compilation, () => throw new InvalidOperationException("No\n  values."), TestContext.Current.CancellationToken);
@@ -819,7 +1001,7 @@ public sealed class NoExporterTests
         Assert.StartsWith(
             "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
             "cause of each compiler error that names it, such as CS0246. The contract has 3 problems, and gets its exporter " +
-            "when they are fixed. Problem 1 of 3: OAHU043 on interface A.IScreen: The generator read this contract as one of ",
+            "when they are fixed. Problem 1 of 3: OAHU043 on interface A.IScreen: " + UnquotedClash + " Problem 2 of 3: ",
             text);
         Assert.EndsWith(
             " Problem 2 of 3: First. Problem 3 of 3: Second. The reading failed. The generator failed while it placed this " +
@@ -830,7 +1012,7 @@ public sealed class NoExporterTests
 
         // The same for a contract with a model, which has no problem and no failure of its own.
         error = NoExporter.Report(
-            refusal with { Name = null, Problems = default, Count = 1, Failure = null },
+            refusal with { Problems = default, Count = 1, Failure = null },
             compilation,
             () => throw new InvalidOperationException("No values."),
             TestContext.Current.CancellationToken);
@@ -846,7 +1028,7 @@ public sealed class NoExporterTests
     public void A_cancelled_report_is_not_turned_into_an_error()
     {
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
-        var refusal = new Refusal("A.IScreen", "ScreenExporter", null, Clashes: true, default, 1, null);
+        var refusal = new Refusal("A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, default, 1, null);
 
         Assert.ThrowsAny<OperationCanceledException>(() =>
             NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));

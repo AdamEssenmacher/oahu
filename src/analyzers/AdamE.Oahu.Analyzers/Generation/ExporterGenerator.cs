@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
@@ -26,7 +27,10 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step that reads each contract: it runs again for every contract on every edit.</summary>
     internal const string ReadingsStep = "Readings";
 
-    /// <summary>The step whose output is the native names more than one contract has, each as the key it is compared by.</summary>
+    /// <summary>
+    /// The step whose output is each contract with a name another contract's names clash with, and how many such
+    /// problems it has.
+    /// </summary>
     internal const string ClashingStep = "ClashingNames";
 
     /// <summary>The step whose output is the error for each contract with no exporter: none for one that has its own.</summary>
@@ -47,7 +51,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
     /// <summary>The generator, as the compiler makes it.</summary>
     public ExporterGenerator()
-        : this(static (contract, values, cancellation) => ContractModelBuilder.Build(contract, values, cancellation), ExporterEmitter.Emit)
+        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation), ExporterEmitter.Emit)
     {
     }
 
@@ -61,8 +65,11 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         _emit = emit;
     }
 
-    /// <summary>Reads a contract's model and its problems, as <see cref="ContractModelBuilder.Build"/> does.</summary>
-    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Builder(
+    /// <summary>
+    /// Reads a contract's model, its problems and the types it uses, as <see cref="ContractModelBuilder.BuildWithTypes"/>
+    /// does.
+    /// </summary>
+    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types) Builder(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation);
 
     /// <inheritdoc />
@@ -76,14 +83,15 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Where(static reading => reading is not null)
             .Select(static (reading, _) => reading!);
 
-        // The native names more than one contract of the compilation has. The analyzer reports each contract of such a
-        // group, with or without a model, so none of the group gets an exporter.
-        var clashing = readings.Select(static (reading, _) => reading.NameKey).Collect()
-            .Select(static (keys, _) => Clashing(keys))
+        // The contracts whose names clash with another contract's: every contract's native model is in one generated
+        // module, with the types the contracts use, so a name there is one thing. The analyzer reports each such
+        // problem, with or without a model, so a contract that has one gets no exporter.
+        var clashing = readings.Select(static (reading, _) => new ModuleNames(reading.Name, reading.NameKey, reading.Types)).Collect()
+            .Select(static (names, _) => Clashing(names))
             .WithTrackingName(ClashingStep);
 
         var contracts = readings.Combine(clashing)
-            .Where(static pair => pair.Left.Model is not null && !pair.Right.Contains(pair.Left.NameKey))
+            .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .WithTrackingName(ContractsStep);
 
@@ -129,16 +137,20 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract))
                 return null;
 
-            var (model, problems) = _build(contract, values, cancellation);
+            var (model, problems, types) = _build(contract, values, cancellation);
             return new ContractReading(
+                MetadataName(contract),
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
+                types.Select(static use => new UsedType(ContractNames.Key(use.Type.Name), Identity(use.Type))).ToImmutableArray(),
                 model,
                 model is null ? NoExporter.Read(contract, problems, compilation, cancellation) : null);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
             return new ContractReading(
+                MetadataName(contract),
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
+                default,
                 null,
                 NoExporter.Unread(contract, failure));
         }
@@ -160,12 +172,63 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         FirstAttribute(contract) is { } first && first.SyntaxTree == declaration.SyntaxTree &&
         declaration.AttributeLists.Any(list => list.Span.Contains(first.Span));
 
-    private static EquatableArray<string> Clashing(ImmutableArray<string> keys) =>
-        keys.GroupBy(static key => key, System.StringComparer.Ordinal)
-            .Where(static group => group.Count() > 1)
-            .Select(static group => group.Key)
-            .OrderBy(static key => key, System.StringComparer.Ordinal)
-            .ToImmutableArray();
+    /// <summary>
+    /// The name a compilation finds a type by: its namespaces, the types it is nested in and itself, each as metadata
+    /// names it. A compilation declares one type of such a name.
+    /// </summary>
+    internal static string MetadataName(INamedTypeSymbol type)
+    {
+        var name = new StringBuilder(type.MetadataName);
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+            name.Insert(0, '+').Insert(0, outer.MetadataName);
+
+        for (var space = type.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
+            name.Insert(0, '.').Insert(0, space.MetadataName);
+
+        return name.ToString();
+    }
+
+    // A type as text that is one text for one type, as the builder tells types apart: its full name, with its type
+    // arguments, in its assembly. Two contracts that use one type have one identity for it, and two types of one name in
+    // two namespaces, or of one full name in two assemblies, have two.
+    private static string Identity(INamedTypeSymbol type) =>
+        type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ", " + type.ContainingAssembly?.Identity.GetDisplayName();
+
+    /// <summary>
+    /// How many problems each contract has with the names of the others, as
+    /// <see cref="ContractModelBuilder.NativeNameClashes"/> gives them, from the keys the names are compared by. A
+    /// contract has one when another has its native name; and for each type it uses, one when another contract's
+    /// native name is the type's name, and one when another contract uses another type of that name. Only the
+    /// contracts that have one are given, each by its metadata name, in the order of the contracts.
+    /// </summary>
+    internal static EquatableArray<Clash> Clashing(ImmutableArray<ModuleNames> contracts)
+    {
+        var natives = contracts.Select(static (contract, index) => (contract.NativeKey, index))
+            .ToLookup(static native => native.NativeKey, static native => native.index, StringComparer.Ordinal);
+        var named = contracts.SelectMany(static contract => contract.Types)
+            .ToLookup(static type => type.Key, static type => type.Identity, StringComparer.Ordinal);
+
+        var clashes = ImmutableArray.CreateBuilder<Clash>();
+        for (var index = 0; index < contracts.Length; index++)
+        {
+            var contract = contracts[index];
+            var count = natives[contract.NativeKey].Any(other => other != index) ? 1 : 0;
+            var mine = new HashSet<string>(contract.Types.Select(static type => type.Identity), StringComparer.Ordinal);
+            foreach (var type in contract.Types)
+            {
+                if (natives[type.Key].Any(other => other != index))
+                    count++;
+
+                if (named[type.Key].Any(other => !mine.Contains(other)))
+                    count++;
+            }
+
+            if (count > 0)
+                clashes.Add(new Clash(contract.Name, count));
+        }
+
+        return clashes.ToImmutable();
+    }
 
     // The compilation's values. A compilation that does not reference the core has none, and then nothing is read
     // in it, so nothing later in the pipeline asks.
@@ -180,11 +243,17 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 }
 
 /// <summary>
-/// What the generator keeps of one contract: the key its native name is compared by, and its model, or, when the
-/// builder found a problem, what the error for a contract with no exporter says of it. A contract with a model keeps
-/// nothing else, so its reading is the same after any edit that leaves the contract as it was. It compares by value.
+/// What the generator keeps of one contract: the name the compilation finds it by, the names it puts in the generated
+/// module, and its model, or, when the builder found a problem, what the error for a contract with no exporter says of
+/// it. It keeps no place, so its reading is the same after any edit that leaves the contract and the types it uses as
+/// they were. It compares by value.
 /// </summary>
-internal sealed record ContractReading(string NameKey, ContractModel? Model, Refused? Refused)
+/// <param name="Name">The contract's metadata name, with its namespaces and the types it is nested in.</param>
+/// <param name="NameKey">The key its native name is compared by.</param>
+/// <param name="Types">Each enum, record and union it uses, in the builder's order: none when the reading failed.</param>
+/// <param name="Model">Its model, or null when it has a problem.</param>
+/// <param name="Refused">What the error says of a contract with no model, or null when it has one.</param>
+internal sealed record ContractReading(string Name, string NameKey, EquatableArray<UsedType> Types, ContractModel? Model, Refused? Refused)
 {
     private const string Global = "global::";
 
@@ -194,4 +263,21 @@ internal sealed record ContractReading(string NameKey, ContractModel? Model, Ref
 
     /// <summary>The contract's native name.</summary>
     public string NativeName => Model?.NativeName ?? Refused!.NativeName;
+}
+
+/// <summary>A type a contract uses: the key its name is compared by, and what tells it from another type of that name.</summary>
+internal readonly record struct UsedType(string Key, string Identity);
+
+/// <summary>What a contract puts in the generated module, by the keys its names are compared by.</summary>
+/// <param name="Name">The contract's metadata name.</param>
+/// <param name="NativeKey">The key of its native name.</param>
+/// <param name="Types">The types it uses.</param>
+internal sealed record ModuleNames(string Name, string NativeKey, EquatableArray<UsedType> Types);
+
+/// <summary>A contract whose names clash with another contract's, by its metadata name, and how many problems that is.</summary>
+internal sealed record Clash(string Name, int Count)
+{
+    /// <summary>How many problems of names the contract has with the others: none when it is not among the clashes.</summary>
+    internal static int Of(string name, EquatableArray<Clash> clashes) =>
+        clashes.FirstOrDefault(clash => clash.Name == name)?.Count ?? 0;
 }
