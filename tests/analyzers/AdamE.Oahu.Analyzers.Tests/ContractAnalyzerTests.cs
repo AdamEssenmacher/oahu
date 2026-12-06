@@ -85,7 +85,7 @@ public sealed class ContractAnalyzerTests
 
     // Over every broken contract, with its types in source and in a compiled assembly, where a problem of a compiled
     // type is placed on the nearest use of it in source: the analyzer's diagnostics are the model's problems, each once,
-    // each with its rule's ID, its place and its message.
+    // each with its rule's ID, its place and the message shown there.
     [Theory]
     [MemberData(nameof(PlacementTests.Broken), MemberType = typeof(PlacementTests))]
     public async Task The_analyzer_reports_each_problem_where_it_is_placed(string what, string source)
@@ -98,7 +98,7 @@ public sealed class ContractAnalyzerTests
                 .Order(StringComparer.Ordinal);
 
             Assert.Equal(
-                PlacementTests.Placed(compilation).Select(placed => Line(placed.Rule, placed.Location, placed.Message))
+                PlacementTests.Shown(compilation).Select(shown => Line(shown.Rule, shown.Location, shown.Message))
                     .Order(StringComparer.Ordinal),
                 reported);
         }
@@ -258,6 +258,68 @@ public sealed class ContractAnalyzerTests
             Described(await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)));
         Assert.Equal(["OAHU019 Holder.cs Held"], Described(await InDocument(analyzed, holder)));
         Assert.Equal(["OAHU019 Contracts.cs Stacked"], Described(await InDocument(analyzed, consumers)));
+    }
+
+    // A referenced project can be compiled from a file this compilation also has, as a linked file is. Its record is
+    // declared in that file here too, but it is the project's, and the analysis here never visits it: the problem is on
+    // the stream, as for a record of any other referenced project.
+    [Fact]
+    public async Task A_problem_of_a_referenced_record_in_a_file_both_compilations_have_is_on_the_use_here()
+    {
+        var shared = CSharpSyntaxTree.ParseText(Shared, path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var contracts = CSharpSyntaxTree.ParseText(
+            """
+            extern alias Lib;
+
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Lib::Widget> Linked { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [shared, contracts])
+            .AddReferences(Compile("Library", [shared]).ToMetadataReference(aliases: ["Lib"]))
+            .WithAnalyzers([new ContractAnalyzer()]);
+
+        var diagnostics = await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["OAHU019 Contracts.cs Linked"], Described(diagnostics));
+        Assert.StartsWith("Widget.Ratio, in Library: float is not", diagnostics[0].GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(["OAHU019 Contracts.cs Linked"], Described(await InDocument(analyzed, contracts)));
+        Assert.Empty(await InDocument(analyzed, shared));
+    }
+
+    // Two problems of a referenced record at one use are two diagnostics, each saying which field breaks the rule.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task Problems_of_two_fields_of_a_referenced_record_at_one_use_each_name_their_field(Referenced how)
+    {
+        var library = Compile("Library", [CSharpSyntaxTree.ParseText(
+            Shared.Replace("Widget(float Ratio)", "Widget(float Ratio, float Scale)", StringComparison.Ordinal),
+            path: "Widget.cs", cancellationToken: TestContext.Current.CancellationToken)]);
+        var contracts = CSharpSyntaxTree.ParseText(
+            """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IFirst
+            {
+                IOahuState<Widget> Widget { get; }
+            }
+            """, path: "Contracts.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var analyzed = Compile("Contracts", [contracts]).AddReferences(Refer(library, how)).WithAnalyzers([new ContractAnalyzer()]);
+
+        var diagnostics = await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(["OAHU019 Contracts.cs Widget", "OAHU019 Contracts.cs Widget"], Described(diagnostics));
+        Assert.Equal(
+            ["Widget.Ratio, in Library: float is not", "Widget.Scale, in Library: float is not"],
+            diagnostics.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Split(" a type")[0])
+                .Order(StringComparer.Ordinal));
     }
 
     // The analyzer reads the contracts its compilation declares, and no other. A contract of a referenced project or
