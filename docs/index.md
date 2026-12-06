@@ -7,3 +7,4 @@ Oahu is under construction, and nothing is published yet. Guides and API documen
 - [Wire format](wire-format.md): the bytes that carry values between C# and native code.
 - [Contracts](contracts.md): the vocabulary a contract is written in, the values it carries and the rules they follow.
 - [The loop](loop.md): delivery turns, when they run and in what order, faults, and one loop per thread.
+- [The contract model](contract-model.md): a contract as the generators read it, its native name and numbering, its canonical signature and the contract hash.

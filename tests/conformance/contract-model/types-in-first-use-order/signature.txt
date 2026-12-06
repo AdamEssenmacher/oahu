@@ -1,0 +1,10 @@
+oahu 1 contract TreeViewModel
+stream 0 state Tree: Tree
+stream 1 state Leaf: Leaf
+member 0 method Pick(choice: Choice)
+type Tree = record {Root: Node, First: Leaf}
+type Node = record {Name: string, Children: list<Node>, Leaf: Leaf?}
+type Leaf = record {Colour: Colour, Back: Tree?}
+type Colour = enum {Red, Green}
+type Choice = union {ByName {Name: string}, ByLeaf {Leaf: Leaf, Extra: Extra}}
+type Extra = record {Weight: int}

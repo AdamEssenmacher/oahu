@@ -25,7 +25,7 @@ Both private setters violate the contract rule. The analyzer can see both declar
 
 ## Older compilers
 
-The analyzer tests compile consuming contracts against reference assemblies emitted by Roslyn 3.11.0 ([class inputs](legacy/CSharp9.cs)) and 4.0.1 ([struct inputs](legacy/CSharp10.cs)). The checked-in DLLs contain metadata only. They preserve the original compiler's unmarked members, including `Deconstruct` and the equality operators.
+The analyzer tests compile consuming contracts against reference assemblies emitted by Roslyn 3.11.0 ([class inputs](legacy/CSharp9.cs)) and 4.0.1 ([struct inputs](legacy/CSharp10.cs)). The checked-in DLLs contain metadata only. They preserve the original compiler's unmarked members, including `Deconstruct` and the equality operators. The struct inputs include `LegacyMarker`, a record struct with no fields, and `Opaque`, an ordinary struct with every member a record struct has and a private field. A compiled assembly shows a record struct by its marked equality operator, which compilers before Roslyn 4.2 do not mark, so the model refuses every struct input as not a value.
 
 To regenerate the DLLs with the repository's .NET SDK, first build the analyzer tests in Release, then run these commands from the repository root.
 

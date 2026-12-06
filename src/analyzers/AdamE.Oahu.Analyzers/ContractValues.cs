@@ -11,17 +11,75 @@ internal sealed class ContractValues
 {
     private readonly INamedTypeSymbol _attribute;
     private readonly INamedTypeSymbol _list;
-    private readonly INamedTypeSymbol? _equatable;
     private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
+    private readonly Compilation _compilation;
 
-    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, INamedTypeSymbol? equatable,
-        ImmutableHashSet<INamedTypeSymbol> streams)
+    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, ImmutableHashSet<INamedTypeSymbol> streams,
+        IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
-        _equatable = equatable;
         _streams = streams;
+        _compilation = compilation;
+        State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
+        Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
+        Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
+        KeyedList = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyedList`1");
+        Keyed = core.GetTypeByMetadataName("AdamE.Oahu.IOahuKeyed");
+        Unit = core.GetTypeByMetadataName("AdamE.Oahu.OahuUnit");
+        Color = core.GetTypeByMetadataName("AdamE.Oahu.OahuColor");
+        var framework = Framework(compilation);
+        Task = framework.GetTypeByMetadataName("System.Threading.Tasks.Task");
+        CancellationToken = framework.GetTypeByMetadataName("System.Threading.CancellationToken");
+        DateTimeOffset = framework.GetTypeByMetadataName("System.DateTimeOffset");
+        TimeSpan = framework.GetTypeByMetadataName("System.TimeSpan");
     }
+
+    // The framework's own types are looked up in the assembly that defines object. A compilation looks a name up in
+    // its own assembly first, so a type the contract's assembly declares under a framework type's name would otherwise
+    // be taken for the framework's.
+    private static IAssemblySymbol Framework(Compilation compilation) =>
+        compilation.GetSpecialType(SpecialType.System_Object).ContainingAssembly;
+
+    internal INamedTypeSymbol List => _list;
+
+    /// <summary>
+    /// Whether the compilation being read declares a type. A type of a referenced project has syntax too, in that
+    /// project's compilation, so this asks for the assembly and not for syntax. The compilation being read is the one
+    /// these values were made from: a type of the same source in a later compilation is not declared by it.
+    /// </summary>
+    internal bool Declares(INamedTypeSymbol type) =>
+        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
+
+    /// <summary>
+    /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
+    /// project is not one of them: it is read in its own compilation.
+    /// </summary>
+    internal IEnumerable<INamedTypeSymbol> Contracts(CancellationToken cancellationToken) =>
+        _compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
+            .OfType<INamedTypeSymbol>().Where(IsContract);
+
+    internal INamedTypeSymbol? State { get; }
+
+    internal INamedTypeSymbol? Editable { get; }
+
+    internal INamedTypeSymbol? Events { get; }
+
+    internal INamedTypeSymbol? KeyedList { get; }
+
+    internal INamedTypeSymbol? Keyed { get; }
+
+    internal INamedTypeSymbol? Unit { get; }
+
+    internal INamedTypeSymbol? Color { get; }
+
+    internal INamedTypeSymbol? Task { get; }
+
+    internal INamedTypeSymbol? CancellationToken { get; }
+
+    internal INamedTypeSymbol? DateTimeOffset { get; }
+
+    internal INamedTypeSymbol? TimeSpan { get; }
 
     internal static ContractValues? Create(Compilation compilation)
     {
@@ -42,7 +100,28 @@ internal sealed class ContractValues
             }
         }
 
-        return new ContractValues(attribute, list, compilation.GetTypeByMetadataName("System.IEquatable`1"), streams.ToImmutable());
+        return new ContractValues(attribute, list, streams.ToImmutable(), core, compilation);
+    }
+
+    /// <summary>
+    /// Whether a compiled assembly marks the symbol as written by the compiler, with [CompilerGenerated]. A symbol read
+    /// from an assembly has the mark. A referenced project's symbol does not have it yet, so it is asked what the
+    /// compiler will mark: what it declares itself, and an accessor with no body of a property that has storage.
+    /// </summary>
+    internal bool Marks(ISymbol? symbol, CancellationToken cancellationToken) =>
+        symbol is not null && (symbol.IsImplicitlyDeclared || IsCompilerGenerated(symbol) || IsAutoAccessor(symbol, cancellationToken));
+
+    // The symbol does not say that an accessor has no body, so its syntax is asked. A partial property's accessors are
+    // written in its implementation.
+    private static bool IsAutoAccessor(ISymbol symbol, CancellationToken cancellationToken)
+    {
+        if (symbol is not IMethodSymbol { AssociatedSymbol: IPropertySymbol { IsAbstract: false, IsExtern: false } property } accessor)
+            return false;
+
+        if (property.PartialImplementationPart is { } implementation)
+            accessor = (accessor.MethodKind == MethodKind.PropertyGet ? implementation.GetMethod : implementation.SetMethod) ?? accessor;
+        return accessor.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(cancellationToken) is AccessorDeclarationSyntax { Body: null, ExpressionBody: null });
     }
 
     internal bool IsContract(INamedTypeSymbol type) =>
@@ -169,7 +248,7 @@ internal sealed class ContractValues
         return ImmutableArray<IParameterSymbol>.Empty;
     }
 
-    private static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
+    internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
     private static bool IsFieldlessCase(INamedTypeSymbol type) =>
@@ -233,23 +312,13 @@ internal sealed class ContractValues
             method.ReturnType.SpecialType == SpecialType.System_Boolean &&
             method.Parameters.All(parameter => SymbolEqualityComparer.Default.Equals(parameter.Type, type)));
 
-    private bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken)
-    {
-        if (type.IsRecord)
-            return true;
-        if (type.TypeKind != TypeKind.Struct || !type.DeclaringSyntaxReferences.IsEmpty ||
-            EqualityOperator(type) is not { } equality)
-            return false;
-        if (IsCompilerGenerated(equality))
-            return true;
-
-        // A C# 10 positional record struct also implements IEquatable<Self> and exposes
-        // the same fields through its constructor and Deconstruct. An equality operator
-        // by itself is common on ordinary structs (including built-in contract values).
-        return type.AllInterfaces.Any(iface => SymbolEqualityComparer.Default.Equals(iface.OriginalDefinition, _equatable) &&
-                SymbolEqualityComparer.Default.Equals(iface.TypeArguments[0], type)) &&
-            !PositionalParameters(type, cancellationToken).IsEmpty;
-    }
+    // A record class, which Roslyn tells by the clone method the compiler writes for one, or a record struct. Roslyn
+    // tells a record struct in source only: in a compiled assembly it is a struct with the equality operator the compiler
+    // writes and marks for a record. A record struct compiled before Roslyn 4.2 has no mark, and is not told from an
+    // ordinary struct.
+    internal bool IsRecord(INamedTypeSymbol type, CancellationToken cancellationToken) =>
+        type.IsRecord || type.TypeKind == TypeKind.Struct && !Declares(type) &&
+            EqualityOperator(type) is { } equality && Marks(equality, cancellationToken);
 
     private static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>
