@@ -266,14 +266,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location) = problem.Place(contract, compilation);
+            var (on, location, message) = problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
-            if (!reported.Add((problem.Rule, location, problem.Message)))
+            if (!reported.Add((problem.Rule, location, message)))
                 return;
 
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
         }
     }
 
