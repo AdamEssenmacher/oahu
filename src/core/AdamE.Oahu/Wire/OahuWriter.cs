@@ -74,7 +74,7 @@ public sealed class OahuWriter
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="initialCapacity"/> is negative.</exception>
     public OahuWriter(int initialCapacity)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(initialCapacity);
+        ArgumentRange.ThrowIfNegative(initialCapacity);
         _buffer = initialCapacity == 0 ? [] : new byte[initialCapacity];
     }
 
@@ -262,7 +262,7 @@ public sealed class OahuWriter
         if (count < 0)
         {
             _faulted = true;
-            ArgumentOutOfRangeException.ThrowIfNegative(count);
+            ArgumentRange.ThrowIfNegative(count);
         }
 
         WriteVarUInt((ulong)count);
@@ -296,9 +296,9 @@ public sealed class OahuWriter
         if (count < 1 || index < 0 || index >= count)
         {
             _faulted = true;
-            ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
-            ArgumentOutOfRangeException.ThrowIfNegative(index);
-            ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(index, count);
+            ArgumentRange.ThrowIfLessThan(count, 1);
+            ArgumentRange.ThrowIfNegative(index);
+            ArgumentRange.ThrowIfGreaterThanOrEqual(index, count);
         }
 
         WriteVarUInt((ulong)index);
