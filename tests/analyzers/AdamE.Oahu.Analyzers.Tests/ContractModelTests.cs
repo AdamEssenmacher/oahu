@@ -229,6 +229,12 @@ public sealed class ContractModelTests
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
         { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        {
+            "IOahuState<Other.Screen> Other { get; }", "OAHU022",
+            "Contract IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
+            "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
+            "rename the type or the interface."
+        },
         { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
         { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
@@ -245,7 +251,7 @@ public sealed class ContractModelTests
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
-        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); }"), "Base.IScreen");
+        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); }"), "Base.IScreen");
 
         Assert.Null(model);
         var problem = Assert.Single(problems);
@@ -344,6 +350,31 @@ public sealed class ContractModelTests
                 Compile(Source(notWritten)).GetDiagnostics(TestContext.Current.CancellationToken),
                 diagnostic => diagnostic.Id == "CS8631");
         }
+    }
+
+    // A type with the contract's native name is the first of its name that the contract reaches, and is one problem. A
+    // second type of that name is another, against the first.
+    [Fact]
+    public void A_type_with_the_contracts_native_name_is_one_problem_and_a_second_type_of_that_name_another()
+    {
+        var (model, problems) = Build(
+            Compile(
+                "using AdamE.Oahu;\nnamespace Names;\n[OahuContract]\npublic interface IScreen { IOahuState<Query> Shown { get; } }\n" +
+                "public sealed record Query(Screen One, SCREEN Two);\npublic sealed record Screen(int Count);\npublic enum SCREEN { One }\n"),
+            "Names.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(
+            [
+                (ContractRules.TypeNames, "Shown",
+                    "Contract IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
+                    "ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
+                    "generated module: rename the type or the interface."),
+                (ContractRules.TypeNames, "Shown",
+                    "Contract IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
+                    "letter case and underscores. Native code names a type by its name alone: rename one."),
+            ],
+            problems.Select(problem => (problem.Rule, problem.Symbol.Name, problem.Message)));
     }
 
     // The compiler only warns of a keyed list whose row is nullable, and with nullable reference types disabled it warns

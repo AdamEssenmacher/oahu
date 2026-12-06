@@ -497,15 +497,28 @@ internal sealed class ContractModelBuilder
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
-    // No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and
-    // underscores. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the
-    // stream or parameter through which it reaches the second.
+    // No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name,
+    // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
+    // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
+    // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it.
     private void CheckTypeNames()
     {
+        var native = NativeName(_contract.Name);
+        var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
         foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
         {
             var first = group.First();
+            if (group.Key == nativeKey)
+            {
+                reachedFrom ??= ReachedFrom();
+                Problem(ContractRules.TypeNames, reachedFrom[first],
+                    $"Contract {_contract.Name} uses the type {first.ToDisplayString()}, whose name is the contract's native " +
+                    $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
+                    "it uses are in one generated module: rename the type or the interface.");
+            }
+
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();

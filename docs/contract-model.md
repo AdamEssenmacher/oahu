@@ -90,7 +90,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Rules
 
-A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
@@ -112,6 +112,6 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU019` | A value's type is one a contract value may have. |
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
-| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
+| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name, compared ignoring letter case and underscores. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
