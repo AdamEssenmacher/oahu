@@ -66,6 +66,9 @@ public sealed class ContractRecordAnalyzerTests
             await AssertDiagnostic(consumer.AddReferences(assembly), metadataId, contract == "IPrivateSetter" ? member : contract);
     }
 
+    // A record struct from Roslyn 4.0 or 4.1, the first C# 10 compilers, has no mark of the compiler's and is not told
+    // from an ordinary struct, so it is no record to these rules: LegacyMutable has no diagnostic of theirs. The contract
+    // model refuses such a struct as not a value, OAHU019, which this analyzer does not report.
     [Theory]
     [InlineData("CSharp9", "LegacyItem", null)]
     [InlineData("CSharp9", "LegacyUnion", null)]
@@ -78,7 +81,7 @@ public sealed class ContractRecordAnalyzerTests
     [InlineData("CSharp9", "LegacyReorderedUnion", null)]
     [InlineData("CSharp9", "LegacyReorderedEnvelope", "OAHU001")]
     [InlineData("CSharp9", "LegacyEnvelope", "OAHU001")]
-    [InlineData("CSharp10", "LegacyMutable", "OAHU003")]
+    [InlineData("CSharp10", "LegacyMutable", null)]
     [InlineData("CSharp10", "LegacyReading", null)]
     [InlineData("CSharp10", "Ordinary", null)]
     public async Task Checks_records_imported_from_legacy_compilers(string assembly, string value, string? expectedId)
