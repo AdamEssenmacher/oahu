@@ -99,7 +99,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
-| `OAHU009` | A stream is a get-only property, never nullable itself, that does not return by reference. |
+| `OAHU009` | A stream is a get-only property, never nullable itself, nor its row, that does not return by reference. |
 | `OAHU010` | A contract's member has no default implementation. |
 | `OAHU011` | A contract's member is public, internal or protected internal. |
 | `OAHU012` | A method returns `void` or `Task`. |
