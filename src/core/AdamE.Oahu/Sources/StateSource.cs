@@ -64,21 +64,20 @@ namespace AdamE.Oahu;
 /// <see cref="OahuFaultException"/> this loop threw to the observer because it broke this loop's rules was reported
 /// when it was thrown, and is not reported again. An <see cref="OahuFaultException"/> that another loop threw to the
 /// observer because it broke that loop's rules is a fault of this loop too. It is not thrown to the code that set the
-/// source or subscribed. The other observers still receive the value in that delivery, as a faulted loop finishes the
-/// work already queued in the turn running.
+/// source or subscribed. In an app the fault ends the process inside the observer's call. Where it does not, as in a
+/// test whose fault sink returns from <see cref="Hosting.IOahuFaultSink.HandleFatalFault"/>, the other observers still receive the
+/// value in that delivery, as a faulted loop finishes the work already queued in the turn running.
 /// </para>
 /// <para>
-/// The one exception is the end of the app: if an observer runs the loop's end of the app, in a nested run loop such
-/// as a modal dialog, it leaves the turn at once, and the observers after it do not receive that value in that turn.
-/// The loop is faulted by then, so it delivers nothing more. During <see cref="Subscribe"/>, the end of the app is the
-/// only exception that reaches the subscriber, and then nothing is subscribed.
+/// That holds for every exception. A fault ends the app by a call the loop makes where the fault is raised, as
+/// <see cref="Hosting.OahuLoop"/> describes, and never by an exception on its way through a turn or a subscribe.
 /// </para>
 /// <para>
 /// <b>A value's own Equals that throws.</b> When it throws as <see cref="Set"/> compares the value with
 /// <see cref="Current"/>, the exception goes to the caller of <see cref="Set"/>, as any exception would, and nothing
 /// changes, is queued or is bound. When it throws in a delivery, as the source compares the value with the last one an
 /// observer received, it is a fault, as an exception that observer threw would be: that observer does not receive the
-/// value, and the others still do.
+/// value, and where the fault does not end the process, the others still do.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
@@ -222,9 +221,8 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </para>
     /// <para>
     /// An exception the observer throws as it receives the current value is a fault of the loop and is not thrown
-    /// here, except the loop's end of the app, run in a nested run loop: that goes on out of this call, and then
-    /// nothing is subscribed. A new subscription after the turn replays the current value even if the loop has
-    /// stopped, faulted or been disposed.
+    /// here: the observer stays subscribed. A new subscription after the turn replays the current value even if the
+    /// loop has stopped, faulted or been disposed.
     /// </para>
     /// </remarks>
     /// <param name="observer">The observer.</param>
@@ -235,8 +233,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// </exception>
     /// <exception cref="OahuFaultException">
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
-    /// subscribed. Or the observer ran the loop's end of the app as it received the current value; nothing is
-    /// subscribed then either.
+    /// subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer)
     {
