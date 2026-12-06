@@ -9,3 +9,4 @@ AdamE.Oahu.Testing.OahuTestLoop.Run(System.Func<System.Threading.Tasks.Task!>! a
 AdamE.Oahu.Testing.OahuTestLoop.RunPosted() -> void
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.get -> System.TimeSpan
 AdamE.Oahu.Testing.OahuTestLoop.RunTimeout.set -> void
+AdamE.Oahu.Testing.OahuTestLoop.TakeFailures() -> System.Collections.Generic.IReadOnlyList<System.Exception!>!

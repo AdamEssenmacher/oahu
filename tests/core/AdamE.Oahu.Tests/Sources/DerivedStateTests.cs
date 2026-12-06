@@ -698,7 +698,7 @@ public sealed class DerivedStateTests
                 break;
             case LoopEnding.Faults:
                 host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
-                Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+                host.Sink.TakeEnd();
                 break;
         }
 
@@ -775,9 +775,9 @@ public sealed class DerivedStateTests
         Assert.Equal(0, newWatches);
         Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
-        // The fault posts termination, and the replay posts no delivery turn.
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        // The fault posts nothing, and the replay posts no delivery turn.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Same(failure, host.Sink.TakeEnd());
         Assert.Equal(1, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
@@ -1042,6 +1042,32 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_derived_state_whose_release_an_exception_left_is_not_busy_and_finishes_the_release_the_next_time()
+    {
+        using var host = new LoopHarness();
+        var first = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var second = new HandWrittenState<int>(2);
+        var sum = OahuState.Derive(first, second, (a, b) => a + b);
+        var subscription = sum.Subscribe(new RecordingObserver<int>());
+
+        // The first input's dispose throws, which is a fault. The sink throws as it handles it, and the end of the
+        // process, which does not return outside the tests, throws here: that leaves the release.
+        host.Sink.Throws = true;
+        host.Loop.FailFast = _ => throw new TimeoutException("Nothing expects this.");
+        Assert.IsType<TimeoutException>(Record.Exception(subscription.Dispose));
+        Assert.Equal(1, second.Observers);
+
+        // The state is not left busy. The input the release had not reached is still watched, and the next release
+        // reaches it.
+        first.DisposeThrows = false;
+        var observer = new RecordingObserver<int>();
+        var again = sum.Subscribe(observer);
+        Assert.Equal(1, second.Observers);
+        again.Dispose();
+        Assert.Equal(0, second.Observers);
+    }
+
+    [Fact]
     public void An_input_whose_subscription_throws_when_disposed_is_a_fault_and_the_other_inputs_are_still_released()
     {
         using var host = new LoopHarness();
@@ -1058,23 +1084,25 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void The_end_of_the_app_during_the_replay_is_what_the_subscriber_is_thrown_even_if_the_cleanup_throws()
+    public void A_fault_raised_during_the_replay_is_not_thrown_to_the_subscriber_who_stays_subscribed()
     {
         using var host = new LoopHarness();
-        var input = new HandWrittenState<int>(1) { DisposeThrows = true };
+        var input = new HandWrittenState<int>(1);
         var doubled = OahuState.Derive(input, value => value * 2);
         var broke = new InvalidOperationException("Something broke.");
 
-        // The observer pumps a nested run loop, as a modal dialog does, and the end of the app runs there.
-        var thrown = Assert.Throws<OahuFaultException>(() => doubled.Subscribe(new RecordingObserver<int>(then: _ =>
+        // The observer raises a fault and pumps a nested run loop, as a modal dialog does. Nothing is posted there.
+        var observer = new RecordingObserver<int>(then: _ =>
         {
             host.Loop.RaiseFault(broke);
             host.Dispatcher.RunPosted();
-        })));
+        });
+        using var subscription = doubled.Subscribe(observer);
 
-        Assert.Same(broke, thrown.InnerException);
-        Assert.Equal(0, input.Observers);
-        Assert.Equal(2, host.Sink.Faults.Count);
+        Assert.Same(broke, Assert.Single(host.Sink.Faults));
+        Assert.Same(broke, host.Sink.TakeEnd());
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(1, input.Observers);
     }
 
     [Fact]
@@ -1362,8 +1390,8 @@ public sealed class DerivedStateTests
         Assert.Equal([4], observer.Values);
         Assert.Equal([2], existing.Values);
         Assert.Equal(0, host.Loop.QueuedCount);
-        // Faulting posts the end of the app, and neither path posts a delivery turn.
-        Assert.Equal(faulted ? 1 : 0, host.Dispatcher.PostedCount);
+        // Neither path posts anything: a fault ends the app by a call, and no delivery turn is posted.
+        Assert.Equal(0, host.Dispatcher.PostedCount);
     }
 
     [Fact]
@@ -2263,13 +2291,6 @@ public sealed class DerivedStateTests
                     outcomes.Add(nameof(InsufficientExecutionStackException));
                     return;
                 }
-                catch (OahuFaultException) when (host.Sink.Faults.Count > 0)
-                {
-                    // The loop's end of the app, after a delivery that ran out of stack.
-                    AssertOutOfStack(host.Sink.Faults);
-                    outcomes.Add("fault");
-                    return;
-                }
 
                 if (depth < 400)
                     UseFromDeeper(depth + 1);
@@ -2307,13 +2328,13 @@ public sealed class DerivedStateTests
     [Fact]
     public void Watching_a_graph_too_deep_for_the_stack_throws_and_leaves_nothing_watched()
     {
-        // 2,000 derived states of small values, more than the depth limit allows without states that are not Oahu's
+        // Derived states of small values, far more than the depth limit allows without states that are not Oahu's
         // own in between. Watching them takes more than this stack, and computing is not reached.
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
             var source = new StateSource<int>(1);
-            var last = DeepThroughOtherStates(source, levels: 2000);
+            var last = DeepThroughOtherStates(source, TooDeepFor512Kb);
 
             var thrown = Assert.Throws<InsufficientExecutionStackException>(
                 () => last.Subscribe(new RecordingObserver<int>()));
@@ -2466,19 +2487,43 @@ public sealed class DerivedStateTests
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
-            var first = new StateSource<int>(1);
+
+            // The base of the first input counts each time it is attached.
+            var first = new HandWrittenState<int>(1);
+            var attached = 0;
+            first.Subscribing = () => attached++;
             var second = new StateSource<int>(1);
-            var shallow = DeepThroughOtherStates(first, levels: 400);
-            var deep = DeepThroughOtherStates(second, levels: 2000);
+            var shallow = DeepThroughOtherStates(first, levels: 250);
+            var deep = DeepThroughOtherStates(second, TooDeepFor512Kb);
             var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
+
+            // The first input does fit: watched alone on this stack, it works.
+            using (shallow.Subscribe(new RecordingObserver<int>()))
+                Assert.Equal(1, first.Observers);
+            Assert.Equal(0, first.Observers);
+            Assert.Equal(1, attached);
 
             Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
 
-            Assert.Equal(0, first.WatcherCount);
+            // The first input was attached before the second was refused, and that watch was released. Without the
+            // attachment, the refusal could have come before anything was watched, and nothing here would show it.
+            Assert.Equal(2, attached);
+            Assert.Equal(0, first.Observers);
             Assert.Equal(0, second.WatcherCount);
             Assert.Empty(host.Sink.Faults);
         });
     }
+
+    // A depth whose watch cannot fit a 512 KiB stack, whatever code the runtime compiles for it and wherever the
+    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: a derived
+    // state's WatchInputs calls the next level's through its WatchInput delegate, StateWatch.Attach and
+    // IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be inlined. A call that
+    // makes another takes at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000
+    // bytes, and the whole stack is 524,288.
+    //
+    // It is not a depth that was measured to be enough. 2,000 levels were, and fitted once the runtime had compiled
+    // the watch a second time: a level took 496 bytes as first compiled and 193 after, where it was measured.
+    private const int TooDeepFor512Kb = 50_000;
 
     // A chain of derived states with a state that is not Oahu's own after every 200, or every so many, which starts
     // the depth count again, so that the chain can be deeper than the limit.
@@ -2884,9 +2929,9 @@ public sealed class DerivedStateTests
     private sealed record Boxed(int Number);
 
     [Fact]
-    public void A_release_the_end_of_the_app_interrupts_leaves_the_rest_watched()
+    public void A_fault_raised_inside_an_inputs_dispose_does_not_interrupt_the_release()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var source = new StateSource<int>(1);
         var ending = new HandWrittenState<int>(0);
         var remaining = new HandWrittenState<int>(0);
@@ -2897,41 +2942,22 @@ public sealed class DerivedStateTests
         var subscription = outer.Subscribe(new RecordingObserver<int>());
         Assert.Equal(1, remaining.Observers);
 
-        // The inner state's input runs the loop's end of the app as it is disposed, the first time only.
-        var ended = false;
+        // The inner state's first input raises a fault as it is disposed, and pumps the run loop.
         ending.Disposing = () =>
         {
-            if (ended)
-                return;
-
-            ended = true;
             host.Loop.RaiseFault(new InvalidOperationException("Something broke."));
             host.Dispatcher.RunPosted();
         };
 
-        // The end of the app comes out of the dispose, with the outer state's watch of the source not yet released.
-        Assert.Throws<OahuFaultException>(subscription.Dispose);
+        // A fault unwinds nothing, so the release goes on to the end: the inner state's other input, and the outer
+        // state's watch of the source.
+        subscription.Dispose();
+
         Assert.Equal(0, ending.Observers);
-        Assert.Equal(1, source.WatcherCount);
-        Assert.Equal(1, remaining.Observers);
-
-        // Nothing releases what was left: the loop has faulted, and ending it releases nothing.
-        host.Dispose();
-        Assert.Equal(1, source.WatcherCount);
-        Assert.Equal(1, remaining.Observers);
-
-        // The outer state still watches the source, but it already detached from the inner state.
-        var later = outer.Subscribe(new RecordingObserver<int>());
-        Assert.Equal(1, source.WatcherCount);
-        later.Dispose();
-        Assert.Equal(0, source.WatcherCount);
-        Assert.Equal(1, remaining.Observers);
-
-        // A later observer of the inner state can release that state's remaining watch.
-        var innerSubscription = inner.Subscribe(new RecordingObserver<int>());
-        Assert.Equal(1, remaining.Observers);
-        innerSubscription.Dispose();
         Assert.Equal(0, remaining.Observers);
+        Assert.Equal(0, source.WatcherCount);
+        Assert.Single(host.Sink.Faults);
+        host.Sink.TakeEnd();
     }
 
     [Fact]
