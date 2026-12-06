@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Reflection;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -116,12 +117,18 @@ public sealed class ContractAnalyzerTests
         Assert.All(diagnostics, diagnostic => Assert.StartsWith("OAHU", diagnostic.Id, StringComparison.Ordinal));
     }
 
+    // Each rule of the model has a diagnostic, which the analyzer looks up by the problem's rule: a rule added to the
+    // model fails here until the analyzer has its diagnostic, and not in an editor, where the analyzer would throw.
     [Fact]
     public void Every_rule_has_a_diagnostic_with_its_own_ID()
     {
+        var rules = typeof(ContractRules).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
+            .Where(field => field.IsLiteral)
+            .Select(field => (string)field.GetRawConstantValue()!)
+            .Order(StringComparer.Ordinal);
         var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
 
-        Assert.Equal(Enumerable.Range(4, 20).Select(number => $"OAHU{number:000}"), ids);
+        Assert.Equal(rules, ids);
     }
 
     private const string Shared = """

@@ -25,3 +25,4 @@ OAHU020 | Contracts | Error | A union's case is used on its own.
 OAHU021 | Contracts | Error | OahuUnit is used other than as the whole type of an events stream.
 OAHU022 | Contracts | Error | Two types a contract uses have equal names, ignoring letter case and underscores.
 OAHU023 | Contracts | Error | A record, a union, a union's case or an enum is generic, or declared in a generic type.
+OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.

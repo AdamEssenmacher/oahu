@@ -75,6 +75,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor NotGenericValuesRule = new(
         ContractRules.NotGenericValues, "A record, a union, a union's case and an enum are not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ListDepthRule = new(
+        ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NotGenericRule,
@@ -97,6 +100,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         NoValueOutsideEventsRule,
         TypeNamesRule,
         NotGenericValuesRule,
+        ListDepthRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
