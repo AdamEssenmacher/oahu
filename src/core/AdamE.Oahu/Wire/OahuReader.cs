@@ -310,7 +310,8 @@ public ref struct OahuReader
     /// <remarks>
     /// The bytes must be well-formed UTF-8. Overlong forms, encoded surrogates, code points above U+10FFFF, truncated
     /// sequences and stray continuation bytes are rejected, never replaced with U+FFFD. U+0000 and U+FEFF are read as
-    /// ordinary characters. Only the string returned is allocated.
+    /// ordinary characters. A string longer than 256 bytes is decoded into a buffer rented from the shared array pool,
+    /// which can allocate; a shorter one is decoded on the stack.
     /// </remarks>
     /// <returns>The string read.</returns>
     /// <exception cref="OahuFormatException">

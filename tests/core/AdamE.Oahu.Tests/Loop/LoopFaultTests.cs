@@ -234,17 +234,17 @@ public sealed class LoopFaultTests
     // the fault's trace, and that throws, so the loop ends the app itself. The delivery limit is in DeliveryTurnTests,
     // and a string from the native side that is not well-formed UTF-8 in ExporterMemberTests.
     [Theory]
-    [InlineData("a source is set off its loop's thread", "off its loop's thread")]
-    [InlineData("value code calls into an exporter", "An exporter was used while Oahu was running code")]
-    [InlineData("a posted turn runs off the loop's thread", "off the loop's thread")]
-    [InlineData("the dispatcher runs a turn inside TryPost", "before IOahuDispatcher.TryPost returned")]
-    [InlineData("posted work runs off the loop's thread", "off the loop's thread")]
-    [InlineData("the dispatcher runs posted work inside TryPost", "before IOahuDispatcher.TryPost returned")]
-    [InlineData("the dispatcher runs older work inside TryPost", "before IOahuDispatcher.TryPost returned")]
-    [InlineData("the dispatcher calls into an exporter inside TryPost", "An exporter was used from inside IOahuDispatcher.TryPost")]
-    [InlineData("a turn does not settle in its rounds", "100 rounds")]
+    [InlineData("a source is set off its loop's thread", "off its loop's thread", true)]
+    [InlineData("value code calls into an exporter", "An exporter was used while Oahu was running code", false)]
+    [InlineData("a posted turn runs off the loop's thread", "off the loop's thread", false)]
+    [InlineData("the dispatcher runs a turn inside TryPost", "before IOahuDispatcher.TryPost returned", false)]
+    [InlineData("posted work runs off the loop's thread", "off the loop's thread", false)]
+    [InlineData("the dispatcher runs posted work inside TryPost", "before IOahuDispatcher.TryPost returned", false)]
+    [InlineData("the dispatcher runs older work inside TryPost", "before IOahuDispatcher.TryPost returned", false)]
+    [InlineData("the dispatcher calls into an exporter inside TryPost", "An exporter was used from inside IOahuDispatcher.TryPost", false)]
+    [InlineData("a turn does not settle in its rounds", "100 rounds", false)]
     public void A_fault_the_loop_finds_reaches_the_sink_before_a_UI_culture_that_cannot_be_read_is_read(
-        string finds, string message)
+        string finds, string message, bool callerThrown)
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -256,7 +256,6 @@ public sealed class LoopFaultTests
         {
             case "a source is set off its loop's thread":
                 OtherThread.Run(() => Unnamed(() => source.Set(1)));
-                Assert.IsType<OahuFaultException>(thrown);
                 break;
             case "value code calls into an exporter":
                 // Value code runs inside a turn. The second fault, thrown to the code that called, leaves the entry,
@@ -313,7 +312,10 @@ public sealed class LoopFaultTests
         Assert.Contains(message, fault.Message, StringComparison.Ordinal);
         Assert.EndsWith(
             " The fault sink threw System.InvalidOperationException as it handled it.", Assert.Single(host.FailFasts));
-        if (thrown is not OahuFaultException)
+        // A caller thrown a fault is thrown a second one with the same message, after the sink had the first.
+        if (callerThrown)
+            Assert.Equal(fault.Message, Assert.IsType<OahuFaultException>(thrown).Message);
+        else
             Assert.Null(thrown);
     }
 
