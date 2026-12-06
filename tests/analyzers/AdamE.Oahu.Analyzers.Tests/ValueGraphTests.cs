@@ -79,8 +79,8 @@ public sealed class ValueGraphTests
         { "a list of lists of a record with no fields", ["IOahuState<OahuList<Empty?>> Marks { get; }", "IOahuState<OahuList<OahuList<Empty>>> Marks { get; }"], ["OAHU036 Marks"] },
         { "a field that is a list of a record with no fields", ["public sealed record Tagged(Empty Mark, int Count);", "public sealed record Tagged(Empty Mark, int Count, OahuList<Empty> Marks);"], ["OAHU036 Marks"] },
         { "a method that takes a list of a record with no fields", [Stream, Stream + "\n    void Mark(OahuList<Empty> marks);"], ["OAHU036 marks"] },
-        { "a nullable row", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }"], ["OAHU037 Tasks"] },
-        { "a nullable row with a field named Id", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU037 Id", "OAHU037 Tasks"] },
+        { "a nullable row", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }"], ["OAHU009 Tasks"] },
+        { "a nullable row with a field named Id", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU009 Tasks", "OAHU037 Id"] },
         { "a row with no Key parameter", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Text, bool Done) : IOahuKeyed\n{\n    public string Key => Text;\n}"], ["OAHU037 TaskRow"] },
         { "a row whose Key is nullable", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string? Key, string Text, bool Done) : IOahuKeyed;"], ["OAHU037 Key"] },
         { "a row whose Key is an int", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(int Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key", "OAHU037 Key"] },
@@ -154,9 +154,9 @@ public sealed class ValueGraphTests
     [InlineData("OahuList<Plain>", "is AdamE.Oahu.OahuList<Plain>, which is not a row")]
     [InlineData("OahuList<Row>", "is AdamE.Oahu.OahuList<Row>, which is not a row")]
     [InlineData("Row", null)]
-    [InlineData("Row?", "is nullable")]
+    [InlineData("Row?", "")]
     [InlineData("Cell", null)]
-    [InlineData("Cell?", "is nullable")]
+    [InlineData("Cell?", "")]
     [InlineData("Line", null)]
     public async Task A_keyed_list_takes_nothing_but_a_row(string row, string? expected)
     {
@@ -212,18 +212,25 @@ public sealed class ValueGraphTests
             return;
         }
 
+        // A nullable row is the stream's shape, whether or not it is a row; what is not a row is no row as well.
         Assert.Null(model);
-        var problem = Assert.Single(problems);
-        Assert.Equal($"{ContractRules.Rows} Rows", $"{problem.Rule} {problem.Symbol.Name}");
-        Assert.Contains($"Keyed list Rows's row {expected}", problem.Message, StringComparison.Ordinal);
-        var diagnostic = Assert.Single(diagnostics);
+        string[] rules =
+        [
+            .. row.EndsWith('?') ? [$"{ContractRules.StreamShape} Rows"] : Array.Empty<string>(),
+            .. expected is "" ? Array.Empty<string>() : [$"{ContractRules.Rows} Rows"],
+        ];
+        Assert.Equal(rules, problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+        if (expected is not "")
+            Assert.Contains($"Keyed list Rows's row {expected}", problems[^1].Message, StringComparison.Ordinal);
         Assert.Equal(
-            $"{ContractRules.Rows} Rows",
-            $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}");
+            rules.Order(StringComparer.Ordinal),
+            diagnostics.Select(diagnostic =>
+                    $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+                .Order(StringComparer.Ordinal));
     }
 
-    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row, or
-    // as a row that is nullable.
+    // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row. A
+    // nullable one is the stream's shape as well, as any nullable row is.
     [Theory]
     [InlineData("object", "OAHU019")]
     [InlineData("IOahuKeyed", "OAHU019")]
@@ -254,7 +261,9 @@ public sealed class ValueGraphTests
             compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
 
         Assert.Null(model);
-        Assert.Equal([$"{rule} Rows"], problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+        Assert.Equal(
+            [.. row.EndsWith('?') ? [$"{ContractRules.StreamShape} Rows"] : Array.Empty<string>(), $"{rule} Rows"],
+            problems.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
     }
 
     [Fact]

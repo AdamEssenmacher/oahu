@@ -10,7 +10,7 @@ The model also checks the rules of the [contracts page](contracts.md) as it read
 
 A contract's **native name** is its interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, `IIOSSettings` is `IOSSettings`, and `Index` stays `Index`. The native name names the generated native model, starts the signature, and is the base of the class name by which a host finds the screen's provider.
 
-Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports each of them within one assembly, as `OAHU043`, on its own interface. The native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
+Every contract's native model lands in one generated module, with the enums, records and unions the contracts use, where their C# namespaces cannot keep them apart. So a name there is one thing, compared ignoring ASCII letter case and underscores as every contract name is. Within one contract, two of its types with one name, or a type with the contract's own native name, are `OAHU022`. Across the contracts of an assembly the analyzer reports, as `OAHU043`: two contracts with one native name, each on its own interface; a type that one contract uses with another contract's native name, on the stream or parameter through which the contract that uses it reaches it; and two types of one name that two contracts use, which are not one type, on each contract's stream or parameter through which it reaches its own. One type that two contracts use is one name. A union's case is scoped to its union, and has no name in the module of its own. The native code generator reports these across the assemblies of an app, before it writes anything. Rename one of the interfaces or types.
 
 ## Numbering
 
@@ -92,7 +92,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Rules
 
-A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. Each rule is on the [contracts page](contracts.md).
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. A clash of names across contracts, `OAHU043`, is each contract's own, as [Native names](#native-names) says. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
@@ -104,7 +104,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
-| `OAHU009` | A stream is a get-only property, never nullable itself, that does not return by reference. |
+| `OAHU009` | A stream is a get-only property, never nullable itself, nor its row, that does not return by reference. |
 | `OAHU010` | A contract's member has no default implementation. |
 | `OAHU011` | A contract's member is public, internal or protected internal. |
 | `OAHU012` | A method returns `void` or `Task`. |
@@ -117,7 +117,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU019` | A value's type is one a contract value may have. |
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
-| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and underscores. |
+| `OAHU022` | No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name, compared ignoring letter case and underscores. |
 | `OAHU023` | A record, a union or a union's case is not generic. |
 | `OAHU024` | An enum, record or union a contract uses, each case of a union, and every type it is nested in, is public or internal and not file-local, and accessible from the contract's assembly. |
 | `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |
@@ -132,13 +132,13 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
-| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row, and never nullable. |
+| `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
 | `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
 | `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
 | `OAHU040` | A name in a contract starts with a letter. |
 | `OAHU041` | The name of a contract, record, union, case or enum starts with an upper-case letter. |
 | `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
-| `OAHU043` | No two contracts of an assembly have one native name, compared ignoring letter case and underscores. |
+| `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
 
 ### Rules that only source shows
 

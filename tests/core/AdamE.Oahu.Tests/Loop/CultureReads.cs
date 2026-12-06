@@ -10,6 +10,7 @@ using Xunit;
 using Xunit.v3;
 
 [assembly: OahuReadsNoCulture]
+[assembly: AssemblyFixture(typeof(LateCultureReads))]
 
 namespace AdamE.Oahu.Tests.Loop;
 
@@ -44,6 +45,11 @@ namespace AdamE.Oahu.Tests.Loop;
 /// ordinal.
 /// </para>
 /// <para>
+/// A read for a test that has ended, made on a thread or in a task that outlived it and still carries its culture, is
+/// no test's to fail. It is kept, once however often it is made, and <see cref="LateCultureReads"/> fails the run
+/// with it when the run ends.
+/// </para>
+/// <para>
 /// The UI culture is left alone. On CoreCLR the runtime reads the UI culture's name as it records a stack trace, which
 /// the loop does for a fault it reports with one. That read is the subject of issue 221, and this check would fail
 /// every such test until it is settled. The same culture can be made the UI culture here once it is.
@@ -61,6 +67,14 @@ internal static class CultureReads
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<string>> s_found = new();
 
     private static readonly ConcurrentDictionary<string, (CultureInfo Before, WatchedCulture Watched)> s_watched = new();
+
+    // Each read for a test that had ended, once, with the test.
+    private static readonly ConcurrentDictionary<(string Test, string Read), bool> s_late = new();
+
+    // A read is recorded for its test or kept as late, and what was recorded for a test is taken, one at a time: so a
+    // read made as the test takes its reads is in what is taken or in what is left for the next take. A test's end
+    // stops watching it before it takes, so a read made as the test ends is the test's or late, never left behind.
+    private static readonly Lock s_gate = new();
 
     /// <summary>
     /// Makes a watched culture the culture of the calling thread, and of the threads started from it, for the test.
@@ -179,13 +193,59 @@ internal static class CultureReads
     /// <summary>Records a read of <paramref name="what"/> for the test, if Oahu's code made it.</summary>
     public static void Check(string what, string test, Assembly? oahu = null)
     {
-        if (Reader(new StackTrace(fNeedFileInfo: false), oahu) is { } reader)
-            s_found.GetOrAdd(test, _ => new()).Enqueue($"{reader} read the culture's {what}");
+        if (Reader(new StackTrace(fNeedFileInfo: false), oahu) is not { } reader)
+            return;
+
+        var read = $"{reader} read the culture's {what}";
+        lock (s_gate)
+        {
+            if (s_watched.ContainsKey(test))
+                s_found.GetOrAdd(test, _ => new()).Enqueue(read);
+            else
+                s_late.TryAdd((test, read), true);
+        }
     }
 
     /// <summary>Takes what was recorded for the test.</summary>
-    public static IReadOnlyList<string> Take(string test) =>
-        s_found.TryRemove(test, out var found) ? [.. found.Distinct()] : [];
+    public static IReadOnlyList<string> Take(string test)
+    {
+        lock (s_gate)
+            return s_found.TryRemove(test, out var found) ? [.. found.Distinct()] : [];
+    }
+
+    /// <summary>Takes the reads kept for the test after it ended, or for every test when none is named.</summary>
+    public static IReadOnlyList<string> TakeLate(string? test = null)
+    {
+        var taken = new List<string>();
+        foreach (var late in s_late.Keys)
+        {
+            if ((test is null || late.Test == test) && s_late.TryRemove(late, out _))
+                taken.Add($"{late.Read}, for the test {late.Test}, which had ended");
+        }
+
+        return taken;
+    }
+}
+
+/// <summary>
+/// Fails the run when it ends if Oahu read the culture for a test that had already ended: on a thread or in a task
+/// that outlived the test, where no test was left to fail.
+/// </summary>
+/// <remarks>
+/// xUnit makes it before the assembly's first test and disposes of it after the last, and reports what disposing of
+/// it throws as a failure of the run. A read made after that is not seen.
+/// </remarks>
+public sealed class LateCultureReads : IDisposable
+{
+    public void Dispose() => End(CultureReads.TakeLate());
+
+    /// <summary>Fails when any read was made late.</summary>
+    internal static void End(IReadOnlyList<string> late) =>
+        Assert.True(
+            late.Count == 0,
+            "Oahu read the culture of the thread after the test it was made for had ended, on a thread or in a task " +
+            "that outlived the test. The culture is the app's: format with the invariant culture and compare by " +
+            "ordinal: " + string.Join("; ", late));
 }
 
 /// <summary>

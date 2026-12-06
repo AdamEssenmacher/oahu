@@ -94,6 +94,18 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
+        var (model, problems, _) = BuildWithTypes(contract, values, cancellationToken);
+        return (model, problems);
+    }
+
+    /// <summary>
+    /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
+    /// declares beside its native model, each with the contract's own stream or parameter through which it is first
+    /// reached. What compares the contracts of a compilation with each other asks for these.
+    /// </summary>
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types) BuildWithTypes(
+        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
+    {
         if (!values.Declares(contract))
         {
             throw new ArgumentException(
@@ -104,7 +116,11 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
-        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, Once(builder._problems));
+        var reachedFrom = builder.ReachedFrom();
+        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
+        return builder._problems.Count == 0
+            ? (model, ImmutableArray<ModelProblem>.Empty, types)
+            : (null, Once(builder._problems), types);
     }
 
     // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
@@ -338,18 +354,28 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
+        var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
+        var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+            (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
             // A row and OahuUnit are never nullable, and a value that is nullable already cannot be made so. Such a
             // stream is not told to make its value nullable.
-            var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
-            var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
-                (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
             Problem(ContractRules.StreamShape, property,
                 $"Stream {property.Name} is nullable. A stream is never null: " +
                 (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
                     ? $"write {property.Type.Name}<T>, without the `?`."
                     : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
+            kept = false;
+        }
+
+        // A keyed list's row is never null either. Only the compiler's warning keeps a reference row from being nullable,
+        // and a project may turn that warning off or not see it, with nullable reference types disabled.
+        if (kind == StreamKind.KeyedList && nullable)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Keyed list {property.Name}'s row is nullable. A row is never null: write the row's type without the `?`, " +
+                "and remove a row from the list rather than make it null.");
             kept = false;
         }
 
@@ -364,27 +390,21 @@ internal sealed partial class ContractModelBuilder
 
         var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
 
-        // A keyed list's row is a row, a record or a union that implements IOahuKeyed, and is never null. The keyed
-        // list's own constraint tells the compiler both of a struct and the first of a class. The model is also read from
-        // source that breaks the constraint, which does not compile, so it checks them itself. A value that is not one
-        // at all is already a problem, and only that: its rules as a row are not asked. The row's own rules are its type's,
-        // as CheckRow says.
+        // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
+        // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
+        // constraint, which does not compile, so it checks it itself. A nullable row is the stream's shape, refused above,
+        // so the row is asked of its type without the ?. A value that is not one at all is already a problem, and only
+        // that: its rules as a row are not asked. The row's own rules are its type's, as CheckRow says.
         if (kind == StreamKind.KeyedList && value is not null)
         {
-            var written = ((INamedTypeSymbol)property.Type).TypeArguments[0];
-            var row = written is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                ? nullable.TypeArguments[0]
-                : written.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+            var row = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
+                ? wrapped.TypeArguments[0]
+                : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
             if (!IsKeyed(row))
             {
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
                     "is a record or a union that implements IOahuKeyed, whose Key tells one row from another.");
-            }
-            else if (written.NullableAnnotation == NullableAnnotation.Annotated)
-            {
-                Problem(ContractRules.Rows, property,
-                    $"Keyed list {property.Name}'s row is nullable. A row is never null: remove the row instead.");
             }
         }
 
@@ -525,15 +545,28 @@ internal sealed partial class ContractModelBuilder
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
-    // No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and
-    // underscores. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the
-    // stream or parameter through which it reaches the second.
+    // No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name,
+    // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
+    // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
+    // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it.
     private void CheckTypeNames()
     {
+        var native = NativeName(_contract.Name);
+        var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
         foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
         {
             var first = group.First();
+            if (group.Key == nativeKey)
+            {
+                reachedFrom ??= ReachedFrom();
+                Problem(ContractRules.TypeNames, reachedFrom[first],
+                    $"Contract {_contract.Name} uses the type {first.ToDisplayString()}, whose name is the contract's native " +
+                    $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
+                    "it uses are in one generated module: rename the type or the interface.");
+            }
+
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();
