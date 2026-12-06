@@ -229,6 +229,12 @@ public sealed partial class ContractModelTests
         { "IOahuState<System.Collections.Generic.List<int>> Numbers { get; }", "OAHU019", "System.Collections.Generic.List<int> is not a type a contract value may have." },
         { "IOahuState<Pet.Cat> Cat { get; }", "OAHU020", "Base.Pet.Cat is a case of the union Pet." },
         { "IOahuState<Other.Query> Other { get; }", "OAHU022", "Contract IScreen uses the types Other.Query and Base.Query," },
+        {
+            "IOahuState<Other.Screen> Other { get; }", "OAHU022",
+            "Contract IScreen uses the type Other.Screen, whose name is the contract's native name Screen compared ignoring " +
+            "letter case and underscores. The contract's native model and the types it uses are in one generated module: " +
+            "rename the type or the interface."
+        },
         { "void Step(ref int count);", "OAHU015", "Parameter count of Step is ref." },
         { "void Step(in int count);", "OAHU015", "Parameter count of Step is in." },
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
@@ -245,7 +251,7 @@ public sealed partial class ContractModelTests
     {
         var source = Base.Replace("void Save();", member + "\n    void Save();", StringComparison.Ordinal);
 
-        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); }"), "Base.IScreen");
+        var (model, problems) = Build(Compile(source, "namespace Other { public sealed record Query(int Number); public sealed record Screen(int Number); }"), "Base.IScreen");
 
         Assert.Null(model);
         var problem = Assert.Single(problems);
@@ -255,7 +261,8 @@ public sealed partial class ContractModelTests
 
     // A nullable stream, what its message says to write in its place, and what a reader might write and should not.
     // The message says to make the value nullable only where that gives a stream: not for a keyed list, not for
-    // OahuUnit, which is never nullable, and not where the value is nullable already.
+    // OahuUnit, which is never nullable, and not where the value is nullable already. A keyed list whose row is nullable
+    // is told to write the row without its `?`.
     public static TheoryData<string, string, string, string?> NullableStreams => new()
     {
         {
@@ -298,12 +305,18 @@ public sealed partial class ContractModelTests
             "Stream Shown is nullable. A stream is never null: write IOahuEvents<T>, without the `?`.",
             "IOahuEvents<Row?> Shown { get; }", null
         },
+        {
+            "IOahuKeyedList<Row?> Shown { get; }",
+            "Keyed list Shown's row is nullable. A row is never null: write the row's type without the `?`, and remove a row from the list rather than make it null.",
+            "IOahuKeyedList<Row> Shown { get; }", null
+        },
     };
 
     // The message says what to write, so what it says is checked to be a stream: it compiles with no warning and the
     // model reads it, and no value in it is an OahuUnit that is nullable. Where the message says only to take the `?`
-    // away, what is written is the stream as it was without it. A keyed list's row with the `?` in the stream's place
-    // is what the compiler warns of in the last column, so that message does not say to move it there.
+    // away, what is written is the stream as it was without it, or, for a keyed list's row, the row without it. A keyed
+    // list's row with the `?` in the stream's place is what the compiler warns of in the last column, so that message
+    // does not say to move it there.
     [Theory]
     [MemberData(nameof(NullableStreams))]
     public void A_nullable_stream_is_a_problem_and_what_its_message_says_to_write_is_a_stream(
@@ -318,7 +331,10 @@ public sealed partial class ContractModelTests
         Assert.Null(model);
         Assert.Equal(message, Assert.Single(problems).Message);
         if (!message.Contains("<T?>", StringComparison.Ordinal))
-            Assert.Equal(stream.Replace(">? Shown", "> Shown", StringComparison.Ordinal), written);
+        {
+            var without = stream.Contains(">? Shown", StringComparison.Ordinal) ? ">? Shown" : "?> Shown";
+            Assert.Equal(stream.Replace(without, "> Shown", StringComparison.Ordinal), written);
+        }
 
         var corrected = Compile(Source(written));
         Assert.Empty(corrected.GetDiagnostics(TestContext.Current.CancellationToken));
@@ -334,6 +350,62 @@ public sealed partial class ContractModelTests
                 Compile(Source(notWritten)).GetDiagnostics(TestContext.Current.CancellationToken),
                 diagnostic => diagnostic.Id == "CS8631");
         }
+    }
+
+    // A type with the contract's native name is the first of its name that the contract reaches, and is one problem. A
+    // second type of that name is another, against the first.
+    [Fact]
+    public void A_type_with_the_contracts_native_name_is_one_problem_and_a_second_type_of_that_name_another()
+    {
+        var (model, problems) = Build(
+            Compile(
+                "using AdamE.Oahu;\nnamespace Names;\n[OahuContract]\npublic interface IScreen { IOahuState<Query> Shown { get; } }\n" +
+                "public sealed record Query(Screen One, SCREEN Two);\npublic sealed record Screen(int Count);\npublic enum SCREEN { One }\n"),
+            "Names.IScreen");
+
+        Assert.Null(model);
+        Assert.Equal(
+            [
+                (ContractRules.TypeNames, "Shown",
+                    "Contract IScreen uses the type Names.Screen, whose name is the contract's native name Screen compared " +
+                    "ignoring letter case and underscores. The contract's native model and the types it uses are in one " +
+                    "generated module: rename the type or the interface."),
+                (ContractRules.TypeNames, "Shown",
+                    "Contract IScreen uses the types Names.Screen and Names.SCREEN, whose names are equal compared ignoring " +
+                    "letter case and underscores. Native code names a type by its name alone: rename one."),
+            ],
+            problems.Select(problem => (problem.Rule, problem.Symbol.Name, problem.Message)));
+    }
+
+    // The compiler only warns of a keyed list whose row is nullable, and with nullable reference types disabled it warns
+    // of the `?` and not of the row. The model refuses the row either way, and a list that is nullable as well as its row
+    // has both problems.
+    [Fact]
+    public void A_keyed_list_whose_row_is_nullable_is_a_problem_whatever_the_compiler_says()
+    {
+        const string Row = "Keyed list Shown's row is nullable. A row is never null: write the row's type without the `?`, " +
+            "and remove a row from the list rather than make it null.";
+        string Source(string member, bool nullable) =>
+            (nullable ? "" : "#nullable disable\n") +
+            "using AdamE.Oahu;\nnamespace Rows;\n[OahuContract]\npublic interface IScreen { " + member + " }\n" +
+            "public sealed record Row(string Key) : IOahuKeyed;\n";
+
+        var disabled = Compile(Source("IOahuKeyedList<Row?> Shown { get; }", nullable: false));
+        Assert.Contains(disabled.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8632");
+        Assert.DoesNotContain(disabled.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS8631");
+        var (model, problems) = Build(disabled, "Rows.IScreen");
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal((ContractRules.StreamShape, "Shown", Row), (problem.Rule, problem.Symbol.Name, problem.Message));
+
+        (model, problems) = Build(Compile(Source("IOahuKeyedList<Row?>? Shown { get; }", nullable: true)), "Rows.IScreen");
+        Assert.Null(model);
+        Assert.Equal(
+            [
+                (ContractRules.StreamShape, "Shown", "Stream Shown is nullable. A stream is never null: write IOahuKeyedList<T>, without the `?`."),
+                (ContractRules.StreamShape, "Shown", Row),
+            ],
+            problems.Select(problem => (problem.Rule, problem.Symbol.Name, problem.Message)));
     }
 
     // A row is a record or a union that implements IOahuKeyed, and it is one whatever uses it: native code gives a row
