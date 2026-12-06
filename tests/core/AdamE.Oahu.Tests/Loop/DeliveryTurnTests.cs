@@ -43,6 +43,47 @@ public sealed class DeliveryTurnTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData("the outermost native call")]
+    [InlineData("the turn")]
+    public void An_action_that_throws_against_the_rule_still_lets_its_run_end_and_what_waited_is_posted(string exit)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        // What no action of Oahu's throws by its own rule, but want of memory can.
+        var thrown = new InsufficientMemoryException("No memory left.");
+        void Give()
+        {
+            host.Loop.WhenDelivered(() => throw thrown, () => log.Add("dropped"));
+
+            // Work the dispatcher reaches inside the run waits for its end.
+            host.Loop.Post(() => log.Add("work that waited"));
+        }
+
+        Exception? escaped;
+        if (exit == "the turn")
+        {
+            host.Loop.Post(Give);
+            escaped = Record.Exception(host.Dispatcher.RunNext);
+        }
+        else
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            Give();
+            escaped = Record.Exception(() => host.Loop.ExitNativeCall(outermost));
+        }
+
+        // It goes on to whatever ended the run, and the run has ended: the work that waited was posted again, and the
+        // loop goes on taking work.
+        Assert.Same(thrown, escaped);
+        Assert.False(host.Loop.IsTurnRunning);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Loop.Post(() => log.Add("later work"));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["work that waited", "later work"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void An_action_given_in_a_run_in_which_a_fault_is_raised_still_runs_at_the_end_of_that_run()
     {
