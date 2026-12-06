@@ -113,6 +113,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU020` | A union's case is never used on its own. |
 | `OAHU021` | `OahuUnit` is only the whole type of an events stream. |
 | `OAHU022` | No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name, compared ignoring letter case and underscores. |
+| `OAHU023` | A record, a union, a union's case or an enum is not generic, nor declared in a generic type. |
 
 `OAHU001` to `OAHU003` are older, and check records on their own, as [Rules for values](contracts.md#rules-for-values) says.
 
