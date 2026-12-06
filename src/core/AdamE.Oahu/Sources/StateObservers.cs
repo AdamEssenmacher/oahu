@@ -46,9 +46,9 @@ internal sealed class StateObservers<T>(
         }
         catch
         {
-            // Only the fault for the turn's delivery limit can throw here, before it is raised: the loop records its
-            // stack trace first, which needs memory and, on CoreCLR, reads the UI culture, which is the app's code.
-            // The caller gets no subscription to dispose then, so none may stay.
+            // What the observer throws is a fault, and is not thrown, and so is the turn's delivery limit. Only want of
+            // memory can get here, in the delivery or in the limit's fault before it is raised. The caller gets no
+            // subscription to dispose then, so none may stay.
             subscription.DetachAndRelease();
             throw;
         }
