@@ -320,6 +320,20 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
+    public void The_trace_of_a_fault_the_loop_raises_without_a_throw_starts_at_the_loops_report()
+    {
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log));
+        OtherThread.Run(host.Dispatcher.RunNext);
+
+        // A posted turn run off the loop's thread is raised, not thrown. Its report is never inlined either, so the
+        // trace starts there, and has no line end after it.
+        var recorded = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).StackTrace!;
+        Assert.StartsWith("   at AdamE.Oahu.Hosting.OahuLoop.RaiseTraced(", recorded, StringComparison.Ordinal);
+        Assert.Equal(recorded.TrimEnd(), recorded);
+    }
+
+    [Fact]
     public void The_trace_of_a_rule_broken_is_made_when_it_is_read_and_a_later_throw_adds_its_own_after_it()
     {
         using var host = new LoopHarness();
@@ -327,7 +341,8 @@ public sealed class LoopFaultTests
         var reported = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
 
         // The frames from the loop's report to the call that broke the rule, as the runtime writes them, and nothing
-        // after. The check itself may not be named: the runtime can compile it into its caller.
+        // after. The report is never inlined, so it is the first frame. The check itself may not be named: the runtime
+        // can compile it into its caller.
         var recorded = reported.StackTrace!;
         Assert.StartsWith("   at AdamE.Oahu.Hosting.OahuLoop.ThrowReported(", recorded, StringComparison.Ordinal);
         Assert.Contains(

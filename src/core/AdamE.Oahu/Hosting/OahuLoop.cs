@@ -734,6 +734,8 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Reports a fault with the stack trace of this call, and throws a second one, marked as reported, to the caller.
+    // Never inlined, so the trace starts at this frame on every runtime and tier, as for RaiseTraced.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void ThrowReported(string message)
     {
         var reported = new OahuFaultException(message, Where());
@@ -1066,7 +1068,9 @@ public sealed class OahuLoop : IDisposable
         RunTurn(action);
     }
 
-    // Raises a fault the loop detected itself, with the stack trace of the call that detected it.
+    // Raises a fault the loop detected itself, with the stack trace of the call that detected it. Never inlined, so the
+    // trace starts at this frame on every runtime and tier, as for ThrowReported.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
 
     // The frames of the call that broke a rule, from the method that asks: taken, and not made into text, which would
