@@ -45,10 +45,31 @@ jobs:
         run: dotnet restore Oahu.slnx
 
       - name: Build
+        id: build
         run: dotnet build Oahu.slnx -c Release --no-restore
 
+      - name: Install the NativeAOT prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+
+      # The tests of a fault's real end run this build as well as the CoreCLR one.
+      - name: Publish the end-process probe with NativeAOT
+        run: dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release -o artifacts/end-process-probe
+
       - name: Test
+        env:
+          OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
+
+      # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
+      # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
+      # compilation off every method is compiled that second way from its first call. It runs whenever the build it
+      # tests succeeded, also after a failed Test step, so that a failure of its own is not hidden behind one there.
+      - name: Test the core with tiered compilation off
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          DOTNET_TieredCompilation: 0
+        run: dotnet test tests/core/AdamE.Oahu.Tests -c Release --no-build
 
   format-and-pack:
     name: Format and pack

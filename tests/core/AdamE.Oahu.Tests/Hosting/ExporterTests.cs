@@ -17,6 +17,10 @@ public sealed class ExporterTests
     private const int Other = 6;
     private const int Custom = 7;
     private const int Replays = 8;
+    private const int NoSource = 9;
+    private const int NoList = 10;
+    private const int NoWriter = 11;
+    private const int NoRowWriter = 12;
 
     [Fact]
     public void Subscribing_to_a_state_sends_its_value_before_the_call_returns()
@@ -315,16 +319,22 @@ public sealed class ExporterTests
     }
 
     [Fact]
-    public void A_codec_that_unsubscribes_its_stream_sends_nothing_of_the_value_it_was_writing()
+    public void A_call_into_an_exporter_is_where_the_loops_thread_finds_that_another_thread_ended_the_loop()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
-        screen.Exporter.Subscribe(Custom);
+        var source = new StateSource<int>(1);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        source.Set(2);
 
-        screen.ViewModel.Custom.Send(SampleExporter.UnsubscribesWhileWriting);
+        // Another thread ends the loop. What is queued is left for the loop's thread to drop.
+        OtherThread.Run(host.Loop.Dispose);
+        Assert.Equal(1, host.Loop.QueuedCount);
 
-        Assert.Empty(screen.Sink.Messages);
-        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        // The exporter has no stream to end, so only its check of the caller can find the loop ended.
+        screen.Exporter.Dispose();
+
+        Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -433,6 +443,10 @@ public sealed class ExporterTests
     [InlineData("twice")]
     [InlineData("unknown")]
     [InlineData("null")]
+    [InlineData("no source")]
+    [InlineData("no list")]
+    [InlineData("no writer")]
+    [InlineData("no row writer")]
     [InlineData("before connect")]
     [InlineData("after dispose")]
     [InlineData("connect twice")]
@@ -456,6 +470,18 @@ public sealed class ExporterTests
             case "null":
                 screen.Exporter.Subscribe(Null);
                 break;
+            case "no source":
+                screen.Exporter.Subscribe(NoSource);
+                break;
+            case "no list":
+                screen.Exporter.Subscribe(NoList);
+                break;
+            case "no writer":
+                screen.Exporter.Subscribe(NoWriter);
+                break;
+            case "no row writer":
+                screen.Exporter.Subscribe(NoRowWriter);
+                break;
             case "before connect":
                 screen.Exporter.Subscribe(Count);
                 break;
@@ -476,12 +502,137 @@ public sealed class ExporterTests
                 break;
         }
 
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.Single(host.Sink.Faults);
         if (rule != "twice")
         {
             Assert.Equal(0, screen.Exporter.SubscribedCount);
             Assert.Empty(screen.Sink.Messages);
         }
+
+        // A rule the exporter checks itself is a fault of Oahu's own type, with a message Oahu wrote. A number the
+        // contract's exporter does not know, and a stream it opens nothing for, are both a null from OpenStream.
+        var expected = rule switch
+        {
+            "twice" => $"Stream {Count} is subscribed already.",
+            "unknown" => "OpenStream returned null for stream 99: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "null" => $"OpenStream returned null for stream {Null}: the contract has no stream with that number, or " +
+                "the exporter opened nothing for it.",
+            "no source" => $"Stream {NoSource} has no source: the view model's stream is null. A stream of a contract " +
+                "is never null.",
+            "no list" => $"Stream {NoList} has no source: the view model's keyed list is null. A stream of a contract " +
+                "is never null.",
+            "no writer" => $"Stream {NoWriter} has no writer: the exporter gave Forward a null one.",
+            "no row writer" => $"Stream {NoRowWriter} has no writer: the exporter gave ForwardList a null one.",
+            "before connect" => "The exporter has no sink yet. Connect it before subscribing.",
+            "after dispose" => $"Stream {Count} was subscribed after the exporter was disposed.",
+            "connect twice" => "The exporter already has its sink. A screen has one sink.",
+            "connect null" => "The exporter was connected with a null sink. A screen has one sink.",
+            "connect after dispose" => "The exporter was connected after it was disposed.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(fault).Message);
+    }
+
+    // A stream's number comes from the native side, so it can be negative, and .NET formats a negative number with
+    // the current culture's sign. Reading the culture is the app's code: here it throws, as it could block.
+    [Theory]
+    [InlineData("twice", "a stream")]
+    [InlineData("unknown", "nothing")]
+    [InlineData("no source", "no source")]
+    [InlineData("no list", "no list")]
+    [InlineData("no writer", "no writer")]
+    [InlineData("no row writer", "no row writer")]
+    [InlineData("after dispose", "a stream")]
+    [InlineData("completes", "a stream")]
+    [InlineData("fails", "a stream")]
+    public void A_fault_that_names_a_negative_stream_is_written_without_reading_the_apps_culture(string rule, string opens)
+    {
+        using var host = new LoopHarness();
+        var stream = new InlineStream();
+        var exporter = new AnyNumberExporter(opens, stream);
+        exporter.Connect(new RecordingSink());
+        if (rule is "twice" or "completes" or "fails")
+            exporter.Subscribe(-9);
+        if (rule == "after dispose")
+            exporter.Dispose();
+
+        var escaped = UnreadableCulture.Run(() =>
+        {
+            switch (rule)
+            {
+                case "completes":
+                    stream.Complete();
+                    break;
+                case "fails":
+                    stream.Fail(new InvalidOperationException("The stream broke."));
+                    break;
+                default:
+                    exporter.Subscribe(-9);
+                    break;
+            }
+        });
+
+        Assert.Null(escaped);
+        var expected = rule switch
+        {
+            "twice" => "Stream -9 is subscribed already.",
+            "unknown" => "OpenStream returned null for stream -9: the contract has no stream with that number, or the " +
+                "exporter opened nothing for it.",
+            "no source" => "Stream -9 has no source: the view model's stream is null. A stream of a contract is never " +
+                "null.",
+            "no list" => "Stream -9 has no source: the view model's keyed list is null. A stream of a contract is " +
+                "never null.",
+            "no writer" => "Stream -9 has no writer: the exporter gave Forward a null one.",
+            "no row writer" => "Stream -9 has no writer: the exporter gave ForwardList a null one.",
+            "after dispose" => "Stream -9 was subscribed after the exporter was disposed.",
+            "completes" => "Stream -9 completed. A stream of a contract never completes.",
+            "fails" => "Stream -9 failed. A stream of a contract never fails.",
+            _ => throw new ArgumentOutOfRangeException(nameof(rule)),
+        };
+        Assert.Equal(expected, Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults)).Message);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Forwarding_outside_OpenStream_is_thrown_to_the_code_that_called_and_is_no_fault(bool withSource)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // No call from the native side is in progress to end, so nothing would raise a fault thrown here: the caller
+        // is told, whatever else is wrong with what it passed.
+        var forward = Record.Exception(() => screen.Exporter.ForwardOutsideOpenStream(withSource));
+        var forwardList = Record.Exception(() => screen.Exporter.ForwardListOutsideOpenStream(withSource));
+
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forward).Message);
+        Assert.Equal(
+            "Forward and ForwardList are called from OpenStream only.",
+            Assert.IsType<InvalidOperationException>(forwardList).Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+    }
+
+    [Fact]
+    public void A_rule_the_exporter_checks_ends_the_app_with_the_message_Oahu_wrote()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // A sink that throws has the loop end the process itself, with the message the default end gives the fault.
+        host.Sink.Throws = true;
+        screen.Exporter.Subscribe(Count);
+
+        Assert.Equal(
+            [
+                $"An Oahu fault ended the app: AdamE.Oahu.OahuFaultException: Stream {Count} is subscribed already. " +
+                "The fault sink threw System.InvalidOperationException as it handled it.",
+            ],
+            host.FailFasts);
     }
 
     [Fact]
@@ -553,6 +704,81 @@ public sealed class ExporterTests
         Assert.Contains("Stream 7", fault.Message, StringComparison.Ordinal);
         if (fails)
             Assert.Same(error, fault.InnerException);
+    }
+
+    // A stream that is not Oahu's own may keep the observer it was given, and use it after the subscription has ended.
+    // What it does then is checked as it was before: the observer has let go of the screen, not of the loop.
+    [Theory]
+    [InlineData("unsubscribed")]
+    [InlineData("disposed")]
+    public void A_stream_that_delivers_after_its_subscription_ended_sends_nothing_and_is_no_fault(string ended)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+
+        screen.ViewModel.Custom.Send(5);
+
+        Assert.Empty(screen.Sink.Messages);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("unsubscribed")]
+    [InlineData("disposed")]
+    public void A_stream_that_delivers_on_another_thread_after_its_subscription_ended_is_still_one_fault(string ended)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+
+        var worker = new Thread(() => screen.ViewModel.Custom.Send(5));
+        worker.Start();
+        worker.Join();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            "An exporter was used on a thread other than its loop's. An exporter is used on the UI thread only.",
+            fault.Message);
+        Assert.Empty(screen.Sink.Messages);
+    }
+
+    [Theory]
+    [InlineData("unsubscribed", false)]
+    [InlineData("unsubscribed", true)]
+    [InlineData("disposed", false)]
+    [InlineData("disposed", true)]
+    public void A_stream_that_completes_or_fails_after_its_subscription_ended_is_still_a_fault(string ended, bool fails)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        End(screen, ended);
+        var error = new InvalidOperationException("The stream failed.");
+
+        if (fails)
+            screen.ViewModel.Custom.Fail(error);
+        else
+            screen.ViewModel.Custom.Complete();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            fails
+                ? "Stream 7 failed. A stream of a contract never fails."
+                : "Stream 7 completed. A stream of a contract never completes.",
+            fault.Message);
+        if (fails)
+            Assert.Same(error, fault.InnerException);
+    }
+
+    // Subscribes the stream that keeps its observer, and ends the subscription in the way named.
+    private static void End(Screen screen, string ended)
+    {
+        screen.ViewModel.Custom.KeepsItsObserver = true;
+        screen.Exporter.Subscribe(Custom);
+        if (ended == "unsubscribed")
+            screen.Exporter.Unsubscribe(Custom);
+        else
+            screen.Exporter.Dispose();
     }
 
     [Fact]
@@ -675,6 +901,9 @@ public sealed class ExporterTests
 
         public Action? OnDispose { get; set; }
 
+        /// <summary>Whether it keeps the observer it was given once the subscription is disposed.</summary>
+        public bool KeepsItsObserver { get; set; }
+
         public IDisposable Subscribe(IObserver<int> observer)
         {
             _observer = observer;
@@ -691,7 +920,8 @@ public sealed class ExporterTests
         {
             public void Dispose()
             {
-                stream._observer = null;
+                if (!stream.KeepsItsObserver)
+                    stream._observer = null;
                 stream.OnDispose?.Invoke();
             }
         }
@@ -735,26 +965,54 @@ public sealed class ExporterTests
 
     private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
     {
-        public const int UnsubscribesWhileWriting = 77;
-
-        protected override IDisposable OpenStream(int stream) => stream switch
+        protected override IDisposable? OpenStream(int stream) => stream switch
         {
             Count => Forward(stream, viewModel.Count, static (writer, value) => writer.WriteInt(value)),
             Notices => Forward(stream, viewModel.Notices, static (writer, value) => writer.WriteString(value)),
             Rows => ForwardList(stream, viewModel.Rows, WriteRow),
             Held => Forward(stream, viewModel.Held, static (writer, value) => writer.WriteString(value)),
-            Null => null!,
+            Null => null,
             Trigger => Forward(stream, new ChangesOther(viewModel), static (writer, value) => writer.WriteInt(value)),
             Other => Forward(stream, viewModel.Other, static (writer, value) => writer.WriteInt(value)),
-            Custom => Forward(stream, viewModel.Custom, (writer, value) =>
-            {
-                if (value == UnsubscribesWhileWriting)
-                    Unsubscribe(Custom);
-                writer.WriteCount(value);
-            }),
+            Custom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteCount(value)),
             Replays => Forward(stream, viewModel.Replays, static (writer, value) => writer.WriteInt(value)),
-            _ => throw UnknownStream(stream),
+            NoSource => Forward<int>(stream, null!, static (writer, value) => writer.WriteInt(value)),
+            NoList => ForwardList<Row>(stream, null!, WriteRow),
+            NoWriter => Forward(stream, viewModel.Count, null!),
+            NoRowWriter => ForwardList(stream, viewModel.Rows, null!),
+            _ => null,
         };
+
+        public IDisposable ForwardOutsideOpenStream(bool withSource) =>
+            Forward(Count, withSource ? viewModel.Count : null!, static (writer, value) => writer.WriteInt(value));
+
+        public IDisposable ForwardListOutsideOpenStream(bool withList) =>
+            ForwardList(Rows, withList ? viewModel.Rows : null!, WriteRow);
+
+        // Members are tested in ExporterMemberTests.
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
+    }
+
+    // Opens any number it is asked for, a negative one too, as the one thing it is made to open.
+    private sealed class AnyNumberExporter(string opens, InlineStream source) : OahuExporter
+    {
+        protected override IDisposable? OpenStream(int stream) => opens switch
+        {
+            "a stream" => Forward(stream, source, WriteInt),
+            "no source" => Forward<int>(stream, null!, WriteInt),
+            "no list" => ForwardList<Row>(stream, null!, WriteRow),
+            "no writer" => Forward(stream, source, null!),
+            "no row writer" => ForwardList(stream, new KeyedListSource<Row>(), null!),
+            _ => null,
+        };
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+        }
+
+        private static void WriteInt(OahuWriter writer, int value) => writer.WriteInt(value);
     }
 
     private sealed class RecordingSink : IOahuSink

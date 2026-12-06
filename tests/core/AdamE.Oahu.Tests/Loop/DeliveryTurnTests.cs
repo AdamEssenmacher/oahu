@@ -8,6 +8,171 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class DeliveryTurnTests
 {
+    [Theory]
+    [InlineData("the outermost native call")]
+    [InlineData("the turn")]
+    public void An_action_given_while_the_last_phase_of_a_delivery_runs_waits_for_the_end_of_the_turn_then_posted(string exit)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        void First()
+        {
+            log.Add("first");
+            host.Loop.WhenDelivered(() => log.Add("second"), () => log.Add("second, dropped"));
+        }
+
+        if (exit == "the turn")
+        {
+            // Posted work is a run, as a turn is.
+            host.Loop.Post(() => host.Loop.WhenDelivered(First, () => log.Add("first, dropped")));
+            host.Dispatcher.RunNext();
+        }
+        else
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            host.Loop.WhenDelivered(First, () => log.Add("first, dropped"));
+            host.Loop.ExitNativeCall(outermost);
+        }
+
+        // The second waits for the next such point, and the loop posts the turn that reaches it.
+        Assert.Equal(["first"], log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["first", "second"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("the outermost native call")]
+    [InlineData("the turn")]
+    public void An_action_that_throws_against_the_rule_still_lets_its_run_end_and_what_waited_is_posted(string exit)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        // What no action of Oahu's throws by its own rule, but want of memory can.
+        var thrown = new InsufficientMemoryException("No memory left.");
+        void Give()
+        {
+            host.Loop.WhenDelivered(() => throw thrown, () => log.Add("dropped"));
+
+            // Work the dispatcher reaches inside the run waits for its end.
+            host.Loop.Post(() => log.Add("work that waited"));
+        }
+
+        Exception? escaped;
+        if (exit == "the turn")
+        {
+            host.Loop.Post(Give);
+            escaped = Record.Exception(host.Dispatcher.RunNext);
+        }
+        else
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            Give();
+            escaped = Record.Exception(() => host.Loop.ExitNativeCall(outermost));
+        }
+
+        // It goes on to whatever ended the run, and the run has ended: the work that waited was posted again, and the
+        // loop goes on taking work.
+        Assert.Same(thrown, escaped);
+        Assert.False(host.Loop.IsTurnRunning);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Loop.Post(() => log.Add("later work"));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["work that waited", "later work"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void An_action_given_in_a_run_in_which_a_fault_is_raised_still_runs_at_the_end_of_that_run()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        host.Loop.Post(() =>
+        {
+            host.Loop.WhenDelivered(
+                () => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork),
+                () => log.Add("the action, dropped"));
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            log.Add("the run goes on");
+        });
+
+        host.Dispatcher.RunNext();
+
+        // A run in progress finishes on a loop that is only faulted, and its last phase is part of it. The action
+        // finds for itself that the loop takes no more work.
+        Assert.Equal(["the run goes on", "the action, on a loop that takes work: False"], log);
+        Assert.Single(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("is disposed", "inside the run that gave it")]
+    [InlineData("stops", "inside the run that gave it")]
+    [InlineData("is disposed", "while it waits for a turn")]
+    [InlineData("stops", "while it waits for a turn")]
+    [InlineData("faults", "while it waits for a turn")]
+    public void A_loop_that_ends_tells_each_action_it_drops_once_and_does_not_run_it(string ends, string when)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        void Give()
+        {
+            host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("dropped"));
+            host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("the second, dropped"));
+        }
+        void End()
+        {
+            switch (ends)
+            {
+                case "is disposed":
+                    host.Loop.Dispose();
+                    break;
+                case "stops":
+                    host.Dispatcher.Mode = PostMode.Refuses;
+                    host.Loop.Post(static () => { });
+                    host.Dispatcher.Mode = PostMode.Queues;
+                    Assert.True(host.Loop.IsStopped);
+                    break;
+                default:
+                    host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+                    break;
+            }
+        }
+
+        if (when == "inside the run that gave it")
+        {
+            host.Loop.Post(() =>
+            {
+                Give();
+                End();
+                log.Add("the run goes on");
+            });
+            host.Dispatcher.RunNext();
+
+            // Told where the loop ended, on its thread, before the run went on.
+            Assert.Equal(["dropped", "the second, dropped", "the run goes on"], log);
+        }
+        else
+        {
+            // An action given while the last phase runs waits for the turn the loop then posts.
+            host.Loop.Post(() => host.Loop.WhenDelivered(Give, () => log.Add("the giver, dropped")));
+            host.Dispatcher.RunNext();
+            Assert.Empty(log);
+
+            End();
+            Assert.Equal(["dropped", "the second, dropped"], log);
+        }
+
+        // Nothing more: the turn that was posted finds the loop ended, and a second end finds nothing to drop.
+        host.Dispatcher.RunPosted();
+        host.Loop.Dispose();
+        Assert.Equal(1, log.Count(static entry => entry == "dropped"));
+        Assert.Equal(1, log.Count(static entry => entry == "the second, dropped"));
+        Assert.DoesNotContain("run", log);
+        Assert.Equal(ends == "faults" ? 1 : 0, host.Sink.Faults.Count);
+    }
+
     private readonly List<string> _log = [];
 
     [Fact]
@@ -111,7 +276,7 @@ public sealed class DeliveryTurnTests
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("100 rounds", fault.Message);
             Assert.Contains(nameof(LoggingEntry), fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
         }
     }
 
@@ -142,7 +307,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, host.Loop.QueuedCount);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("1,000,000 observer deliveries", fault.Message);
-        Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -168,7 +333,7 @@ public sealed class DeliveryTurnTests
         if (stateObservers == 2)
         {
             Assert.Single(host.Sink.Faults);
-            Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
+            host.Sink.TakeEnd();
             return;
         }
 
@@ -246,7 +411,7 @@ public sealed class DeliveryTurnTests
             Assert.Empty(listObserver.Values);
             var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
             Assert.Contains("1,000,000 observer deliveries", fault.Message);
-            Assert.Same(fault, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+            Assert.Same(fault, host.Sink.TakeEnd());
             // Leave room for fault reporting while catching an array with a reference for every operation.
             Assert.True(allocated < 1_000_000, $"The turn allocated {allocated} bytes.");
             return;
@@ -291,6 +456,58 @@ public sealed class DeliveryTurnTests
         using var nextList = rows.Subscribe(listObserver);
         Assert.Equal([42], stateObserver.Values);
         Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(listObserver.Values));
+    }
+
+    // Raising the limit's fault records its stack trace first, and on CoreCLR that reads the UI culture, which is the
+    // app's code. When that throws, the subscribe throws it to its caller, who gets no subscription to dispose.
+    [Theory]
+    [InlineData("a state source")]
+    [InlineData("a derived state")]
+    [InlineData("a keyed list")]
+    public void A_subscribe_that_throws_as_its_replay_reaches_the_delivery_limit_leaves_nothing_subscribed(string source)
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var state = new StateSource<int>(42);
+        var doubled = OahuState.Derive(state, value => value * 2);
+        var rows = new KeyedListSource<Row>();
+        var stateObserver = new RecordingObserver<int>();
+        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        IDisposable Subscribe() => source switch
+        {
+            "a state source" => state.Subscribe(stateObserver),
+            "a derived state" => doubled.Subscribe(stateObserver),
+            _ => rows.Subscribe(listObserver),
+        };
+        Exception? thrown = null;
+        var lastAllowed = new EventSource<int>();
+        lastAllowed.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            thrown = UnnamedCulture.Run(() => Subscribe());
+        }));
+        lastAllowed.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        if (thrown is null)
+        {
+            // A runtime that records the stack trace without the UI culture raises the fault, and nothing is thrown.
+            Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
+            return;
+        }
+
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("The culture's name was read.", thrown.Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Equal(0, state.WatcherCount);
+
+        // The next turn has a new allowance, and nothing is left to receive what it delivers.
+        state.Set(43);
+        rows.Apply([new ListOp<Row>.Insert(0, new Row("a", "A"))]);
+        host.Dispatcher.RunPosted();
+        Assert.Empty(stateObserver.Values);
+        Assert.Empty(listObserver.Values);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -340,7 +557,6 @@ public sealed class DeliveryTurnTests
 
         Assert.Equal(0, skipped.Count);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     // Queue 999,999 deliveries with room for one more observer callback in this turn.
@@ -379,7 +595,7 @@ public sealed class DeliveryTurnTests
         Assert.Equal(100, round);
         Assert.Equal(1, pending.Runs);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Same(failure, Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext).InnerException);
+        Assert.Same(failure, host.Sink.TakeEnd());
     }
 
     [Theory]
@@ -417,7 +633,6 @@ public sealed class DeliveryTurnTests
         Assert.Equal(0, pending.Runs);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Empty(host.Sink.Faults);
-        Assert.Empty(host.LastResorts);
     }
 
     [Fact]
@@ -526,11 +741,10 @@ public sealed class DeliveryTurnTests
         Assert.Equal(caught.Message, fault.Message);
         Assert.Empty(_log);
 
-        // The turn posted for "a" runs nothing on the faulted loop, then the end of the app.
+        // The turn posted for "a" runs nothing on the faulted loop. The sink had the fault where it was raised.
         host.Dispatcher.RunNext();
         Assert.Empty(_log);
-        var end = Assert.Throws<OahuFaultException>(host.Dispatcher.RunNext);
-        Assert.Same(fault, end.InnerException);
+        Assert.Same(fault, host.Sink.TakeEnd());
     }
 
     [Fact]
