@@ -562,19 +562,32 @@ public sealed class OahuLoop : IDisposable
         }
         finally
         {
-            // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop posts
-            // when the message's call ends, and the actions wait for that turn's end.
-            if (drain && !_turnRunning && _whenDelivered is not null)
+            try
             {
-                // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn. They
-                // throw nothing, as WhenDelivered requires.
-                _turnRunning = true;
-                RunWhenDelivered();
-                _turnRunning = false;
+                // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop
+                // posts when the message's call ends, and the actions wait for that turn's end.
+                if (drain && !_turnRunning && _whenDelivered is not null)
+                {
+                    // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn.
+                    // They throw nothing, as WhenDelivered requires. Should one throw all the same, as for want of
+                    // memory, the run still ends and the call is still counted out, so the loop is not left in a run
+                    // that holds every later turn and all posted work back for good.
+                    _turnRunning = true;
+                    try
+                    {
+                        RunWhenDelivered();
+                    }
+                    finally
+                    {
+                        _turnRunning = false;
+                    }
+                }
             }
-
-            if (--_nativeCalls == 0 && !_turnRunning)
-                ReleaseDeferred();
+            finally
+            {
+                if (--_nativeCalls == 0 && !_turnRunning)
+                    ReleaseDeferred();
+            }
         }
     }
 
@@ -1116,21 +1129,34 @@ public sealed class OahuLoop : IDisposable
         finally
         {
             // The last phase of the delivery, while the run is still in progress. Inside a native call it waits for
-            // the outermost call's return.
-            if (_nativeCalls == 0)
-                RunWhenDelivered();
-
-            _turnRunning = false;
-            _countKeyedListOperations = counted;
-            DeliveryLimitExceeded = false;
-            DropWorkIfEnded();
-
-            // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later
-            // pass. Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native
-            // call is in progress the work goes on waiting, for the outermost call's return.
-            if (_nativeCalls == 0)
-                ReleaseDeferred();
+            // the outermost call's return. An action that throws all the same, against WhenDelivered's rule, still
+            // lets the run end below, as in the native call's exit.
+            try
+            {
+                if (_nativeCalls == 0)
+                    RunWhenDelivered();
+            }
+            finally
+            {
+                EndTurn(counted);
+            }
         }
+    }
+
+    // The end of a run: it is no longer in progress, what it dropped and released is done, and the work the dispatcher
+    // reached during it is posted again.
+    private void EndTurn(bool counted)
+    {
+        _turnRunning = false;
+        _countKeyedListOperations = counted;
+        DeliveryLimitExceeded = false;
+        DropWorkIfEnded();
+
+        // Work the dispatcher reached during this run is posted again, in the order it arrived, to run in a later pass.
+        // Post drops it if the loop no longer takes work, and a refused post stops the loop. While a native call is in
+        // progress the work goes on waiting, for the outermost call's return.
+        if (_nativeCalls == 0)
+            ReleaseDeferred();
     }
 
     /// <summary>The end of value code that <see cref="EnterValueCode"/> started.</summary>
