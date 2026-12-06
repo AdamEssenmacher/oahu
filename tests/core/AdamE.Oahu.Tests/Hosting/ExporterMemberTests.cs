@@ -1575,7 +1575,7 @@ public sealed class ExporterMemberTests
         }
     }
 
-    private sealed class MembersExporter(ViewModel viewModel) : OahuExporter
+    private sealed class MembersExporter(ViewModel viewModel) : OahuExporter("MembersViewModel", 0x4D454D4245525331UL)
     {
         public void CallOutside() => Call(NoValue, viewModel.Increment);
 
@@ -1629,7 +1629,8 @@ public sealed class ExporterMemberTests
     }
 
     // An exporter that gives Call or CallTask a null method or reader for one member, as a hand-written one could.
-    private sealed class NullsExporter(string helper, string missing) : OahuExporter
+    private sealed class NullsExporter(string helper, string missing)
+        : OahuExporter("NullsViewModel", 0x4E554C4C53564D31UL)
     {
         public List<string> Ran { get; } = [];
 
