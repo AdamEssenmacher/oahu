@@ -358,6 +358,51 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
+    public void A_RunTimeout_that_is_refused_is_refused_without_reading_the_culture_of_the_thread()
+    {
+        using var test = new OahuTestLoop();
+        Exception? thrown = null;
+
+        // The runtime's check writes the two time spans into its message as it throws, and writes a time span with no
+        // culture: a culture that cannot be read does not stop it. A culture is the app's, and can throw or block.
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new UnreadableCulture();
+        try
+        {
+            test.RunTimeout = TimeSpan.FromSeconds(-1);
+        }
+        catch (Exception exception)
+        {
+            thrown = exception;
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+
+        var refused = Assert.IsType<ArgumentOutOfRangeException>(thrown);
+        Assert.StartsWith("value ('-00:00:01') must be greater than '00:00:00'.", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class UnreadableCulture() : System.Globalization.CultureInfo(string.Empty)
+    {
+        public override System.Globalization.NumberFormatInfo NumberFormat
+        {
+            get => throw new InvalidOperationException("The culture's number format was read.");
+            set => throw new InvalidOperationException("The culture's number format was set.");
+        }
+
+        public override System.Globalization.DateTimeFormatInfo DateTimeFormat
+        {
+            get => throw new InvalidOperationException("The culture's date format was read.");
+            set => throw new InvalidOperationException("The culture's date format was set.");
+        }
+
+        public override object? GetFormat(Type? formatType) =>
+            throw new InvalidOperationException("The culture's format was read.");
+    }
+
+    [Fact]
     public void A_run_whose_queue_never_empties_throws_TimeoutException()
     {
         using var test = new OahuTestLoop();
