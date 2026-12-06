@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 
@@ -12,6 +13,8 @@ namespace AdamE.Oahu;
 /// The runtime's checks write the number into the message as they throw, with the culture of the thread, and a
 /// negative number is written with that culture's sign. A culture is the app's: reading it is code of the app, which
 /// can throw or block, and Oahu's text would not be the same everywhere. So Oahu checks a number with these.
+/// Each check is the comparison alone, and the exception is made in a method of its own, as the runtime's checks do,
+/// so that a check is compiled into the method that calls it.
 /// </remarks>
 internal static class ArgumentRange
 {
@@ -21,7 +24,7 @@ internal static class ArgumentRange
     public static void ThrowIfNegative(int value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
         if (value < 0)
-            throw OutOfRange(paramName, value, "must be a non-negative value.");
+            ThrowOutOfRange(paramName, value, "must be a non-negative value.");
     }
 
     /// <summary>Throws if <paramref name="value"/> is negative or zero.</summary>
@@ -29,7 +32,7 @@ internal static class ArgumentRange
         int value, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
         if (value <= 0)
-            throw OutOfRange(paramName, value, "must be a non-negative and non-zero value.");
+            ThrowOutOfRange(paramName, value, "must be a non-negative and non-zero value.");
     }
 
     /// <summary>Throws if <paramref name="value"/> is less than <paramref name="other"/>.</summary>
@@ -37,7 +40,7 @@ internal static class ArgumentRange
         int value, int other, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
         if (value < other)
-            throw OutOfRange(paramName, value, string.Create(Invariant, $"must be greater than or equal to '{other}'."));
+            ThrowLessThan(paramName, value, other);
     }
 
     /// <summary>Throws if <paramref name="value"/> is greater than or equal to <paramref name="other"/>.</summary>
@@ -45,11 +48,24 @@ internal static class ArgumentRange
         int value, int other, [CallerArgumentExpression(nameof(value))] string? paramName = null)
     {
         if (value >= other)
-            throw OutOfRange(paramName, value, string.Create(Invariant, $"must be less than '{other}'."));
+            ThrowGreaterThanOrEqual(paramName, value, other);
     }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowLessThan(string? paramName, int value, int other) =>
+        ThrowOutOfRange(paramName, value, string.Create(Invariant, $"must be greater than or equal to '{other}'."));
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowGreaterThanOrEqual(string? paramName, int value, int other) =>
+        ThrowOutOfRange(paramName, value, string.Create(Invariant, $"must be less than '{other}'."));
 
     // The value is kept as the runtime's checks keep it. The exception writes it into its message only when the
     // message is read, with the culture of whoever reads it.
-    private static ArgumentOutOfRangeException OutOfRange(string? paramName, int value, string mustBe) =>
-        new(paramName, value, string.Create(Invariant, $"{paramName} ('{value}') {mustBe}"));
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowOutOfRange(string? paramName, int value, string mustBe) =>
+        throw new ArgumentOutOfRangeException(
+            paramName, value, string.Create(Invariant, $"{paramName} ('{value}') {mustBe}"));
 }
