@@ -1030,8 +1030,12 @@ public sealed class NoExporterTests
         var compilation = GeneratorCompilations.Create(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }");
         var refusal = new Refusal("A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, default, 1, null);
 
-        Assert.ThrowsAny<OperationCanceledException>(() =>
-            NoExporter.Report(refusal, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));
+        // With a clash, and with only problems of the contract's own, which the report asks the builder nothing for.
+        foreach (var cancelled in new[] { refusal, refusal with { Clashes = 0, Problems = ImmutableArray.Create("First.") } })
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() =>
+                NoExporter.Report(cancelled, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));
+        }
     }
 
     // A compilation of the sources in which every file has one path, as files of one name in two folders have when
