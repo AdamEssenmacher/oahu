@@ -430,6 +430,88 @@ public sealed class NameTests
         Assert.Empty(await In(alone));
     }
 
+    // Of the other types of a name, the one a problem names is the first by the type's name, and of one type, by the
+    // first contract that uses it: here Why.Item, which IBeta uses, before Zed.Item, which IAlpha uses.
+    [Fact]
+    public void A_clash_names_the_other_type_first_by_its_name()
+    {
+        var named = Clashes(Compile("""
+            [AdamE.Oahu.OahuContract]
+            public interface IAlpha
+            {
+                AdamE.Oahu.IOahuState<Zed.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IBeta
+            {
+                AdamE.Oahu.IOahuState<Why.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IGamma
+            {
+                AdamE.Oahu.IOahuState<Why.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IUser
+            {
+                AdamE.Oahu.IOahuState<Item> Current { get; }
+            }
+
+            public sealed record Item(int N);
+
+            namespace Why { public sealed record Item(int N); }
+
+            namespace Zed { public sealed record Item(int N); }
+            """));
+
+        var user = Assert.Single(named, clash => clash.Contract.Name == "IUser").Problem;
+        Assert.StartsWith(
+            "Contract IUser uses the type Item, and contract IBeta uses the type Why.Item, and other contracts use 1 other type of that name,",
+            user.Message, StringComparison.Ordinal);
+    }
+
+    // The types of one name are grouped and ordered once, and each use only skips its own contract's. When they were
+    // grouped and ordered again at each use, n contracts that each use their own record Item cost the square of n:
+    // 1,000 allocated 277 MB. Here ten times the contracts allocate far less than a hundred times as much.
+    [Fact]
+    public void The_clashes_of_many_contracts_grow_with_their_count_and_not_its_square()
+    {
+        var hundred = Allocated(100);
+        var thousand = Allocated(1000);
+
+        Assert.True(thousand < 20 * hundred, $"1,000 contracts allocated {thousand} bytes, and 100 {hundred}.");
+
+        static long Allocated(int count)
+        {
+            var compilation = Compile(string.Concat(Enumerable.Range(0, count).Select(n => $$"""
+                namespace N{{n:D4}}
+                {
+                    [AdamE.Oahu.OahuContract]
+                    public interface IView{{n:D4}}
+                    {
+                        AdamE.Oahu.IOahuState<Item> Current { get; }
+                    }
+
+                    public sealed record Item(int N);
+                }
+
+                """)));
+            var values = ContractValues.Create(compilation)!;
+            var read = values.Contracts(TestContext.Current.CancellationToken)
+                .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
+                .ToArray();
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var clashes = ContractModelBuilder.NativeNameClashes(read).ToArray();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(count, clashes.Length);
+            return allocated;
+        }
+    }
+
     private static CSharpCompilation Compile(string source) =>
         CSharpCompilation.Create(
             "Contracts",
