@@ -114,6 +114,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor FieldNamesRule = new(
         ContractRules.FieldNames, "A record's fields have distinct names", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ListDepthRule = new(
+        ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -149,6 +152,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseOrderRule,
         EnumsRule,
         FieldNamesRule,
+        ListDepthRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />

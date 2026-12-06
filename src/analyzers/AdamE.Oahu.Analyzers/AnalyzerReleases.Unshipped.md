@@ -35,3 +35,4 @@ OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or anot
 OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
 OAHU032 | Contracts | Error | A contract enum has no member, has [Flags], or two members with one number or with equal names.
 OAHU033 | Contracts | Error | Two fields of a contract record have equal names, ignoring letter case and underscores.
+OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
