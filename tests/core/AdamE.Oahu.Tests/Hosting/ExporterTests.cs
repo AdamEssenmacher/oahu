@@ -963,7 +963,8 @@ public sealed class ExporterTests
         }
     }
 
-    private sealed class SampleExporter(SampleViewModel viewModel) : OahuExporter
+    private sealed class SampleExporter(SampleViewModel viewModel)
+        : OahuExporter("SampleViewModel", 0x53414D504C45564DUL)
     {
         protected override IDisposable? OpenStream(int stream) => stream switch
         {
@@ -996,7 +997,8 @@ public sealed class ExporterTests
     }
 
     // Opens any number it is asked for, a negative one too, as the one thing it is made to open.
-    private sealed class AnyNumberExporter(string opens, InlineStream source) : OahuExporter
+    private sealed class AnyNumberExporter(string opens, InlineStream source)
+        : OahuExporter("AnyNumberViewModel", 0x414E594E554D4245UL)
     {
         protected override IDisposable? OpenStream(int stream) => opens switch
         {
