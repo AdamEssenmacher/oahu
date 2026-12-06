@@ -45,6 +45,7 @@ jobs:
         run: dotnet restore Oahu.slnx
 
       - name: Build
+        id: build
         run: dotnet build Oahu.slnx -c Release --no-restore
 
       - name: Install the NativeAOT prerequisites
@@ -62,18 +63,24 @@ jobs:
 
       # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
       # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
-      # compilation off every method is compiled that second way from its first call.
+      # compilation off every method is compiled that second way from its first call. It runs whenever the build it
+      # tests succeeded, also after a failed Test step, so that a failure of its own is not hidden behind one there.
       - name: Test the core with tiered compilation off
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           DOTNET_TieredCompilation: 0
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Release --no-build
 
       # A Release build compiles the core's assertions away. The core tests run under a Debug build too, so that an
-      # assertion that fails is seen.
+      # assertion that fails is seen. Each step runs whenever the build it needs succeeded, also after a failed step
+      # before it.
       - name: Build the core tests for Debug
+        id: debug-build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: dotnet build tests/core/AdamE.Oahu.Tests -c Debug --no-restore
 
       - name: Test the core with the Debug build
+        if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
   format-and-pack:
