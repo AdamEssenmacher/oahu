@@ -236,16 +236,23 @@ public sealed class LoopShutdownTests
         var source = new EventSource<int>(hold: 2);
         source.Publish(1);
         source.Publish(2);
+        var pendingAfterDrop = -1;
         host.Dispatcher.BeforePost = () =>
         {
             host.Dispatcher.BeforePost = null;
             OtherThread.Run(host.Dispose);
             host.Dispatcher.RunNext();
+            pendingAfterDrop = source.PendingCount;
         };
         var observer = new RecordingObserver<int>();
 
         using var subscription = source.Subscribe(observer);
 
+        // The drop ran there and dropped them, and the post went through: nothing threw out of TryPost to look like a
+        // refusal.
+        Assert.Equal(0, pendingAfterDrop);
+        Assert.Equal(0, host.Dispatcher.Refusals);
+        Assert.False(host.Loop.IsStopped);
         Assert.Equal(0, source.PendingCount);
         Assert.Equal(0, source.HeldCount);
         Assert.Empty(host.Sink.Faults);
@@ -317,8 +324,9 @@ public sealed class LoopShutdownTests
 
         host.Dispatcher.RunNext();
 
-        // w1 was being posted again when the drop ran; w2 never was.
+        // w1 was being posted again when the drop ran; w2 never was. Nothing threw out of TryPost.
         Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.False(host.Loop.IsStopped);
         host.Dispatcher.RunPosted();
         Assert.Equal(["entry"], _log);
         Assert.Empty(host.Sink.Faults);
