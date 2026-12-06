@@ -10,7 +10,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// <summary>
 /// The rules across the values a contract uses, as the analyzer reports them: each value can be built, no record holds
 /// itself through records alone, no list's item is no bytes, a keyed list's rows are keyed by their positional Key, and
-/// nullable annotations are enabled where contracts and values are declared.
+/// no reference type of a contract or a value it uses lacks a nullable annotation.
 /// </summary>
 public sealed class ValueGraphTests
 {

@@ -535,8 +535,9 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // Nullable reference types are enabled where a contract, a record, a union or a case is declared: no reference type
-    // of its streams, parameters or fields lacks a nullable annotation. Seen in a compiled assembly too.
+    // No reference type of a contract's, record's, union's or case's streams, parameters or fields lacks a nullable
+    // annotation, which is what enabling nullable reference types gives it. Only the types are read, not the setting, so
+    // a type of value types only passes wherever it is declared. Seen in a compiled assembly too.
     private void CheckAnnotations(ISymbol declared, IEnumerable<(ISymbol Member, ITypeSymbol Type)> typed)
     {
         if (typed.FirstOrDefault(member => Oblivious(member.Type)) is { Member: { } member })
