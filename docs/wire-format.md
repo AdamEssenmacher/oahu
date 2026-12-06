@@ -438,6 +438,8 @@ A record or union type can contain itself, through a list, a nullable value or a
 
 A value's nesting depth is the number of record and union values that enclose it, counting itself if it is one. Records and unions count because they are the only kinds of value that can contain a value of their own type. Every record and union value counts, including a value of a record type that never contains itself. Lists, nullable values, enums, strings, colors and primitive values do not add depth, and nor do a keyed list's batches and their operations.
 
+Lists add no depth, so what bounds a reader through lists alone is the type. A contract value's type has at most 8 lists, one inside another, as [Lists](contracts.md#lists) says, so between one record or union value and the next a reader goes through 8 lists at most. That is a rule of contracts, not of this format: it makes no bytes invalid, and no reader checks it, since a codec is written for a type, and a type with a ninth list is not a contract value's.
+
 A union value and the case it holds are one level, not two. In a contract a union's cases are records; the union value counts once, the record of its case is not counted again, and the case's fields are at the union's depth. A case is never a value on its own, as [Unions](#unions) says, so a case record is always counted as part of its union.
 
 The largest nesting depth is 64. A value at depth 65 is not valid in the format. A writer refuses to write it, and a reader rejects it as malformed. Every implementation accepts depth 64 and rejects depth 65.
