@@ -29,6 +29,9 @@ public sealed class ValueCodeTests
         "An exporter was used while Oahu was running code that reads or writes a value. That code only reads: it " +
         "must not use Oahu, and must not run a nested run loop.";
 
+    private const string OffThread =
+        "An exporter was used on a thread other than its loop's. An exporter is used on the UI thread only.";
+
     private const string RefusedInsideTryPost =
         "An exporter was used from inside IOahuDispatcher.TryPost. TryPost only queues the action: on the " +
         "dispatcher's thread it must not call into an exporter, or run the run loop. A dispatcher that closes its " +
@@ -354,6 +357,73 @@ public sealed class ValueCodeTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.StartsWith("An exporter was used on a thread other than its loop's.", fault.Message);
         Assert.DoesNotContain("Plain", screen.ViewModel.Calls);
+    }
+
+    [Theory]
+    [InlineData("on another thread")]
+    [InlineData(Codec)]
+    [InlineData(Reader)]
+    [InlineData("inside TryPost")]
+    public void A_second_dispose_where_a_call_is_refused_is_a_fault_as_the_first_would_be(string site)
+    {
+        using var host = new LoopHarness();
+        var other = new Screen();
+        var target = new Screen();
+        target.Exporter.Dispose();
+        Assert.Empty(host.Sink.Faults);
+
+        switch (site)
+        {
+            case "on another thread":
+                OtherThread.Run(target.Exporter.Dispose);
+                break;
+            case "inside TryPost":
+                host.Dispatcher.BeforePost = () =>
+                {
+                    host.Dispatcher.BeforePost = null;
+                    target.Exporter.Dispose();
+                };
+                host.Loop.Post(() => { });
+                break;
+            default:
+                if (site == Codec)
+                    other.Exporter.Subscribe(Inline);
+                RunValueCode(other, site, target.Exporter.Dispose);
+                break;
+        }
+
+        // The caller is checked before the exporter is found disposed, as every way in checks it first.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        var expected = site switch
+        {
+            "on another thread" => OffThread,
+            "inside TryPost" => RefusedInsideTryPost,
+            _ => Refused,
+        };
+        Assert.Equal(expected, fault.Message);
+    }
+
+    [Theory]
+    [InlineData("after the first")]
+    [InlineData("while the first ends a stream")]
+    public void A_second_dispose_where_a_call_is_allowed_does_nothing(string when)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Inline);
+        screen.Exporter.Run(Watch, NoValue);
+        var observedAtCancel = new List<bool>();
+        Assert.Single(screen.ViewModel.Tokens).Register(() => observedAtCancel.Add(screen.ViewModel.Stream.IsObserved));
+        if (when == "while the first ends a stream")
+            screen.ViewModel.Stream.Unsubscribing = screen.Exporter.Dispose;
+
+        screen.Exporter.Dispose();
+        if (when == "after the first")
+            screen.Exporter.Dispose();
+
+        // The token is cancelled once, by the first, after it has ended every stream.
+        Assert.Equal([false], observedAtCancel);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -909,6 +979,9 @@ public sealed class ValueCodeTests
 
         public bool IsObserved => _observer is not null;
 
+        /// <summary>Runs as a subscription is disposed, before it ends.</summary>
+        public Action? Unsubscribing { get; set; }
+
         public IDisposable Subscribe(IObserver<int> observer)
         {
             _observer = observer;
@@ -919,7 +992,11 @@ public sealed class ValueCodeTests
 
         private sealed class Unsubscriber(InlineStream stream) : IDisposable
         {
-            public void Dispose() => stream._observer = null;
+            public void Dispose()
+            {
+                stream.Unsubscribing?.Invoke();
+                stream._observer = null;
+            }
         }
     }
 
