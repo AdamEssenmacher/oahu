@@ -81,11 +81,15 @@ Only the text above is read, and nothing near it. Whatever is read writes back t
 - **Order of the lines.** Every stream, then every member, then every type.
 - **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
 - **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
-- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`.
+- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`, and is never nullable.
+- **`unit`.** `unit` is only ever the whole type of an events stream, and is never nullable.
 - **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
+- **Equal names.** No two streams and methods have equal names, no two types have, and no type has the contract's native name, compared ignoring letter case and underscores.
 - **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
 
 That last rule is how a type's name is told from a built-in value. Each word the signature writes for a built-in value, from `bool` to `unit`, and `list`, starts with a lower-case letter, so no type's name is one of those words.
+
+Each rule in [Rules](#rules) that a signature can break is one of these, and the reader refuses the text as the model refuses the contract. The others are about what a signature does not write, such as a member's accessibility, a method's return or a type's type parameters. A test lists every rule as one or the other, so a rule added later is not left out of the reader unnoticed.
 
 The model read from a signature has everything the signature has. It has none of [what only the C# generator reads](#what-only-the-c-generator-reads): each of those facts is empty or false in it.
 

@@ -191,6 +191,19 @@ public sealed partial class ContractModelTests
         { "a list of an enum", "list Rows: Row", "list Rows: Mood", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
         { "a list of a built-in value", "list Rows: Row", "list Rows: string", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
         { "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
+        { "unit as a state's value", "stream 0 state Person: Person", "stream 0 state Person: unit", 2, "At column 24, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "a nullable unit of an events stream", "stream 0 state Person: Person", "stream 0 events Person: unit?", 2, "At column 29, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "a list of unit as an events stream's value", "stream 0 state Person: Person", "stream 0 events Person: list<unit>", 2, "At column 30, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?", 13, "At column 50, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "unit as a method's value", "(query: Query)", "(query: unit)", 8, "At column 29, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "unit as a field", "{Text: string}", "{Text: unit}", 14, "At column 28, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
+        { "a list of nullable rows", "list Rows: Row", "list Rows: Row?", 4, "Stream 2 is a list, and its row is nullable. A row is never null: its type is written without `?`." },
+        { "a ninth list", "Tags: list<string?>?", "Tags: list<list<list<list<list<list<list<list<list<string>>>>>>>>>", 13, "At column 85, a list is inside 8 others. A value's type has at most 8 lists, one inside another." },
+        { "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}", 15, "Types Query and Q_UERY have equal names, compared ignoring letter case and underscores. Native code names a type by its name alone." },
+        { "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}", 15, "Type S_creen has the contract's native name Screen, compared ignoring letter case and underscores. The contract's native model and its types are in one generated module." },
+        { "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person", 4, "Stream Rows has the name of stream R_OWS, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
+        { "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()", 6, "Method TITLE has the name of stream Title, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
+        { "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)", 8, "Method SAVE has the name of method Save, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
         { "a field with no type", "{Text: string}", "{Text}", 14, "At column 26, `: ` comes here." },
         { "a comma with nothing after it", "{Calm, Busy}", "{Calm, }", 11, "At column 25, a name comes here: a letter, then letters, digits and underscores." },
         { "a record that is not closed", "{Text: string}", "{Text: string", 14, "At column 34, `}` comes here." },
@@ -209,6 +222,53 @@ public sealed partial class ContractModelTests
 
         Assert.Null(model);
         Assert.Equal(new SignatureProblem(line, message), problem);
+    }
+
+    // Each rule of the contract model, by its ID: the row of NotSignatures that shows the reader refusing a text that
+    // breaks it, or, for a rule no signature can break, what the rule is about that a signature does not write.
+    private static readonly Dictionary<string, (string? Refused, string? NotWritten)> RulesOfASignature = new()
+    {
+        [ContractRules.NotGeneric] = (null, "a contract's type parameters"),
+        [ContractRules.Accessible] = (null, "a contract's accessibility"),
+        [ContractRules.NoNestedTypes] = (null, "where a type is declared"),
+        [ContractRules.OneDeclaration] = (null, "a contract's declarations and the interfaces it extends"),
+        [ContractRules.StreamsAndMethodsOnly] = ("a line that is none of the three", null),
+        [ContractRules.StreamShape] = ("a list of nullable rows", null),
+        [ContractRules.NoDefaultImplementations] = (null, "a member's body"),
+        [ContractRules.AccessibleMembers] = (null, "a member's accessibility"),
+        [ContractRules.MethodReturns] = (null, "what a method returns"),
+        [ContractRules.OneValue] = ("a method with two parameters", null),
+        [ContractRules.Token] = (null, "a method's cancellation token"),
+        [ContractRules.NoParameterModifiers] = (null, "a parameter's modifiers"),
+        [ContractRules.NoOptionalParameters] = (null, "a parameter's default value"),
+        [ContractRules.NoGenericMethods] = (null, "a method's type parameters"),
+        [ContractRules.MemberNames] = ("a method with a stream's name", null),
+        [ContractRules.NotAValue] = ("a value that is no built-in", null),
+        [ContractRules.CaseAlone] = ("a case used as a type", null),
+        [ContractRules.NoValueOutsideEvents] = ("unit as a field", null),
+        [ContractRules.TypeNames] = ("a type with the contract's native name", null),
+        [ContractRules.NotGenericValues] = (null, "a type's type parameters, and the type it is declared in"),
+        [ContractRules.ListDepth] = ("a ninth list", null),
+    };
+
+    // Every rule of the contract model that a signature can break, the reader refuses too: a rule added later fails
+    // here until it is put in one or the other.
+    [Fact]
+    public void Every_rule_of_the_model_is_one_the_reader_holds_or_one_no_signature_can_break()
+    {
+        var rules = typeof(ContractRules).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
+            .Where(field => field.IsLiteral)
+            .Select(field => (string)field.GetRawConstantValue()!)
+            .Order(StringComparer.Ordinal);
+        var refused = NotSignatures.Select(row => row.Data.Item1).ToHashSet(StringComparer.Ordinal);
+
+        Assert.Equal(rules, RulesOfASignature.Keys.Order(StringComparer.Ordinal));
+        foreach (var (rule, (shown, notWritten)) in RulesOfASignature)
+        {
+            Assert.True(shown is null != notWritten is null, rule);
+            if (shown is not null)
+                Assert.True(refused.Contains(shown), $"{rule}: no row of NotSignatures is \"{shown}\".");
+        }
     }
 
     // A type's name is told from a built-in value's word by its first letter alone. Every kind of value the model
@@ -232,7 +292,8 @@ public sealed partial class ContractModelTests
 
     // Every kind the model has is written and read back, found from the enums, so a kind added later with no word, or
     // with a word the reader does not know, fails here. A record and a union are each there as a row and as no row,
-    // and a keyed list's value is each row, nullable and not, since only a row can be one.
+    // and a keyed list's value is each row, never nullable, since only a row can be one. `unit` is the whole value of
+    // an events stream, the only place it may be.
     [Fact]
     public void Every_kind_of_value_stream_and_type_is_read_back_as_it_was_written()
     {
@@ -257,16 +318,17 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [(NamedKind.Record, false), (NamedKind.Record, true), (NamedKind.Union, false), (NamedKind.Union, true)],
             types.Where(type => type.Kind != NamedKind.Enum).Select(type => (type.Kind, type.IsKeyed)).Order());
-        var values = Enum.GetValues<ValueKind>().Where(kind => kind is not (ValueKind.Named or ValueKind.List))
+        var values = Enum.GetValues<ValueKind>().Where(kind => kind is not (ValueKind.Named or ValueKind.List or ValueKind.Unit))
             .Select(kind => new ValueTypeModel(kind, kind == ValueKind.Int))
             .Concat(types.Select(type => new ValueTypeModel(ValueKind.Named, type.Kind == NamedKind.Enum, Name: type.Name)))
             .ToArray();
         values = [.. values, .. values.Select(value => new ValueTypeModel(ValueKind.List, !value.IsNullable, value))];
         var rows = types.Where(type => type.IsKeyed)
-            .SelectMany(type => new[] { false, true }, (type, nullable) => new ValueTypeModel(ValueKind.Named, nullable, Name: type.Name))
+            .Select(type => new ValueTypeModel(ValueKind.Named, false, Name: type.Name))
             .ToArray();
         var streams = Enum.GetValues<StreamKind>()
             .SelectMany(kind => kind == StreamKind.KeyedList ? rows : values, (kind, value) => (Kind: kind, Value: value))
+            .Append((Kind: StreamKind.Events, Value: new ValueTypeModel(ValueKind.Unit, false)))
             .Select((stream, index) => new StreamModel(index, stream.Kind, $"S{index}", stream.Value))
             .ToImmutableArray();
         var model = new ContractModel(
@@ -285,9 +347,10 @@ public sealed partial class ContractModelTests
         Assert.Null(problem);
         Assert.Equal(model, read);
         Assert.Equal(
-            ((Enum.GetValues<StreamKind>().Length - 1) * 2 * (Enum.GetValues<ValueKind>().Length - 2 + types.Length)) + 4,
+            ((Enum.GetValues<StreamKind>().Length - 1) * 2 * (Enum.GetValues<ValueKind>().Length - 3 + types.Length)) + 2 + 1,
             streams.Length);
-        Assert.Equal(4, streams.Count(stream => stream.Kind == StreamKind.KeyedList));
+        Assert.Equal(2, streams.Count(stream => stream.Kind == StreamKind.KeyedList));
+        Assert.Single(streams, stream => stream.Type.Kind == ValueKind.Unit);
     }
 
     // The reader walks the types with a stack of its own, as the model's builder walks them. On a thread with a stack

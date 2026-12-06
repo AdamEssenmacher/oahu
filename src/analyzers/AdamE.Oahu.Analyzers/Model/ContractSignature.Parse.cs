@@ -56,6 +56,8 @@ internal static partial class ContractSignature
             var members = ImmutableArray.CreateBuilder<MemberModel>();
             var types = ImmutableArray.CreateBuilder<NamedTypeModel>();
             var listed = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+            var typeKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+            var nativeKey = ContractNames.Key(name);
             for (var line = 1; line < _lines.Length; line++)
             {
                 Start(line);
@@ -74,8 +76,22 @@ internal static partial class ContractSignature
                 else if (Takes("type "))
                 {
                     var type = NamedType();
-                    if (listed.ContainsKey(type.Name))
-                        Refuse(line, $"Type {type.Name} is listed twice.");
+                    var key = ContractNames.Key(type.Name);
+                    if (typeKeys.TryGetValue(key, out var other))
+                    {
+                        Refuse(line, other == type.Name
+                            ? $"Type {type.Name} is listed twice."
+                            : $"Types {other} and {type.Name} have equal names, compared ignoring letter case and " +
+                                "underscores. Native code names a type by its name alone.");
+                    }
+
+                    if (key == nativeKey)
+                    {
+                        Refuse(line, $"Type {type.Name} has the contract's native name {name}, compared ignoring letter " +
+                            "case and underscores. The contract's native model and its types are in one generated module.");
+                    }
+
+                    typeKeys.Add(key, type.Name);
                     listed.Add(type.Name, type);
                     types.Add(type);
                 }
@@ -87,6 +103,7 @@ internal static partial class ContractSignature
                 End();
             }
 
+            Names(streams, members);
             Edits(streams, members);
             foreach (var (line, used) in _used)
             {
@@ -131,7 +148,7 @@ internal static partial class ContractSignature
 
                 var name = Name();
                 Expect(": ");
-                return new StreamModel(number, kind, name, Type());
+                return new StreamModel(number, kind, name, Type(unitAllowed: kind == StreamKind.Events));
             }
 
             Fail("a stream is `state`, `editable`, `events` or `list`.");
@@ -153,7 +170,7 @@ internal static partial class ContractSignature
                 {
                     var parameter = Name();
                     Expect(": ");
-                    value = new ParameterModel(parameter, Type());
+                    value = new ParameterModel(parameter, Type(unitAllowed: false));
                     Expect(")");
                 }
 
@@ -252,7 +269,7 @@ internal static partial class ContractSignature
             {
                 var name = Name();
                 Expect(": ");
-                fields.Add(new FieldModel(name, Type()));
+                fields.Add(new FieldModel(name, Type(unitAllowed: false)));
             }
             while (Takes(", "));
             return fields.ToImmutable();
@@ -260,8 +277,9 @@ internal static partial class ContractSignature
 
         // A value's type: a word, a named type's name, or "list<", a type and ">", each with "?" after it if it is
         // nullable. Lists are counted as they open, so one list too many is refused where it starts, however many
-        // more there are after it.
-        private ValueTypeModel Type()
+        // more there are after it. `unit` is only ever the whole type of an events stream, which is where it is
+        // allowed, and is never nullable.
+        private ValueTypeModel Type(bool unitAllowed)
         {
             var lists = 0;
             for (var list = _at; Takes(ListWord + "<"); list = _at)
@@ -298,7 +316,15 @@ internal static partial class ContractSignature
                 Fail($"`{name}` is not a value a signature has. A named type's name starts with an upper-case letter.");
             }
 
-            type = type! with { IsNullable = Takes("?") };
+            if (type!.Kind == ValueKind.Unit && (!unitAllowed || lists > 0 || Next() == '?'))
+            {
+                if (!unitAllowed || lists > 0)
+                    _at = start;
+                Fail($"`{Word(ValueKind.Unit)}` is only ever the whole type of an events stream, and is never nullable. A method " +
+                    "with no value has nothing in its parentheses, and a value with no fields is a record with none.");
+            }
+
+            type = type with { IsNullable = Takes("?") };
             for (; lists > 0; lists--)
             {
                 Expect(">");
@@ -306,6 +332,28 @@ internal static partial class ContractSignature
             }
 
             return type;
+        }
+
+        // No two of the streams and methods have equal names, compared ignoring letter case and underscores: native code
+        // calls and names each by its name alone. An edit has its editable's name, and is not compared.
+        private static void Names(IReadOnlyList<StreamModel> streams, IReadOnlyList<MemberModel> members)
+        {
+            var named = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var stream in streams)
+                Named(1 + stream.Number, "Stream", stream.Name);
+            foreach (var member in members.Where(member => member.Kind == MemberKind.Method))
+                Named(1 + streams.Count + member.Number, "Method", member.Name);
+
+            void Named(int line, string what, string name)
+            {
+                if (named.TryGetValue(ContractNames.Key(name), out var first))
+                {
+                    Refuse(line, $"{what} {name} has the name of {first}, compared ignoring letter case and underscores. " +
+                        "Native code calls and names each by its name alone.");
+                }
+
+                named.Add(ContractNames.Key(name), $"{what.ToLowerInvariant()} {name}");
+            }
         }
 
         // An editable's edit is a member at the editable's place. So the edits, in the members' order, are of the
@@ -352,6 +400,12 @@ internal static partial class ContractSignature
                 {
                     Refuse(1 + stream.Number, $"Stream {stream.Number} is a list, and its value is not a row. A row is " +
                         $"a record or a union whose line says `{KeyedWord}`.");
+                }
+
+                if (stream.Type.IsNullable)
+                {
+                    Refuse(1 + stream.Number, $"Stream {stream.Number} is a list, and its row is nullable. A row is never " +
+                        "null: its type is written without `?`.");
                 }
             }
         }
