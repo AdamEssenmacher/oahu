@@ -327,18 +327,28 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
+        var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
+        var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
+            (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
         if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
             // A row and OahuUnit are never nullable, and a value that is nullable already cannot be made so. Such a
             // stream is not told to make its value nullable.
-            var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
-            var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
-                (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
             Problem(ContractRules.StreamShape, property,
                 $"Stream {property.Name} is nullable. A stream is never null: " +
                 (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
                     ? $"write {property.Type.Name}<T>, without the `?`."
                     : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
+            kept = false;
+        }
+
+        // A keyed list's row is never null either. Only the compiler's warning keeps a reference row from being nullable,
+        // and a project may turn that warning off or not see it, with nullable reference types disabled.
+        if (kind == StreamKind.KeyedList && nullable)
+        {
+            Problem(ContractRules.StreamShape, property,
+                $"Keyed list {property.Name}'s row is nullable. A row is never null: write the row's type without the `?`, " +
+                "and remove a row from the list rather than make it null.");
             kept = false;
         }
 
@@ -487,15 +497,28 @@ internal sealed partial class ContractModelBuilder
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
-    // No two of the enums, records and unions a contract uses have equal names, compared ignoring letter case and
-    // underscores. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the
-    // stream or parameter through which it reaches the second.
+    // No two of the enums, records and unions a contract uses have equal names, and none has the contract's native name,
+    // compared ignoring letter case and underscores: the contract's native model and its types are in one generated
+    // module. Neither type breaks the rule alone: the contract does, by using both, so the problem is on the stream or
+    // parameter through which it reaches the second. A type with the contract's native name is the first of its name to
+    // be reached, and the problem is on the stream or parameter through which the contract reaches it.
     private void CheckTypeNames()
     {
+        var native = NativeName(_contract.Name);
+        var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
         foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
         {
             var first = group.First();
+            if (group.Key == nativeKey)
+            {
+                reachedFrom ??= ReachedFrom();
+                Problem(ContractRules.TypeNames, reachedFrom[first],
+                    $"Contract {_contract.Name} uses the type {first.ToDisplayString()}, whose name is the contract's native " +
+                    $"name {native} compared ignoring letter case and underscores. The contract's native model and the types " +
+                    "it uses are in one generated module: rename the type or the interface.");
+            }
+
             foreach (var other in group.Skip(1))
             {
                 reachedFrom ??= ReachedFrom();

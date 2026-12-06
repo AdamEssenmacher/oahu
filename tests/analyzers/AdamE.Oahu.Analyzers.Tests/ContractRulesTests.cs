@@ -62,6 +62,22 @@ public sealed class ContractRulesTests
         Assert.NotNull(model);
     }
 
+    // A union's case is named within its union, in native code as in C#, so it may have the contract's native name.
+    [Fact]
+    public void A_union_case_may_have_the_contracts_native_name()
+    {
+        var compilation = Compile(Valid
+            .Replace("IOahuState<string> Title { get; }", "IOahuState<Pet> Title { get; }", StringComparison.Ordinal)
+            .Replace("public sealed record Cat(string Name) : Pet;", "public sealed record Screen(string Name) : Pet;", StringComparison.Ordinal));
+        var values = ContractValues.Create(compilation)!;
+
+        var (model, problems) = ContractModelBuilder.Build(
+            Assert.Single(values.Contracts(TestContext.Current.CancellationToken)), values, TestContext.Current.CancellationToken);
+
+        Assert.Empty(problems);
+        Assert.Equal("Screen", Assert.Single(Assert.Single(model!.Types, type => type.Name == "Pet").Cases).Name);
+    }
+
     // What breaks a rule, the text of the valid contract that it replaces and the text that replaces it, and each
     // problem that follows: the rule and the text the problem is on.
     public static TheoryData<string, string, string, string[]> Broken => new()
@@ -141,6 +157,10 @@ public sealed class ContractRulesTests
         { "two types whose names differ in case", "public sealed record Query(string Text);", "public sealed record Query(string Text, QUERY Other);\npublic enum QUERY { One }", ["OAHU022 query"] },
         { "two types with one name, in a record the contract is nested in", "namespace Shapes;", "namespace Shapes;\npublic sealed record Outer(Kind A, KIND B) { [OahuContract] public interface IInner { IOahuState<Outer> Value { get; } } }\npublic enum Kind { One }\npublic enum KIND { Two }", ["OAHU022 Value"] },
         { "two types with one name, reached through two members", "public sealed record Query(string Text);", "public sealed record Query(string Text, ROW Other);\npublic enum ROW { One }", ["OAHU022 query"] },
+        { "a record with the contract's native name", "public sealed record Query(string Text);", "public sealed record Query(string Text, Screen Shown);\npublic sealed record Screen(int Count);", ["OAHU022 query"] },
+        { "an enum with the contract's native name in other letters and an underscore", "public sealed record Query(string Text);", "public sealed record Query(string Text, S_CREEN Mode);\npublic enum S_CREEN { One }", ["OAHU022 query"] },
+        { "a type with the contract's native name, reached through a stream", "public sealed record Row(string Key, string Text) : IOahuKeyed;", "public sealed record Row(string Key, Screen Text) : IOahuKeyed;\npublic enum Screen { One }", ["OAHU022 Rows"] },
+        { "a type with the contract's native name, and a second type of that name", "public sealed record Query(string Text);", "public sealed record Query(string Text, Screen One, SCREEN Two);\npublic sealed record Screen(int Count);\npublic enum SCREEN { One }", ["OAHU022 query", "OAHU022 query"] },
     };
 
     // Each broken contract, by what it breaks, for the tests that read it another way.
