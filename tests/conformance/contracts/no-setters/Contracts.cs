@@ -79,13 +79,13 @@ public interface IMutableStruct
 }
 
 [OahuContract]
-public interface IPrivateSetter
+public interface IPrivateSetterInSource
 {
     IOahuState<PrivateSetter> Current { get; }
 }
 
 [OahuContract]
-public interface IReferencedPrivateSetter
+public interface IPrivateSetterInValues
 {
     IOahuState<ReferencedPrivateSetter> Current { get; }
 }
