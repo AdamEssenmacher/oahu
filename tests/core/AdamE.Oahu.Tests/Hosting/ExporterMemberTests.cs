@@ -657,6 +657,43 @@ public sealed class ExporterMemberTests
     }
 
     [Fact]
+    public void A_task_that_failed_before_its_method_returned_is_reported_in_the_call_though_the_method_ended_the_loop()
+    {
+        var host = new LoopHarness();
+        var screen = new Screen();
+        var broken = new InvalidOperationException("Broken as the loop ended.");
+        screen.ViewModel.SaveTask = () =>
+        {
+            host.Dispose();
+            return Task.FromException(broken);
+        };
+
+        screen.Exporter.Run(Save, NoValue);
+
+        // Observed inside the call, which does not go through the loop, so the loop's end does not drop it.
+        Assert.Same(broken, Assert.Single(host.Failures.Failures));
+        host.Dispose();
+    }
+
+    [Fact]
+    public void A_task_whose_failure_waits_for_a_later_pass_when_the_loop_ends_is_not_reported()
+    {
+        var host = new LoopHarness();
+        var screen = new Screen();
+        var pending = new TaskCompletionSource();
+        screen.ViewModel.SaveTask = () => pending.Task;
+        screen.Exporter.Run(Save, NoValue);
+        pending.SetException(new InvalidOperationException("Broken while the loop still ran."));
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispose();
+        host.Dispatcher.RunPosted();
+
+        // The task ended while the loop ran, but its outcome waited for a pass of the loop, which an ended loop drops.
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
     public void A_method_called_after_its_loop_faulted_runs_and_its_failure_is_reported()
     {
         using var host = new LoopHarness();
@@ -895,23 +932,38 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    [Fact]
-    public void A_callback_registered_in_another_context_runs_there_inside_Dispose_and_its_failure_is_reported_on_the_UI_thread()
+    [Theory]
+    [InlineData("a context with a thread of its own")]
+    [InlineData("the base context")]
+    public void A_callback_registered_in_a_context_runs_where_its_Send_runs_it_and_its_failure_is_reported_on_the_UI_thread(
+        string context)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
         var token = TokenOfARunningMethod(screen);
         var ui = Environment.CurrentManagedThreadId;
         var broke = new InvalidOperationException("A callback in a worker's context broke.");
         int? ranOn = null;
+        OahuFaultException? refused = null;
         OtherThread.Run(() =>
         {
-            // A library on a worker with a context of its own registers to be called back in that context.
-            SynchronizationContext.SetSynchronizationContext(new ThreadOfItsOwnContext());
+            // A library on a worker with a context registers to be called back in that context.
+            SynchronizationContext.SetSynchronizationContext(
+                context == "the base context" ? new SynchronizationContext() : new ThreadOfItsOwnContext());
             token.Register(
                 () =>
                 {
                     ranOn = Environment.CurrentManagedThreadId;
+                    try
+                    {
+                        screen.ViewModel.Count.Set(9);
+                    }
+                    catch (OahuFaultException fault)
+                    {
+                        refused = fault;
+                    }
+
                     throw broke;
                 },
                 useSynchronizationContext: true);
@@ -919,13 +971,26 @@ public sealed class ExporterMemberTests
 
         screen.Exporter.Dispose();
 
-        // .NET runs it through that context's Send while Dispose waits, so before Dispose returns, but on the context's
-        // thread. Oahu cancels the token and reports what the callback threw on the UI thread.
-        Assert.NotNull(ranOn);
-        Assert.NotEqual(ui, ranOn);
+        // .NET runs it through that context's Send while Dispose waits, so before Dispose returns, on the thread that
+        // Send runs it on. Oahu cancels the token and reports what the callback threw on the UI thread. Changing a
+        // bound source there is a fault only when that thread is not the UI thread.
         Assert.Same(broke, Assert.Single(host.Failures.Failures));
         Assert.Equal(ui, host.Failures.ThreadOf(broke));
-        Assert.Empty(host.Sink.Faults);
+        if (context == "the base context")
+        {
+            Assert.Equal(ui, ranOn);
+            Assert.Null(refused);
+            Assert.Equal(9, screen.ViewModel.Count.Current);
+            Assert.Empty(host.Sink.Faults);
+        }
+        else
+        {
+            Assert.NotNull(ranOn);
+            Assert.NotEqual(ui, ranOn);
+            Assert.NotNull(refused);
+            Assert.Equal(refused.Message, Assert.Single(host.Sink.Faults).Message);
+            Assert.Equal(1, screen.ViewModel.Count.Current);
+        }
     }
 
     [Theory]
