@@ -230,14 +230,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
             foreach (var problem in problems)
             {
-                var (on, location) = problem.Place(contract, compilation);
+                var (on, location, message) = problem.Shown(contract, compilation);
                 var owner = Owner(on, contract);
-                if (!reported.Add((problem.Rule, location, problem.Message)))
+                if (!reported.Add((problem.Rule, location, message)))
                     continue;
 
                 if (!owned.TryGetValue(owner, out var diagnostics))
                     owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
             }
         }
 
