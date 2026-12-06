@@ -45,3 +45,4 @@ OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.
 OAHU042 | Contracts | Error | A union's case has its union's name, the name of one of its union's fields, or another case's name.
 OAHU043 | Contracts | Error | Across the contracts of an assembly, two contracts have one native name, a type one contract uses has another's native name, or two types that two contracts use have one name.
+OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
