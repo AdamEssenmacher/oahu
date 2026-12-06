@@ -180,10 +180,13 @@ internal static class CultureReads
         method.Name == nameof(ToString) && method.GetBaseDefinition().DeclaringType == typeof(object);
 
     // The method a record's ToString writes the members with. The compiler writes both, and marks what it wrote. An
-    // author may write either one in its place, and the compiler still writes the other. The ToString looked for has
-    // no type parameters: a type may also have a generic one, which takes no value either.
+    // author may write either one in its place, and the compiler still writes the other. The writer has no type
+    // parameters: a record has exactly one method of its name and parameter without them, and another of that name and
+    // parameter must have some. The ToString looked for has none either: a type may also have a generic one, which
+    // takes no value.
     private static bool IsMemberWriter(MethodInfo method) =>
         method.Name == "PrintMembers" &&
+        !method.IsGenericMethod &&
         method.GetParameters() is [{ ParameterType: var builder }] &&
         builder == typeof(StringBuilder) &&
         (IsCompilers(method) || IsCompilers(method.DeclaringType?.GetMethod(nameof(ToString), 0, Type.EmptyTypes)));
