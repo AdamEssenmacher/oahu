@@ -142,7 +142,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.CaseNames, "A case's name is not its union's, a field's of its union or another case's", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NativeNamesRule = new(
-        ContractRules.NativeNames, "No two contracts have one native name", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NativeNames, "A name in the module generated for an assembly's contracts is one thing", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
@@ -246,34 +246,35 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
 
-        // Every contract's native model lands in one generated module, so no two contracts of the compilation have one
-        // native name. The model reads one contract, so the clash is asked for here, with all of them, and each
-        // contract of it owns its diagnostic. The native code generator compares the contracts of an app's assemblies.
-        foreach (var clash in ContractModelBuilder.NativeNameClashes(contracts))
-        {
-            var contract = (INamedTypeSymbol)clash.Symbol;
-            if (!owned.TryGetValue(contract, out var diagnostics))
-                owned.Add(contract, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(NativeNamesRule, clash.Place(contract, compilation).Location, clash.Message));
-        }
-
+        var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
+            var (_, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            read.Add((contract, types));
             foreach (var problem in problems)
-            {
-                var (on, location) = problem.Place(contract, compilation);
-                var owner = Owner(on, contract);
-                if (!reported.Add((problem.Rule, location, problem.Message)))
-                    continue;
-
-                if (!owned.TryGetValue(owner, out var diagnostics))
-                    owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
-            }
+                Add(contract, problem);
         }
 
+        // Every contract's native model lands in one generated module, with the types the contracts use, so a name there
+        // is one thing across the contracts of the compilation too. The model reads one contract, so these problems are
+        // asked for here, with all of them, and each is its own contract's. The native code generator compares the
+        // contracts of an app's assemblies.
+        foreach (var (contract, problem) in ContractModelBuilder.NativeNameClashes(read))
+            Add(contract, problem);
+
         return owned;
+
+        void Add(INamedTypeSymbol contract, ModelProblem problem)
+        {
+            var (on, location) = problem.Place(contract, compilation);
+            var owner = Owner(on, contract);
+            if (!reported.Add((problem.Rule, location, problem.Message)))
+                return;
+
+            if (!owned.TryGetValue(owner, out var diagnostics))
+                owned.Add(owner, diagnostics = []);
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+        }
     }
 
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.

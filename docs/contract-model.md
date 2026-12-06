@@ -10,7 +10,7 @@ The model also checks the rules of the [contracts page](contracts.md) as it read
 
 A contract's **native name** is its interface's name without a leading `I` that an upper-case letter follows. `IDownloadViewModel` is `DownloadViewModel`, `IIOSSettings` is `IOSSettings`, and `Index` stays `Index`. The native name names the generated native model, starts the signature, and is the base of the class name by which a host finds the screen's provider.
 
-Two contracts with one native name, compared ignoring ASCII letter case and underscores as every contract name is, are an error: every contract's native model lands in one generated module, where their C# namespaces cannot keep them apart. The analyzer reports each of them within one assembly, as `OAHU043`, on its own interface. The native code generator reports them across the assemblies of an app, before it writes anything. Rename one of the interfaces.
+Every contract's native model lands in one generated module, with the enums, records and unions the contracts use, where their C# namespaces cannot keep them apart. So a name there is one thing, compared ignoring ASCII letter case and underscores as every contract name is. Within one contract, two of its types with one name, or a type with the contract's own native name, are `OAHU022`. Across the contracts of an assembly the analyzer reports, as `OAHU043`: two contracts with one native name, each on its own interface; a type that one contract uses with another contract's native name, on the stream or parameter through which the contract that uses it reaches it; and two types of one name that two contracts use, which are not one type, on each contract's stream or parameter through which it reaches its own. One type that two contracts use is one name. A union's case is scoped to its union, and has no name in the module of its own. The native code generator reports these across the assemblies of an app, before it writes anything. Rename one of the interfaces or types.
 
 ## Numbering
 
@@ -92,7 +92,7 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Rules
 
-A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. Each rule is on the [contracts page](contracts.md).
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. A clash of names across contracts, `OAHU043`, is each contract's own, as [Native names](#native-names) says. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
@@ -138,7 +138,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU040` | A name in a contract starts with a letter. |
 | `OAHU041` | The name of a contract, record, union, case or enum starts with an upper-case letter. |
 | `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
-| `OAHU043` | No two contracts of an assembly have one native name, compared ignoring letter case and underscores. |
+| `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
 
 ### Rules that only source shows
 

@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
@@ -11,36 +13,97 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
+    /// <summary>An enum, record or union a contract uses, with the contract's own stream or parameter that reaches it.</summary>
+    internal readonly record struct TypeUse(INamedTypeSymbol Type, ISymbol Use);
+
     /// <summary>
-    /// The problem of each contract that has the native name of another, compared ignoring letter case and underscores,
-    /// on that contract. The model reads one contract, so no contract's own problems have it: what reads the contracts
-    /// of a compilation asks here, with all of them.
+    /// The problems of the contracts of a compilation with each other. Every contract's native model is in one generated
+    /// module, with the enums, records and unions the contracts use, so a name there is one thing, compared ignoring
+    /// letter case and underscores. Within one contract that is OAHU022. Across the contracts it is this rule: no two
+    /// contracts have one native name, no type a contract uses has another contract's native name, and no two types
+    /// that two contracts use have one name unless they are one type. The model reads one contract, so no contract's
+    /// own problems have these: what reads the contracts of a compilation asks here, with each contract and the types
+    /// <see cref="BuildWithTypes"/> gave for it. Each problem is given with the contract whose it is.
     /// </summary>
-    internal static IEnumerable<ModelProblem> NativeNameClashes(IEnumerable<INamedTypeSymbol> contracts)
+    internal static IEnumerable<(INamedTypeSymbol Contract, ModelProblem Problem)> NativeNameClashes(
+        IEnumerable<(INamedTypeSymbol Contract, ImmutableArray<TypeUse> Types)> contracts)
     {
-        foreach (var group in contracts
-            .GroupBy(contract => ContractNames.Key(NativeName(contract.Name)), System.StringComparer.Ordinal)
-            .Where(group => group.Count() > 1))
+        // In order of the contracts' names, so that what a problem names first is the same in every build.
+        var ordered = contracts
+            .Select(contract => (contract.Contract, Name: contract.Contract.ToDisplayString(), contract.Types))
+            .OrderBy(contract => contract.Name, StringComparer.Ordinal).ToArray();
+        var natives = ordered.ToLookup(contract => ContractNames.Key(NativeName(contract.Contract.Name)), StringComparer.Ordinal);
+        var named = ordered
+            .SelectMany(contract => contract.Types.Select(type => (contract.Contract, contract.Name, type.Type)))
+            .ToLookup(use => ContractNames.Key(use.Type.Name), StringComparer.Ordinal);
+
+        foreach (var (contract, name, types) in ordered)
         {
-            // Each problem names one other contract, the first of the rest in order, and counts the others, so that its
-            // message is the same size however many contracts clash.
-            var clashing = group.Select(contract => (Contract: contract, Name: contract.ToDisplayString()))
-                .OrderBy(contract => contract.Name, System.StringComparer.Ordinal).ToArray();
-            for (var i = 0; i < clashing.Length; i++)
+            var native = NativeName(contract.Name);
+
+            // Each problem names one other contract or type, the first of the rest in order, and counts the others, so
+            // that its message is the same size however many clash.
+            var sameNative = natives[ContractNames.Key(native)].Where(other => !Is(other.Contract, contract)).ToArray();
+            if (sameNative.Length > 0)
             {
-                var (contract, name) = clashing[i];
-                var other = clashing[i == 0 ? 1 : 0].Name;
-                var more = clashing.Length - 2;
-                yield return new ModelProblem(
+                yield return (contract, new ModelProblem(
                     ContractRules.NativeNames,
                     contract,
-                    $"Contract {name} has the native name {NativeName(contract.Name)}, and so " +
-                    (more == 0 ? $"does {other}" : $"do {other} and {more} other contract{(more == 1 ? "" : "s")}") +
+                    $"Contract {name} has the native name {native}, and so " +
+                    (sameNative.Length == 1
+                        ? $"does {sameNative[0].Name}"
+                        : $"do {sameNative[0].Name} and {Count(sameNative.Length - 1, "other contract")}") +
                     ", compared ignoring letter case and underscores. Every contract's native model is in one generated " +
                     "module: rename all but one of the interfaces.",
-                    []);
+                    []));
+            }
+
+            var mine = new HashSet<INamedTypeSymbol>(types.Select(type => type.Type), SymbolEqualityComparer.Default);
+            foreach (var (type, use) in types)
+            {
+                var key = ContractNames.Key(type.Name);
+
+                // A type with the contract's own native name is OAHU022, of the contract alone.
+                var namedAs = natives[key].Where(other => !Is(other.Contract, contract)).ToArray();
+                if (namedAs.Length > 0)
+                {
+                    yield return (contract, new ModelProblem(
+                        ContractRules.NativeNames,
+                        use,
+                        $"Contract {name} uses the type {type.ToDisplayString()}, whose name is the native name of " +
+                        (namedAs.Length == 1
+                            ? $"contract {namedAs[0].Name}"
+                            : $"contract {namedAs[0].Name} and {Count(namedAs.Length - 1, "other contract")}") +
+                        ", compared ignoring letter case and underscores. Every contract's native model and the types the " +
+                        "contracts use are in one generated module: rename the type or the interface.",
+                        []));
+                }
+
+                // Two types of one name that this contract uses are OAHU022, of this contract alone; so is a type of this
+                // contract's own. A type that other contracts use counts once.
+                var others = named[key].Where(other => !mine.Contains(other.Type))
+                    .GroupBy(other => other.Type, SymbolEqualityComparer.Default)
+                    .Select(group => group.First())
+                    .OrderBy(other => other.Type.ToDisplayString(), StringComparer.Ordinal)
+                    .ThenBy(other => other.Name, StringComparer.Ordinal).ToArray();
+                if (others.Length > 0)
+                {
+                    yield return (contract, new ModelProblem(
+                        ContractRules.NativeNames,
+                        use,
+                        $"Contract {name} uses the type {type.ToDisplayString()}, and contract {others[0].Name} uses the " +
+                        $"type {others[0].Type.ToDisplayString()}" +
+                        (others.Length == 1 ? "" : $", and other contracts use {Count(others.Length - 1, "other type")} of that name") +
+                        ", whose names are equal compared ignoring letter case and underscores. Native code names a type by " +
+                        "its name alone, and every contract's types are in one generated module: rename one.",
+                        []));
+                }
             }
         }
+
+        static bool Is(INamedTypeSymbol one, INamedTypeSymbol other) => SymbolEqualityComparer.Default.Equals(one, other);
+
+        static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
     }
 
     // The first of the rules a name breaks: ASCII, then how it starts, then, for a type, its first letter's case.
