@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -23,6 +24,7 @@ public sealed class ExporterMemberTests
     private const int AddAfterACall = 8;
     private const int NegativeAdd = -9;
     private const int NegativeUnknown = -8;
+    private const int NullMember = 10;
 
     private static readonly byte[] NoValue = [];
 
@@ -196,6 +198,49 @@ public sealed class ExporterMemberTests
         // No call is in progress now, so a method called from outside is refused to its caller, not raised.
         Assert.Throws<InvalidOperationException>(screen.Exporter.CallOutside);
         Assert.Single(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("Call, no value", "method")]
+    [InlineData("Call, a value", "method")]
+    [InlineData("Call, a value", "argument reader")]
+    [InlineData("CallTask, no value", "method")]
+    [InlineData("CallTask, a value", "method")]
+    [InlineData("CallTask, a value", "argument reader")]
+    [InlineData("CallTask, no value and the token", "method")]
+    [InlineData("CallTask, a value and the token", "method")]
+    [InlineData("CallTask, a value and the token", "argument reader")]
+    public void A_null_method_or_reader_given_to_Call_or_CallTask_is_a_fault_that_names_the_member(
+        string helper,
+        string missing)
+    {
+        using var host = new LoopHarness();
+        var exporter = new NullsExporter(helper, missing);
+
+        // Bytes that are no value: had the argument been read, the fault would say so instead.
+        exporter.Run(NullMember, [0xFF]);
+
+        // Oahu's own type, so the default end of the app prints the message, and the message says the rule and the
+        // member, not only the type of an ArgumentNullException.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        var given = helper.StartsWith("CallTask", StringComparison.Ordinal) ? "CallTask" : "Call";
+        Assert.Equal($"Member {NullMember} has no {missing}: the exporter gave {given} a null one.", fault.Message);
+        Assert.Empty(exporter.Ran);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_null_method_given_to_Call_outside_CallMember_throws_that_it_is_outside()
+    {
+        using var host = new LoopHarness();
+        var exporter = new NullsExporter("Call, no value", "method");
+
+        // Where it is called is checked first, as for Forward: outside CallMember no call is in progress to raise a
+        // fault, so the caller is told where it may call from.
+        var thrown = Assert.Throws<InvalidOperationException>(exporter.CallOutside);
+
+        Assert.Equal("Call, CallTask and CallEdit are called from CallMember only.", thrown.Message);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -817,6 +862,39 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Fact]
+    public void A_callback_registered_in_another_context_runs_there_inside_Dispose_and_its_failure_is_reported_on_the_UI_thread()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var ui = Environment.CurrentManagedThreadId;
+        var broke = new InvalidOperationException("A callback in a worker's context broke.");
+        int? ranOn = null;
+        OtherThread.Run(() =>
+        {
+            // A library on a worker with a context of its own registers to be called back in that context.
+            SynchronizationContext.SetSynchronizationContext(new ThreadOfItsOwnContext());
+            token.Register(
+                () =>
+                {
+                    ranOn = Environment.CurrentManagedThreadId;
+                    throw broke;
+                },
+                useSynchronizationContext: true);
+        });
+
+        screen.Exporter.Dispose();
+
+        // .NET runs it through that context's Send while Dispose waits, so before Dispose returns, but on the context's
+        // thread. Oahu cancels the token and reports what the callback threw on the UI thread.
+        Assert.NotNull(ranOn);
+        Assert.NotEqual(ui, ranOn);
+        Assert.Same(broke, Assert.Single(host.Failures.Failures));
+        Assert.Equal(ui, host.Failures.ThreadOf(broke));
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData("a cancellation inside")]
     [InlineData("failures inside")]
@@ -1083,6 +1161,30 @@ public sealed class ExporterMemberTests
     private static byte[] StringBytes(string value) =>
         new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
 
+    // A context that runs what is sent to it on a thread of its own, and waits for it, as a UI framework's does.
+    private sealed class ThreadOfItsOwnContext : SynchronizationContext
+    {
+        public override void Send(SendOrPostCallback d, object? state)
+        {
+            Exception? thrown = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    d(state);
+                }
+                catch (Exception failure)
+                {
+                    thrown = failure;
+                }
+            });
+            thread.Start();
+            thread.Join();
+            if (thrown is not null)
+                ExceptionDispatchInfo.Throw(thrown);
+        }
+    }
+
     private sealed class CountingContext : SynchronizationContext
     {
         private int _posts;
@@ -1218,6 +1320,55 @@ public sealed class ExporterMemberTests
                     // No member has this number: nothing is called, and Run raises the fault.
                     break;
             }
+        }
+    }
+
+    // An exporter that gives Call or CallTask a null method or reader for one member, as a hand-written one could.
+    private sealed class NullsExporter(string helper, string missing) : OahuExporter
+    {
+        public List<string> Ran { get; } = [];
+
+        public void CallOutside() => Call(NoValue, null!);
+
+        protected override IDisposable? OpenStream(int stream) => null;
+
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            var read = missing == "argument reader" ? null! : (OahuReadFunc<int>)Read;
+            var noMethod = missing == "method";
+            switch (helper)
+            {
+                case "Call, no value":
+                    Call(argument, noMethod ? null! : () => Ran.Add("method"));
+                    break;
+                case "Call, a value":
+                    Call(argument, read, noMethod ? null! : _ => Ran.Add("method"));
+                    break;
+                case "CallTask, no value":
+                    CallTask(argument, noMethod ? null! : Method);
+                    break;
+                case "CallTask, a value":
+                    CallTask(argument, read, noMethod ? null! : _ => Method());
+                    break;
+                case "CallTask, no value and the token":
+                    CallTask(argument, noMethod ? null! : _ => Method());
+                    break;
+                default:
+                    CallTask(argument, read, noMethod ? null! : (_, _) => Method());
+                    break;
+            }
+        }
+
+        private int Read(ref OahuReader reader)
+        {
+            Ran.Add("reader");
+            return reader.ReadInt();
+        }
+
+        private Task Method()
+        {
+            Ran.Add("method");
+            return Task.CompletedTask;
         }
     }
 

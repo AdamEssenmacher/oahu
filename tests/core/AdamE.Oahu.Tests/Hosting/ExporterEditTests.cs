@@ -36,6 +36,7 @@ public sealed class ExporterEditTests
     private const int EditNegativeNames = 10;
     private const int EditNegativeUnset = 11;
     private const int EditCustomAsRows = 12;
+    private const int EditCustomWithoutReader = 13;
 
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
@@ -974,13 +975,49 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void An_edit_made_outside_CallMember_is_refused_before_its_editable_is_looked_at()
+    public void An_edit_whose_editable_is_null_is_that_fault_before_its_argument_is_read()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+
+        // Bytes that are no value: had the argument been read first, the fault would say so instead.
+        screen.Exporter.Run(EditUnset, [0xFF]);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            "Stream 7 has no source: the view model's editable is null. A stream of a contract is never null.",
+            fault.Message);
+    }
+
+    [Fact]
+    public void An_edit_given_a_null_reader_is_a_fault_that_names_the_member_and_proposes_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var held = screen.ViewModel.Custom.Current;
+
+        screen.Exporter.Run(EditCustomWithoutReader, [0xFF]);
+
+        // Oahu's own type, so the default end of the app prints the message, as for a null method given to Call.
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(
+            $"Member {EditCustomWithoutReader} has no argument reader: the exporter gave CallEdit a null one.",
+            fault.Message);
+        Assert.Equal(held, screen.ViewModel.Custom.Current);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Theory]
+    [InlineData("no editable")]
+    [InlineData("no reader")]
+    public void An_edit_made_outside_CallMember_is_refused_before_its_editable_is_looked_at(string given)
     {
         using var host = new LoopHarness();
         var screen = new Screen();
 
         // No call from the native side is in progress to raise a fault, so the caller is told, whatever it passed.
-        var thrown = Assert.Throws<InvalidOperationException>(screen.Exporter.EditUnsetOutside);
+        var thrown = Assert.Throws<InvalidOperationException>(
+            given == "no editable" ? screen.Exporter.EditUnsetOutside : screen.Exporter.EditWithoutReaderOutside);
 
         Assert.IsNotType<OahuFaultException>(thrown);
         Assert.Equal("Call, CallTask and CallEdit are called from CallMember only.", thrown.Message);
@@ -1370,6 +1407,9 @@ public sealed class ExporterEditTests
                     CallEdit(
                         argument, static (ref OahuReader reader) => reader.ReadInt(), NegativeUnset, viewModel.Unset!);
                     break;
+                case EditCustomWithoutReader:
+                    CallEdit(argument, null!, Custom, viewModel.Custom);
+                    break;
                 default:
                     // No member has this number: nothing is called, and Run raises the fault.
                     break;
@@ -1379,6 +1419,9 @@ public sealed class ExporterEditTests
         /// <summary>An edit made where no call from the native side is in progress, with no editable either.</summary>
         public void EditUnsetOutside() =>
             CallEdit(IntBytes(5), static (ref OahuReader reader) => reader.ReadInt(), Unset, viewModel.Unset!);
+
+        /// <summary>An edit made where no call from the native side is in progress, with no reader either.</summary>
+        public void EditWithoutReaderOutside() => CallEdit(IntBytes(5), null!, Custom, viewModel.Custom);
     }
 
     private sealed class RecordingSink : IOahuSink
