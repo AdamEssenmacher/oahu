@@ -970,6 +970,7 @@ public sealed class ExporterMemberTests
     [Theory]
     [InlineData("a context with a thread of its own")]
     [InlineData("the base context")]
+    [InlineData("a context whose Send is not supported, on the UI thread")]
     public void A_callback_registered_in_a_context_runs_where_its_Send_runs_it_and_its_failure_is_reported_on_the_UI_thread(
         string context)
     {
@@ -981,11 +982,7 @@ public sealed class ExporterMemberTests
         var broke = new InvalidOperationException("A callback in a worker's context broke.");
         int? ranOn = null;
         OahuFaultException? refused = null;
-        OtherThread.Run(() =>
-        {
-            // A library on a worker with a context registers to be called back in that context.
-            SynchronizationContext.SetSynchronizationContext(
-                context == "the base context" ? new SynchronizationContext() : new ThreadOfItsOwnContext());
+        void Register() =>
             token.Register(
                 () =>
                 {
@@ -1002,6 +999,39 @@ public sealed class ExporterMemberTests
                     throw broke;
                 },
                 useSynchronizationContext: true);
+
+        if (context == "a context whose Send is not supported, on the UI thread")
+        {
+            // As WinUI's DispatcherQueueSynchronizationContext is: the UI thread's own context, current when the
+            // callback is registered and when the token is cancelled, whose Send throws.
+            var before = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(new NoSendContext());
+            try
+            {
+                Register();
+                screen.Exporter.Dispose();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(before);
+            }
+
+            // .NET calls Send even for the context that is current: the callback does not run, and what Send threw is
+            // the failure.
+            Assert.Null(ranOn);
+            var unsupported = Assert.IsType<NotSupportedException>(Assert.Single(host.Failures.Failures));
+            Assert.Equal(ui, host.Failures.ThreadOf(unsupported));
+            Assert.Equal(1, screen.ViewModel.Count.Current);
+            Assert.Empty(host.Sink.Faults);
+            return;
+        }
+
+        OtherThread.Run(() =>
+        {
+            // A library on a worker with a context registers to be called back in that context.
+            SynchronizationContext.SetSynchronizationContext(
+                context == "the base context" ? new SynchronizationContext() : new ThreadOfItsOwnContext());
+            Register();
         });
 
         screen.Exporter.Dispose();
@@ -1294,7 +1324,14 @@ public sealed class ExporterMemberTests
     private static byte[] StringBytes(string value) =>
         new OahuWriter().WriteMessage(value, static (writer, value) => writer.WriteString(value)).ToArray();
 
-    // A context that runs what is sent to it on a thread of its own, and waits for it, as a UI framework's does.
+    // A context whose Send is not supported, as WinUI's DispatcherQueueSynchronizationContext's is not.
+    private sealed class NoSendContext : SynchronizationContext
+    {
+        public override void Send(SendOrPostCallback d, object? state) =>
+            throw new NotSupportedException("Send not supported");
+    }
+
+    // A context that runs what is sent to it on a thread of its own, and waits for it, as some UI frameworks' do.
     private sealed class ThreadOfItsOwnContext : SynchronizationContext
     {
         public override void Send(SendOrPostCallback d, object? state)

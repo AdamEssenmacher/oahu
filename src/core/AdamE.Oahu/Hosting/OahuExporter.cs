@@ -250,12 +250,21 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// The host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
-    /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, or, for a
-    /// callback registered to run in a <see cref="SynchronizationContext"/>, on whatever thread that context's
-    /// <see cref="SynchronizationContext.Send"/> runs it, while this waits. A call on another thread, while code that
-    /// reads or writes a value is running, or from inside the dispatcher's <see cref="IOahuDispatcher.TryPost"/> on
-    /// this thread, is a fault and ends nothing, and so is a second call made there. A second call made where a call
-    /// is allowed does nothing.
+    /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, unless it
+    /// was registered to run in a <see cref="SynchronizationContext"/>, as the next paragraph says. A call on another
+    /// thread, while code that reads or writes a value is running, or from inside the dispatcher's
+    /// <see cref="IOahuDispatcher.TryPost"/> on this thread, is a fault and ends nothing, and so is a second call made
+    /// there. A second call made where a call is allowed does nothing.
+    /// </para>
+    /// <para>
+    /// A callback registered with <c>useSynchronizationContext</c> runs through that context's
+    /// <see cref="SynchronizationContext.Send"/>, while this waits, wherever that <c>Send</c> runs it: the base
+    /// <see cref="SynchronizationContext"/> on this thread, another context perhaps on a thread of its own. WinUI's
+    /// <c>DispatcherQueueSynchronizationContext</c> does not support <c>Send</c> and throws
+    /// <see cref="NotSupportedException"/>, so there such a callback does not run, and this reports that exception as a
+    /// failure; .NET calls <c>Send</c> even for a callback registered on this thread. A callback on this token never
+    /// needs <c>useSynchronizationContext</c>: the token is cancelled on the UI thread, so it can only move the
+    /// callback off that thread or, on WinUI, stop it from running.
     /// </para>
     /// <para>
     /// What a callback registered on the token throws is a failure, as it is when a method throws: every callback
