@@ -41,6 +41,9 @@ internal static partial class ContractSignature
         // Each use of a named type, with the line it is on, counted from 0.
         private readonly List<(int Line, string Name)> _used = [];
 
+        // Each list whose item is a named type that is not nullable, with the line and the column of the item.
+        private readonly List<(int Line, int At, string Item)> _lists = [];
+
         // The line being read, which line it is, counted from 0, and how far into it the reading is.
         private string _text = "";
         private int _line;
@@ -91,6 +94,8 @@ internal static partial class ContractSignature
                             "case and underscores. The contract's native model and its types are in one generated module.");
                     }
 
+                    if (type.IsKeyed)
+                        Row(type);
                     typeKeys.Add(key, type.Name);
                     listed.Add(type.Name, type);
                     types.Add(type);
@@ -113,6 +118,7 @@ internal static partial class ContractSignature
 
             Rows(streams, listed);
             Order(streams, members, types, listed);
+            Values(1 + streams.Count + members.Count, types);
             return new ContractModel(name, streams.ToImmutable(), members.ToImmutable(), types.ToImmutable(), "", "", false);
         }
 
@@ -215,19 +221,29 @@ internal static partial class ContractSignature
             if (Takes("union {"))
             {
                 var cases = ImmutableArray.CreateBuilder<CaseModel>();
-                if (!Takes("}"))
+                if (Next() == '}')
+                    Fail("a union has at least one case.");
+
+                var caseKeys = new Dictionary<string, string>(StringComparer.Ordinal) { [ContractNames.Key(name)] = $"its union {name}" };
+                do
                 {
-                    do
+                    var start = _at;
+                    var @case = TypeName();
+                    if (caseKeys.TryGetValue(ContractNames.Key(@case), out var other))
                     {
-                        var @case = TypeName();
-                        Expect(" {");
-                        var fields = Fields();
-                        Expect("}");
-                        cases.Add(new CaseModel(@case, fields, ""));
+                        _at = start;
+                        Fail($"case {@case} has the name of {other}, compared ignoring letter case and underscores. Native code " +
+                            "writes each in its own casing, and could not tell them apart.");
                     }
-                    while (Takes(", "));
+
+                    caseKeys.Add(ContractNames.Key(@case), $"the case {@case}");
+                    Expect(" {");
+                    var fields = Fields();
                     Expect("}");
+                    cases.Add(new CaseModel(@case, fields, ""));
                 }
+                while (Takes(", "));
+                Expect("}");
 
                 return new NamedTypeModel(
                     NamedKind.Union, name, ImmutableArray<FieldModel>.Empty, cases.ToImmutable(), ImmutableArray<string>.Empty, keyed, "", false);
@@ -239,15 +255,26 @@ internal static partial class ContractSignature
             if (Takes("enum {"))
             {
                 var members = ImmutableArray.CreateBuilder<string>();
-                if (!Takes("}"))
+                if (Next() == '}')
+                    Fail("an enum has at least one member.");
+
+                var memberKeys = new Dictionary<string, string>(StringComparer.Ordinal);
+                do
                 {
-                    do
+                    var start = _at;
+                    var member = Name();
+                    if (memberKeys.TryGetValue(ContractNames.Key(member), out var other))
                     {
-                        members.Add(Name());
+                        _at = start;
+                        Fail($"member {member} has the name of the member {other}, compared ignoring letter case and " +
+                            "underscores. Native code writes each in its own casing.");
                     }
-                    while (Takes(", "));
-                    Expect("}");
+
+                    memberKeys.Add(ContractNames.Key(member), member);
+                    members.Add(member);
                 }
+                while (Takes(", "));
+                Expect("}");
 
                 return new NamedTypeModel(
                     NamedKind.Enum, name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty, members.ToImmutable(),
@@ -265,9 +292,19 @@ internal static partial class ContractSignature
             if (Next() == '}')
                 return fields.ToImmutable();
 
+            var keys = new Dictionary<string, string>(StringComparer.Ordinal);
             do
             {
+                var start = _at;
                 var name = Name();
+                if (keys.TryGetValue(ContractNames.Key(name), out var other))
+                {
+                    _at = start;
+                    Fail($"field {name} has the name of the field {other}, compared ignoring letter case and underscores. " +
+                        "Native code could not tell them apart.");
+                }
+
+                keys.Add(ContractNames.Key(name), name);
                 Expect(": ");
                 fields.Add(new FieldModel(name, Type(unitAllowed: false)));
             }
@@ -325,6 +362,8 @@ internal static partial class ContractSignature
             }
 
             type = type with { IsNullable = Takes("?") };
+            if (lists > 0 && type is { Kind: ValueKind.Named, IsNullable: false })
+                _lists.Add((_line, start, type.Name!));
             for (; lists > 0; lists--)
             {
                 Expect(">");
@@ -407,6 +446,64 @@ internal static partial class ContractSignature
                     Refuse(1 + stream.Number, $"Stream {stream.Number} is a list, and its row is nullable. A row is never " +
                         "null: its type is written without `?`.");
                 }
+            }
+        }
+
+        // A row's key is its field `Key: string`, on the record or on each of the union's cases, and a row has no field
+        // named Id, compared ignoring letter case and underscores: native code can identify a row by its key under the
+        // name id. Each case of a union has the union's own fields among its fields, so each case is looked at.
+        private void Row(NamedTypeModel row)
+        {
+            var parts = row.Kind == NamedKind.Union
+                ? row.Cases.Select(@case => (Name: $"{row.Name}.{@case.Name}", @case.Fields))
+                : [(row.Name, row.Fields)];
+            foreach (var (name, fields) in parts)
+            {
+                if (!fields.Any(field => field is { Name: "Key", Type: { Kind: ValueKind.String, IsNullable: false } }))
+                {
+                    Refuse(_line, $"{(row.Kind == NamedKind.Union ? "Case" : "Row")} {name} has no field `Key: string`, and " +
+                        $"{row.Name} is a row. A row's key is a field of the row, a string that is never null, on each case " +
+                        "of a union that is one.");
+                }
+
+                if (fields.FirstOrDefault(field => ContractNames.Key(field.Name) == "id") is { } id)
+                {
+                    Refuse(_line, $"Row {row.Name} has the field {name}.{id.Name}. A row has no field named Id, compared " +
+                        "ignoring letter case and underscores: native code can identify a row by its key under the name id.");
+                }
+            }
+        }
+
+        // The rules across the records and unions, which the contract model holds over the model, as here. A record that
+        // holds itself is refused first, since a union that cannot be built may only hold one.
+        private void Values(int first, IReadOnlyList<NamedTypeModel> types)
+        {
+            int Line(NamedTypeModel type)
+            {
+                var at = 0;
+                while (types[at].Name != type.Name)
+                    at++;
+                return first + at;
+            }
+
+            if (ContractValueGraph.HoldingThemselves(types).FirstOrDefault() is { } record)
+            {
+                Refuse(Line(record), $"Record {record.Name} holds itself through record fields alone, with no list, nullable " +
+                    "value or union on the way. No value of it could ever be built.");
+            }
+
+            if (ContractValueGraph.NeverBuilt(types).FirstOrDefault() is { } union)
+            {
+                Refuse(Line(union), $"Union {union.Name} has no case that can be built: each holds, through fields that are " +
+                    "not nullable and not lists, a value that cannot be built. No value of it could ever be sent.");
+            }
+
+            var none = ContractValueGraph.NoBytes(types);
+            foreach (var (line, at, item) in _lists.Where(list => none.Contains(list.Item)))
+            {
+                Refuse(line, $"At column {(at + 1).ToString(CultureInfo.InvariantCulture)}, a list's item is {item}, a record " +
+                    "that is no bytes on the wire. Every item of a list is at least one byte, so that a list's count is " +
+                    "never more than its message's length.");
             }
         }
 

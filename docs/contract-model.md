@@ -81,10 +81,12 @@ Only the text above is read, and nothing near it. Whatever is read writes back t
 - **Order of the lines.** Every stream, then every member, then every type.
 - **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
 - **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
-- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`, and is never nullable.
+- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`, and is never nullable. A row has the field `Key: string`, its key, on the record or on each case of the union, and no field named `Id`, compared ignoring letter case and underscores.
 - **`unit`.** `unit` is only ever the whole type of an events stream, and is never nullable.
 - **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
-- **Equal names.** No two streams and methods have equal names, no two types have, and no type has the contract's native name, compared ignoring letter case and underscores.
+- **Unions and enums.** A union has at least one case, and an enum at least one member.
+- **Equal names.** No two streams and methods have equal names, no two types have, and no type has the contract's native name. No two fields of a record or of a case have equal names, no two cases of a union have, no case has its union's name, and no two members of an enum have. Each is compared ignoring letter case and underscores. A case may have the name of a field of its union, since a signature writes a case's fields and not which of them are the union's own.
+- **Values that can be built.** No record holds itself through record fields alone, every union has a case that can be built, and no list's item is a record that is no bytes, as [Rules for values](contracts.md#rules-for-values) says. These rules are across a contract's records and unions, and are checked over the model alone, with no compiler symbol, so that reading a contract can check them the same way.
 - **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
 
 That last rule is how a type's name is told from a built-in value. Each word the signature writes for a built-in value, from `bool` to `unit`, and `list`, starts with a lower-case letter, so no type's name is one of those words.
