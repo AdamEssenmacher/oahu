@@ -25,7 +25,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ReadonlyRecordStructs, "A contract record struct is readonly", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NotGenericRule = new(
-        ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NotGeneric, "A contract is not generic, nor declared in a generic type", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AccessibleRule = new(
         ContractRules.Accessible, "A contract is public or internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);

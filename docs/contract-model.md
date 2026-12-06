@@ -99,7 +99,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU001` | No instance property of a record or union has a `set` accessor. |
 | `OAHU002` | Only the property the compiler generates from a positional parameter has an `init` accessor. |
 | `OAHU003` | A record struct is `readonly`. |
-| `OAHU004` | A contract is not generic. |
+| `OAHU004` | A contract is not generic, nor declared in a generic type. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
