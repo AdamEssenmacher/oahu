@@ -16,6 +16,7 @@
         <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
         <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
         <ProjectReference Include="../AdamE.Oahu.Generated.Example/AdamE.Oahu.Generated.Example.csproj" />
+        <ProjectReference Include="../AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
         <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
                           OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>
@@ -26,10 +27,9 @@
         <Compile Include="../generator-built-in-values/Contract.cs" Link="Contracts/BuiltInValues.cs" />
     </ItemGroup>
 
-    <!-- The contract model's vectors, each compiled here with the exporter the generator writes for it, and the wire
-         format's vectors, which the exporter of this project's vectors contract writes and reads. -->
+    <!-- The contract model's vectors' names and hashes, which the exporters their own assembly has are constructed with,
+         and the wire format's vectors, which the exporter of this project's vectors contract writes and reads. -->
     <ItemGroup>
-        <Compile Include="../../conformance/contract-model/*/Contract.cs" Link="ContractModel/%(RecursiveDir)Contract.cs" />
         <None Include="../../conformance/contract-model/**/*.txt" Link="ContractModel/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../conformance/wire-format/vectors.json" Link="WireFormat/vectors.json" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

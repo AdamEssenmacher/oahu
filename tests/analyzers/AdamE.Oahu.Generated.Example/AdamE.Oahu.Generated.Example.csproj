@@ -2,8 +2,8 @@
 
     <!-- The example contract, built as an assembly of its own: the contract whose exporter the analyzers' tests hold
          written out. The generator runs in this project's build, and the tests of generated code construct the public
-         exporter it wrote here from another assembly. It is apart from those tests because one of the contract
-         model's vectors, which they compile, has the same native name, and an assembly has each native name once. -->
+         exporter it wrote here from another assembly. It is apart from the contract model's vectors because one
+         of them has the same native name, and an assembly has each native name once. -->
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
