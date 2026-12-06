@@ -33,10 +33,11 @@ public interface IOahuFailureSink
     /// </remarks>
     /// <param name="exception">
     /// What the method threw, or what awaiting its <see cref="Task"/> throws: for a <see cref="Task"/> that failed with
-    /// several exceptions, the first of them. Once the screen's token is cancelled, for a method that takes it, the
-    /// cancellations among them are not failures, and the first exception that is not an
-    /// <see cref="OperationCanceledException"/> is reported, if there is one. Or what a callback registered on the
-    /// screen's token threw when the exporter was disposed, as <see cref="OahuExporter.Dispose()"/> says.
+    /// several exceptions, the first of them. A fault the loop has already reported, which the method let go, is not a
+    /// failure, so the first exception that is not one is reported instead, if there is one. Once the screen's token is
+    /// cancelled, for a method that takes it, the same holds for an <see cref="OperationCanceledException"/>. Or what a
+    /// callback registered on the screen's token threw when the exporter was disposed, as
+    /// <see cref="OahuExporter.Dispose()"/> says.
     /// </param>
     void ReportFailure(Exception exception);
 }

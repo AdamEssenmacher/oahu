@@ -814,6 +814,63 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Failures.Failures);
     }
 
+    // A task's exceptions, in order: a fault this loop reported and threw to the method, which it let go; a
+    // cancellation; and a real failure.
+    [Theory]
+    [InlineData("before the close", "fault, failure", "failure")]
+    [InlineData("before the close", "fault, cancellation, failure", "cancellation")]
+    [InlineData("before the close", "fault, fault", "nothing")]
+    [InlineData("after the close", "fault, cancellation, failure", "failure")]
+    [InlineData("after the close", "cancellation, fault, failure", "failure")]
+    [InlineData("after the close", "fault, cancellation, fault", "nothing")]
+    public void A_task_reports_its_first_exception_that_is_not_a_fault_this_loop_reported(
+        string when,
+        string exceptions,
+        string reported)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var failure = new IOException("The disk is full.");
+        var cancellation = new OperationCanceledException("Cancelled.");
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            // A worker the method had change the screen's source: the fault is reported, and thrown to the worker.
+            var tasks = exceptions.Split(", ").Select(exception => exception switch
+            {
+                "fault" => Task.FromException(
+                    Assert.IsType<OahuFaultException>(
+                        Record.Exception(() => OtherThread.Run(() => screen.ViewModel.Count.Set(7))))),
+                "cancellation" => Task.FromException(cancellation),
+                _ => Task.FromException(failure),
+            }).ToArray();
+            if (when == "after the close")
+                screen.Exporter.Dispose();
+
+            // Ended when the method returns, so it is observed inside the call.
+            return Task.WhenAll(tasks);
+        };
+
+        screen.Exporter.Run(Refresh, NoValue);
+
+        // A fault the method let go is passed over, and so is a cancellation after the close: what is after them is
+        // still reported. Before the close a cancellation is a failure, so it is the first one left.
+        Assert.NotEmpty(host.Sink.Faults);
+        Assert.All(host.Sink.Faults, fault => Assert.IsType<OahuFaultException>(fault));
+        switch (reported)
+        {
+            case "failure":
+                Assert.Same(failure, Assert.Single(host.Failures.Failures));
+                break;
+            case "cancellation":
+                Assert.Same(cancellation, Assert.Single(host.Failures.Failures));
+                break;
+            default:
+                Assert.Empty(host.Failures.Failures);
+                break;
+        }
+    }
+
     [Fact]
     public void Another_loops_fault_that_the_method_lets_go_is_a_failure_of_this_one()
     {

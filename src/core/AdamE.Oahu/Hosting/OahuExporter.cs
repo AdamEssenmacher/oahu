@@ -648,43 +648,40 @@ public abstract class OahuExporter : IDisposable
         task.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(new RunningMethod(_loop, task, closing).Ended);
     }
 
-    // On the loop's thread. What awaiting the task throws is the failure. Once the screen's token is cancelled, for a
-    // method that takes it, a cancellation is not, and neither is a task that failed with cancellations only: the
-    // first exception that is not one is reported instead, so that a real failure is not hidden behind them.
+    // On the loop's thread. A failed task reports the first of its exceptions that is not a fault this loop already
+    // reported, which the method let go, and once the screen's token is cancelled, for a method that takes it, not a
+    // cancellation either: a real failure is not hidden behind them. One whose exceptions are all such reports
+    // nothing. Otherwise that first exception is what awaiting the task throws. A cancelled task reports what awaiting
+    // it throws, unless the token is cancelled.
     private static void ReportOutcome(OahuLoop loop, Task task, CancellationTokenSource? closing)
     {
         if (task.IsCompletedSuccessfully)
             return;
 
-        Exception? failure = null;
-        if (closing is { IsCancellationRequested: true })
+        var closed = closing is { IsCancellationRequested: true };
+        if (task.IsFaulted)
         {
-            if (task.IsFaulted)
+            foreach (var thrown in task.Exception!.InnerExceptions)
             {
-                foreach (var thrown in task.Exception!.InnerExceptions)
-                {
-                    if (thrown is not OperationCanceledException)
-                    {
-                        failure = thrown;
-                        break;
-                    }
-                }
+                if (loop.HasReported(thrown) || (closed && thrown is OperationCanceledException))
+                    continue;
+
+                loop.ReportFailure(thrown);
+                return;
             }
         }
-        else
+        else if (!closed)
         {
+            // Cancelled: what awaiting it throws, which is a cancellation of the runtime's, never a fault.
             try
             {
                 task.GetAwaiter().GetResult();
             }
             catch (Exception thrown)
             {
-                failure = thrown;
+                loop.ReportFailure(thrown);
             }
         }
-
-        if (failure is not null)
-            loop.ReportFailure(failure);
     }
 
     private Subscription Opening() =>

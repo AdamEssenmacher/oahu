@@ -691,6 +691,14 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
+    /// Whether this loop has reported <paramref name="exception"/> as a fault: raised it, or thrown it to the code
+    /// that broke a rule. Such an exception that a method lets go is not a failure. Any thread.
+    /// </summary>
+    /// <param name="exception">The exception.</param>
+    /// <returns><see langword="true"/> if this loop reported it as a fault.</returns>
+    internal bool HasReported(Exception exception) => _reported.TryGetValue(exception, out _);
+
+    /// <summary>
     /// Reports a failure to the failure sink, on the loop's thread. What the sink throws is a fault. An exception this
     /// loop has reported as a fault already, such as the one a thread check threw to a method that let it go, is not
     /// a failure too.
@@ -702,7 +710,7 @@ public sealed class OahuLoop : IDisposable
     internal void ReportFailure(Exception failure)
     {
         Debug.Assert(_dispatcher.IsOnThread, "A failure is observed on the loop's thread.");
-        if (_reported.TryGetValue(failure, out _))
+        if (HasReported(failure))
             return;
 
         try
