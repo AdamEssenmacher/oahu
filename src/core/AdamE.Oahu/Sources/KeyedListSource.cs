@@ -546,9 +546,14 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     {
         if ((uint)index >= (uint)count)
         {
+            // With the invariant culture, as every message of Oahu's is: a negative index is otherwise written with
+            // the sign of the thread's culture, which is the app's.
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
             throw NotValid(
                 position,
-                count == 0 ? $"the index is {index}, and the list has no rows" : $"the index {index} is not from 0 to {count - 1}");
+                count == 0
+                    ? string.Create(culture, $"the index is {index}, and the list has no rows")
+                    : string.Create(culture, $"the index {index} is not from 0 to {count - 1}"));
         }
     }
 

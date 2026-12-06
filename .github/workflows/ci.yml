@@ -71,6 +71,18 @@ jobs:
           DOTNET_TieredCompilation: 0
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Release --no-build
 
+      # A Release build compiles the core's assertions away. The core tests run under a Debug build too, so that an
+      # assertion that fails is seen. Each step runs whenever the build it needs succeeded, also after a failed step
+      # before it.
+      - name: Build the core tests for Debug
+        id: debug-build
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: dotnet build tests/core/AdamE.Oahu.Tests -c Debug --no-restore
+
+      - name: Test the core with the Debug build
+        if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
+        run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
+
   format-and-pack:
     name: Format and pack
     runs-on: ubuntu-latest
