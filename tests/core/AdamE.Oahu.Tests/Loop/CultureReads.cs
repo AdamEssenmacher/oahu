@@ -173,11 +173,12 @@ internal static class CultureReads
         return null;
     }
 
-    // An assembly made while the app runs is loaded from no folder, so it is not the runtime's.
+    // An assembly made while the app runs is loaded from no folder, so it is not the runtime's. It is told by being
+    // dynamic, before its location is read: the location of a dynamic assembly may throw rather than be empty.
     private static bool IsRuntimes(Assembly assembly) =>
         s_runtimes.GetOrAdd(
             assembly,
-            static assembly => string.Equals(
+            static assembly => !assembly.IsDynamic && string.Equals(
                 Path.GetDirectoryName(assembly.Location), s_runtimeDirectory, StringComparison.Ordinal));
 
     private static bool AnswersToString(MethodBase method) =>
@@ -302,8 +303,15 @@ internal sealed class WatchedCulture(string test, Assembly? oahu = null) : Cultu
         }
     }
 
+    // The runtime asks for a number or date format through this, and is handed the one the property above gives, which
+    // records the read: so a read is recorded once, by what was read. Anything else asked for is recorded here.
     public override object? GetFormat(Type? formatType)
     {
+        if (formatType == typeof(NumberFormatInfo))
+            return NumberFormat;
+        if (formatType == typeof(DateTimeFormatInfo))
+            return DateTimeFormat;
+
         CultureReads.Check("format", test, oahu);
         return base.GetFormat(formatType);
     }

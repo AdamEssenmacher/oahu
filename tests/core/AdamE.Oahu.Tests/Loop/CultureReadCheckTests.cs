@@ -29,6 +29,8 @@ public sealed class CultureReadCheckTests
         typeof(Hides).GetMethod(nameof(ToString), BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly)!
             .CreateDelegate<Func<Hides, string>>();
 
+    private static readonly Lazy<Func<int, string>> s_emitted = new(Emitted);
+
     private static readonly MethodInfo s_convertToString =
         typeof(Convert).GetMethod(nameof(Convert.ToString), [typeof(int)])!;
 
@@ -130,6 +132,10 @@ public sealed class CultureReadCheckTests
         "its module is in the tests' assembly, whatever its namespace is called")]
     [InlineData("a method of the runtime's", PassedOver, "its module is in an assembly of the runtime's folder")]
     [InlineData("a compiled expression", App, "it has no type, and its module is in an assembly made as the app runs")]
+    [InlineData(
+        "a method of an assembly emitted while the tests run",
+        App,
+        "its assembly is made as the app runs, with a type, and has no file")]
     [InlineData("a dynamic method owned by no type", App, "its module is in an assembly made as the app runs")]
     [InlineData("a dynamic method owned by a type of the tests", App, "it has no type, and its module is the tests'")]
     [InlineData("a dynamic method owned by a type of Oahu's", Oahu, "it has no type, and its module is Oahu's")]
@@ -190,6 +196,7 @@ public sealed class CultureReadCheckTests
                 Derived(-1, Systematic.App.Formats.WithTheCultureOfTheThread),
             "a method of the runtime's" => Derived(-1, (Func<int, string>)Convert.ToString),
             "a compiled expression" => Derived(-1, s_compiled.Compile()),
+            "a method of an assembly emitted while the tests run" => Derived(-1, s_emitted.Value),
             "a dynamic method owned by no type" => Derived(-1, Generated(owner: null)),
             "a dynamic method owned by a type of the tests" => Derived(-1, Generated(typeof(CultureReadCheckTests))),
             "a dynamic method owned by a type of Oahu's" => Derived(-1, Generated(typeof(OahuState))),
@@ -287,10 +294,9 @@ public sealed class CultureReadCheckTests
         Read(what);
         var found = CultureReads.Unwatch("a test that does not exist");
 
+        // Once, and as what was read: a number formatted is a read of the number format and not of a format besides.
         Assert.Same(before, CultureInfo.CurrentCulture);
-        Assert.Single(
-            found,
-            read => read == $"AdamE.Oahu.Tests.Loop.CultureReadCheckTests.Read read the culture's {what}");
+        Assert.Equal([$"AdamE.Oahu.Tests.Loop.CultureReadCheckTests.Read read the culture's {what}"], found);
         Assert.Empty(CultureReads.Take(TestContext.Current.Test!.UniqueID));
         Assert.Empty(CultureReads.Take("a test that does not exist"));
     }
@@ -611,6 +617,22 @@ public sealed class CultureReadCheckTests
         builder.Append((-1).ToString(CultureInfo.CurrentCulture)).ToString();
 
     // A method made as the app runs, which formats its argument with the thread's culture.
+    // A method of an assembly made while the tests run, as a mocking library makes one: its assembly has no file.
+    private static Func<int, string> Emitted()
+    {
+        var assembly = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("Emitted"), AssemblyBuilderAccess.Run);
+        var type = assembly.DefineDynamicModule("Emitted")
+            .DefineType("Formats", TypeAttributes.Public | TypeAttributes.Abstract | TypeAttributes.Sealed);
+        var method = type.DefineMethod(
+            "WithTheCultureOfTheThread", MethodAttributes.Public | MethodAttributes.Static, typeof(string), [typeof(int)]);
+        var code = method.GetILGenerator();
+        code.Emit(OpCodes.Ldarga_S, (byte)0);
+        code.Emit(OpCodes.Call, typeof(int).GetMethod(nameof(ToString), Type.EmptyTypes)!);
+        code.Emit(OpCodes.Callvirt, typeof(string).GetMethod(nameof(string.Trim), Type.EmptyTypes)!);
+        code.Emit(OpCodes.Ret);
+        return type.CreateType().GetMethod(method.Name)!.CreateDelegate<Func<int, string>>();
+    }
+
     private static Func<int, string> Generated(Type? owner)
     {
         var method = owner is null
@@ -630,8 +652,11 @@ public sealed class CultureReadCheckTests
         switch (what)
         {
             case "number format":
-            case "format":
                 Assert.Equal("-1", (-1).ToString(culture));
+                break;
+            case "format":
+                // Formatting with a provider asks it for a formatter of its own, which a culture does not have.
+                Assert.Equal("a", string.Format(culture, "{0}", "a"));
                 break;
             case "date format":
                 Assert.NotEmpty(DateTime.UnixEpoch.ToString(culture));
