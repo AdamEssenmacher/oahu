@@ -505,35 +505,35 @@ public sealed class CultureReadCheckTests
     public void A_read_made_as_its_test_ends_is_the_tests_or_late()
     {
         // As above, and the test ends while the reads are made: each read is taken during the test, taken at its end,
-        // or kept as late. The end is a moment, so the test ends many times.
+        // or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told the
+        // test has ended, and makes a few reads more, so each end comes while reads are being made.
         const string test = "a test that ends as its reads are made";
         const int ends = 200;
-        const int reads = 1_000;
+        const int readsAfterTheEnd = 10;
         const string afterTheEnd = ", for the test " + test + ", which had ended";
         var before = CultureInfo.CurrentCulture;
-        var keptAsLate = 0;
         for (var end = 0; end < ends; end++)
         {
             var taken = new HashSet<string>(StringComparer.Ordinal);
+            using var ended = new ManualResetEventSlim();
+            var made = 0;
             CultureReads.Watch(test, s_tests);
             CultureInfo.CurrentCulture = before;
-            var reader = new Thread(static () => MakesReads(test, reads));
+            var reader = new Thread(() => made = MakesReadsUntil(test, ended, readsAfterTheEnd));
             reader.Start();
-            while (taken.Count == 0 && reader.IsAlive)
+            while (taken.Count == 0)
                 taken.UnionWith(CultureReads.Take(test));
 
             taken.UnionWith(CultureReads.Unwatch(test));
+            ended.Set();
             reader.Join();
             var late = CultureReads.TakeLate(test);
-            keptAsLate += late.Count;
 
+            Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
             taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
-            Assert.Equal(reads, taken.Count);
+            Assert.Equal(made, taken.Count);
         }
-
-        // Some ends came while reads were still being made.
-        Assert.NotEqual(0, keptAsLate);
     }
 
     [Fact]
@@ -571,6 +571,21 @@ public sealed class CultureReadCheckTests
     {
         for (var read = 0; read < reads; read++)
             CultureReads.Check($"read {read}", test, s_tests);
+    }
+
+    // Makes reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns how
+    // many it made.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int MakesReadsUntil(string test, ManualResetEventSlim stop, int more)
+    {
+        var read = 0;
+        while (!stop.IsSet)
+            CultureReads.Check($"read {read++}", test, s_tests);
+
+        for (var last = read + more; read < last; read++)
+            CultureReads.Check($"read {read}", test, s_tests);
+
+        return read;
     }
 
     // Oahu calls the callback itself: no frame of the tests is between the derived state's and the callback's.
