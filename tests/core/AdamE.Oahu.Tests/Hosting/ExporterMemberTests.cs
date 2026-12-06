@@ -919,6 +919,51 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.FailFasts);
     }
 
+    // A task's exceptions when the first is passed over: the search past it builds Task.Exception, which reads the UI
+    // culture.
+    [Theory]
+    [InlineData("before the close", "fault")]
+    [InlineData("before the close", "fault, failure")]
+    [InlineData("after the close", "cancellation, failure")]
+    public void A_search_past_the_first_exception_stops_under_a_UI_culture_whose_name_cannot_be_read(
+        string when,
+        string exceptions)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+
+        // A fault's stack trace cannot be recorded under that culture, so the fault is made before it.
+        var fault = exceptions.StartsWith("fault", StringComparison.Ordinal)
+            ? Assert.IsType<OahuFaultException>(
+                Record.Exception(() => OtherThread.Run(() => screen.ViewModel.Count.Set(7))))
+            : null;
+        var faultsBefore = host.Sink.Faults.Count;
+        screen.ViewModel.RefreshTask = _ =>
+        {
+            if (when == "after the close")
+                screen.Exporter.Dispose();
+
+            var tasks = exceptions.Split(", ").Select(exception => exception switch
+            {
+                "fault" => Task.FromException(fault!),
+                "cancellation" => Task.FromException(new OperationCanceledException("Cancelled.")),
+                _ => Task.FromException(new IOException("The disk is full.")),
+            }).ToArray();
+
+            // Ended when the method returns, so it is observed inside the call, under that culture.
+            return tasks.Length == 1 ? tasks[0] : Task.WhenAll(tasks);
+        };
+
+        Assert.Null(UnnamedCulture.Run(() => screen.Exporter.Run(Refresh, NoValue)));
+
+        // The first is passed over, and the rest cannot be looked at: nothing more is reported, and what the culture
+        // threw is no fault and no failure.
+        Assert.Equal(faultsBefore, host.Sink.Faults.Count);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.FailFasts);
+    }
+
     [Fact]
     public void A_method_that_awaits_WhenAll_lets_go_only_its_first_exception()
     {
