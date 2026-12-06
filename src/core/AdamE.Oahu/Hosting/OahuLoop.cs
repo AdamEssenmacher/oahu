@@ -160,6 +160,9 @@ public sealed class OahuLoop : IDisposable
     // Cached, so that posting a turn allocates no delegate.
     private readonly Action _postedTurn;
 
+    // Cached, so that a worker's Dispose allocates nothing to ask the loop's thread to drop what it holds.
+    private readonly Action _postedDrop;
+
     // Stopped, Faulted and Disposed. Read and written on any thread, with Volatile and Interlocked.
     private int _state;
 
@@ -245,6 +248,7 @@ public sealed class OahuLoop : IDisposable
             _faultSink = faultSink;
             _failureSink = failureSink;
             _postedTurn = RunPostedTurn;
+            _postedDrop = RunPostedDrop;
             t_current = this;
         }
         finally
@@ -424,9 +428,27 @@ public sealed class OahuLoop : IDisposable
     /// </remarks>
     public void Dispose()
     {
-        Interlocked.Or(ref _state, Disposed);
+        var before = Interlocked.Or(ref _state, Disposed);
         if (ReferenceEquals(t_current, this))
+        {
             Unregister();
+            return;
+        }
+
+        // Off the loop's thread, which alone can drop what the loop holds: the first call asks that thread to, as a
+        // UI framework's shutdown is posted to its own thread. The loop has ended whatever the dispatcher does with
+        // the post, so a refusal or a throw changes nothing, and Dispose throws nothing for it.
+        if ((before & Disposed) != 0)
+            return;
+
+        try
+        {
+            _dispatcher.TryPost(_postedDrop);
+        }
+        catch (Exception)
+        {
+            // The dispatcher has stopped taking work: nothing more runs on the loop's thread for the loop to drop.
+        }
     }
 
     /// <summary>
@@ -495,11 +517,14 @@ public sealed class OahuLoop : IDisposable
     internal void Post(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        if (!TakesWork)
-            return;
+        if (TakesWork)
+            TryPostOrStop(() => RunPostedWork(action));
 
-        if (!TryPostOrStop(() => RunPostedWork(action)) && ReferenceEquals(t_current, this))
-            DropWork();
+        // On the loop's thread the end is checked last, after the dispatcher's TryPost, and on every way out: a worker
+        // may have ended the loop before this call, or during it, and a refusal stops it. A worker's call leaves the
+        // loop's state alone.
+        if (ReferenceEquals(t_current, this))
+            DropWorkIfEnded();
     }
 
     /// <summary>
@@ -980,18 +1005,33 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
+        // A loop that has ended drops what it holds here, even inside a run or value code: a nested run loop that
+        // reaches this turn is the loop's thread looking at the loop, and nothing it holds can be delivered any more.
+        _turnPosted = false;
+        if (DropWorkIfEnded())
+            return;
+
         // Not inside a run, which delivers what is queued itself, and not while value code runs, which only reads:
         // what is queued then waits for the end of the native call or the value code it is inside.
-        _turnPosted = false;
         if (_turnRunning || _valueCode)
             return;
-        if (!TakesWork)
+
+        RunTurn();
+    }
+
+    // The drop a worker's Dispose posts. It drops what the loop holds wherever the loop's thread is: inside a run, value
+    // code, a native call or the dispatcher's TryPost, since dropping delivers nothing. The thread's registration is
+    // cleared where it always is, at the next lookup or creation of a loop there. Off the loop's thread it is the fault
+    // of any posted work run there, and drops nothing.
+    private void RunPostedDrop()
+    {
+        if (!_dispatcher.IsOnThread)
         {
-            DropWork();
+            RaiseTraced(PostedWorkOffThreadMessage);
             return;
         }
 
-        RunTurn();
+        DropWork();
     }
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
