@@ -364,12 +364,14 @@ public sealed class LoopFaultTests
         Assert.StartsWith("   at " + typeof(LoopFaultTests).FullName + "." + nameof(ThrowAgain), parts[1], StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_fault_recorded_with_no_frames_has_no_trace_but_that_of_a_later_throw()
+    // Taking the frames failed, as for want of memory, so none are recorded; or a trace was taken that holds none.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_recorded_with_no_frames_has_no_trace_but_that_of_a_later_throw(bool emptyTrace)
     {
-        // As on NativeAOT with its stack trace data left out: the frames taken are none.
-        var none = new System.Diagnostics.StackTrace(skipFrames: 100_000, fNeedFileInfo: false);
-        Assert.Equal(0, none.FrameCount);
+        var none = emptyTrace ? new System.Diagnostics.StackTrace(skipFrames: 100_000, fNeedFileInfo: false) : null;
+        Assert.Equal(0, none?.FrameCount ?? 0);
         var fault = new OahuFaultException("A rule broken.", none);
 
         // No trace, as for an exception never thrown, and so none in its text either.

@@ -61,7 +61,9 @@ public sealed class OahuFaultException : InvalidOperationException
     /// Oahu records where a rule was broken without making its text, which reads the thread's UI culture, so that a
     /// culture that blocks or throws cannot keep the fault from the sink. The text is made when this is read. An
     /// exception that was then thrown again also has the trace of that throw, after the one recorded. Where no frames
-    /// were recorded, as on NativeAOT without its stack trace data, the trace is that of a later throw alone, or none.
+    /// were recorded, because taking them failed for want of memory, the trace is that of a later throw alone, or none.
+    /// On NativeAOT without its stack trace data the frames are still recorded, and the text names each by its address
+    /// in the module.
     /// </remarks>
     public override string? StackTrace
     {
