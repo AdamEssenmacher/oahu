@@ -2487,31 +2487,39 @@ public sealed class DerivedStateTests
         OnThread(512, () =>
         {
             using var host = new LoopHarness();
-            var first = new StateSource<int>(1);
+
+            // The base of the first input counts each time it is attached.
+            var first = new HandWrittenState<int>(1);
+            var attached = 0;
+            first.Subscribing = () => attached++;
             var second = new StateSource<int>(1);
             var shallow = DeepThroughOtherStates(first, levels: 250);
             var deep = DeepThroughOtherStates(second, TooDeepFor512Kb);
             var sum = OahuState.Derive(shallow, deep, static (x, y) => x + y);
 
-            // The first input does fit: watched alone on this stack, it works. Without that, the refusal below
-            // would come before anything was watched.
+            // The first input does fit: watched alone on this stack, it works.
             using (shallow.Subscribe(new RecordingObserver<int>()))
-                Assert.Equal(1, first.WatcherCount);
-            Assert.Equal(0, first.WatcherCount);
+                Assert.Equal(1, first.Observers);
+            Assert.Equal(0, first.Observers);
+            Assert.Equal(1, attached);
 
             Assert.Throws<InsufficientExecutionStackException>(() => sum.Subscribe(new RecordingObserver<int>()));
 
-            Assert.Equal(0, first.WatcherCount);
+            // The first input was attached before the second was refused, and that watch was released. Without the
+            // attachment, the refusal could have come before anything was watched, and nothing here would show it.
+            Assert.Equal(2, attached);
+            Assert.Equal(0, first.Observers);
             Assert.Equal(0, second.WatcherCount);
             Assert.Empty(host.Sink.Faults);
         });
     }
 
     // A depth whose watch cannot fit a 512 KiB stack, whatever code the runtime compiles for it and wherever the
-    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: each level
-    // calls the next through IOahuState<T>, and a method is not inlined into itself. A call that makes another takes
-    // at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000 bytes, and the whole
-    // stack is 524,288.
+    // runtime stops calling the stack safe. Watching a level is at least one call that is really made: a derived
+    // state's WatchInputs calls the next level's through its WatchInput delegate, StateWatch.Attach and
+    // IOahuWatchedState.TryWatch, and that cycle comes back to WatchInputs, so it cannot all be inlined. A call that
+    // makes another takes at least 16 bytes of stack on a 64-bit platform. So 50,000 levels take at least 800,000
+    // bytes, and the whole stack is 524,288.
     //
     // It is not a depth that was measured to be enough. 2,000 levels were, and fitted once the runtime had compiled
     // the watch a second time: a level took 496 bytes as first compiled and 193 after, where it was measured.
