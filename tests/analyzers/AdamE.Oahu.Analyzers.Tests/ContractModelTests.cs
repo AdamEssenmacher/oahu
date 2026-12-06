@@ -44,11 +44,11 @@ public sealed partial class ContractModelTests
         }
     }
 
-    // Every contract's native model is in one generated module, so two contracts of one native name cannot be generated
-    // together, and one type's name there is one type. A generator's tests generate every vector, so the set is held to
-    // what one app is: each contract has a native name of its own, and a type listed by two vectors has one line in both.
-    // Two names are one when they are equal ignoring letter case and underscores, as the contracts page says of a
-    // contract's names and of its types' names, and as the rules compare them.
+    // Every contract's native model is in one generated module, with the records, unions and enums the contracts use, so
+    // one name there is one type. A generator's tests generate every vector, so the set is held to what one app is: each
+    // contract has a native name of its own, a type listed by two vectors has one line in both, and no type has a
+    // contract's native name. Two names are one when they are equal ignoring letter case and underscores, as the
+    // contracts page says of a contract's names and of its types' names, and as the rules compare them.
     [Fact]
     public void The_vectors_can_be_generated_together()
     {
@@ -58,8 +58,8 @@ public sealed partial class ContractModelTests
             .ToArray();
 
         Assert.All(signatures, lines => Assert.StartsWith(Starts, lines[0], StringComparison.Ordinal));
-        var contracts = signatures.Select(lines => ContractNames.Key(lines[0][Starts.Length..]));
-        Assert.Equal(signatures.Length, contracts.Distinct(StringComparer.Ordinal).Count());
+        var contracts = signatures.Select(lines => ContractNames.Key(lines[0][Starts.Length..])).ToArray();
+        Assert.Equal(contracts.Length, contracts.Distinct(StringComparer.Ordinal).Count());
 
         var types = signatures.SelectMany(lines => lines.Where(line => line.StartsWith("type ", StringComparison.Ordinal)))
             .Distinct(StringComparer.Ordinal)
@@ -67,6 +67,7 @@ public sealed partial class ContractModelTests
             .ToArray();
         Assert.NotEmpty(types);
         Assert.Equal(types.Length, types.Distinct(StringComparer.Ordinal).Count());
+        Assert.Empty(contracts.Intersect(types, StringComparer.Ordinal));
     }
 
     [Theory]
