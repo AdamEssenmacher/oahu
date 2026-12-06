@@ -165,11 +165,12 @@ internal static class CultureReads
         return null;
     }
 
-    // An assembly made while the app runs is loaded from no folder, so it is not the runtime's.
+    // An assembly made while the app runs is loaded from no folder, so it is not the runtime's. It is told by being
+    // dynamic, before its location is read: the location of a dynamic assembly may throw rather than be empty.
     private static bool IsRuntimes(Assembly assembly) =>
         s_runtimes.GetOrAdd(
             assembly,
-            static assembly => string.Equals(
+            static assembly => !assembly.IsDynamic && string.Equals(
                 Path.GetDirectoryName(assembly.Location), s_runtimeDirectory, StringComparison.Ordinal));
 
     private static bool AnswersToString(MethodBase method) =>
@@ -179,10 +180,13 @@ internal static class CultureReads
         method.Name == nameof(ToString) && method.GetBaseDefinition().DeclaringType == typeof(object);
 
     // The method a record's ToString writes the members with. The compiler writes both, and marks what it wrote. An
-    // author may write either one in its place, and the compiler still writes the other. The ToString looked for has
-    // no type parameters: a type may also have a generic one, which takes no value either.
+    // author may write either one in its place, and the compiler still writes the other. The writer has no type
+    // parameters: a record has exactly one method of its name and parameter without them, and another of that name and
+    // parameter must have some. The ToString looked for has none either: a type may also have a generic one, which
+    // takes no value.
     private static bool IsMemberWriter(MethodInfo method) =>
         method.Name == "PrintMembers" &&
+        !method.IsGenericMethod &&
         method.GetParameters() is [{ ParameterType: var builder }] &&
         builder == typeof(StringBuilder) &&
         (IsCompilers(method) || IsCompilers(method.DeclaringType?.GetMethod(nameof(ToString), 0, Type.EmptyTypes)));
@@ -294,8 +298,15 @@ internal sealed class WatchedCulture(string test, Assembly? oahu = null) : Cultu
         }
     }
 
+    // The runtime asks for a number or date format through this, and is handed the one the property above gives, which
+    // records the read: so a read is recorded once, by what was read. Anything else asked for is recorded here.
     public override object? GetFormat(Type? formatType)
     {
+        if (formatType == typeof(NumberFormatInfo))
+            return NumberFormat;
+        if (formatType == typeof(DateTimeFormatInfo))
+            return DateTimeFormat;
+
         CultureReads.Check("format", test, oahu);
         return base.GetFormat(formatType);
     }
