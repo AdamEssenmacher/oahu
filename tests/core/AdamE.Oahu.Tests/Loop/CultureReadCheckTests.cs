@@ -418,12 +418,67 @@ public sealed class CultureReadCheckTests
     }
 
     [Fact]
+    public void A_read_made_after_its_test_ended_is_kept_for_the_end_of_the_run()
+    {
+        // The tests' own assembly stands in for Oahu's, and a test that does not exist for one that has ended.
+        const string ended = "a test that has ended";
+        var before = CultureInfo.CurrentCulture;
+        CultureReads.Watch(ended, s_tests);
+        var outlived = CultureInfo.CurrentCulture;
+        Assert.Empty(CultureReads.Unwatch(ended));
+
+        // A thread that outlived the test still carries its culture. Twice: a late read is kept once.
+        CultureInfo.CurrentCulture = outlived;
+        try
+        {
+            Assert.Equal("-1", Formats(-1));
+            Assert.Equal("-1", Formats(-1));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = before;
+        }
+
+        Assert.Empty(CultureReads.Take(ended));
+        var late = CultureReads.TakeLate(ended);
+        Assert.All(
+            late,
+            static read => Assert.EndsWith(
+                ", for the test a test that has ended, which had ended",
+                read,
+                StringComparison.Ordinal));
+        Assert.Single(
+            late,
+            static read => read.StartsWith(
+                "AdamE.Oahu.Tests.Loop.CultureReadCheckTests.Formats read the culture's number format,",
+                StringComparison.Ordinal));
+        Assert.Empty(CultureReads.TakeLate(ended));
+    }
+
+    [Fact]
+    public void The_run_fails_at_its_end_when_a_read_was_late()
+    {
+        LateCultureReads.End([]);
+
+        const string late = "Oahu's method read the culture's number format, for the test 1, which had ended";
+        var failure = Record.Exception(() => LateCultureReads.End([late]));
+
+        Assert.NotNull(failure);
+        Assert.Contains(late, failure.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_check_runs_at_the_end_of_every_test_of_the_assembly()
     {
         // That xUnit runs an assembly's attribute around each test is shown by the tests above, which find themselves
         // watched, and by the change that added the check: with the check alone, the tests that reached a read of
         // Oahu's failed, and none of them was written for it.
         Assert.Single(s_tests.GetCustomAttributes<OahuReadsNoCultureAttribute>());
+
+        // And the reads made after a test ended are failed at the end of the run.
+        Assert.Single(
+            s_tests.GetCustomAttributes<AssemblyFixtureAttribute>(),
+            static fixture => fixture.AssemblyFixtureType == typeof(LateCultureReads));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
