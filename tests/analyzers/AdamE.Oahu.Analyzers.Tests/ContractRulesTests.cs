@@ -83,6 +83,7 @@ public sealed class ContractRulesTests
     public static TheoryData<string, string, string, string[]> Broken => new()
     {
         { "a generic contract", "public interface IScreen", "public interface IScreen<T>", ["OAHU004 IScreen"] },
+        { "a contract nested in a generic type", "namespace Shapes;", "namespace Shapes;\npublic static class Outer<T> { [OahuContract] public interface IInner { IOahuState<int> Count { get; } } }", ["OAHU004 IInner"] },
         { "a contract nested in a private type", "namespace Shapes;", "namespace Shapes;\npublic static class Holder { [OahuContract] private interface IHidden { IOahuState<int> Count { get; } } }", ["OAHU005 IHidden"] },
         { "a file-local contract", "public interface IScreen", "file interface IScreen", ["OAHU005 IScreen"] },
         { "a contract nested in a file-local type", "namespace Shapes;", "namespace Shapes;\nfile static class Holder { [OahuContract] internal interface IInner { IOahuState<int> Count { get; } } }", ["OAHU005 IInner"] },
@@ -101,6 +102,7 @@ public sealed class ContractRulesTests
         { "a virtual operator", "void Save();", "static virtual IScreen operator -(IScreen left, IScreen right) => left;\n    void Save();", ["OAHU008 -"] },
         { "an operator with a body", "void Save();", "static bool operator !(IScreen screen) => false;\n    void Save();", ["OAHU008 !"] },
         { "a static constructor", "void Save();", "static IScreen() { }\n    void Save();", ["OAHU008 IScreen"] },
+        { "a static property that is not a stream", "void Save();", "static abstract string Shown { get; }\n    void Save();", ["OAHU008 Shown"] },
         { "a static field with an initializer", "void Save();", "static int Most = 3;\n    void Save();", ["OAHU008 Most"] },
         { "a constant", "void Save();", "const int Most = 3;\n    void Save();", ["OAHU008 Most"] },
         { "a static method", "void Save();", "static void Make() { }\n    void Save();", ["OAHU008 Make"] },
@@ -166,6 +168,7 @@ public sealed class ContractRulesTests
         { "an enum declared in a generic type", "public sealed record Query(string Text);", "public sealed record Query(string Text, Outer<int>.Mode Mode);\npublic static class Outer<T> { public enum Mode { One } }", ["OAHU023 Mode"] },
         { "an enum declared in a generic type, over two type arguments", "public sealed record Query(string Text);", "public sealed record Query(string Text, Outer<int>.Mode One, Outer<string>.Mode Two);\npublic static class Outer<T> { public enum Mode { A } }", ["OAHU023 One", "OAHU023 Two"] },
         { "a record declared in a generic type, over two type arguments", "public sealed record Query(string Text);", "public sealed record Query(string Text, Outer<int>.Inner One, Outer<string>.Inner Two);\npublic static class Outer<T> { public sealed record Inner(int Count); }", ["OAHU023 One", "OAHU023 Two"] },
+        { "a generic case", "public sealed record Query(string Text);", "public sealed record Query(string Text, Result Outcome);\npublic abstract record Result { public sealed record Done<T>(int Count) : Result; }", ["OAHU023 Done"] },
         { "a framework struct with a Deconstruct", "IOahuState<string> Title { get; }", "IOahuState<DateOnly> Title { get; }", ["OAHU019 Title"] },
         { "a type with the contract's native name, and a second type of that name", "public sealed record Query(string Text);", "public sealed record Query(string Text, Screen One, SCREEN Two);\npublic sealed record Screen(int Count);\npublic enum SCREEN { One }", ["OAHU022 query", "OAHU022 query"] },
     };

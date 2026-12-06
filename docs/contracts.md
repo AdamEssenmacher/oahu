@@ -20,7 +20,7 @@ A member is a [method](#methods) of the contract, or the edit of an [editable va
 
 ### The contract interface
 
-- **Not generic.** A contract has no type parameters. Declare one contract for each concrete type.
+- **Not generic.** A contract has no type parameters, and is not declared in a generic type. Declare one contract for each concrete type.
 - **Accessible.** The interface is `public` or `internal`, and so is every type it is nested in, so that the code Oahu generates in the contract's assembly can use it. None of them is `file`-local: generated code is in a file of its own.
 - **No nested types.** A contract declares no type inside it, not even a record it uses. Declare its records, unions and enums beside it.
 - **One declaration.** A contract is not `partial` and extends no interface, as [What is not allowed](#what-is-not-allowed) says.
