@@ -154,6 +154,10 @@ public sealed class CultureReadCheckTests
         PassedOver,
         "the compiler wrote the ToString of the record the member writer is in")]
     [InlineData(
+        "a record whose author wrote the member writer and a generic ToString",
+        PassedOver,
+        "the compiler wrote the ToString that takes no type, which is the one the record's text is asked of")]
+    [InlineData(
         "a record whose author wrote ToString",
         PassedOver,
         "the compiler wrote the member writer, and the author's ToString is an override")]
@@ -165,6 +169,10 @@ public sealed class CultureReadCheckTests
         "a method of the member writer's name and parameter in a class that is no record",
         App,
         "the compiler wrote neither it nor the ToString of its class")]
+    [InlineData(
+        "a method of the member writer's name and parameter in a class with a generic ToString too",
+        App,
+        "the compiler wrote neither it nor either ToString of its class")]
     [InlineData(
         "a static method of the member writer's name and parameter, given as the callback",
         App,
@@ -193,10 +201,14 @@ public sealed class CultureReadCheckTests
             "a record struct" => Printed(new WrittenStruct(-1)),
             "a record whose author wrote the member writer" => Printed(new WriterByHand(-1)),
             "a record struct whose author wrote the member writer" => Printed(new WriterByHandStruct(-1)),
+            "a record whose author wrote the member writer and a generic ToString" =>
+                Printed(new WriterByHandWithGenericText(-1)),
             "a record whose author wrote ToString" => Printed(new TextByHand(-1)),
             "a method of the member writer's name in a record, taking something else" => Printed(new Helped(-1)),
             "a method of the member writer's name and parameter in a class that is no record" =>
                 Printed(new NoRecord(-1)),
+            "a method of the member writer's name and parameter in a class with a generic ToString too" =>
+                Printed(new NoRecordWithGenericText(-1)),
             "a static method of the member writer's name and parameter, given as the callback" =>
                 Derived(new StringBuilder(), PrintMembers),
             _ => throw new ArgumentException($"No frame is known as {frame}.", nameof(frame)),
@@ -585,6 +597,38 @@ public sealed class CultureReadCheckTests
             PrintMembers(text);
             return text.ToString();
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(value.ToString(CultureInfo.CurrentCulture));
+            return builder.Length > 0;
+        }
+    }
+
+    // A record whose member writer is its author's, beside a ToString that takes a type and no value.
+    private sealed record WriterByHandWithGenericText(int Value)
+    {
+        public string ToString<T>() => $"{typeof(T).Name} {Value}";
+
+        private bool PrintMembers(StringBuilder builder)
+        {
+            builder.Append(Value.ToString(CultureInfo.CurrentCulture));
+            return true;
+        }
+    }
+
+    // NoRecord, beside a ToString that takes a type and no value.
+    private sealed class NoRecordWithGenericText(int value)
+    {
+        public override string ToString()
+        {
+            var text = new StringBuilder();
+            PrintMembers(text);
+            return text.ToString();
+        }
+
+        public string ToString<T>() => $"{typeof(T).Name} {value}";
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private bool PrintMembers(StringBuilder builder)
