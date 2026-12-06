@@ -611,6 +611,13 @@ internal sealed class ContractModelBuilder
             "double, a string, a DateTimeOffset, a TimeSpan, an OahuColor, an enum, a record, a union, an OahuList<T> of " +
             "values, or a nullable value of one of them.");
 
+    // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
+    // declared in a generic type generic, and that is what both branches ask.
+    private void NotGeneric(INamedTypeSymbol type, ISymbol where) =>
+        Problem(ContractRules.NotGenericValues, where,
+            $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
+            "an enum are neither: declare one for each type.");
+
     // The name of an enum, a record or a union, which is read and listed the first time it is reached; or null after
     // reporting why the type is none of them.
     private string? Named(INamedTypeSymbol type, ISymbol where)
@@ -620,9 +627,23 @@ internal sealed class ContractModelBuilder
 
         NamedKind kind;
         if (type.TypeKind == TypeKind.Enum)
-            kind = NamedKind.Enum;
-        else if (!type.IsGenericType && _values.IsRecord(type, _cancellationToken))
         {
+            if (type.IsGenericType)
+            {
+                NotGeneric(type, where);
+                return null;
+            }
+
+            kind = NamedKind.Enum;
+        }
+        else if (_values.IsRecord(type, _cancellationToken))
+        {
+            if (type.IsGenericType)
+            {
+                NotGeneric(type, where);
+                return null;
+            }
+
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.
             if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
