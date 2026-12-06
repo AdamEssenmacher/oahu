@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.Globalization;
 using AdamE.Oahu.Wire;
 
@@ -325,9 +327,14 @@ public abstract class OahuExporter : IDisposable
     /// <see cref="SynchronizationContext"/> on this thread, another context perhaps on a thread of its own. WinUI's
     /// <c>DispatcherQueueSynchronizationContext</c> does not support <c>Send</c> and throws
     /// <see cref="NotSupportedException"/>, so there such a callback does not run, and this reports that exception as a
-    /// failure; .NET calls <c>Send</c> even for a callback registered on this thread. A callback on this token never
-    /// needs <c>useSynchronizationContext</c>: the token is cancelled on the UI thread, so it can only move the
-    /// callback off that thread or, on WinUI, stop it from running.
+    /// failure; .NET calls <c>Send</c> even for a callback registered on this thread. A callback that needs the UI
+    /// thread never needs <c>useSynchronizationContext</c>: the token is cancelled on the UI thread, so the default
+    /// registration runs it there, and registering with a context can only move it off that thread or, on WinUI, stop
+    /// it from running. A callback that must run on another thread, such as one releasing what that thread owns, can
+    /// register with that thread's context, if the context supports <c>Send</c>. This is for a callback registered
+    /// before this is called. One registered after it, on the token already cancelled, runs at once inside
+    /// <see cref="CancellationToken.Register(Action, bool)"/>, on the thread that registers it, and not through any
+    /// context; what it throws comes out of <c>Register</c>, and is not reported here.
     /// </para>
     /// <para>
     /// What a callback registered on the token throws is a failure, as it is when a method throws: every callback
@@ -951,29 +958,69 @@ public abstract class OahuExporter : IDisposable
             return;
 
         var closed = closing is { IsCancellationRequested: true };
-        if (task.IsFaulted)
+        if (task.IsCanceled)
         {
-            foreach (var thrown in task.Exception!.InnerExceptions)
-            {
-                if (loop.HasReported(thrown) || (closed && thrown is OperationCanceledException))
-                    continue;
+            // What awaiting it throws, which is a cancellation of the runtime's, never a fault. For a task that holds
+            // no exception of its own, as Task.FromCanceled makes, the runtime builds that exception, and its message
+            // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. That
+            // is #234's case.
+            if (!closed)
+                loop.ReportFailure(Thrown(task));
 
-                loop.ReportFailure(thrown);
+            return;
+        }
+
+        // Faulted. What awaiting it throws is its first exception, and nothing is built to throw it. Task.Exception
+        // builds an AggregateException, whose message reads the UI culture, so the rest are looked at only when the
+        // first is passed over: a faulted task whose first exception is an ordinary failure has it reported whatever
+        // the app's UI culture does.
+        var first = Thrown(task);
+        if (!PassedOver(loop, first, closed))
+        {
+            loop.ReportFailure(first);
+            return;
+        }
+
+        // No public API gives the rest without building the AggregateException. If the UI culture throws as it is
+        // built, the search stops: what is after the first is not reported, and neither is what the culture threw,
+        // which is no failure of the method's.
+        ReadOnlyCollection<Exception> exceptions;
+        try
+        {
+            exceptions = task.Exception!.InnerExceptions;
+        }
+        catch (Exception)
+        {
+            return;
+        }
+
+        for (var i = 1; i < exceptions.Count; i++)
+        {
+            if (!PassedOver(loop, exceptions[i], closed))
+            {
+                loop.ReportFailure(exceptions[i]);
                 return;
             }
         }
-        else if (!closed)
+    }
+
+    // A fault this loop already reported, which the method let go, and a cancellation after the close.
+    private static bool PassedOver(OahuLoop loop, Exception thrown, bool closed) =>
+        loop.HasReported(thrown) || (closed && thrown is OperationCanceledException);
+
+    // What awaiting a task that has ended and not succeeded throws.
+    private static Exception Thrown(Task task)
+    {
+        try
         {
-            // Cancelled: what awaiting it throws, which is a cancellation of the runtime's, never a fault.
-            try
-            {
-                task.GetAwaiter().GetResult();
-            }
-            catch (Exception thrown)
-            {
-                loop.ReportFailure(thrown);
-            }
+            task.GetAwaiter().GetResult();
         }
+        catch (Exception thrown)
+        {
+            return thrown;
+        }
+
+        throw new UnreachableException();
     }
 
     private Subscription Opening() =>
