@@ -456,6 +456,69 @@ public sealed class CultureReadCheckTests
     }
 
     [Fact]
+    public void A_read_made_as_the_test_takes_its_reads_is_taken_then_or_later()
+    {
+        // The tests' own assembly stands in for Oahu's, and a test that does not exist for the one being run. Another
+        // thread makes reads, each of its own, while this one takes them as they come.
+        const string test = "a test that takes its reads as they are made";
+        const int reads = 200_000;
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        var before = CultureInfo.CurrentCulture;
+        CultureReads.Watch(test, s_tests);
+        try
+        {
+            var reader = new Thread(static () => MakesReads(test, reads));
+            reader.Start();
+            while (reader.IsAlive)
+                taken.UnionWith(CultureReads.Take(test));
+
+            reader.Join();
+        }
+        finally
+        {
+            taken.UnionWith(CultureReads.Unwatch(test));
+            CultureInfo.CurrentCulture = before;
+        }
+
+        Assert.Equal(reads, taken.Count);
+    }
+
+    [Fact]
+    public void A_read_made_as_its_test_ends_is_the_tests_or_late()
+    {
+        // As above, and the test ends while the reads are made: each read is taken during the test, taken at its end,
+        // or kept as late. The end is a moment, so the test ends many times.
+        const string test = "a test that ends as its reads are made";
+        const int ends = 200;
+        const int reads = 1_000;
+        const string afterTheEnd = ", for the test " + test + ", which had ended";
+        var before = CultureInfo.CurrentCulture;
+        var keptAsLate = 0;
+        for (var end = 0; end < ends; end++)
+        {
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            CultureReads.Watch(test, s_tests);
+            CultureInfo.CurrentCulture = before;
+            var reader = new Thread(static () => MakesReads(test, reads));
+            reader.Start();
+            while (taken.Count == 0 && reader.IsAlive)
+                taken.UnionWith(CultureReads.Take(test));
+
+            taken.UnionWith(CultureReads.Unwatch(test));
+            reader.Join();
+            var late = CultureReads.TakeLate(test);
+            keptAsLate += late.Count;
+
+            Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
+            taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
+            Assert.Equal(reads, taken.Count);
+        }
+
+        // Some ends came while reads were still being made.
+        Assert.NotEqual(0, keptAsLate);
+    }
+
+    [Fact]
     public void The_run_fails_at_its_end_when_a_read_was_late()
     {
         LateCultureReads.End([]);
@@ -483,6 +546,14 @@ public sealed class CultureReadCheckTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
+
+    // Makes reads numbered from 0, each of its own, for the test.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void MakesReads(string test, int reads)
+    {
+        for (var read = 0; read < reads; read++)
+            CultureReads.Check($"read {read}", test, s_tests);
+    }
 
     // Oahu calls the callback itself: no frame of the tests is between the derived state's and the callback's.
     private static string Derived<T>(T value, Func<T, string> callback)
