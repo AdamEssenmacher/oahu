@@ -37,8 +37,11 @@ internal sealed partial class ContractModelBuilder
 
         // The types of each name, each once with the first contract that uses it, in order of the types' names and then
         // of that contract's. Grouped and ordered once here, so that each use only skips the types of its own contract.
+        // A type with its own contract's native name is OAHU022 there, and that use is not compared again, on either
+        // side: the type is still compared through any other contract that uses it.
         var named = ordered
-            .SelectMany(contract => contract.Types.Select(type => (Type: type.Type, Contract: contract.Name)))
+            .SelectMany(contract => contract.Types.Where(type => !OwnNative(contract.Contract, type.Type))
+                .Select(type => (Type: type.Type, Contract: contract.Name)))
             .GroupBy(use => use.Type, SymbolEqualityComparer.Default)
             .Select(uses => (Type: (INamedTypeSymbol)uses.Key!, Display: uses.Key!.ToDisplayString(), uses.First().Contract))
             .GroupBy(type => ContractNames.Key(type.Type.Name), StringComparer.Ordinal)
@@ -72,7 +75,8 @@ internal sealed partial class ContractModelBuilder
                     []));
             }
 
-            var mine = new HashSet<INamedTypeSymbol>(types.Select(type => type.Type), SymbolEqualityComparer.Default);
+            var mine = new HashSet<INamedTypeSymbol>(
+                types.Where(type => !OwnNative(contract, type.Type)).Select(type => type.Type), SymbolEqualityComparer.Default);
             var mineOfName = mine.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
             foreach (var (type, use) in types)
@@ -122,6 +126,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         static bool Is(INamedTypeSymbol one, INamedTypeSymbol other) => SymbolEqualityComparer.Default.Equals(one, other);
+
+        static bool OwnNative(INamedTypeSymbol contract, INamedTypeSymbol type) =>
+            ContractNames.Key(type.Name) == ContractNames.Key(NativeName(contract.Name));
 
         static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
     }
@@ -176,21 +183,23 @@ internal sealed partial class ContractModelBuilder
         var named = new Dictionary<string, INamedTypeSymbol>();
         foreach (var @case in cases)
         {
-            if (@case.Name == union.Name || positional.Any(field => field.Name == @case.Name))
+            var key = ContractNames.Key(@case.Name);
+            if (@case.Name == union.Name)
             {
                 _unknown = true;
-                continue;
             }
-
-            var key = ContractNames.Key(@case.Name);
-            if (key == ContractNames.Key(union.Name))
+            else if (key == ContractNames.Key(union.Name))
             {
                 Problem(ContractRules.CaseNames, @case,
                     $"Case {union.Name}.{@case.Name} has its union's name, compared ignoring letter case and underscores. " +
                     "Native code writes both in its own casing: rename the case.");
             }
 
-            if (fields.Contains(key))
+            if (positional.Any(field => field.Name == @case.Name))
+            {
+                _unknown = true;
+            }
+            else if (fields.Contains(key))
             {
                 Problem(ContractRules.CaseNames, @case,
                     $"Case {union.Name}.{@case.Name} has the name of a field of {union.Name}, compared ignoring letter case " +

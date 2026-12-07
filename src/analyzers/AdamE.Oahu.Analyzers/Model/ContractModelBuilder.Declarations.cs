@@ -98,18 +98,12 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Each member is compared with the first one before it of each number and of each name. A member of a name
-        // already declared is the compiler's.
+        // already declared is the compiler's, and only its name is not compared: its number is its own.
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
         var declared = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in members)
         {
-            if (!declared.Add(member.Name))
-            {
-                _unknown = true;
-                continue;
-            }
-
             var key = ContractNames.Key(member.Name);
             if (numbers.TryGetValue(member.ConstantValue!, out var sameNumber))
             {
@@ -118,7 +112,11 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (names.TryGetValue(key, out var sameName))
+            if (!declared.Add(member.Name))
+            {
+                _unknown = true;
+            }
+            else if (names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -538,15 +536,12 @@ internal sealed partial class ContractModelBuilder
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
-        // A case with the exact name of its union's field is the compiler's to report, and could take no parameter of
-        // its own name: renaming it is the fix for both.
+        // A case with the exact name of its union's field is the compiler's to report, and can take no parameter of its
+        // own name: that one parameter is not asked of it, and the others are.
         if (unionPositional.Any(parameter => parameter.Name == @case.Name))
-        {
             _unknown = true;
-            return;
-        }
 
-        foreach (var parameter in unionPositional)
+        foreach (var parameter in unionPositional.Where(parameter => parameter.Name != @case.Name))
         {
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
             {
@@ -591,7 +586,7 @@ internal sealed partial class ContractModelBuilder
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
             var passes = passed is not null && passed.Length == names.Length &&
                 new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
-                passed.All(each =>
+                passed.All(each => each.To == @case.Name ||
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&
                     each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
@@ -599,14 +594,15 @@ internal sealed partial class ContractModelBuilder
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
-                    $"name, unchanged: ({string.Join(", ", names)}).");
+                    $"name, unchanged: ({string.Join(", ", names.Where(name => name != @case.Name))}).");
             }
         }
     }
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
-    // what its annotation would be is not known.
+    // what its annotation would be is not known. An unknown type is not compared at all: it is taken to be the other.
     private static bool SameType(ITypeSymbol one, ITypeSymbol other) =>
+        IsUnknown(one) || IsUnknown(other) ? true :
         Oblivious(one) || Oblivious(other)
             ? SymbolEqualityComparer.Default.Equals(one, other)
             : SymbolEqualityComparer.IncludeNullability.Equals(one, other);
