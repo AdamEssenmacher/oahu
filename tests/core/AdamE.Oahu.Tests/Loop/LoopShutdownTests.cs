@@ -164,6 +164,90 @@ public sealed class LoopShutdownTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // A worker whose post the dispatcher refuses stops the loop, and a stop posts no drop. A lookup of the thread's loop
+    // finds it ended, returns it, and drops what it holds.
+    [Fact]
+    public void A_lookup_of_the_threads_loop_after_a_worker_stopped_it_drops_what_the_loop_holds()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var entry = new DroppingEntry();
+        host.Loop.Enqueue(entry);
+        host.Dispatcher.Mode = PostMode.Refuses;
+
+        OtherThread.Run(() => host.Loop.Post(() => _log.Add("posted")));
+
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(1, entry.Drops);
+        Assert.Empty(_log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    // A fault a worker raises is reported on the worker, which drops nothing of the loop's, and a fault posts no drop. A
+    // lookup of the thread's loop finds it ended, returns it, and drops what it holds.
+    [Fact]
+    public void A_lookup_of_the_threads_loop_after_a_worker_faulted_it_drops_what_the_loop_holds()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var entry = new DroppingEntry();
+        host.Loop.Enqueue(entry);
+
+        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Elsewhere.")));
+        host.Sink.TakeEnd();
+
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(1, entry.Drops);
+        Assert.Equal(0, host.Sink.EndsLeft);
+    }
+
+    // A lookup of the thread's loop after a worker disposed it, before the drop the worker posted has run, finds no
+    // loop, and drops what the loop holds as it clears the thread's registration.
+    [Fact]
+    public void A_lookup_of_the_threads_loop_after_a_worker_disposed_it_and_before_its_drop_runs_drops_what_the_loop_holds()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var entry = new DroppingEntry();
+        host.Loop.Enqueue(entry);
+
+        OtherThread.Run(host.Dispose);
+
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+        Assert.Equal(1, holding.HeldCount);
+        Assert.Equal(1, host.Loop.QueuedCount);
+
+        Assert.Null(OahuLoop.ForCurrentThread);
+
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(1, entry.Drops);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, entry.Runs);
+        Assert.Equal(1, entry.Drops);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // A bound source's operation looks for the end when it checks its thread, before the app's code it calls. A worker
     // that ends the loop inside that code, here a value's equality that finds the value unchanged, is not seen when the
     // set returns, and is seen when the drop it posted runs.

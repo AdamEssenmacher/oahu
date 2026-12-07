@@ -261,15 +261,22 @@ public sealed class OahuLoop : IDisposable
     /// <summary>
     /// The loop of the calling thread, or <see langword="null"/> when the thread has none. A loop that was disposed,
     /// even from another thread, is none, and its registration is cleared. A stopped or faulted loop that is not
-    /// disposed is still the thread's loop, and drops what it is given.
+    /// disposed is still the thread's loop, and drops what it is given. A lookup that finds the loop ended in any way
+    /// drops what it holds, as the loop's own places do: a stopped loop gets no posted drop.
     /// </summary>
     internal static OahuLoop? ForCurrentThread
     {
         get
         {
             var loop = t_current;
-            if (loop is null || !loop.Is(Disposed))
+            if (loop is null)
+                return null;
+
+            if (!loop.Is(Disposed))
+            {
+                loop.DropWorkIfEnded();
                 return loop;
+            }
 
             loop.Unregister();
             return null;
