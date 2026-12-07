@@ -56,7 +56,16 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (kind != NamedKind.Enum && IsKeyed(type))
+        {
             CheckRow(type);
+        }
+        else if (kind == NamedKind.Union)
+        {
+            // A case is a record, so a case that implements IOahuKeyed when its union does not is a row of its own. The
+            // cases of a keyed union are its union's row, and CheckRow reads them there.
+            foreach (var @case in ContractValues.UnionCases(type).Where(@case => IsKeyed(@case)))
+                CheckRow(@case);
+        }
     }
 
     // Generated code is in the contract's assembly, in a file of its own.
@@ -558,10 +567,16 @@ internal sealed partial class ContractModelBuilder
     {
         if (typed.FirstOrDefault(member => Oblivious(member.Type)) is { Member: { } member })
         {
+            // A type of another assembly is not the contract's author's to change here: its own project enables them.
             Problem(ContractRules.NullableReferenceTypes, declared,
-                $"Nullable reference types are not enabled where {declared.Name} is declared: the type of {member.Name} has " +
-                "no nullable annotation. Enable them, with <Nullable>enable</Nullable> or #nullable enable, so that a type " +
-                "without ? is a value that is never null.");
+                declared is INamedTypeSymbol type && !_values.Declares(type)
+                    ? $"{declared.Name}'s assembly was compiled without nullable reference types: the type of {member.Name} " +
+                      "has no nullable annotation. Enable them in the project that " +
+                      $"builds {type.ContainingAssembly.Name}, with <Nullable>enable</Nullable> or #nullable enable, so that a " +
+                      "type without ? is a value that is never null."
+                    : $"Nullable reference types are not enabled where {declared.Name} is declared: the type of {member.Name} has " +
+                      "no nullable annotation. Enable them, with <Nullable>enable</Nullable> or #nullable enable, so that a type " +
+                      "without ? is a value that is never null.");
         }
     }
 

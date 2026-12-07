@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -98,6 +99,8 @@ public sealed class ValueGraphTests
         { "a row with a field named Id that no keyed list uses", [Stream, Stream + "\n    IOahuState<Entry> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Id) : IOahuKeyed;"], ["OAHU037 Id"] },
         { "a row in a field that implements its key otherwise", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Entry Entry);\n\npublic sealed record Entry(string Key, string Text) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row with no Key parameter that a method takes", [Stream, Stream + "\n    void Pick(Choice choice);", Types, Types + "\n\npublic abstract record Choice : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record One(int N) : Choice;\n}"], ["OAHU037 Choice"] },
+        { "a keyed case of a union that is not keyed, with a field named Id and its key implemented otherwise", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(string Key, int Id) : Choice, IOahuKeyed\n    {\n        string IOahuKeyed.Key => \"x\";\n    }\n\n    public sealed record Two(int N) : Choice;\n}"], ["OAHU037 Id", "OAHU037 Key"] },
+        { "a keyed case of a union that is not keyed, with no Key parameter", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(int N) : Choice, IOahuKeyed\n    {\n        public string Key => \"x\";\n    }\n}"], ["OAHU037 One"] },
         { "a row that no keyed list uses and may be null there, which keeps the rules", [Stream, Stream + "\n    IOahuState<Entry?> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Count) : IOahuKeyed;"], [] },
         { "a contract declared without nullable annotations", ["[OahuContract]", "#nullable disable\n[OahuContract]", "\npublic abstract record Tree", "#nullable restore\n\npublic abstract record Tree"], ["OAHU038 IScreen"] },
         { "a record declared without nullable annotations", ["public sealed record TaskRow(", "#nullable disable\npublic sealed record TaskRow(", "\npublic abstract record BoardRow", "#nullable restore\n\npublic abstract record BoardRow"], ["OAHU038 TaskRow"] },
@@ -372,6 +375,11 @@ public sealed class ValueGraphTests
 
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal(expected, diagnostic.Id);
+        Assert.StartsWith(
+            "Referenced.Value, in Values: Value's assembly was compiled without nullable reference types: the type of " +
+            "Name has no nullable annotation. Enable them in the project that builds Values,",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
         Assert.Equal(
             "Value",
             diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
