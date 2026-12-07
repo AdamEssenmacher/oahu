@@ -458,56 +458,72 @@ public sealed class DeliveryTurnTests
         Assert.Equal([new ListOp<Row>.Clear(), new ListOp<Row>.Insert(0, row)], Assert.Single(listObserver.Values));
     }
 
-    // Raising the limit's fault records its stack trace first, and on CoreCLR that reads the UI culture, which is the
-    // app's code. When that throws, the subscribe throws it to its caller, who gets no subscription to dispose.
+    // Nothing of Oahu's throws as a replay reaches the delivery limit: the limit's fault is raised, and raising it throws
+    // nothing. Want of memory still can, in the replay or in the fault, and the caller then gets no subscription to
+    // dispose. No test can run out of memory where it chooses, so this one stands in for it as the others do: the sink
+    // throws as it handles the limit's fault, and the end of the process, which does not return outside the tests,
+    // throws too. That leaves the subscribe.
     [Theory]
     [InlineData("a state source")]
     [InlineData("a derived state")]
     [InlineData("a keyed list")]
-    public void A_subscribe_that_throws_as_its_replay_reaches_the_delivery_limit_leaves_nothing_subscribed(string source)
+    public void A_subscribe_that_an_exception_leaves_as_its_replay_reaches_the_delivery_limit_leaves_nothing_subscribed(
+        string source)
     {
         using var host = new LoopHarness();
         QueueEventBurst(new CountingObserver<int>());
         var state = new StateSource<int>(42);
         var doubled = OahuState.Derive(state, value => value * 2);
         var rows = new KeyedListSource<Row>();
-        var stateObserver = new RecordingObserver<int>();
-        var listObserver = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
         IDisposable Subscribe() => source switch
         {
-            "a state source" => state.Subscribe(stateObserver),
-            "a derived state" => doubled.Subscribe(stateObserver),
-            _ => rows.Subscribe(listObserver),
+            "a state source" => state.Subscribe(new RecordingObserver<int>()),
+            "a derived state" => doubled.Subscribe(new RecordingObserver<int>()),
+            _ => rows.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<Row>>>()),
         };
         Exception? thrown = null;
         var lastAllowed = new EventSource<int>();
         lastAllowed.Subscribe(new RecordingObserver<int>(then: _ =>
         {
-            thrown = UnnamedCulture.Run(() => Subscribe());
+            host.Sink.Throws = true;
+            host.Loop.FailFast = _ => throw new TimeoutException("Nothing expects this.");
+            thrown = Record.Exception(() => Subscribe());
         }));
         lastAllowed.Publish(0);
 
         host.Dispatcher.RunNext();
 
-        if (thrown is null)
-        {
-            // A runtime that records the stack trace without the UI culture raises the fault, and nothing is thrown.
-            Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
-            return;
-        }
-
-        Assert.IsType<InvalidOperationException>(thrown);
-        Assert.Equal("The culture's name was read.", thrown.Message);
-        Assert.Empty(host.Sink.Faults);
+        Assert.IsType<TimeoutException>(thrown);
+        Assert.Contains("1,000,000 observer deliveries", Assert.Single(host.Sink.Faults).Message);
+        Assert.Equal(0, state.ObserverCount);
         Assert.Equal(0, state.WatcherCount);
+        Assert.Equal(0, rows.ObserverCount);
+    }
 
-        // The next turn has a new allowance, and nothing is left to receive what it delivers.
-        state.Set(43);
-        rows.Apply([new ListOp<Row>.Insert(0, new Row("a", "A"))]);
-        host.Dispatcher.RunPosted();
-        Assert.Empty(stateObserver.Values);
-        Assert.Empty(listObserver.Values);
-        Assert.Empty(host.Sink.Faults);
+    [Fact]
+    public void The_fault_for_the_delivery_limit_reaches_the_sink_under_a_UI_culture_that_cannot_be_read()
+    {
+        using var host = new LoopHarness();
+        QueueEventBurst(new CountingObserver<int>());
+        var state = new StateSource<int>(42);
+        Exception? thrown = null;
+        var lastAllowed = new EventSource<int>();
+        lastAllowed.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            thrown = UnnamedCulture.Run(() => state.Subscribe(new RecordingObserver<int>()).Dispose());
+        }));
+        lastAllowed.Publish(0);
+
+        host.Dispatcher.RunNext();
+
+        // Nothing was thrown to the subscriber, and the sink had the fault before anything read the culture. The first
+        // to read it was the sink, as it read the fault's trace, and that threw, so the loop ended the app itself.
+        Assert.Null(thrown);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("1,000,000 observer deliveries", fault.Message);
+        Assert.EndsWith(
+            " The fault sink threw System.InvalidOperationException as it handled it.", Assert.Single(host.FailFasts));
+        Assert.Contains(nameof(The_fault_for_the_delivery_limit_reaches_the_sink_under_a_UI_culture_that_cannot_be_read), fault.StackTrace);
     }
 
     [Fact]

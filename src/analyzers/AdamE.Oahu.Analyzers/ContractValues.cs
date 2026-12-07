@@ -294,6 +294,12 @@ internal sealed class ContractValues
         type.IsRecord || type.TypeKind == TypeKind.Struct && !Declares(type) &&
             EqualityOperator(type) is { } equality && Marks(equality, cancellationToken);
 
+    // The priority a method's [OverloadResolutionPriority] gives it, or 0 without one. Of the methods that could take a
+    // call, the compiler looks only at those of the highest priority.
+    internal static int Priority(IMethodSymbol method) =>
+        method.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() ==
+            "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute")?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+
     // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
     // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.
     internal bool IsAccessibleToGeneratedCode(ISymbol symbol, INamedTypeSymbol contract) =>
@@ -329,7 +335,11 @@ internal sealed class ContractValues
         }
     }
 
-    private static bool IsCompilerGenerated(ISymbol symbol) =>
+    /// <summary>
+    /// Whether the symbol carries [CompilerGenerated]. The one test of the mark: <see cref="Marks"/> reads a compiled
+    /// symbol by it, and the model refuses a record's own Deconstruct that carries it.
+    /// </summary>
+    internal static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 }

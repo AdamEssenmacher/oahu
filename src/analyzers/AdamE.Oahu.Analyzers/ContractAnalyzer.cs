@@ -25,7 +25,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ReadonlyRecordStructs, "A contract record struct is readonly", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NotGenericRule = new(
-        ContractRules.NotGeneric, "A contract is not generic", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NotGeneric, "A contract is not generic, nor declared in a generic type", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AccessibleRule = new(
         ContractRules.Accessible, "A contract is public or internal", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -127,7 +127,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.Rows, "A row is keyed by its positional Key, and a keyed list's row is a row", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
-        ContractRules.NullableReferenceTypes, "Nullable reference types are enabled where contracts and values are declared", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.NullableReferenceTypes, "A contract's and its values' reference types have nullable annotations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor AsciiNamesRule = new(
         ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -143,6 +143,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     private static readonly DiagnosticDescriptor NativeNamesRule = new(
         ContractRules.NativeNames, "A name in the module generated for an assembly's contracts is one thing", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor ListDepthRule = new(
+        ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
@@ -189,6 +192,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         TypeNameCaseRule,
         CaseNamesRule,
         NativeNamesRule,
+        ListDepthRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -266,14 +270,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location) = problem.Place(contract, compilation);
+            var (on, location, message) = problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
-            if (!reported.Add((problem.Rule, location, problem.Message)))
+            if (!reported.Add((problem.Rule, location, message)))
                 return;
 
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
-            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, problem.Message));
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
         }
     }
 

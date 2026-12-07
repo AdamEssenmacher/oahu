@@ -10,8 +10,10 @@ namespace AdamE.Oahu.Hosting;
 /// created over it are alive.
 /// </para>
 /// <para>
-/// Both members may be called on any thread, at the same time, so an implementation must be thread-safe: the loop
-/// calls them on its own thread, and also on the thread a fault was raised on, which may be another one.
+/// Both members may be called on any thread, at the same time, so an implementation must be thread-safe. The loop
+/// calls them on its own thread, and on others too: <see cref="TryPost"/> on a thread that posts work to the loop,
+/// or that disposes it, as an <see langword="async"/> test's teardown can, and either member on the thread a fault
+/// was raised on.
 /// </para>
 /// <para>
 /// The host must also make sure the dispatcher's thread has a <see cref="SynchronizationContext"/> that posts back to
@@ -69,7 +71,9 @@ public interface IOahuDispatcher
     /// </para>
     /// <para>
     /// An exception thrown by <see cref="TryPost"/> itself is treated as <see langword="false"/>. A loop whose delivery
-    /// turn or other work is refused stops, as <see cref="OahuLoop"/> describes.
+    /// turn or other work is refused stops, as <see cref="OahuLoop"/> describes. The one exception is the drop that
+    /// <see cref="OahuLoop.Dispose"/> posts when it is called on another thread: the loop has ended already, so a
+    /// refusal of it stops nothing, and the loop ignores it.
     /// </para>
     /// </remarks>
     /// <param name="action">The work to run.</param>

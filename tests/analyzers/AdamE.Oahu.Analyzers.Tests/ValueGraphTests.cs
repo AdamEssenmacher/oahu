@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -9,11 +11,11 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// <summary>
 /// The rules across the values a contract uses, as the analyzer reports them: each value can be built, no record holds
 /// itself through records alone, no list's item is no bytes, a keyed list's rows are keyed by their positional Key, and
-/// nullable annotations are enabled where contracts and values are declared.
+/// no reference type of a contract or a value it uses lacks a nullable annotation.
 /// </summary>
 public sealed class ValueGraphTests
 {
-    private const string Valid = """
+    internal const string Valid = """
         using AdamE.Oahu;
 
         namespace Values;
@@ -97,11 +99,21 @@ public sealed class ValueGraphTests
         { "a row with a field named Id that no keyed list uses", [Stream, Stream + "\n    IOahuState<Entry> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Id) : IOahuKeyed;"], ["OAHU037 Id"] },
         { "a row in a field that implements its key otherwise", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Entry Entry);\n\npublic sealed record Entry(string Key, string Text) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row with no Key parameter that a method takes", [Stream, Stream + "\n    void Pick(Choice choice);", Types, Types + "\n\npublic abstract record Choice : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record One(int N) : Choice;\n}"], ["OAHU037 Choice"] },
+        { "a keyed case of a union that is not keyed, with a field named Id and its key implemented otherwise", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(string Key, int Id) : Choice, IOahuKeyed\n    {\n        string IOahuKeyed.Key => \"x\";\n    }\n\n    public sealed record Two(int N) : Choice;\n}"], ["OAHU037 Id", "OAHU037 Key"] },
+        { "a keyed case of a union that is not keyed, whose Key is its union's, which is allowed", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice(string Key)\n{\n    public sealed record One(string Key) : Choice(Key), IOahuKeyed;\n\n    public sealed record Two(string Key, int N) : Choice(Key);\n}"], [] },
+        { "a keyed case of a union that is not keyed, whose Key is its union's computed property", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public string Key => \"k\";\n\n    public sealed record One(string Key) : Choice, IOahuKeyed;\n}"], ["OAHU027 Key", "OAHU037 Key"] },
+        { "a union row with an abstract Key and no Key parameter", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public abstract string Key { get; init; }\n\n    public sealed record Header(string Key, string Title) : BoardRow;\n\n    public sealed record Card(string Key, string Text) : BoardRow;\n}"], ["OAHU002 Key", "OAHU037 BoardRow"] },
+        { "a union row with no Key parameter, whose case implements the key its own way", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record Card(string Text) : BoardRow, IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }\n}"], ["OAHU037 BoardRow"] },
+        { "a keyed case of a union that is not keyed, with no Key parameter", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(int N) : Choice, IOahuKeyed\n    {\n        public string Key => \"x\";\n    }\n}"], ["OAHU037 One"] },
         { "a row that no keyed list uses and may be null there, which keeps the rules", [Stream, Stream + "\n    IOahuState<Entry?> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Count) : IOahuKeyed;"], [] },
         { "a contract declared without nullable annotations", ["[OahuContract]", "#nullable disable\n[OahuContract]", "\npublic abstract record Tree", "#nullable restore\n\npublic abstract record Tree"], ["OAHU038 IScreen"] },
         { "a record declared without nullable annotations", ["public sealed record TaskRow(", "#nullable disable\npublic sealed record TaskRow(", "\npublic abstract record BoardRow", "#nullable restore\n\npublic abstract record BoardRow"], ["OAHU038 TaskRow"] },
         { "a record of values only declared without nullable annotations", ["public sealed record Tagged(Empty Mark, int Count);", "#nullable disable\npublic sealed record Tagged(Empty Mark, int Count);\n#nullable restore"], ["OAHU038 Tagged"] },
         { "a record whose list holds a reference type, declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Names> Names { get; }", Types, Types + "\n\n#nullable disable\npublic sealed record Names(OahuList<string> All);\n#nullable restore"], ["OAHU038 Names"] },
+        { "a record that holds itself, declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Chain> Chain { get; }", Types, Types + "\n\n#nullable disable\npublic sealed record Chain(string Name, Chain Next);\n#nullable restore"], ["OAHU038 Chain"] },
+        { "a union whose case holds it, declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Loop> Loop { get; }", Types, Types + "\n\n#nullable disable\npublic abstract record Loop\n{\n    public sealed record Again(Loop Next) : Loop;\n}\n#nullable restore"], ["OAHU038 Again"] },
+        { "a list of a record that is no bytes, declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Marked> Marked { get; }", Types, Types + "\n\n#nullable disable\npublic sealed record Marked(OahuList<Empty> All);\n#nullable restore"], ["OAHU038 Marked"] },
+        { "two keyed cases of a union that is not keyed, inheriting one Key", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public string Key => \"c\";\n\n    public sealed record A(string Key) : Choice, IOahuKeyed;\n\n    public sealed record B(string Key) : Choice, IOahuKeyed;\n}"], ["OAHU027 Key", "OAHU027 Key", "OAHU037 Key"] },
         { "a record of no reference type declared without nullable annotations", [Stream, Stream + "\n    IOahuState<Point> Point { get; }", Types, Types + "\n\n#nullable disable\npublic readonly record struct Point(int X, int Y);\n#nullable restore"], [] },
     };
 
@@ -229,6 +241,48 @@ public sealed class ValueGraphTests
                 .Order(StringComparer.Ordinal));
     }
 
+    // A keyed union with no positional Key is refused for that, once. Its cases' positional Key cannot override an
+    // abstract Key without an init accessor, so the source does not compile, but an editor reads it as it is typed, and
+    // nothing else is reported of the cases' Key.
+    [Fact]
+    public async Task A_union_row_with_no_Key_parameter_is_refused_once_while_its_cases_do_not_compile()
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText("""
+                using AdamE.Oahu;
+
+                [OahuContract]
+                public interface IBoard
+                {
+                    IOahuKeyedList<BoardRow> Board { get; }
+                }
+
+                public abstract record BoardRow : IOahuKeyed
+                {
+                    public abstract string Key { get; }
+
+                    public sealed record Card(string Key, string Text) : BoardRow;
+
+                    public sealed record Header(string Key) : BoardRow;
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Equal(
+            ["CS0546", "CS0546"],
+            compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id));
+
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [$"{ContractRules.Rows} BoardRow"],
+            diagnostics.Select(diagnostic =>
+                $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}"));
+    }
+
     // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row. A
     // nullable one is the stream's shape as well, as any nullable row is.
     [Theory]
@@ -335,8 +389,49 @@ public sealed class ValueGraphTests
         Assert.Equal(implementations, problems.Length);
     }
 
+    // Keyed cases of a union that is not keyed are rows one by one, and when they inherit one implementation of
+    // IOahuKeyed.Key from the union, the model has one problem for it, where it is declared, as for a keyed union's cases.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_implementation_of_the_key_that_keyed_cases_inherit_is_one_problem(bool compiled)
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IBoard
+            {
+                IOahuState<Choice> Choice { get; }
+            }
+
+            public abstract record Choice
+            {
+                public string Key => "c";
+
+                public sealed record A(string Key) : Choice, IOahuKeyed;
+
+                public sealed record B(string Key) : Choice, IOahuKeyed;
+            }
+            """;
+        var compilation = compiled
+            ? ContractModelTests.OverCompiledTypes(source, parse: ValueDeclarationTests.Parse)
+            : CSharpCompilation.Create(
+                "Contracts",
+                [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+                ValueDeclarationTests.References,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+        var (model, problems) = ContractModelBuilder.Build(
+            compilation.GetTypeByMetadataName("IBoard")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+
+        Assert.Null(model);
+        Assert.Equal("Key", Assert.Single(problems, problem => problem.Rule == ContractRules.Rows).Symbol.Name);
+    }
+
     [Theory]
     [InlineData("public sealed record Value(string Name);", "OAHU038")]
+    [InlineData("public sealed record Value(string Name, Value Next);", "OAHU038")]
     [InlineData("public readonly record struct Value(int X, int Y);", null)]
     public async Task A_record_of_a_referenced_assembly_without_nullable_annotations_is_reported_on_the_stream_that_uses_it(
         string declaration, string? expected)
@@ -371,8 +466,54 @@ public sealed class ValueGraphTests
 
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal(expected, diagnostic.Id);
+        Assert.StartsWith(
+            "Referenced.Value, in Values: Value was declared without nullable reference types: the type of Name has no " +
+            "nullable annotation. Enable them where Value is declared, in the project that builds Values,",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
         Assert.Equal(
             "Value",
             diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+    }
+
+    // A long chain of records that leads to a record that holds itself has one cycle, and the way back is looked for
+    // from that record alone. A search from each record before it went over the rest of the chain, so the work grew
+    // with the square of the chain's length: 3,000 records took many times what the same chain does when it ends. Now
+    // the chain is walked once, on a small stack, and reading it allocates about as much as reading the chain that ends.
+    [Fact]
+    public void A_long_chain_that_leads_to_a_cycle_is_walked_once()
+    {
+        const int Length = 3_000;
+        var (looped, loopedBytes) = Read($"int End, T{Length} Again");
+        var (ended, endedBytes) = Read($"int End, T{Length}? Again");
+
+        Assert.Equal([$"{ContractRules.Cycles} T{Length}"], looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+        Assert.Empty(ended);
+        Assert.True(loopedBytes < 3 * endedBytes, $"The chain that loops allocated {loopedBytes} bytes, and the one that ends {endedBytes}.");
+
+        static (ImmutableArray<ModelProblem> Problems, long Allocated) Read(string end)
+        {
+            var source = new System.Text.StringBuilder(
+                "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+            for (var i = 0; i < Length; i++)
+                source.Append(System.Globalization.CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next);\n");
+            source.Append(System.Globalization.CultureInfo.InvariantCulture, $"public sealed record T{Length}({end});\n");
+            var compilation = CSharpCompilation.Create(
+                "Contracts",
+                [CSharpSyntaxTree.ParseText(source.ToString(), ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+                ValueDeclarationTests.References,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            var contract = compilation.GetTypeByMetadataName("IDeep")!;
+            var values = ContractValues.Create(compilation)!;
+
+            return ContractModelTests.OnASmallStack(() =>
+            {
+                // The first reading binds the compilation's symbols, which is the same work for both chains.
+                ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                var (_, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+                return (problems, GC.GetAllocatedBytesForCurrentThread() - before);
+            });
+        }
     }
 }

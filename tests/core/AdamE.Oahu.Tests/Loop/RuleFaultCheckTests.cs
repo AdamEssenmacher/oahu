@@ -87,6 +87,21 @@ namespace AdamE.Oahu.Tests.Loop
         }
 
         [Fact]
+        public void The_recording_sink_checks_a_fault_before_it_reads_the_faults_trace()
+        {
+            // Reading the trace makes its text, which reads the UI culture: here that throws, after the check.
+            var sink = new RecordingFaultSink();
+            var id = TestContext.Current.Test!.UniqueID;
+            var fault = Record.Exception(RuleFaultStandIn.ThrowsAnotherType)!;
+
+            var thrown = UnnamedCulture.Run(() => sink.HandleFatalFault(fault));
+
+            Assert.Equal("The culture's name was read.", Assert.IsType<InvalidOperationException>(thrown).Message);
+            Assert.Single(RuleFaults.Take(id));
+            Assert.Same(fault, Assert.Single(sink.Faults));
+        }
+
+        [Fact]
         public void A_fault_raised_on_a_thread_that_carries_no_test_is_recorded_for_the_test_that_made_the_sink()
         {
             var sink = new RecordingFaultSink();
