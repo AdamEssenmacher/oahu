@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed class ValueDeclarationTests
 {
-    private static readonly MetadataReference[] References =
+    internal static readonly MetadataReference[] References =
     [
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
         MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
@@ -24,7 +24,7 @@ public sealed class ValueDeclarationTests
     ];
 
     // The field keyword is a preview feature of the compiler the tests run.
-    private static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
+    internal static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
 
     private const string Valid = """
         using System;
@@ -1046,6 +1046,27 @@ public sealed class ValueDeclarationTests
             StringComparison.Ordinal);
     }
 
+    // A record whose fields cannot be read is refused for that, and the rules across types do not read it as a record
+    // with no fields: a list of it, or of a record that holds it, is not a list of a record that is no bytes.
+    [Fact]
+    public async Task A_list_of_a_record_whose_fields_cannot_be_read_is_refused_only_for_that()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<OahuList<LegacyItem>> Items { get; }
+                IOahuState<OahuList<Holder>> Holders { get; }
+            }
+
+            public sealed record Holder(LegacyItem Item);
+            """, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp9.dll")));
+
+        Assert.Equal(["OAHU028 Items"], diagnostics.Select(Described));
+    }
+
     private static string Described(Diagnostic diagnostic) =>
         $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}";
 
@@ -1112,7 +1133,8 @@ public sealed class ValueDeclarationTests
             [.. References, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
-    private static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source, params MetadataReference[] more)
+    // The analyzer's diagnostics on a source that compiles, with nullable annotations enabled.
+    internal static async Task<ImmutableArray<Diagnostic>> Diagnostics(string source, params MetadataReference[] more)
     {
         var compilation = Compile(source, more);
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)

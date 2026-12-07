@@ -35,4 +35,9 @@ OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or anot
 OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
 OAHU032 | Contracts | Error | A contract enum has no member, has [Flags], or two members with one number or with equal names.
 OAHU033 | Contracts | Error | Two fields of a contract record have equal names, ignoring letter case and underscores.
+OAHU034 | Contracts | Error | A union a contract uses has no case that can be built.
+OAHU035 | Contracts | Error | A record holds itself through record fields alone.
+OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
+OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
+OAHU038 | Contracts | Error | A reference type of a contract or of a value it uses has no nullable annotation.
 OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
