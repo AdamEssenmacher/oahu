@@ -25,7 +25,9 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
     /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
     /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
-    /// problem places it here, so that a problem is in one place whoever reports it.
+    /// problem places it here, so that a problem is in one place whoever reports it. A symbol is declared there when it
+    /// is the compilation's own, and not only its source: a referenced project can be compiled from a file the
+    /// compilation also has, and its symbols are then in that file too, but they are the project's.
     /// </summary>
     /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
@@ -34,6 +36,9 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
     {
         foreach (var symbol in Uses.Prepend(Symbol).Append(contract))
         {
+            if (!SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, compilation.Assembly))
+                continue;
+
             if (symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)) is { } location)
                 return (symbol, location);
         }
@@ -42,6 +47,31 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
             $"Contract {contract.ToDisplayString()} has no declaration in the compilation. A problem is placed in the " +
             "compilation that declares its contract.",
             nameof(contract));
+    }
+
+    /// <summary>
+    /// What the contract's compilation shows of the problem: where it is placed, as <see cref="Place"/> says, and its
+    /// message. A problem placed on a use of what breaks the rule says first what that is and where it is declared, as
+    /// in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are told apart, and each is found where it
+    /// is fixed.
+    /// </summary>
+    /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <returns>What the problem is placed on, that symbol's first location in the compilation, and the message there.</returns>
+    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation)
+    {
+        var (on, location) = Place(contract, compilation);
+        return SymbolEqualityComparer.Default.Equals(on, Symbol)
+            ? (on, location, Message)
+            : (on, location, $"{Named(Symbol)}, in {Symbol.ContainingAssembly.Name}: {Message}");
+
+        // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
+        // and its own: a record's field as Widget.Ratio.
+        static string Named(ISymbol symbol) => symbol switch
+        {
+            INamedTypeSymbol or IMethodSymbol => symbol.ToDisplayString(),
+            _ => symbol.ContainingType is { } holder ? $"{holder.ToDisplayString()}.{symbol.Name}" : symbol.Name,
+        };
     }
 }
 
