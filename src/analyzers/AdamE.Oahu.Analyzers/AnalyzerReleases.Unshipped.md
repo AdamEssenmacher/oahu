@@ -5,7 +5,7 @@ Rule ID | Category | Severity | Notes
 OAHU001 | Contracts | Error | A contract record or union has an instance property with a set accessor.
 OAHU002 | Contracts | Error | A contract record or union declares an init accessor.
 OAHU003 | Contracts | Error | A contract record struct is not readonly.
-OAHU004 | Contracts | Error | A contract is generic.
+OAHU004 | Contracts | Error | A contract is generic, or declared in a generic type.
 OAHU005 | Contracts | Error | A contract, or a type it is nested in, is not public or internal.
 OAHU006 | Contracts | Error | A contract declares a nested type.
 OAHU007 | Contracts | Error | A contract is partial or extends an interface.
@@ -28,8 +28,8 @@ OAHU023 | Contracts | Error | A record, a union, a union's case or an enum is ge
 OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a type it is nested in, is not public or internal, is file-local, or is not accessible from the contract's assembly.
 OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, such as a stored property, a field or a field-like event, or redeclares a positional property.
 OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.
-OAHU027 | Contracts | Error | A contract record derives from a record other than its union, a record class other than a union is not sealed, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits.
-OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly.
+OAHU027 | Contracts | Error | A contract record derives from a record other than its union, a record class other than a union is not sealed, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits, or a union's constructor has a higher [OverloadResolutionPriority] than the one that takes its fields.
+OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly, or one it can be built by has a higher [OverloadResolutionPriority].
 OAHU029 | Contracts | Error | A contract record has a required member.
 OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or another type in the union's assembly or the contract's derives from the union.
 OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
@@ -39,10 +39,11 @@ OAHU034 | Contracts | Error | A union a contract uses has no case that can be bu
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
 OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
-OAHU038 | Contracts | Error | Nullable reference types are not enabled where a contract or a value it uses is declared.
+OAHU038 | Contracts | Error | A reference type of a contract or of a value it uses has no nullable annotation.
 OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
 OAHU040 | Contracts | Error | A name in a contract does not start with a letter.
 OAHU041 | Contracts | Error | The name of a contract, record, union, case or enum starts with a lower-case letter.
 OAHU042 | Contracts | Error | A union's case has its union's name, the name of one of its union's fields, or another case's name.
 OAHU043 | Contracts | Error | Across the contracts of an assembly, two contracts have one native name, a type one contract uses has another's native name, or two types that two contracts use have one name.
+OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.

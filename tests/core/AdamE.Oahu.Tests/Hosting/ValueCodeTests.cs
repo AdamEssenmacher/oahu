@@ -800,9 +800,11 @@ public sealed class ValueCodeTests
         // The end of value code does nothing but end it.
         Assert.Equal(1, host.Loop.QueuedCount);
 
+        // Only the drop the worker's Dispose posted is posted: the end of the call posts nothing.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         host.Loop.ExitNativeCall(drain: false);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
 

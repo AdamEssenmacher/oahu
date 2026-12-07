@@ -1,10 +1,10 @@
 # The contract model
 
-> **Status:** the model, its canonical signature and the contract hash exist, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator writes each contract's exporter, as [The generated exporter](contracts.md#the-generated-exporter) says. What is left of the milestone is in the [roadmap](roadmap.md). The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
+> **Status:** the model, its canonical signature and the contract hash exist, and a signature is read back into its model, in the analyzer assembly, with the test vectors in [`tests/conformance/contract-model`](../tests/conformance/contract-model). That is milestone 5 of the [roadmap](roadmap.md). Milestone 6 has begun: the analyzer reports every rule of the contracts page that it covers, for a contract's shape, its values and its names. The C# generator writes each contract's exporter, as [The generated exporter](contracts.md#the-generated-exporter) says. What is left of the milestone is in the [roadmap](roadmap.md). The native code generator of milestone 10 reads no C# symbols: it generates from the signature.
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far.
+The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far. One rule is not the walk's: `OAHU043` compares the contracts of an assembly with each other, so what reads them all asks for it, as [Native names](#native-names) says, and a contract that breaks it still has its own model: what generates code from the models of an assembly asks for it first.
 
 ## Native names
 
@@ -42,6 +42,8 @@ A record or a union that implements `IOahuKeyed` is a **row**, as [Rows and keys
 
 The model lists every record, union and enum the contract reaches, in the order they are first reached: the streams in order, then the members in order, and each type when it is first reached, before the types that its fields, or its cases' fields, reach. A type that reaches itself, or a type listed before it, is listed once. A field's type, and every type that one reaches, is listed before the type of the next field: with `Pair(Left Left, Right Right)` and `Left(Inner Inner)`, the order is `Pair`, `Left`, `Inner`, `Right`. A chain of types may be as long as it likes: the [nesting limit](wire-format.md#nesting-depth) of the wire format is on a value, not on the types that describe it.
 
+A value's type has at most 8 lists, one inside another, as [Lists](contracts.md#lists) says: `list<list<int>>` is two. A nullable list is a list, and `?` adds none. A record or a union between two lists is a type of its own, whose lists are counted on their own. The model cannot hold a deeper type, so whatever goes from a list to its item, in the model and in the code generated from it, goes through 8 at most. A contract with a ninth is a problem where the type is, and there is no model of it.
+
 ## The canonical signature
 
 The signature covers everything the native code is generated from, and nothing else. A change to a contract that changes the native code generated from it changes the signature, and so the hash, and no other change to a contract does. A change to a generator is not a change to a contract: it changes the generated code and leaves the signature as it is. Native code is not generated from whether a method returns `void` or `Task`, from the cancellation token, from whether a record is a class or a struct, from namespaces, from accessibility or from an enum's numeric values, so they are not in it. Names are: two fields of one type swapped, or two methods that take the same value reordered, keep the bytes' shape and change what they mean, and only their names tell.
@@ -69,9 +71,35 @@ type Destination = record {Folder: string, Overwrite: bool}
 - **A row.** A record or a union that is a row has `keyed ` before `record` or `union`: `type TaskRow = keyed record {Key: string, Done: bool}`.
 - **An enum.** `type`, its name, ` = enum {`, its members' names separated by `, `, and `}`.
 
+### Reading a signature
+
+A signature is read back into the model it was written from. That is how anything that has a contract's signature and not its C# symbols gets the contract. The native code generator of milestone 10 is the first.
+
+Only the text above is read, and nothing near it. Whatever is read writes back to the same text, character for character. So the hash of a signature that was read is the contract's hash, and no two texts are one contract. Anything else is refused, with the line that says so and why:
+
+- **Another version.** A first line that is not `oahu 1 contract ` and a name is refused, and for another version the reason names both. Nothing reads an older or a newer signature: both halves of an app are generated by one version of Oahu.
+- **Spacing.** One space where the text above has one, no carriage return, and no line feed after the last line.
+- **Numbers.** Streams, and members, are numbered from 0 in order, and a number is written without a `0` before it.
+- **Order of the lines.** Every stream, then every member, then every type.
+- **Edits.** The edits, in the members' order, are of the editables, in the streams' order, one each, and each edit has its editable's name.
+- **Lists.** A value's type has at most 8 lists, one inside another, as [Values](#values) says. A ninth is refused where it starts.
+- **Rows.** `keyed ` is before `record` or `union` and nothing else: an enum is never a row. A keyed list's value is a row, a record or a union whose line says `keyed`, and is never nullable. A row has the field `Key: string`, its key, on the record or on each case of the union, and no field named `Id`, compared ignoring letter case and underscores.
+- **`unit`.** `unit` is only ever the whole type of an events stream, and is never nullable.
+- **Types.** Every named type that is used is listed, once, and the types are listed in the order they are first reached, as [Values](#values) says. A type that nothing reaches is not listed.
+- **Unions and enums.** A union has at least one case, and an enum at least one member.
+- **Equal names.** No two streams and methods have equal names, no two types have, and no type has the contract's native name. No two fields of a record or of a case have equal names, no two cases of a union have, no case has its union's name, and no two members of an enum have. Each is compared ignoring letter case and underscores. A case may have the name of a field of its union, since a signature writes a case's fields and not which of them are the union's own. A row's union is the exception: it has the field `Key`, which each case passes to it, so no case of a row is named `Key`.
+- **Values that can be built.** No record holds itself through record fields alone, every union has a case that can be built, and no list's item is a record that is no bytes, as [Rules for values](contracts.md#rules-for-values) says. These rules are across a contract's records and unions, and are checked over the model alone, with no compiler symbol, so that reading a contract can check them the same way.
+- **Names.** A name is ASCII: a letter, then letters, digits and underscores, as [Names](contracts.md#names) says of every name in a contract. The name of the contract, of a record, a union or an enum, and of a union's case starts with an upper-case letter.
+
+That last rule is how a type's name is told from a built-in value. Each word the signature writes for a built-in value, from `bool` to `unit`, and `list`, starts with a lower-case letter, so no type's name is one of those words.
+
+Each rule in [Rules](#rules) that a signature can break is one of these, and the reader refuses the text as the model refuses the contract. The others are about what a signature does not write, such as a member's accessibility, a method's return or a type's type parameters. A test lists every rule as one or the other, so a rule added later is not left out of the reader unnoticed.
+
+The model read from a signature has everything the signature has. It has none of [what only the C# generator reads](#what-only-the-c-generator-reads): each of those facts is empty or false in it.
+
 ## What only the C# generator reads
 
-The native code generator and the C# generator read one model. The C# generator also needs a few facts that native code is not generated from. The model holds them, each marked `[CSharpOnly]`, and the signature holds none of them, so changing one changes neither the signature nor the hash:
+The native code generator and the C# generator read one model: the C# generator reads it from the contract's symbols, and the native code generator from the signature. The C# generator also needs a few facts that native code is not generated from. The model holds them, each marked `[CSharpOnly]`, and the signature holds none of them, so changing one changes neither the signature nor the hash:
 
 - **A method's return and token.** Whether a method returns a `Task`, and whether it takes the screen's `CancellationToken`.
 - **Qualified names.** The contract interface, each record, union and enum, and each case of a union has its qualified name: the type as generated C# writes it. That is `global::`, then its namespaces and the types it is nested in, then its name, joined by dots, as in `global::App.Screens.BoardRow.Header` for the case `Header` of the union `BoardRow`. A type in the global namespace is `global::Name`. A namespace or a containing type whose name is a C# keyword is written with its `@`, as in `global::@namespace.Point`, so generated code writes a qualified name as it is. A case has its own qualified name and does not make it from its union's.
@@ -88,18 +116,18 @@ The contract hash is the first 8 bytes of the SHA-256 of the signature's UTF-8 b
 
 ## Test vectors
 
-[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, and the hash from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, no two vectors list one type's name with two lines, and no type has a contract's native name.
+[`tests/conformance/contract-model`](../tests/conformance/contract-model) has one folder for each vector: a contract in `Contract.cs`, its signature in `signature.txt` and its hash in `hash.txt`, each file ending with a line feed that is not part of the value. Everything that computes the model, the signature or the hash passes them: the model from the contract, with the types it uses read from source and from a compiled assembly, the signature from the model, the hash from the signature, and the model from the signature. One vector, `states-of-a-record-and-a-row`, has one record twice as a state's value, a row the second time: its two types' lines differ in the name and in the word `keyed` alone. The vectors can all be generated into one module: each contract has a native name of its own, no two vectors list one type's name with two lines, and no type has a contract's native name.
 
 ## Rules
 
-A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. A clash of names across contracts, `OAHU043`, is each contract's own, as [Native names](#native-names) says. Each rule is on the [contracts page](contracts.md).
+A problem has the ID of its rule, and is placed on what breaks the rule: the contract, a member, a parameter or a type. A problem is placed in the compilation's own source, so a problem of a type in a referenced assembly or project is on the nearest use of it in the compilation: the field of a record there, or else the contract's stream or parameter. A type of a referenced project is the project's even when the compilation has the file it is declared in, as a linked file. A problem placed on a use says first what breaks the rule and where it is declared, as in `Widget.Ratio, in Library:`, so that two problems at one use are two diagnostics. Two types with one name break no rule alone, so `OAHU022` is a problem of each contract that uses both, on the stream or parameter through which it reaches the second. A type with the contract's native name is a problem of that contract, on the stream or parameter through which it reaches the type. A clash of names across contracts, `OAHU043`, is each contract's own, as [Native names](#native-names) says. Each rule is on the [contracts page](contracts.md).
 
 | ID | Rule |
 | --- | --- |
 | `OAHU001` | No instance property of a record or union has a `set` accessor. |
 | `OAHU002` | Only the property the compiler generates from a positional parameter has an `init` accessor. |
 | `OAHU003` | A record struct is `readonly`. |
-| `OAHU004` | A contract is not generic. |
+| `OAHU004` | A contract is not generic, nor declared in a generic type. |
 | `OAHU005` | A contract, and every type it is nested in, is public or internal, and not file-local. |
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
@@ -122,8 +150,8 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU024` | An enum, record or union a contract uses, each case of a union, and every type it is nested in, is public or internal and not file-local, and accessible from the contract's assembly. |
 | `OAHU025` | All of a record's state is in its primary constructor's parameters: no stored property, no instance field, no field-like event, and no redeclared positional property. |
 | `OAHU026` | A record class does not declare its own copy constructor, which takes the record by value. |
-| `OAHU027` | A record derives from no record, except a union's case from its union, and a record class other than a union is sealed. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. |
-| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark, is public, returns nothing and gives each field `out`, and each field is a property or field of the record by its name and type that generated code can read. A record has an accessible constructor that takes its fields, none of them by `in` or `ref readonly`; for one with no parameter list, the one without parameters. |
+| `OAHU027` | A record derives from no record, except a union's case from its union, and a record class other than a union is sealed. A case takes each of its union's parameters, with its name and type, passes exactly those, and has no other parameter named like a property it inherits. No constructor of a union has an `[OverloadResolutionPriority]` above the one that takes its fields. |
+| `OAHU028` | A record with fields keeps the `Deconstruct` the compiler writes, and no `Deconstruct` of the author's is marked `[CompilerGenerated]`. A record of a referenced assembly shows its fields: it was compiled by Roslyn 4.2 or later, and one `Deconstruct` has the mark, is public, returns nothing and gives each field `out`, and each field is a property or field of the record by its name and type that generated code can read. A record has an accessible constructor that takes its fields, none of them by `in` or `ref readonly`; for one with no parameter list, the one without parameters. No constructor that generated code can call has an `[OverloadResolutionPriority]` above the one that takes the fields. |
 | `OAHU029` | A record has no `required` member. |
 | `OAHU030` | A union has at least one case, each case is sealed, and no other type in the union's assembly or the contract's derives from the union. |
 | `OAHU031` | A union's cases are all in one declaration, and each case is declared once. |
@@ -133,12 +161,13 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
-| `OAHU038` | Nullable reference types are enabled where a contract, and the records and unions it uses, are declared. |
+| `OAHU038` | No reference type among a contract's streams and its methods' parameters, or among the fields of a record, union or case it uses, is oblivious, with no nullable annotation. |
 | `OAHU039` | A name in a contract is ASCII: letters, digits and underscores. |
 | `OAHU040` | A name in a contract starts with a letter. |
 | `OAHU041` | The name of a contract, record, union, case or enum starts with an upper-case letter. |
 | `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
 | `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
+| `OAHU044` | A value's type has at most 8 lists, one inside another. |
 
 ### Rules that only source shows
 
@@ -154,7 +183,7 @@ What is listed here is reported where the type's own project has a contract that
 | `OAHU002`, `OAHU025` | That a record redeclares a positional property, when it gives it the public `get` and `init` accessors the compiler would have written, as `public string Id { get; init; } = Id;` does. Any other redeclared one is told from the compiler's. |
 | `OAHU025` | State that is private, or internal without that access: a field of a record class, a stored property, a field-like event, and what a property stores through the `field` keyword. A compiled assembly shows the fields of a struct, so a private field of a record struct is refused there too. Of a stored property with one accessor that is not shown, the other is still read. |
 | `OAHU026` | A copy constructor the record declares. |
-| `OAHU027` | What a case passes to its union's constructor; and that a case's parameter has the name of a property of its union that is internal without that access. |
+| `OAHU027` | What a case passes to its union's constructor; that a case's parameter has the name of a property of its union that is private, or internal without that access; and a constructor of a union with an `[OverloadResolutionPriority]` that is private, or internal without that access. |
 | `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. Also a private `Deconstruct` that the record marks `[CompilerGenerated]`. |
 | `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |
 

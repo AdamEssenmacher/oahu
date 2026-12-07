@@ -194,9 +194,9 @@ public sealed class NoSettersTests
             var diagnostics = await GetDiagnostics(consumer.AddReferences(assembly).WithOptions(options));
             Assert.Equal(["OAHU001", "OAHU002", "OAHU025"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
             Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU001" &&
-                diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Reading.Value has a set accessor.", StringComparison.Ordinal));
+                diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Reading.Value, in MeterValues: Reading.Value has a set accessor.", StringComparison.Ordinal));
             Assert.Contains(diagnostics, diagnostic => diagnostic.Id == "OAHU002" &&
-                diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Reading.Y declares an init accessor.", StringComparison.Ordinal));
+                diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith("Reading.Y, in MeterValues: Reading.Y declares an init accessor.", StringComparison.Ordinal));
         }
     }
 

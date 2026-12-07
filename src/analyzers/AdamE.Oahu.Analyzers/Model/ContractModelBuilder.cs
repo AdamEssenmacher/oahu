@@ -25,7 +25,9 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
     /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
     /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
-    /// problem places it here, so that a problem is in one place whoever reports it.
+    /// problem places it here, so that a problem is in one place whoever reports it. A symbol is declared there when it
+    /// is the compilation's own, and not only its source: a referenced project can be compiled from a file the
+    /// compilation also has, and its symbols are then in that file too, but they are the project's.
     /// </summary>
     /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
     /// <param name="compilation">The compilation that declares the contract.</param>
@@ -34,6 +36,9 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
     {
         foreach (var symbol in Uses.Prepend(Symbol).Append(contract))
         {
+            if (!SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, compilation.Assembly))
+                continue;
+
             if (symbol.Locations.FirstOrDefault(location => location.SourceTree is { } tree && compilation.ContainsSyntaxTree(tree)) is { } location)
                 return (symbol, location);
         }
@@ -42,6 +47,31 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
             $"Contract {contract.ToDisplayString()} has no declaration in the compilation. A problem is placed in the " +
             "compilation that declares its contract.",
             nameof(contract));
+    }
+
+    /// <summary>
+    /// What the contract's compilation shows of the problem: where it is placed, as <see cref="Place"/> says, and its
+    /// message. A problem placed on a use of what breaks the rule says first what that is and where it is declared, as
+    /// in <c>Widget.Ratio, in Library:</c>, so that two problems at one use are told apart, and each is found where it
+    /// is fixed.
+    /// </summary>
+    /// <param name="contract">The contract the problem was read from, which the compilation declares.</param>
+    /// <param name="compilation">The compilation that declares the contract.</param>
+    /// <returns>What the problem is placed on, that symbol's first location in the compilation, and the message there.</returns>
+    internal (ISymbol On, Location Location, string Message) Shown(INamedTypeSymbol contract, Compilation compilation)
+    {
+        var (on, location) = Place(contract, compilation);
+        return SymbolEqualityComparer.Default.Equals(on, Symbol)
+            ? (on, location, Message)
+            : (on, location, $"{Named(Symbol)}, in {Symbol.ContainingAssembly.Name}: {Message}");
+
+        // A type and a method as C# writes them, as Widget and Widget.Widget(long), and anything else by its type's name
+        // and its own: a record's field as Widget.Ratio.
+        static string Named(ISymbol symbol) => symbol switch
+        {
+            INamedTypeSymbol or IMethodSymbol => symbol.ToDisplayString(),
+            _ => symbol.ContainingType is { } holder ? $"{holder.ToDisplayString()}.{symbol.Name}" : symbol.Name,
+        };
     }
 }
 
@@ -246,7 +276,8 @@ internal sealed partial class ContractModelBuilder
         if (contract.IsGenericType)
         {
             Problem(ContractRules.NotGeneric, contract,
-                $"Contract {contract.Name} is generic. A contract has no type parameters: declare one for each type.");
+                $"Contract {contract.Name} is generic, or declared in a generic type. Neither a contract nor a type it is nested " +
+                "in has type parameters: declare one for each type.");
         }
 
         if (!IsAccessible(contract))
@@ -335,7 +366,6 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
-        var kept = CheckMember(property, "Stream");
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
         if (kind is null)
         {
@@ -345,6 +375,7 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
+        var kept = CheckMember(property, "Stream");
         CheckName(property, "Stream");
 
         if (property.SetMethod is { } setter)
@@ -592,15 +623,16 @@ internal sealed partial class ContractModelBuilder
         return reachedFrom;
     }
 
-    // The type of a value, or null when it is not one, after reporting why.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    // The type of a value, or null when it is not one, after reporting why. `lists` is how many lists the type is
+    // inside. One list too many is reported where it is met, and what it holds is not read.
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false));
+            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false, lists));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false));
+            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
 
         switch (type.SpecialType)
         {
@@ -636,8 +668,14 @@ internal sealed partial class ContractModelBuilder
 
             if (named.IsGenericType && Is(named.OriginalDefinition, _values.List))
             {
+                if (lists == ValueTypeModel.MaxLists)
+                {
+                    Problem(ContractRules.ListDepth, where, ValueTypeModel.ListsRule);
+                    return null;
+                }
+
                 _lists.Add((named.TypeArguments[0], where));
-                return Value(named.TypeArguments[0], where, unitAllowed: false) is { } item
+                return Value(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
@@ -714,7 +752,20 @@ internal sealed partial class ContractModelBuilder
         _order.Add(type);
         _types.Add(type, null);
         _reachedThrough.Add(type, (where, _reading.Count > 0 ? _reading.Peek().Type : null));
+        if (kind == NamedKind.Union)
+        {
+            foreach (var @case in ContractValues.UnionCases(type))
+            {
+                if (@case.IsGenericType)
+                {
+                    Problem(ContractRules.NotGenericValues, @case,
+                        $"Case {type.Name}.{@case.Name} is generic. A union's case is not generic.");
+                }
+            }
+        }
+
         CheckDeclaration(type, kind);
+
         if (kind == NamedKind.Enum)
         {
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,

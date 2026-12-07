@@ -30,6 +30,7 @@ public sealed class SourceAndCompiledTests
     // only.
     private static readonly string[] NestedInAType =
     [
+        "a contract nested in a generic type",
         "a contract nested in a private type",
         "a contract nested in a file-local type",
         "a public contract nested in a private type",
@@ -51,6 +52,7 @@ public sealed class SourceAndCompiledTests
         ["a case that passes a changed value"] = NoProblem,
         ["a case that passes a value with !"] = NoProblem,
         ["a case that passes another parameter"] = NoProblem,
+        ["a private union constructor of a higher overload resolution priority"] = NoProblem,
 
         // What is private does not show to another assembly, and a reference assembly leaves it out. Nor does what is
         // internal show to an assembly without friend access, as the contract's is here.
@@ -78,6 +80,7 @@ public sealed class SourceAndCompiledTests
         // it, and the record has no member of its name to read it by.
         ["a redeclared positional property that is internal"] = ["IScreen: OAHU028"],
         ["a case parameter named like an internal property it inherits"] = ["IScreen: OAHU028"],
+        ["a case parameter named like a private property it inherits"] = ["IScreen: OAHU028"],
 
         // Of a property with one accessor that is not shown, the other is: a getter the compiler wrote is storage, and
         // an init accessor the record declares is one.

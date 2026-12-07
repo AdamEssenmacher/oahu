@@ -124,6 +124,20 @@ public sealed class PlacementTests
             .Distinct();
     }
 
+    // The same problems as Placed, each with the message its compilation shows there, as an analyzer reports it.
+    internal static IEnumerable<(string Rule, Location Location, string Message)> Shown(Compilation compilation)
+    {
+        var values = ContractValues.Create(compilation)!;
+        var read = values.Contracts(TestContext.Current.CancellationToken)
+            .Select(contract => (Contract: contract, Built: ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken)))
+            .ToArray();
+        return read.SelectMany(contract => contract.Built.Problems.Select(problem => (contract.Contract, Problem: problem)))
+            .Concat(ContractModelBuilder.NativeNameClashes(read.Select(contract => (contract.Contract, contract.Built.Types))))
+            .Select(placed => (placed.Problem.Rule, Shown: placed.Problem.Shown(placed.Contract, compilation)))
+            .Select(placed => (placed.Rule, placed.Shown.Location, placed.Shown.Message))
+            .Distinct();
+    }
+
     // Where a problem is: the contract whose declaration it is inside and the member of that contract, if any; the
     // text it is on; and the type whose declaration it is inside.
     private static (string? Contract, string? Member, string Text, INamedTypeSymbol? Type) At(

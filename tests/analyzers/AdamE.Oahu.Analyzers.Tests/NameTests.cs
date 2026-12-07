@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -16,7 +18,7 @@ public sealed class NameTests
 {
     // A name is the identifier as the compiler knows it: @event is event, \u0041ge is Age, and the compiler drops the
     // formatting character U+200D inside Ti\u200Dtle.
-    private const string Valid = """
+    internal const string Valid = """
         using System.Threading;
         using System.Threading.Tasks;
         using AdamE.Oahu;
@@ -129,6 +131,51 @@ public sealed class NameTests
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    // The message names the character by its code point, as Unicode writes it.
+    [Fact]
+    public async Task A_name_that_is_not_ASCII_is_reported_with_its_first_other_character()
+    {
+        var diagnostic = Assert.Single(await ValueDeclarationTests.Diagnostics(Edited("Café", ["int Count2,", "int Café,"])));
+
+        Assert.Equal("OAHU039", diagnostic.Id);
+        Assert.StartsWith(
+            "Field Café has the character U+00E9. A name in a contract is ASCII",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // C# takes no letter past U+FFFF in a name, but an assembly can have one, which is two UTF-16 units in the name
+    // Roslyn gives: the message names the letter, not its first unit. Metadata writes a name in UTF-8, so the record
+    // here is compiled with four ASCII letters that are then written over with the four bytes of U+1D465.
+    [Fact]
+    public async Task A_letter_past_U_FFFF_in_a_compiled_name_is_reported_as_one_character()
+    {
+        var library = CSharpCompilation.Create(
+            "Values",
+            [CSharpSyntaxTree.ParseText("namespace Referenced;\n\npublic sealed record Widget(int QQQQValue);", cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        Assert.True(library.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var image = stream.ToArray();
+        byte[] placeholder = "QQQQ"u8.ToArray(), letter = Encoding.UTF8.GetBytes("\U0001D465");
+        for (var at = image.AsSpan().IndexOf(placeholder); at >= 0; at = image.AsSpan().IndexOf(placeholder))
+            letter.CopyTo(image, at);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Widget> Widget { get; }
+            }
+            """, MetadataReference.CreateFromImage(image));
+
+        Assert.Contains("Field \U0001D465Value has the character U+1D465. A name in a contract is ASCII",
+            Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     public static TheoryData<string, string> NamedAsABuiltIn => new MatrixTheoryData<string, string>(
@@ -338,8 +385,8 @@ public sealed class NameTests
         var others = count switch
         {
             1 => "",
-            2 => ", and other contracts use 1 other type of that name",
-            _ => $", and other contracts use {count - 1} other types of that name",
+            2 => ", and contracts use 1 other type of that name",
+            _ => $", and contracts use {count - 1} other types of that name",
         };
         Assert.StartsWith(
             $"Contract N0000.IView0000 uses the type N0000.Item, and contract N0001.IView0001 uses the type N0001.Item{others}, whose names are equal",
@@ -428,6 +475,135 @@ public sealed class NameTests
         Assert.Equal(["OAHU043 First.cs Current"], await In(first));
         Assert.Equal(["OAHU043 Second.cs Current"], await In(second));
         Assert.Empty(await In(alone));
+    }
+
+    // Of the other types of a name, the one a problem names is the first by the type's name, and of one type, by the
+    // first contract that uses it: here Why.Item, which IBeta uses, before Zed.Item, which IAlpha uses.
+    [Fact]
+    public void A_clash_names_the_other_type_first_by_its_name()
+    {
+        var named = Clashes(Compile("""
+            [AdamE.Oahu.OahuContract]
+            public interface IAlpha
+            {
+                AdamE.Oahu.IOahuState<Zed.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IBeta
+            {
+                AdamE.Oahu.IOahuState<Why.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IGamma
+            {
+                AdamE.Oahu.IOahuState<Why.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface IUser
+            {
+                AdamE.Oahu.IOahuState<Item> Current { get; }
+            }
+
+            public sealed record Item(int N);
+
+            namespace Why { public sealed record Item(int N); }
+
+            namespace Zed { public sealed record Item(int N); }
+            """));
+
+        var user = Assert.Single(named, clash => clash.Contract.Name == "IUser").Problem;
+        Assert.StartsWith(
+            "Contract IUser uses the type Item, and contract IBeta uses the type Why.Item, and contracts use 1 other type of that name,",
+            user.Message, StringComparison.Ordinal);
+    }
+
+    // The other types of a name are counted without saying whose they are: here the contract named first uses them all,
+    // so a message that said other contracts use them would name the wrong owner.
+    [Fact]
+    public void The_other_types_of_a_name_are_counted_without_naming_who_uses_them()
+    {
+        var named = Clashes(Compile("""
+            [AdamE.Oahu.OahuContract]
+            public interface IC
+            {
+                AdamE.Oahu.IOahuState<A.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface ID
+            {
+                AdamE.Oahu.IOahuState<B.Item> First { get; }
+                AdamE.Oahu.IOahuState<E.Item> Second { get; }
+            }
+
+            namespace A { public sealed record Item(int N); }
+
+            namespace B { public sealed record Item(int N); }
+
+            namespace E { public sealed record Item(int N); }
+            """));
+
+        var c = Assert.Single(named, clash => clash.Contract.Name == "IC").Problem;
+        Assert.StartsWith(
+            "Contract IC uses the type A.Item, and contract ID uses the type B.Item, and contracts use 1 other type of that name,",
+            c.Message, StringComparison.Ordinal);
+    }
+
+    // The types of one name are grouped and ordered once, and each use only skips its own contract's. When they were
+    // grouped and ordered again at each use, n contracts that each use their own record Item cost the square of n:
+    // 1,000 allocated 277 MB. Contracts of one native name are counted, and only the first other one is taken, where
+    // each contract copied all the others. Here ten times the contracts allocate far less than a hundred times as much.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_clashes_of_many_contracts_grow_with_their_count_and_not_its_square(bool oneNativeName)
+    {
+        var hundred = Allocated(100, oneNativeName);
+        var thousand = Allocated(1000, oneNativeName);
+
+        Assert.True(thousand < 20 * hundred, $"1,000 contracts allocated {thousand} bytes, and 100 {hundred}.");
+
+        static long Allocated(int count, bool oneNativeName)
+        {
+            var compilation = Compile(string.Concat(Enumerable.Range(0, count).Select(n => oneNativeName
+                ? $$"""
+                    namespace N{{n:D4}}
+                    {
+                        [AdamE.Oahu.OahuContract]
+                        public interface IView
+                        {
+                            AdamE.Oahu.IOahuState<int> Current { get; }
+                        }
+                    }
+
+                    """
+                : $$"""
+                    namespace N{{n:D4}}
+                    {
+                        [AdamE.Oahu.OahuContract]
+                        public interface IView{{n:D4}}
+                        {
+                            AdamE.Oahu.IOahuState<Item> Current { get; }
+                        }
+
+                        public sealed record Item(int N);
+                    }
+
+                    """)));
+            var values = ContractValues.Create(compilation)!;
+            var read = values.Contracts(TestContext.Current.CancellationToken)
+                .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
+                .ToArray();
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var clashes = ContractModelBuilder.NativeNameClashes(read).ToArray();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.Equal(count, clashes.Length);
+            return allocated;
+        }
     }
 
     private static CSharpCompilation Compile(string source) =>
