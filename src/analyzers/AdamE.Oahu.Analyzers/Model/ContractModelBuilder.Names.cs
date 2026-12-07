@@ -77,11 +77,14 @@ internal sealed partial class ContractModelBuilder
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
             foreach (var (type, use) in types)
             {
+                // A type with the contract's own native name is OAHU022, of the contract alone. Every clash it has with
+                // another contract's native name or types follows from that one and the contracts' own clash.
                 var key = ContractNames.Key(type.Name);
+                if (key == ownKey)
+                    continue;
 
-                // A type with the contract's own native name is OAHU022, of the contract alone.
                 var ofNative = natives[key];
-                var namedAsCount = ofNative.Count() - (key == ownKey ? 1 : 0);
+                var namedAsCount = ofNative.Count();
                 if (namedAsCount > 0)
                 {
                     var first = ofNative.First(other => !Is(other.Contract, contract));
@@ -128,7 +131,14 @@ internal sealed partial class ContractModelBuilder
     // and a type by its name, so a type named unit or @int would be written as the built-in value.
     private void CheckName(ISymbol symbol, string what, bool isType = false)
     {
+        // A name the compiler could not read, as of `void Save(int);`, is the compiler's to report.
         var name = symbol.Name;
+        if (name.Length == 0)
+        {
+            _unknown = true;
+            return;
+        }
+
         var at = 0;
         while (at < name.Length && name[at] is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_')
             at++;
@@ -141,7 +151,7 @@ internal sealed partial class ContractModelBuilder
                 $"{what} {name} has the character U+{other.ToString("X4", CultureInfo.InvariantCulture)}. A name in a contract is ASCII: the letters A to Z and " +
                 "a to z, the digits 0 to 9 and the underscore, which every native language accepts and compares alike.");
         }
-        else if (name.Length == 0 || name[0] is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z'))
+        else if (name[0] is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z'))
         {
             Problem(ContractRules.NameStarts, symbol,
                 $"{what} {name} does not start with a letter. A name in a contract starts with a letter: Swift makes " +

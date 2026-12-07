@@ -524,8 +524,7 @@ internal sealed partial class ContractModelBuilder
     {
         foreach (var parameter in unionPositional)
         {
-            if (!casePositional.Any(own => own.Name == parameter.Name &&
-                SymbolEqualityComparer.IncludeNullability.Equals(own.Type, parameter.Type)))
+            if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} has no parameter {parameter.Name} of type " +
@@ -581,6 +580,13 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
+    // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
+    // what its annotation would be is not known.
+    private static bool SameType(ITypeSymbol one, ITypeSymbol other) =>
+        Oblivious(one) || Oblivious(other)
+            ? SymbolEqualityComparer.Default.Equals(one, other)
+            : SymbolEqualityComparer.IncludeNullability.Equals(one, other);
+
     // No reference type of a contract's, record's, union's or case's streams, parameters or fields lacks a nullable
     // annotation, which is what enabling nullable reference types gives it. Only the types are read, not the setting, so
     // a type of value types only passes wherever it is declared. Seen in a compiled assembly too.
@@ -604,10 +610,11 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A type with no nullable annotation, or with one inside it, as in OahuList<string>, a struct. Only a reference type
-    // can lack one: a value type is always annotated, in source and in a compiled assembly alike.
+    // can lack one: a value type is always annotated, in source and in a compiled assembly alike. Of an unknown type the
+    // annotation is not known either.
     private static bool Oblivious(ITypeSymbol type) =>
-        type.NullableAnnotation == NullableAnnotation.None ||
-        type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious);
+        !IsUnknown(type) &&
+        (type.NullableAnnotation == NullableAnnotation.None || type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious));
 
     // The rules of a row, which is a record or a union that implements IOahuKeyed, wherever the contract uses it: it has
     // a positional string Key, which is what IOahuKeyed returns, and no field named Id. A keyed list takes nothing else
@@ -615,6 +622,7 @@ internal sealed partial class ContractModelBuilder
     private void CheckRow(INamedTypeSymbol type)
     {
         var key = _values.PositionalParameters(type, _cancellationToken).FirstOrDefault(parameter => parameter.Name == "Key");
+        var accepted = false;
         if (key is null)
         {
             Problem(ContractRules.Rows, type, type.IsAbstract
@@ -625,19 +633,27 @@ internal sealed partial class ContractModelBuilder
         }
         else if (key.Type.SpecialType != SpecialType.System_String || key.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            Problem(ContractRules.Rows, key,
-                $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
+            if (!Unknown(key.Type))
+            {
+                Problem(ContractRules.Rows, key,
+                    $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
+            }
+        }
+        else
+        {
+            accepted = true;
         }
 
         // The property of the positional Key: the row's own, or, for a case that is a row of its own, its union's when
         // the union has a positional Key too. The case's parameter then gets no property, and passes its value on. A
-        // union that is a row derives from no record. Without a positional Key there is no property the key should be,
-        // and the row is refused for that alone.
+        // union that is a row derives from no record. Without a positional Key, a string never null, there is no property
+        // the key should be: a key of another type needs an implementation of its own, and the row is refused for that
+        // alone.
         var holder = type.BaseType is { IsAbstract: true, IsRecord: true } union &&
             _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
                 ? union
                 : type;
-        if (key is not null && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
+        if (accepted && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
             // An implementation is reported where it is declared, in words that name no row. However many rows have it,
             // as the cases of a keyed union do, or keyed cases of one that is not, which are read one by one, it is one

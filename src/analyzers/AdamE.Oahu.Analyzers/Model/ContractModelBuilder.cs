@@ -106,6 +106,10 @@ internal sealed partial class ContractModelBuilder
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
+    // Whether the contract reaches something unknown, as Unknown says. Then there is no model, though there may be no
+    // problem: the compiler, or another rule, reports why.
+    private bool _unknown;
+
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
         _contract = contract;
@@ -148,14 +152,26 @@ internal sealed partial class ContractModelBuilder
         var model = builder.Read(contract);
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
-        return builder._problems.Count == 0
+        return builder._problems.Count == 0 && !builder._unknown
             ? (model, ImmutableArray<ModelProblem>.Empty, types)
             : (null, Once(builder._problems), types);
     }
 
-    // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
-    // has and as source that does not compile can give any type, and a rule that reads each declaration finds the same
-    // thing wrong at both.
+    // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
+    // A rule reads only what the rules beneath it accept: a type, field or annotation another rule refuses is unknown to
+    // it, and it reports nothing that depends on it. So:
+    // - Unknown is true of an error type, which the compiler reports, and of a type parameter, which only a generic
+    //   method, contract, value or case declares, each refused already. Nothing is reported of an unknown type, and
+    //   CheckName reports nothing of an empty name, which is the compiler's too.
+    // - A type that is refused as a value is not read further: Value and Named return null.
+    // - CheckName reports the first rule a name breaks, and no other.
+    // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
+    //   to hold nothing: OAHU038 reports the type that has none.
+    // - CheckRow asks how a row implements its key only of a key it accepts.
+    // - A type with its own contract's native name is OAHU022, and NativeNameClashes does not compare it again.
+    // That leaves the duplicates: a symbol can have two declarations, as a partial type has and as source that does not
+    // compile can give any type, and a rule that reads each declaration finds the same thing wrong at both. Each problem
+    // is kept here once: one rule, on one symbol, with one message. So a message never names what reached the symbol.
     private static ImmutableArray<ModelProblem> Once(List<ModelProblem> problems)
     {
         var given = new Dictionary<ISymbol, HashSet<(string Rule, string Message)>>(SymbolEqualityComparer.Default);
@@ -366,6 +382,10 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
+        // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells.
+        if (Unknown(property.Type))
+            return true;
+
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
         if (kind is null)
         {
@@ -476,7 +496,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
-        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask))
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !Unknown(method.ReturnType)))
         {
             Problem(ContractRules.MethodReturns, method,
                 $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
@@ -628,6 +648,9 @@ internal sealed partial class ContractModelBuilder
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
+        if (Unknown(type))
+            return null;
+
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
             return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false, lists));
 
@@ -688,6 +711,20 @@ internal sealed partial class ContractModelBuilder
         NotAValue(type, where);
         return null;
     }
+
+    // Whether the type is unknown: an error type, which the compiler reports, or a type parameter, which only a generic
+    // method, contract, value or case can declare, and each is refused already. Nothing is reported of an unknown type,
+    // and the contract has no model.
+    private bool Unknown(ITypeSymbol type)
+    {
+        if (!IsUnknown(type))
+            return false;
+
+        _unknown = true;
+        return true;
+    }
+
+    private static bool IsUnknown(ITypeSymbol type) => type.TypeKind is TypeKind.Error or TypeKind.TypeParameter;
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
     private static ValueTypeModel? Nullable(ValueTypeModel? value) => value is null ? null : value with { IsNullable = true };
