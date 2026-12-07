@@ -75,8 +75,7 @@ internal sealed partial class ContractModelBuilder
                     []));
             }
 
-            var mine = new HashSet<INamedTypeSymbol>(
-                types.Where(type => !OwnNative(contract, type.Type)).Select(type => type.Type), SymbolEqualityComparer.Default);
+            var mine = new HashSet<INamedTypeSymbol>(types.Select(type => type.Type), SymbolEqualityComparer.Default);
             var mineOfName = mine.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
             foreach (var (type, use) in types)

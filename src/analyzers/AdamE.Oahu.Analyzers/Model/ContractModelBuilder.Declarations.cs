@@ -539,11 +539,9 @@ internal sealed partial class ContractModelBuilder
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
-        // A case with the exact name of its union's field is the compiler's to report, and can take no parameter of its
-        // own name: that one parameter is not asked of it, and the others are.
-        if (unionPositional.Any(parameter => parameter.Name == @case.Name))
-            _unknown = true;
-
+        // A case with the exact name of its union's field is the compiler's to report, and withholds the model where
+        // CheckCaseNames reads its name. It can take no parameter of its own name: that one parameter is not asked of it,
+        // and the others are.
         foreach (var parameter in unionPositional.Where(parameter => parameter.Name != @case.Name))
         {
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
