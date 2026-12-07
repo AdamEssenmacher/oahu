@@ -164,6 +164,25 @@ public sealed class LoopShutdownTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    // A source's operation looks for the end when it checks its thread, before the app's code it calls. A worker that
+    // ends the loop inside that code, here a value's equality that finds the value unchanged, is seen when the drop it
+    // posted runs.
+    [Fact]
+    public void A_worker_that_ends_the_loop_inside_a_values_equality_during_a_set_is_seen_when_its_drop_runs()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var source = new StateSource<Comparing>(new Comparing(1, () => OtherThread.Run(host.Dispose)));
+
+        source.Set(new Comparing(1));
+
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // The drop runs where the thread is, even inside a turn: dropping delivers nothing. The entry that pumped finishes;
     // the next is dropped, and never runs.
     [Fact]
@@ -410,5 +429,25 @@ public sealed class LoopShutdownTests
         public void Run() => Runs++;
 
         public void Drop() => Drops++;
+    }
+
+    // A value whose equality runs the app's code given to it, once.
+    private sealed class Comparing(int value, Action? onEquals = null) : IEquatable<Comparing>
+    {
+        private Action? _onEquals = onEquals;
+
+        public int Value { get; } = value;
+
+        public bool Equals(Comparing? other)
+        {
+            var onEquals = _onEquals;
+            _onEquals = null;
+            onEquals?.Invoke();
+            return other is not null && other.Value == Value;
+        }
+
+        public override bool Equals(object? obj) => Equals(obj as Comparing);
+
+        public override int GetHashCode() => Value;
     }
 }
