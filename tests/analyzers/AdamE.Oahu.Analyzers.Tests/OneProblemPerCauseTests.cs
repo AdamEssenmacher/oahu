@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -101,7 +102,7 @@ public sealed class OneProblemPerCauseTests
         new("a generic value",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<Box<int>> Boxed { get; }\n    IOahuState<Outer<int>.Item> Nested { get; }\n}",
             "public sealed record Box<T>(T Item);\npublic static class Outer<T> { public sealed record Item(T Value); }",
-            None, ["OAHU023 Boxed", "OAHU023 Nested"], ["OAHU023 Boxed", "OAHU023 Nested"]),
+            None, ["OAHU023 Box", "OAHU023 Item"], ["OAHU023 Boxed", "OAHU023 Nested"]),
         new("a generic case",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape\n{\n    public sealed record Circle<T>(T Radius) : Shape;\n    public sealed record Square(double Side) : Shape;\n}",
@@ -228,11 +229,98 @@ public sealed class OneProblemPerCauseTests
             None, ["OAHU028 Deconstruct"], ["OAHU002 Shape", "OAHU025 Shape", "OAHU027 Shape", "OAHU028 Shape"]),
     ];
 
-    private static readonly Row[] Rows = [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign];
+    // What the first review of the rule found, each where a suppression reached past what depends on the refused
+    // input, or fell short of it.
+    private static readonly Row[] Narrowed =
+    [
+        new("an enum member declared twice, whose number another member has",
+            "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
+            "public enum Level { Low = 0, Low = 1, High = 1 }",
+            ["CS0102"], ["OAHU032 High"], null),
+        new("a case with the name of its union's field, beside a field it does not take",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int N) : Shape(N, 0);\n}",
+            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle"], null),
+        new("generic methods of one signature, their type parameters named apart",
+            "[OahuContract] public interface IScreen\n{\n    void Save<T>(T item);\n    void Save<U>(U item);\n    void Load<T>(OahuList<T> items);\n    void Load<U>(OahuList<U> items);\n    void Keep<T>(T[] items);\n    void Keep<U>(U[] items);\n    void Pick<T>(Outer<T>.Inner item);\n    void Pick<U>(Outer<U>.Inner item);\n}",
+            "public static class Outer<T> { public sealed class Inner { } }",
+            ["CS0111"],
+            ["OAHU017 Save", "OAHU017 Save", "OAHU017 Load", "OAHU017 Load", "OAHU017 Keep", "OAHU019 items", "OAHU017 Keep", "OAHU019 items", "OAHU017 Pick", "OAHU019 item", "OAHU017 Pick", "OAHU019 item"],
+            null),
+        new("methods of one signature through dynamic and object, and through tuples named apart",
+            "[OahuContract] public interface IScreen\n{\n    void Save(dynamic item);\n    void Save(object item);\n    void Pair((int A, int B) item);\n    void Pair((int C, int D) item);\n}", null,
+            ["CS0111", "CS1980"], ["OAHU019 item", "OAHU019 item", "OAHU019 item", "OAHU019 item"], null),
+        new("a case with the name of its union's field, passing the union's other field",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int Size) : Shape(0, Size);\n}",
+            ["CS0102"], None, null),
+        new("a type with its contract's native name, and one of that name another contract uses",
+            "[OahuContract] public interface IView { IOahuState<A.View> V { get; } }\n[OahuContract] public interface IOther { IOahuState<B.View> W { get; } }",
+            "namespace A { public sealed record View(int N); }\nnamespace B { public sealed record View(int N); }",
+            None, ["OAHU022 V", "OAHU043 W"], ["OAHU022 V", "OAHU043 W"]),
+        new("a case's parameter of a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(string Label)\n{\n    public sealed record Circle(Missing Label) : Shape(Label);\n}",
+            ["CS0246", "CS8866"], None, null),
+        new("a union whose only case is generic, and holds the union",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public sealed record More<T>(Shape Next) : Shape;\n}",
+            None, ["OAHU023 More"], ["OAHU023 Shape"]),
+        new("a keyed union with a generic case that implements the key otherwise and has an Id",
+            "[OahuContract] public interface IScreen { IOahuKeyedList<Shape> Shapes { get; } }",
+            "public abstract record Shape(string Key) : IOahuKeyed\n{\n    public sealed record More<T>(string Key, int Id) : Shape(Key), IOahuKeyed { string IOahuKeyed.Key => \"\"; }\n    public sealed record Plain(string Key) : Shape(Key);\n}",
+            None, ["OAHU023 More"], ["OAHU023 Shapes"]),
+        new("a generic case that breaks the rules of a case",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public record more<T>(int N) : Shape;\n    public sealed record Plain(int N) : Shape;\n}",
+            None, ["OAHU023 more"], ["OAHU023 Shape"]),
+        new("a generic case that is a row with a key of its own",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public sealed record More<T>(int Key) : Shape, IOahuKeyed { string IOahuKeyed.Key => \"\"; }\n    public sealed record Plain(int N) : Shape;\n}",
+            None, ["OAHU023 More"], ["OAHU023 Shape"]),
+    ];
+
+    // Three causes the review filed under the rule.
+    private static readonly Row[] Filed =
+    [
+        new("a misspelled token beside a value",
+            "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(int item, CancelationToken token); }", null,
+            ["CS0246"], None, null),
+        new("a token with no name",
+            "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(System.Threading.CancellationToken); }", null,
+            ["CS1001"], None, null),
+        new("a generic record that two streams use",
+            "[OahuContract] public interface IScreen\n{\n    IOahuState<Box<int>> First { get; }\n    IOahuState<Box<string>> Second { get; }\n}",
+            "public sealed record Box<T>(T Item);",
+            None, ["OAHU023 Box"], ["OAHU023 First", "OAHU023 Second"]),
+    ];
+
+    private static readonly Row[] Rows =
+        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed];
+
+    // A type whose assembly the compilation does not reference is no error of the compiler's where only a referenced
+    // assembly has it, so the analyzer reports it, OAHU045, at the use in source: the model is never withheld with
+    // nothing to say why. Each row is the types of an assembly built against Detail's, which the contract's compilation
+    // does not reference, and what the contract gives.
+    private static readonly (string What, string Contract, string Types, string[] Diagnostics)[] Unreferenced =
+    [
+        ("a field", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(Detail Item);", ["OAHU045 Value"]),
+        ("a list's item", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(OahuList<Detail> Items);", ["OAHU045 Value"]),
+        ("a nullable field", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(Detail? Item);", ["OAHU045 Value"]),
+        ("a row's key", "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
+            "public sealed record Tag(Detail Key, int Count) : IOahuKeyed { string IOahuKeyed.Key => \"\"; }", ["OAHU045 Tags"]),
+        ("a case's parameter", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(string Label) { public sealed record Circle(string Label, Detail Center) : Shape(Label); }", ["OAHU045 Shape"]),
+    ];
 
     public static TheoryData<string> InSource => new(Rows.Select(row => row.What));
 
     public static TheoryData<string> OverCompiledTypes => new(Rows.Where(row => row.Compiled is not null).Select(row => row.What));
+
+    public static TheoryData<string> OverAnUnreferencedAssembly => new(Unreferenced.Select(row => row.What));
 
     [Theory]
     [MemberData(nameof(InSource))]
@@ -240,14 +328,18 @@ public sealed class OneProblemPerCauseTests
     {
         var row = Rows.Single(each => each.What == what);
         var compilation = Compile(Head + row.Contract + (row.Types is null ? "" : "\n" + row.Types));
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
 
-        Assert.Equal(row.Errors, Errors(compilation));
-        Assert.Equal(row.Source, await Diagnostics(compilation));
+        Assert.Equal(row.Errors, errors);
+        Assert.Equal(row.Source, diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
 
-        // Each contract has a problem, or reaches what the compiler could not read, and so has no model either way.
+        // Each row is a cause of a contract's, which has no model. A clash across contracts is no contract's own
+        // problem, so another contract of the row may have one.
         var values = ContractValues.Create(compilation)!;
-        Assert.All(values.Contracts(TestContext.Current.CancellationToken), contract =>
-            Assert.Null(ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model));
+        Assert.Contains(values.Contracts(TestContext.Current.CancellationToken),
+            contract => ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model is null);
     }
 
     [Theory]
@@ -255,17 +347,72 @@ public sealed class OneProblemPerCauseTests
     public async Task Each_cause_is_one_problem_with_its_types_compiled(string what)
     {
         var row = Rows.Single(each => each.What == what);
-        var library = CSharpCompilation.Create("Values", [CSharpSyntaxTree.ParseText(Head + row.Types, ValueDeclarationTests.Parse,
-            cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References,
+        var compilation = Compile(Head + row.Contract, Library("Values", row.Types!));
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
+
+        Assert.Empty(errors);
+        Assert.Equal(row.Compiled!, diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
+    [Theory]
+    [MemberData(nameof(OverAnUnreferencedAssembly))]
+    public async Task A_type_in_an_assembly_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
+    {
+        var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
+        var detail = Library("Detail", "public sealed record Detail(int N);");
+        var compilation = Compile(Head + contract, Library("Holder", types, detail));
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
+
+        Assert.Empty(errors);
+        Assert.Equal(expected, diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Detail is declared in the assembly Detail, which the compilation does not reference", message, StringComparison.Ordinal);
+    }
+
+    // A case that cannot take its union's field of its own name is asked only for the others, by name.
+    [Fact]
+    public async Task A_case_with_the_name_of_its_unions_field_is_told_only_of_the_other_fields()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
+            "public abstract record Shape(int Circle, int Size) { public sealed record Circle(int N) : Shape(N, 0); }");
+        var messages = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture));
+
+        Assert.Equal(
+            [
+                "Case Shape.Circle does not pass each of its own parameters to Shape's of the same name, unchanged: (Size).",
+                "Case Shape.Circle has no parameter Size of type int. A case takes each of its union's parameters, with its name and type.",
+            ],
+            messages.Order(StringComparer.Ordinal));
+    }
+
+    // A contract with no model has a diagnostic to say why, the compiler's or the analyzer's.
+    private static void NoModelWithoutADiagnostic(Compilation compilation, string[] errors, string[] diagnostics)
+    {
+        var values = ContractValues.Create(compilation)!;
+        foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
+        {
+            if (ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model is null)
+                Assert.True(errors.Length > 0 || diagnostics.Length > 0, $"{contract.Name} has no model, and nothing says why.");
+        }
+    }
+
+    // A reference assembly, as a project reference gives it, of the types, built against the assemblies given.
+    private static MetadataReference Library(string name, string types, params MetadataReference[] more)
+    {
+        var library = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], [.. ValueDeclarationTests.References, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var image = new MemoryStream();
         var emitted = library.Emit(image, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false),
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-
-        var compilation = Compile(Head + row.Contract, MetadataReference.CreateFromImage(image.ToArray()));
-        Assert.Empty(Errors(compilation));
-        Assert.Equal(row.Compiled!, await Diagnostics(compilation));
+        return MetadataReference.CreateFromImage(image.ToArray());
     }
 
     private static CSharpCompilation Compile(string source, params MetadataReference[] more) =>

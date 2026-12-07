@@ -158,20 +158,29 @@ internal sealed partial class ContractModelBuilder
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
-    // A rule reads only what the rules beneath it accept: a type, field or annotation another rule refuses is unknown to
-    // it, and it reports nothing that depends on it. So:
-    // - Unknown is true of an error type, which the compiler reports, and of a type parameter, which only a generic
-    //   method, contract, value or case declares, each refused already. Nothing is reported of an unknown type, and
-    //   CheckName reports nothing of an empty name, which is the compiler's too.
-    // - A type that is refused as a value is not read further: Value and Named return null. A generic record or union is
-    //   refused before its fields are read, and a union's generic case is refused and its fields are not read.
-    // - What the compiler refuses as declared twice is the compiler's: no name rule compares two exactly equal names that
-    //   the compiler takes for one member, and the contract has no model.
+    // A rule reads only what the rules beneath it accept. What one of them refuses is unknown to every rule that reads
+    // it, and those report nothing that depends on it; every other rule still reads the rest of that declaration. The
+    // compiler is a rule beneath only where it reports the error, in source the user has: anything else the analyzer
+    // reports itself. So a contract with no model always has a diagnostic, the compiler's or the analyzer's.
+    //
+    // A refused type, one that is not a value, is unknown as a whole: nothing in its declaration is read. A refused
+    // member, name, annotation or key is unknown only to the checks that read it. Here:
+    // - A type that is refused as a value is not read further: Value and Named return null, and a generic record or
+    //   union is refused before its fields are read. A union's generic case is refused, and no rule reads it: ReadCases
+    //   gives the cases that are read, to the fields, the graph, the rows and the case checks alike.
+    // - IsUnknown is true of an error type and of a type parameter. An error type written in source is the compiler's,
+    //   and one read only from a referenced assembly is OAHU045, at each use (Unknown). A type parameter is refused by
+    //   OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is declared. Nothing else reads
+    //   either: not a value's rules, OAHU008, OAHU012, OAHU013's count, OAHU037's key, OAHU038 or OAHU027's types.
+    // - A name the compiler refuses is not compared: an empty one (CheckName, and a token's in ReadMethod), and one
+    //   declared twice, of which only that comparison is skipped. An enum member's number is still compared, and a case
+    //   with its union's field's name is still asked for the union's other fields.
     // - CheckName reports the first rule a name breaks, and no other.
     // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
     //   to hold nothing: OAHU038 reports the type that has none.
     // - CheckRow asks how a row implements its key only of a key it accepts.
-    // - A type with its own contract's native name is OAHU022, and NativeNameClashes does not compare it again.
+    // - A type with its own contract's native name is OAHU022 there, and NativeNameClashes leaves that use out of both
+    //   sides of its comparisons.
     // That leaves the duplicates: a symbol can have two declarations, as a partial type has and as source that does not
     // compile can give any type, and a rule that reads each declaration finds the same thing wrong at both. Each problem
     // is kept here once: one rule, on one symbol, with one message. So a message never names what reached the symbol.
