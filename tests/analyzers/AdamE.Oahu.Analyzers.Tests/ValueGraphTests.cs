@@ -100,6 +100,10 @@ public sealed class ValueGraphTests
         { "a row in a field that implements its key otherwise", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Entry Entry);\n\npublic sealed record Entry(string Key, string Text) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row with no Key parameter that a method takes", [Stream, Stream + "\n    void Pick(Choice choice);", Types, Types + "\n\npublic abstract record Choice : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record One(int N) : Choice;\n}"], ["OAHU037 Choice"] },
         { "a keyed case of a union that is not keyed, with a field named Id and its key implemented otherwise", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(string Key, int Id) : Choice, IOahuKeyed\n    {\n        string IOahuKeyed.Key => \"x\";\n    }\n\n    public sealed record Two(int N) : Choice;\n}"], ["OAHU037 Id", "OAHU037 Key"] },
+        { "a keyed case of a union that is not keyed, whose Key is its union's, which is allowed", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice(string Key)\n{\n    public sealed record One(string Key) : Choice(Key), IOahuKeyed;\n\n    public sealed record Two(string Key, int N) : Choice(Key);\n}"], [] },
+        { "a keyed case of a union that is not keyed, whose Key is its union's computed property", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public string Key => \"k\";\n\n    public sealed record One(string Key) : Choice, IOahuKeyed;\n}"], ["OAHU027 Key", "OAHU037 Key"] },
+        { "a union row with an abstract Key and no Key parameter", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public abstract string Key { get; init; }\n\n    public sealed record Header(string Key, string Title) : BoardRow;\n\n    public sealed record Card(string Key, string Text) : BoardRow;\n}"], ["OAHU002 Key", "OAHU037 BoardRow"] },
+        { "a union row with no Key parameter, whose case implements the key its own way", ["public abstract record BoardRow(string Key) : IOahuKeyed\n{\n    public sealed record Header(string Key, string Title) : BoardRow(Key);\n\n    public sealed record Card(string Key, string Text) : BoardRow(Key);\n}", "public abstract record BoardRow : IOahuKeyed\n{\n    public string Key => \"k\";\n\n    public sealed record Card(string Text) : BoardRow, IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }\n}"], ["OAHU037 BoardRow"] },
         { "a keyed case of a union that is not keyed, with no Key parameter", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record One(int N) : Choice, IOahuKeyed\n    {\n        public string Key => \"x\";\n    }\n}"], ["OAHU037 One"] },
         { "a row that no keyed list uses and may be null there, which keeps the rules", [Stream, Stream + "\n    IOahuState<Entry?> Entry { get; }", Types, Types + "\n\npublic sealed record Entry(string Key, int Count) : IOahuKeyed;"], [] },
         { "a contract declared without nullable annotations", ["[OahuContract]", "#nullable disable\n[OahuContract]", "\npublic abstract record Tree", "#nullable restore\n\npublic abstract record Tree"], ["OAHU038 IScreen"] },
@@ -231,6 +235,48 @@ public sealed class ValueGraphTests
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    // A keyed union with no positional Key is refused for that, once. Its cases' positional Key cannot override an
+    // abstract Key without an init accessor, so the source does not compile, but an editor reads it as it is typed, and
+    // nothing else is reported of the cases' Key.
+    [Fact]
+    public async Task A_union_row_with_no_Key_parameter_is_refused_once_while_its_cases_do_not_compile()
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText("""
+                using AdamE.Oahu;
+
+                [OahuContract]
+                public interface IBoard
+                {
+                    IOahuKeyedList<BoardRow> Board { get; }
+                }
+
+                public abstract record BoardRow : IOahuKeyed
+                {
+                    public abstract string Key { get; }
+
+                    public sealed record Card(string Key, string Text) : BoardRow;
+
+                    public sealed record Header(string Key) : BoardRow;
+                }
+                """, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Equal(
+            ["CS0546", "CS0546"],
+            compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id));
+
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            [$"{ContractRules.Rows} BoardRow"],
+            diagnostics.Select(diagnostic =>
+                $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}"));
     }
 
     // What is not a value at all is a problem already, of the rule that says so, and is not also reported as no row. A
