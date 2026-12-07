@@ -617,7 +617,15 @@ internal sealed partial class ContractModelBuilder
                 $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
         }
 
-        if (_values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
+        // The property of the positional Key: the row's own, or, for a case that is a row of its own, its union's when
+        // the union has a positional Key too. The case's parameter then gets no property, and passes its value on. A
+        // union that is a row derives from no record. Without a positional Key there is no property the key should be,
+        // and the row is refused for that alone.
+        var holder = type.BaseType is { IsAbstract: true, IsRecord: true } union &&
+            _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
+                ? union
+                : type;
+        if (key is not null && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
             // Cases that inherit one implementation from their union share it, and it is reported once.
             var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
@@ -625,7 +633,7 @@ internal sealed partial class ContractModelBuilder
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
-                        Is(property.ContainingType, type)) &&
+                        Is(property.ContainingType, holder)) &&
                     implementations.Add(implementation))
                 {
                     Problem(ContractRules.Rows, implementation,
