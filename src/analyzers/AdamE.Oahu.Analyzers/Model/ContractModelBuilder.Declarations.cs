@@ -1,0 +1,560 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace AdamE.Oahu.Analyzers.Model;
+
+/// <summary>
+/// The rules for the declarations of the records, unions and enums a contract uses: each is checked once, when it is
+/// first reached. Some are checked only on a type the compilation declares, as a compiled assembly does not record
+/// what they are about, and any other type is read as a compiled assembly shows it.
+/// </summary>
+internal sealed partial class ContractModelBuilder
+{
+    private void CheckDeclaration(INamedTypeSymbol type, NamedKind kind)
+    {
+        CheckAccessible(type);
+
+        // The other rules of a record or a union whose fields cannot be read wait until they can be.
+        if (kind != NamedKind.Enum && _values.Unreadable(type, _cancellationToken) is { } unreadable)
+        {
+            Problem(ContractRules.OnePrimaryConstructor, type, unreadable);
+            return;
+        }
+
+        switch (kind)
+        {
+            case NamedKind.Enum:
+                CheckEnum(type);
+                break;
+            case NamedKind.Record:
+                if (type.BaseType is { IsRecord: true } recordBase)
+                {
+                    Problem(ContractRules.DerivedRecords, type,
+                        $"Record {type.Name} derives from the record {recordBase.ToDisplayString()}. A contract record " +
+                        "derives from no record, except a union's case from its union.");
+                }
+
+                if (type.TypeKind == TypeKind.Class && !type.IsSealed)
+                {
+                    Problem(ContractRules.DerivedRecords, type,
+                        $"Record {type.Name} is not sealed. A contract record class is sealed: a record derived from it " +
+                        "could hold state that none of its fields carries, and nothing on the wire would say which record " +
+                        "it is.");
+                }
+
+                CheckRecord(type, union: null);
+                break;
+            default:
+                CheckUnion(type);
+                break;
+        }
+    }
+
+    // Generated code is in the contract's assembly, in a file of its own.
+    private void CheckAccessible(INamedTypeSymbol type)
+    {
+        if (!IsAccessible(type) || !_values.IsAccessibleToGeneratedCode(type, _contract))
+        {
+            Problem(ContractRules.AccessibleValues, type,
+                $"{type.ToDisplayString()} is not accessible to generated code. An enum, record or union a contract " +
+                "uses is public or internal and not file-local, and so is every type it is nested in; an internal one " +
+                "of another assembly gives the contract's assembly access with InternalsVisibleTo.");
+        }
+    }
+
+    private void CheckEnum(INamedTypeSymbol type)
+    {
+        var members = type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).ToArray();
+        if (members.Length == 0)
+            Problem(ContractRules.Enums, type, $"Enum {type.Name} has no member. An enum has at least one.");
+
+        if (type.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.FlagsAttribute"))
+        {
+            Problem(ContractRules.Enums, type,
+                $"Enum {type.Name} has [Flags]. A contract enum is one of its members: a value that combines several has no " +
+                "position on the wire.");
+        }
+
+        // Each member is compared with the first one before it of each number and of each name.
+        var numbers = new Dictionary<object, IFieldSymbol>();
+        var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
+        foreach (var member in members)
+        {
+            var key = ContractNames.Key(member.Name);
+            if (numbers.TryGetValue(member.ConstantValue!, out var sameNumber))
+            {
+                Problem(ContractRules.Enums, member,
+                    $"Enum member {type.Name}.{member.Name} has the number of {sameNumber.Name}. No two members of a " +
+                    "contract enum have one number.");
+            }
+
+            if (names.TryGetValue(key, out var sameName))
+            {
+                Problem(ContractRules.Enums, member,
+                    $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
+                    "and underscores. Native code writes member names in its own casing.");
+            }
+
+            if (!numbers.ContainsKey(member.ConstantValue!))
+                numbers.Add(member.ConstantValue!, member);
+            if (!names.ContainsKey(key))
+                names.Add(key, member);
+        }
+    }
+
+    private void CheckUnion(INamedTypeSymbol union)
+    {
+        if (union.BaseType is { IsRecord: true } unionBase)
+        {
+            Problem(ContractRules.DerivedRecords, union,
+                $"Union {union.Name} derives from the record {unionBase.ToDisplayString()}. A union's abstract record " +
+                "derives from no record.");
+        }
+
+        CheckRecord(union, union: null);
+        var cases = ContractValues.UnionCases(union).ToArray();
+        if (cases.Length == 0)
+        {
+            Problem(ContractRules.Unions, union,
+                $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
+                "declared directly inside it that derives from it.");
+        }
+
+        foreach (var @case in cases)
+        {
+            CheckAccessible(@case);
+            if (!@case.IsSealed)
+            {
+                Problem(ContractRules.Unions, @case,
+                    $"Case {union.Name}.{@case.Name} is not sealed. A union's case is a sealed record.");
+            }
+
+            CheckRecord(@case, union);
+        }
+
+        // A value of a type derived from the union elsewhere would reach generated code that knows no case of it.
+        foreach (var outside in _values.DerivedTypes(union, _contract, _cancellationToken).Where(derived => !Is(derived.ContainingType, union)))
+        {
+            Problem(ContractRules.Unions, outside,
+                $"{outside.ToDisplayString()} derives from the union {union.Name} but is not declared directly inside it. " +
+                "Only the union's cases derive from it, each declared directly inside the union.", of: union);
+        }
+
+        CheckCaseOrder(union, cases);
+    }
+
+    // Of a union the compilation declares only: a compiled assembly does not record in which declaration of a partial
+    // union a case was, or that a case was partial. A union's cases are all in one of its declarations, which may be any
+    // of them. When they are in more than one, the declaration with the parameter list is where they belong, and every
+    // case outside it is reported; a union with no parameter list has no such declaration, and every case is reported.
+    // C# allows one declaration with a parameter list, so nothing here follows the order of the files.
+    private void CheckCaseOrder(INamedTypeSymbol union, INamedTypeSymbol[] cases)
+    {
+        if (!_values.Declares(union))
+            return;
+
+        foreach (var @case in cases.Where(@case => @case.DeclaringSyntaxReferences.Length > 1))
+        {
+            Problem(ContractRules.CaseOrder, @case,
+                $"Case {union.Name}.{@case.Name} is declared in more than one part. Each case is declared once, so that it " +
+                "has one position.");
+        }
+
+        // A case of more than one part has no one place, and is reported for that above: it counts toward no declaration.
+        // A declaration is told by its file and where it starts in it.
+        var placed = cases
+            .Where(@case => @case.DeclaringSyntaxReferences.Length == 1)
+            .Select(@case => (Case: @case, Part: @case.DeclaringSyntaxReferences[0].GetSyntax(_cancellationToken).Parent))
+            .Where(placed => placed.Part is not null)
+            .Select(placed => (placed.Case, In: (placed.Part!.SyntaxTree, placed.Part.SpanStart)))
+            .ToArray();
+        if (placed.Select(placed => placed.In).Distinct().Count() < 2)
+            return;
+
+        var home = union.DeclaringSyntaxReferences
+            .Select(reference => reference.GetSyntax(_cancellationToken))
+            .OfType<RecordDeclarationSyntax>()
+            .Where(declaration => declaration.ParameterList is not null)
+            .Select(declaration => ((SyntaxTree, int)?)(declaration.SyntaxTree, declaration.SpanStart))
+            .FirstOrDefault();
+        foreach (var (@case, _) in placed.Where(placed => placed.In != home))
+        {
+            Problem(ContractRules.CaseOrder, @case, home is null
+                ? $"Case {union.Name}.{@case.Name} is in one of several declarations of {union.Name} that hold its cases. A " +
+                  "union's cases are all in one declaration: a case's position is its place in declaration order, and " +
+                  "across declarations that order follows the order of the files."
+                : $"Case {union.Name}.{@case.Name} is not in the declaration of {union.Name} with its parameter list, and " +
+                  "its cases are in more than one declaration. A union's cases are all in one declaration: a case's " +
+                  "position is its place in declaration order.");
+        }
+    }
+
+    // The rules of a record's own declaration: a record, a union's abstract record or a union's case.
+    private void CheckRecord(INamedTypeSymbol record, INamedTypeSymbol? union)
+    {
+        if (_values.Unreadable(record, _cancellationToken) is { } unreadable)
+        {
+            Problem(ContractRules.OnePrimaryConstructor, record, unreadable);
+            return;
+        }
+
+        var positional = _values.PositionalParameters(record, _cancellationToken);
+        var unionPositional = union is null
+            ? ImmutableArray<IParameterSymbol>.Empty
+            : _values.PositionalParameters(union, _cancellationToken);
+        var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
+
+        // A field-like event keeps its handlers in a field the compiler writes, named like the event. Of a compiled
+        // type's private members, Roslyn gives a struct's fields and nothing else, so a build is given a private event's
+        // field and not the event, and the field is shown, as all of a struct's fields are. An editor, handed the
+        // referenced project, is given the event and not its field. So the event of a referenced record struct that is
+        // not shown is reported as its field, in the words a build gets.
+        if (!_values.Declares(record) && record.TypeKind == TypeKind.Struct)
+        {
+            foreach (var @event in record.GetMembers().OfType<IEventSymbol>().Where(@event => !@event.IsStatic &&
+                !_values.Shows(@event) && @event.AddMethod is { } add && _values.Marks(add, _cancellationToken)))
+            {
+                FieldProblem(record, @event);
+            }
+        }
+
+        // The compiler writes a set accessor for each field of a record struct that is not readonly, and this covers them.
+        if (record.TypeKind == TypeKind.Struct && !record.IsReadOnly)
+        {
+            Problem(ContractRules.ReadonlyRecordStructs, record,
+                $"Record struct {record.Name} is not readonly, so each of its fields can be set. A contract value never " +
+                "changes once it is built: declare it a readonly record struct.");
+        }
+
+        foreach (var member in _values.Members(record))
+        {
+            if (member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true })
+            {
+                Problem(ContractRules.NoRequiredMembers, member,
+                    $"{member.Name} of {record.Name} is required. Generated code builds a value through its primary " +
+                    "constructor, with no object initializer, so nothing would set it.");
+            }
+
+            if (member.IsStatic)
+                continue;
+
+            if (member is IPropertySymbol settable && _values.Setter(settable) is { } setter && !IsGenerated(settable, positional))
+            {
+                var name = settable.IsIndexer ? $"The indexer of {record.Name}" : $"{record.Name}.{settable.Name}";
+                if (setter.IsInitOnly)
+                {
+                    Problem(ContractRules.NoDeclaredInit, settable,
+                        $"{name} declares an init accessor. Only the property the compiler generates from a positional " +
+                        "parameter has one: any other property of a contract value has a getter only.");
+                }
+                else
+                {
+                    Problem(ContractRules.NoSetters, settable,
+                        $"{name} has a set accessor. A contract value never changes once it is built, so no instance " +
+                        "property of one can be set.");
+                }
+            }
+
+            switch (member)
+            {
+                case IFieldSymbol field when !field.IsConst && !field.IsImplicitlyDeclared && !field.Name.StartsWith("<", StringComparison.Ordinal):
+                    FieldProblem(record, field);
+                    break;
+                case IEventSymbol { IsAbstract: false, AddMethod: { } add } @event when _values.Marks(add, _cancellationToken):
+                    Problem(ContractRules.RecordState, @event,
+                        $"{record.Name} declares the field-like event {@event.Name}, which keeps its handlers in a field " +
+                        "that record equality compares. All of a record's state is in its primary constructor's parameters.");
+                    break;
+                case IPropertySymbol property when !IsCompilersEqualityContract(property) && !property.IsAbstract &&
+                    !property.IsIndexer:
+                    if (positionalNames.Contains(property.Name))
+                    {
+                        if (!IsGenerated(property, positional))
+                        {
+                            Problem(ContractRules.RecordState, property,
+                                $"{record.Name} redeclares its positional property {property.Name}. Its property is the one " +
+                                "the compiler generates from the parameter.");
+                        }
+                    }
+                    else if (HasStorage(property))
+                    {
+                        Problem(ContractRules.RecordState, property,
+                            $"{record.Name} declares the stored property {property.Name}. All of a record's state is in its " +
+                            "primary constructor's parameters: compute it each time it is read, with a body.");
+                    }
+
+                    break;
+            }
+        }
+
+        // Of a record the compilation declares only, as a compiled assembly may omit a private constructor: the compiler
+        // writes the copy constructor that `with` uses unless the record declares one, which takes its own type by value.
+        // One that takes it by reference is another overload, and the compiler still writes its own.
+        if (record.TypeKind == TypeKind.Class && _values.Declares(record))
+        {
+            foreach (var copy in record.InstanceConstructors.Where(constructor =>
+                !constructor.IsImplicitlyDeclared &&
+                constructor.Parameters.Length == 1 && constructor.Parameters[0].RefKind == RefKind.None &&
+                Is(constructor.Parameters[0].Type, record)))
+            {
+                Problem(ContractRules.CopyConstructors, copy,
+                    $"{record.Name} declares its own copy constructor. A contract record uses the one the compiler supplies, " +
+                    "so that `with` carries every field over as it is.");
+            }
+        }
+
+        CheckDeconstruct(record, positional);
+
+        // A positional parameter has no modifier, as a method's parameter has none. The compiler copies the argument into
+        // the field whatever the modifier, so in and ref readonly give a record nothing, and generated code passes each
+        // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
+        // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
+        // would choose.
+        bool Takes(IMethodSymbol constructor) =>
+            constructor.Parameters.Length == positional.Length &&
+            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+        var taken = _values.Declares(record)
+            ? positional
+            : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
+                .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
+                .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, input,
+                $"Field {record.Name}.{input.Name} is taken by {(input.RefKind == RefKind.In ? "in" : "ref readonly")}. A " +
+                "record's positional parameter has no modifier: the argument is copied into the field either way, and " +
+                "generated code passes it as it is.");
+        }
+
+        // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
+        // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
+        // itself is reported as that.
+        if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
+            Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, record, positional.IsEmpty
+                ? $"{record.Name} has no parameter list and no accessible constructor without parameters. A record with " +
+                    "no fields is built by the constructor without parameters."
+                : $"{record.Name} has no accessible constructor that takes its fields, " +
+                    $"({string.Join(", ", positional.Select(field => field.Name))}). Generated code builds a record by one.");
+        }
+
+        CheckPriorities(record, union, Takes);
+
+        if (union is not null)
+            CheckCaseParameters(union, unionPositional, record, positional);
+
+        foreach (var group in positional.GroupBy(parameter => ContractNames.Key(parameter.Name)))
+        {
+            var first = group.First();
+            foreach (var other in group.Skip(1))
+            {
+                Problem(ContractRules.FieldNames, other,
+                    $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
+                    "underscores. Native code could not tell them apart.");
+            }
+        }
+    }
+
+    private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
+        Problem(ContractRules.RecordState, field,
+            $"{record.Name} declares the field {field.Name}. All of a record's state is in its primary " +
+            "constructor's parameters: compute anything else with a property that has a body.");
+
+    // Generated code builds a record by calling the constructor that takes its fields with them, and a case passes its
+    // union's parameters to the union's constructor that takes them. A constructor of a higher
+    // [OverloadResolutionPriority] would take either call wherever the arguments convert to its parameters, as an int
+    // does to a long: the compiler looks at no constructor of a lower priority. So no constructor that could take the
+    // call has one above the constructor that takes the fields. Generated code can call those it can reach, and a case
+    // any of its union's. The call passes each field as a plain argument, so the constructor it means takes them with no
+    // modifier: at one priority, the compiler chooses it over one that takes them by in or ref readonly. Above it, that
+    // one would take the call, and is refused like any other.
+    private void CheckPriorities(INamedTypeSymbol record, INamedTypeSymbol? union, Func<IMethodSymbol, bool> takes)
+    {
+        var isUnion = record.IsAbstract && union is null;
+        if (record.IsAbstract && !isUnion)
+            return;
+
+        var callable = (isUnion
+                ? _values.Members(record).OfType<IMethodSymbol>().Where(member => member.MethodKind == MethodKind.Constructor)
+                : record.InstanceConstructors.Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            .ToArray();
+        var takers = callable.Where(takes).ToArray();
+        if (takers.Length == 0)
+            return;
+
+        var intended = takers.OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None)).First();
+        var top = ContractValues.Priority(intended);
+        foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
+            !SymbolEqualityComparer.Default.Equals(constructor, intended)))
+        {
+            var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other).ToString(CultureInfo.InvariantCulture)})]";
+            if (isUnion)
+            {
+                Problem(ContractRules.DerivedRecords, other,
+                    $"Union {record.Name} has the constructor {other.ToDisplayString()} with {priority}, above the " +
+                    "constructor that takes its fields. Each case passes its union's parameters to that one, and this one " +
+                    "would take the call wherever they convert to its parameters: remove the attribute or lower it.");
+            }
+            else
+            {
+                Problem(ContractRules.OnePrimaryConstructor, other,
+                    $"{record.Name} has the constructor {other.ToDisplayString()} with {priority}, above the constructor " +
+                    "that takes its fields. Generated code builds the record by calling that one with its fields, and this " +
+                    "one would take the call wherever they convert to its parameters: remove the attribute or lower it.");
+            }
+        }
+    }
+
+    // Whether the property is the one the compiler generated from one of the record's positional parameters. In a
+    // record the compilation declares, the parameter declares it. In any other it has the shape of one, as
+    // ContractValues says, and the name and type of a field; a case's is its own only if it inherits no property of that
+    // name, or overrides an abstract one. One an author declared with that same shape is not told apart there.
+    private bool IsGenerated(IPropertySymbol property, ImmutableArray<IParameterSymbol> positional)
+    {
+        if (_values.Declares(property.ContainingType))
+            return property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(_cancellationToken) is ParameterSyntax);
+
+        if (!_values.HasPositionalPropertyShape(property, _cancellationToken))
+            return false;
+
+        for (var parent = property.ContainingType.BaseType; parent is { IsRecord: true }; parent = parent.BaseType)
+        {
+            if (parent.GetMembers(property.Name).OfType<IPropertySymbol>().FirstOrDefault(inherited =>
+                !inherited.IsStatic && inherited.DeclaredAccessibility == Accessibility.Public) is { } inheritedProperty)
+            {
+                if (!inheritedProperty.IsAbstract || !property.IsOverride)
+                    return false;
+                break;
+            }
+        }
+
+        return positional.Any(parameter => parameter.Name == property.Name &&
+            SymbolEqualityComparer.IncludeNullability.Equals(parameter.Type, property.Type));
+    }
+
+    // Whether a property has storage of its own. In a record the compilation declares: an accessor without a body, or
+    // the field keyword, which an initializer needs too. In any other: a getter the compiler wrote. A consumer does not
+    // see the private backing field, so there a property that stores through the field keyword looks computed.
+    private bool HasStorage(IPropertySymbol property)
+    {
+        if (!_values.Declares(property.ContainingType))
+            return _values.Marks(_values.Getter(property), _cancellationToken);
+
+        // A partial property's accessors are written in its implementation: its other declaration has none with a body.
+        return (property.PartialImplementationPart ?? property).DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(_cancellationToken) is PropertyDeclarationSyntax declaration &&
+            (declaration.AccessorList is { } accessors &&
+                accessors.Accessors.Any(accessor => accessor.Body is null && accessor.ExpressionBody is null) ||
+                declaration.DescendantNodes().Any(node => node.IsKind(SyntaxKind.FieldExpression))));
+    }
+
+    // Of a record the compilation declares only. Compiled code tells a record's fields by the Deconstruct the compiler
+    // writes for a record with fields, and marks [CompilerGenerated]. The compiler writes none when the record declares
+    // one with the same types, whatever its parameters are named, and no Deconstruct of the author's may carry the mark.
+    private void CheckDeconstruct(INamedTypeSymbol record, ImmutableArray<IParameterSymbol> positional)
+    {
+        if (!_values.Declares(record))
+            return;
+
+        var deconstructs = record.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method => !method.IsStatic).ToArray();
+        if (!positional.IsEmpty && !deconstructs.Any(method => method.IsImplicitlyDeclared))
+        {
+            var declared = deconstructs.FirstOrDefault(method => method.Parameters.Length == positional.Length &&
+                method.Parameters.Zip(positional, (output, field) => output.RefKind == RefKind.Out &&
+                    SymbolEqualityComparer.Default.Equals(output.Type, field.Type)).All(same => same));
+            Problem(ContractRules.OnePrimaryConstructor, (ISymbol?)declared ?? record,
+                $"{record.Name} declares a Deconstruct with the types of its primary constructor's parameters, so the " +
+                "compiler writes none. Generated code reads a record's fields from the Deconstruct the compiler writes.");
+        }
+
+        foreach (var marked in deconstructs.Where(method => !method.IsImplicitlyDeclared && ContractValues.IsCompilerGenerated(method)))
+        {
+            Problem(ContractRules.OnePrimaryConstructor, marked,
+                $"{record.Name} marks a Deconstruct of its own [CompilerGenerated]. Generated code reads a record's fields " +
+                "from the Deconstruct the compiler writes, which a compiled assembly tells by that mark.");
+        }
+    }
+
+    // The property the compiler writes for a record class's equality, which has no storage: implicitly declared in a
+    // record the compilation declares, and marked in any other. A record struct has none, and a property of that name
+    // declared on a record is checked like any other.
+    private bool IsCompilersEqualityContract(IPropertySymbol property) =>
+        property.Name == "EqualityContract" &&
+        (_values.Declares(property.ContainingType) ? property.IsImplicitlyDeclared : _values.Marks(property, _cancellationToken));
+
+    // A case takes each of its union's parameters, with its name and type, and passes exactly that parameter. Whether it
+    // passes it is seen only in a case the compilation declares.
+    private void CheckCaseParameters(
+        INamedTypeSymbol union,
+        ImmutableArray<IParameterSymbol> unionPositional,
+        INamedTypeSymbol @case,
+        ImmutableArray<IParameterSymbol> casePositional)
+    {
+        foreach (var parameter in unionPositional)
+        {
+            if (!casePositional.Any(own => own.Name == parameter.Name &&
+                SymbolEqualityComparer.IncludeNullability.Equals(own.Type, parameter.Type)))
+            {
+                Problem(ContractRules.DerivedRecords, @case,
+                    $"Case {union.Name}.{@case.Name} has no parameter {parameter.Name} of type " +
+                    $"{parameter.Type.ToDisplayString()}. A case takes each of its union's parameters, with its name and type.");
+            }
+        }
+
+        // A parameter named like a property the case inherits gets no property of its own, so its argument is dropped. A
+        // private member of the union counts too: a case is nested in its union, so the compiler takes it as inherited.
+        foreach (var parameter in casePositional.Where(own => !unionPositional.Any(inherited => inherited.Name == own.Name)))
+        {
+            // An abstract one is overridden by the parameter's property, or the case does not compile.
+            if (_values.Members(union).Any(member => member.Name == parameter.Name && !member.IsStatic && !member.IsAbstract &&
+                member is IPropertySymbol or IFieldSymbol))
+            {
+                Problem(ContractRules.DerivedRecords, parameter,
+                    $"Case {union.Name}.{@case.Name} has a parameter {parameter.Name}, the name of a property it inherits " +
+                    $"from {union.Name}. The parameter would get no property of its own, and its value would be dropped.");
+            }
+        }
+
+        if (unionPositional.IsEmpty || !_values.Declares(@case))
+            return;
+
+        foreach (var reference in @case.DeclaringSyntaxReferences)
+        {
+            // The part with the parameter list passes them. Without one, the case has none to pass, as reported above.
+            if (reference.GetSyntax(_cancellationToken) is not RecordDeclarationSyntax { ParameterList: not null } declaration)
+                continue;
+
+            var arguments = declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault()?
+                .ArgumentList.Arguments;
+            // Each argument goes to the parameter its name says, or else to the one at its position, which is how C# binds
+            // it: a positional argument after a named one out of its place does not compile. Each is the case's own
+            // parameter of that name, so the order the case writes them in does not matter. The names are checked against
+            // the union's parameters, each taken once: the compiler checks them only against the constructor the call
+            // binds to, and names of another constructor's parameters take the call to that one.
+            var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+            var passed = arguments?.Select((argument, index) =>
+                (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
+            var passes = passed is not null && passed.Length == names.Length &&
+                new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
+                passed.All(each =>
+                    each.Argument.Expression is IdentifierNameSyntax identifier &&
+                    identifier.Identifier.ValueText == each.To &&
+                    each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
+            if (!passes)
+            {
+                Problem(ContractRules.DerivedRecords, @case,
+                    $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
+                    $"name, unchanged: ({string.Join(", ", names)}).");
+            }
+        }
+    }
+}

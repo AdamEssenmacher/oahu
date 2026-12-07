@@ -44,6 +44,64 @@ public sealed partial class ContractModelTests
         }
     }
 
+    // What generated code does with a record it reads from a compiled assembly: name it, build it from its fields by
+    // position, each an expression of exactly the field's type, and read each field. It compiles in the contract's
+    // assembly for every record and case of every vector.
+    [Theory]
+    [MemberData(nameof(Vectors))]
+    public void Each_vectors_records_can_be_built_and_read_by_their_fields_from_another_assembly(string vector)
+    {
+        var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
+        foreach (var reference in new[] { false, true })
+        {
+            var over = OverCompiledTypes(source, reference);
+            var model = Model(over);
+            var types = over.SourceModule.ReferencedAssemblySymbols.Single(assembly => assembly.Name == "Types")
+                .GlobalNamespace.GetMembersRecursive().ToArray();
+            var accesses = new List<string>();
+            foreach (var type in model.Types.Where(type => type.Kind != NamedKind.Enum))
+            {
+                var symbol = types.Single(candidate => candidate.Name == type.Name && !IsCase(candidate));
+                if (type.Kind == NamedKind.Record)
+                    accesses.Add(Access(symbol, type.Fields));
+                foreach (var @case in type.Cases)
+                    accesses.Add(Access(symbol.GetTypeMembers(@case.Name).Single(), @case.Fields));
+            }
+
+            var generated = over.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+                $"internal static class Generated\n{{\n    internal static void Access()\n    {{\n{string.Join("\n", accesses)}\n    }}\n}}\n",
+                cancellationToken: TestContext.Current.CancellationToken));
+            var errors = generated.GetDiagnostics(TestContext.Current.CancellationToken)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.True(errors.Length == 0, string.Join(Environment.NewLine, errors.Select(error => error.ToString())));
+        }
+
+        static bool IsCase(INamedTypeSymbol type) =>
+            type.ContainingType is { IsRecord: true, IsAbstract: true } union &&
+            SymbolEqualityComparer.Default.Equals(type.BaseType, union);
+
+        static string Access(INamedTypeSymbol record, EquatableArray<FieldModel> fields)
+        {
+            var name = record.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var arguments = string.Join(", ", fields.Select(field => $"default({Type(record, field.Name)})!"));
+            var reads = string.Concat(fields.Select(field => $" _ = value.@{field.Name};"));
+            return $"        {{ var value = new {name}({arguments});{reads} }}";
+        }
+
+        // The type of the property a field is read by, which the record has or inherits, as generated code writes it.
+        static string Type(INamedTypeSymbol record, string field)
+        {
+            for (var type = record; ; type = type.BaseType!)
+            {
+                if (type.GetMembers(field).OfType<IPropertySymbol>().FirstOrDefault() is { } property)
+                {
+                    return property.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+                        .AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier));
+                }
+            }
+        }
+    }
+
     // Every contract's native model is in one generated module, with the records, unions and enums the contracts use, so
     // one name there is one type. A generator's tests generate every vector, so the set is held to what one app is: each
     // contract has a native name of its own, a type listed by two vectors has one line in both, and no type has a
@@ -645,7 +703,7 @@ public sealed partial class ContractModelTests
         }
     }
 
-    private static T OnASmallStack<T>(Func<T> read)
+    internal static T OnASmallStack<T>(Func<T> read)
     {
         T result = default!;
         System.Runtime.ExceptionServices.ExceptionDispatchInfo? thrown = null;
@@ -1029,6 +1087,47 @@ public sealed partial class ContractModelTests
         Assert.Equal(signature, FromCompiledTypes(source).Signature);
     }
 
+    // A Deconstruct the author declares beside the compiler's, of other types or another count, is not read: a compiled
+    // assembly gives the fields of the one the compiler marks, as source gives the primary constructor's.
+    [Fact]
+    public void A_record_with_a_Deconstruct_of_its_own_has_the_same_fields_in_source_and_in_a_compiled_assembly()
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<Item> Item { get; }
+                IOahuState<Shape> Shape { get; }
+            }
+
+            public sealed record Item(string Name, int Count)
+            {
+                public Item(int Count) : this("", Count) { }
+                public void Deconstruct(out int Count) => Count = this.Count;
+            }
+
+            public abstract record Shape(string Label)
+            {
+                public void Deconstruct(out string Label, out double Size) => (Label, Size) = (this.Label, 0);
+
+                public sealed record Circle(string Label, double Radius) : Shape(Label);
+            }
+            """;
+        const string signature = """
+            oahu 1 contract View
+            stream 0 state Item: Item
+            stream 1 state Shape: Shape
+            type Item = record {Name: string, Count: int}
+            type Shape = union {Circle {Label: string, Radius: double}}
+            """;
+
+        Assert.Equal(signature, FromSource(source).Signature);
+        Assert.Equal(signature, FromCompiledTypes(source).Signature);
+        Assert.Equal(signature, FromCompiledTypes(source, reference: true).Signature);
+    }
+
     // A compiled assembly tells a record struct by the equality operator the compiler writes for it and marks. Roslyn 4.0
     // and 4.1, the first C# 10 compilers, mark none of the members they write, so a record struct they compiled cannot
     // be told from an ordinary struct, and is not a value. Opaque has every member a record struct has; Ordinary has a
@@ -1054,6 +1153,39 @@ public sealed partial class ContractModelTests
         Assert.Null(model);
         Assert.StartsWith($"{value} is not a type a contract value may have.", Assert.Single(problems).Message,
             StringComparison.Ordinal);
+    }
+
+    // A record class from a compiler before Roslyn 4.2 is a record, as its clone method shows, but its fields are not
+    // shown: the Deconstruct the compiler wrote has no mark. Each of these was a way to guess them.
+    [Theory]
+    [InlineData("LegacyItem")]
+    [InlineData("LegacyUnion")]
+    [InlineData("LegacyMarkedUnion")]
+    [InlineData("LegacySubsetUnion")]
+    [InlineData("LegacyFieldlessUnion")]
+    [InlineData("LegacyFieldlessUnionWithDeconstruct")]
+    [InlineData("LegacyNonPositionalInit")]
+    [InlineData("LegacySubsetEnvelope")]
+    [InlineData("LegacyReorderedUnion")]
+    [InlineData("LegacyReorderedEnvelope")]
+    [InlineData("LegacyEnvelope")]
+    [InlineData("LegacyDetail")]
+    public void A_record_from_a_compiler_before_Roslyn_4_2_is_refused(string value)
+    {
+        var (model, problems) = FromLegacy("CSharp9", $$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IView
+            {
+                IOahuState<{{value}}> Current { get; }
+            }
+            """);
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal(ContractRules.OnePrimaryConstructor, problem.Rule);
+        Assert.StartsWith("The assembly CSharp9 was compiled before Roslyn 4.2", problem.Message, StringComparison.Ordinal);
     }
 
     private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) FromLegacy(string assembly, string contract)
@@ -1128,18 +1260,26 @@ public sealed partial class ContractModelTests
     private static ContractModel FromCompiledTypes(string source, bool reference = false) =>
         Model(OverCompiledTypes(source, reference));
 
-    // A contract's readings: over the types it uses in source, over the same types in a compiled assembly, and over
-    // them in its reference assembly, which is what a build hands the compiler for a referenced project.
+    // A contract's readings: over the types it uses in source, over the same types in a compiled assembly, over them
+    // in its reference assembly, which is what a build hands the compiler for a referenced project, and over them in
+    // that project itself, which is what an editor hands it.
     private static ContractModel[] Readings(string source) =>
-        [FromSource(source), FromCompiledTypes(source), FromCompiledTypes(source, reference: true)];
+    [
+        FromSource(source), FromCompiledTypes(source), FromCompiledTypes(source, reference: true),
+        Model(OverCompiledTypes(source, project: true)),
+    ];
 
     // A contract where the analyzer and the C# generator read one: the interface in source, in a compilation that
     // refers to an assembly compiled from every other type the source declares, or to that assembly's reference
     // assembly. A contract is not read from a compiled assembly; the records, unions and enums it uses are. A contract
-    // nested in a type cannot be split from it this way.
-    internal static CSharpCompilation OverCompiledTypes(string source, bool reference = false)
+    // nested in a type cannot be split from it this way. With friend, the assembly gives the contract's assembly access
+    // to what is internal to it, as InternalsVisibleTo does. With project, the compilation refers to the types'
+    // compilation itself and not to an assembly emitted from it, as an editor's does for a referenced project: the types
+    // then come with their syntax and with every member.
+    internal static CSharpCompilation OverCompiledTypes(
+        string source, bool reference = false, bool friend = false, CSharpParseOptions? parse = null, bool project = false)
     {
-        var root = CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)
+        var root = CSharpSyntaxTree.ParseText(source, parse, cancellationToken: TestContext.Current.CancellationToken)
             .GetCompilationUnitRoot(TestContext.Current.CancellationToken);
         var declared = root.DescendantNodes(node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)
             .Where(node => node is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax)
@@ -1149,7 +1289,12 @@ public sealed partial class ContractModelTests
             .ToArray();
         Assert.NotEmpty(contracts);
 
-        var types = Compile("Types", References, root.RemoveNodes(contracts, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
+        var declarations = root.RemoveNodes(contracts, SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString();
+        var types = Compile(
+            "Types",
+            References,
+            parse,
+            friend ? [declarations, """[assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Contracts")]"""] : [declarations]);
         using var image = new MemoryStream();
         var emitted = types.Emit(
             image,
@@ -1159,7 +1304,8 @@ public sealed partial class ContractModelTests
 
         var over = Compile(
             "Contracts",
-            [.. References, MetadataReference.CreateFromImage(image.ToArray())],
+            [.. References, project ? types.ToMetadataReference() : MetadataReference.CreateFromImage(image.ToArray())],
+            parse,
             root.RemoveNodes(declared.Except(contracts), SyntaxRemoveOptions.KeepNoTrivia)!.ToFullString());
 
         // What this is for: the contracts are all that is in source, so every type they reach is read from the assembly.
@@ -1190,11 +1336,15 @@ public sealed partial class ContractModelTests
 
     private static CSharpCompilation Compile(params string[] sources) => Compile("Contracts", References, sources);
 
-    private static CSharpCompilation Compile(string name, MetadataReference[] references, params string[] sources)
+    private static CSharpCompilation Compile(string name, MetadataReference[] references, params string[] sources) =>
+        Compile(name, references, parse: null, sources);
+
+    private static CSharpCompilation Compile(
+        string name, MetadataReference[] references, CSharpParseOptions? parse, params string[] sources)
     {
         var compilation = CSharpCompilation.Create(
             name,
-            sources.Select(source => CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)),
+            sources.Select(source => CSharpSyntaxTree.ParseText(source, parse, cancellationToken: TestContext.Current.CancellationToken)),
             references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
@@ -1211,8 +1361,7 @@ internal static class NamespaceSymbols
     {
         foreach (var type in @namespace.GetTypeMembers())
         {
-            yield return type;
-            foreach (var nested in type.GetTypeMembers())
+            foreach (var nested in WithNested(type))
                 yield return nested;
         }
 
@@ -1220,6 +1369,16 @@ internal static class NamespaceSymbols
         {
             foreach (var type in inner.GetMembersRecursive())
                 yield return type;
+        }
+    }
+
+    private static IEnumerable<INamedTypeSymbol> WithNested(INamedTypeSymbol type)
+    {
+        yield return type;
+        foreach (var nested in type.GetTypeMembers())
+        {
+            foreach (var deeper in WithNested(nested))
+                yield return deeper;
         }
     }
 }

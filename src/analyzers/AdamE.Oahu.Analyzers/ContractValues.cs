@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -11,15 +12,14 @@ internal sealed class ContractValues
 {
     private readonly INamedTypeSymbol _attribute;
     private readonly INamedTypeSymbol _list;
-    private readonly ImmutableHashSet<INamedTypeSymbol> _streams;
     private readonly Compilation _compilation;
+    private readonly ConcurrentDictionary<IAssemblySymbol, ILookup<INamedTypeSymbol, INamedTypeSymbol>> _derived =
+        new(SymbolEqualityComparer.Default);
 
-    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, ImmutableHashSet<INamedTypeSymbol> streams,
-        IAssemblySymbol core, Compilation compilation)
+    private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
-        _streams = streams;
         _compilation = compilation;
         State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
@@ -91,17 +91,44 @@ internal sealed class ContractValues
             return null;
         }
 
-        var streams = ImmutableHashSet.CreateBuilder<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        foreach (var name in new[] { "IOahuState", "IOahuEditable", "IOahuEvents", "IOahuKeyedList" })
-        {
-            if (core.GetTypeByMetadataName($"AdamE.Oahu.{name}`1") is { } stream)
-            {
-                streams.Add(stream);
-            }
-        }
-
-        return new ContractValues(attribute, list, streams.ToImmutable(), core, compilation);
+        return new ContractValues(attribute, list, core, compilation);
     }
+
+    /// <summary>
+    /// The members of a type as the compilation being read is given them by a build. A type it declares has all of its
+    /// own. Any other is read as its reference assembly shows it, which is what a build hands the compiler for a
+    /// referenced project: an editor hands it the project itself, with every member and its syntax, and the two must
+    /// find the same rules broken, since the build decides whether a contract has an exporter.
+    /// </summary>
+    internal IEnumerable<ISymbol> Members(INamedTypeSymbol type) =>
+        Declares(type) ? type.GetMembers() : type.GetMembers().Where(Shows);
+
+    /// <summary>The property's get accessor, if the compilation being read is shown it, as <see cref="Members"/> says.</summary>
+    internal IMethodSymbol? Getter(IPropertySymbol property) => Shown(property.GetMethod);
+
+    /// <summary>The property's set or init accessor, if the compilation being read is shown it.</summary>
+    internal IMethodSymbol? Setter(IPropertySymbol property) => Shown(property.SetMethod);
+
+    private IMethodSymbol? Shown(IMethodSymbol? accessor) =>
+        accessor is not null && (Declares(accessor.ContainingType) || Shows(accessor)) ? accessor : null;
+
+    /// <summary>
+    /// Whether a compiled assembly shows the compilation being read a member of a type it does not declare. It shows
+    /// what the compilation's code could use: what is public or protected, and what is internal where the member's
+    /// assembly names the compilation's a friend. It also shows two things that are private: the instance fields of a
+    /// struct, and the members that implement an interface's explicitly.
+    /// </summary>
+    internal bool Shows(ISymbol member) =>
+        member is IFieldSymbol { IsStatic: false, ContainingType.TypeKind: TypeKind.Struct }
+            or IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+            or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false } ||
+        member.DeclaredAccessibility switch
+        {
+            Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal => true,
+            Accessibility.Internal or Accessibility.ProtectedAndInternal => member.ContainingAssembly.GivesAccessTo(_compilation.Assembly),
+            _ => false,
+        };
 
     /// <summary>
     /// Whether a compiled assembly marks the symbol as written by the compiler, with [CompilerGenerated]. A symbol read
@@ -128,73 +155,13 @@ internal sealed class ContractValues
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
 
-    internal IEnumerable<(INamedTypeSymbol Record, ISymbol Member)> ReachableFrom(
-        IEnumerable<ISymbol> members, CancellationToken cancellationToken)
+    // A record's fields. Of a record the compilation declares, the parameters of its primary constructor. Of any other,
+    // read as a compiled assembly shows it, which does not mark that constructor, the parameters of the Deconstruct the
+    // compiler wrote, which it marks as its own: a record with no fields has none. A record whose fields cannot be read
+    // so has none here, and is refused, as Unreadable says.
+    internal ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
     {
-        var pending = new Stack<(ITypeSymbol Value, ISymbol Member)>();
-        foreach (var member in members)
-        {
-            if (member is IPropertySymbol { IsStatic: false, Type: INamedTypeSymbol stream } &&
-                _streams.Contains(stream.OriginalDefinition))
-            {
-                pending.Push((stream.TypeArguments[0], member));
-            }
-            else if (member is IMethodSymbol { IsStatic: false, MethodKind: MethodKind.Ordinary } method)
-            {
-                // Contract methods accept values, and return only void or Task.
-                foreach (var parameter in method.Parameters)
-                {
-                    pending.Push((parameter.Type, method));
-                }
-            }
-        }
-
-        var visited = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
-        while (pending.Count > 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (pendingValue, member) = pending.Pop();
-            if (pendingValue is not INamedTypeSymbol value || !visited.Add(value))
-            {
-                continue;
-            }
-
-            if (value.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T ||
-                SymbolEqualityComparer.Default.Equals(value.OriginalDefinition, _list))
-            {
-                pending.Push((value.TypeArguments[0], member));
-                continue;
-            }
-
-            if (value.IsGenericType || !IsRecord(value, cancellationToken))
-            {
-                continue;
-            }
-
-            yield return (value, member);
-            foreach (var field in PositionalParameters(value, cancellationToken))
-            {
-                pending.Push((field.Type, member));
-            }
-
-            if (value.BaseType is { IsRecord: true } parent)
-            {
-                pending.Push((parent, member));
-            }
-
-            if (value.IsAbstract)
-            {
-                foreach (var nested in UnionCases(value))
-                {
-                    pending.Push((nested, member));
-                }
-            }
-        }
-    }
-
-    internal static ImmutableArray<IParameterSymbol> PositionalParameters(INamedTypeSymbol record, CancellationToken cancellationToken)
-    {
-        if (!record.DeclaringSyntaxReferences.IsEmpty)
+        if (Declares(record))
         {
             foreach (var constructor in record.InstanceConstructors)
             {
@@ -204,107 +171,114 @@ internal sealed class ContractValues
                     return constructor.Parameters;
                 }
             }
+
+            return ImmutableArray<IParameterSymbol>.Empty;
         }
-        else
+
+        return Unreadable(record, cancellationToken) is null && MarkedDeconstructs(record, cancellationToken).FirstOrDefault() is { } written
+            ? written.Parameters
+            : ImmutableArray<IParameterSymbol>.Empty;
+    }
+
+    // Why the fields of a record the compilation does not declare cannot be read, or null when they can. Those of a
+    // record it declares always can.
+    internal string? Unreadable(INamedTypeSymbol record, CancellationToken cancellationToken)
+    {
+        if (Declares(record))
+            return null;
+
+        // Roslyn 4.2 is the first compiler to mark the members it writes for a record. Every record has an equality
+        // operator, which only the compiler writes.
+        if (EqualityOperator(record) is { } equality && !Marks(equality, cancellationToken))
         {
-            // Older compilers leave both the record equality operator and Deconstruct unmarked.
-            // Match the constructor even for marked methods: a source generator can add
-            // another marked Deconstruct overload with unrelated outputs.
-            bool acceptsUnmarked = EqualityOperator(record) is { } equality && !IsCompilerGenerated(equality);
-            var methods = DeconstructsWithMatchingConstructors(record)
-                .Where(method => acceptsUnmarked || IsCompilerGenerated(method)).ToArray();
+            var assembly = record.ContainingAssembly.Name;
+            return $"The assembly {assembly} was compiled before Roslyn 4.2, the compiler of the .NET 6.0.300 SDK, which " +
+                "does not mark the members it writes for a record. Generated code reads a record's fields from the " +
+                $"Deconstruct the compiler marks as its own, so it cannot read the fields of {assembly}'s records: " +
+                "recompile it with a later compiler.";
+        }
 
-            // A fieldless case cannot repeat any base fields. This also rules out
-            // a lone convenience overload on a union with no positional fields.
-            var cases = record.IsAbstract && methods.Length > 0 ? UnionCases(record).ToArray() : [];
-            if (cases.Any(IsFieldlessCase))
-                return ImmutableArray<IParameterSymbol>.Empty;
+        if (MarkedDeconstructs(record, cancellationToken).Skip(1).Any())
+        {
+            return $"{record.ToDisplayString()} has more than one Deconstruct marked [CompilerGenerated], so its fields " +
+                "cannot be read. Generated code reads a record's fields from the Deconstruct the compiler writes and " +
+                "marks, and no other Deconstruct has that mark.";
+        }
 
-            if (methods.Length == 1)
-                return methods[0].Parameters;
-
-            // Convenience overloads can reorder positional fields or repeat a subset.
-            // Select a signature that covers the fields of every property-backed match.
-            var positional = methods.Where(method => method.Parameters.All(parameter => HasPositionalAccessors(record, parameter)))
-                .ToArray();
-            if (cases.Length > 0 && positional.Length > 1)
+        // The mark is an attribute, which any method can carry. The Deconstruct the compiler writes is public, returns
+        // nothing and gives each positional parameter out, and each of those is a member of that name and type that the
+        // record has or inherits. A marked one that is not so tells no fields that generated code could read.
+        if (MarkedDeconstructs(record, cancellationToken).FirstOrDefault() is { } written)
+        {
+            if (written is not { DeclaredAccessibility: Accessibility.Public, ReturnsVoid: true, IsGenericMethod: false } ||
+                written.Parameters.Any(parameter => parameter.RefKind != RefKind.Out))
             {
-                // Each union case repeats the base positional fields. A legacy overload
-                // can include a declared auto-property that a case does not repeat.
-                var caseFields = cases.Select(type => PositionalParameters(type, cancellationToken))
-                    .Where(fields => !fields.IsEmpty).ToArray();
-                var supported = positional.Where(method => caseFields.All(fields => CoversFields(fields, method.Parameters)))
-                    .ToArray();
-                if (supported.Length > 0)
-                    positional = supported;
+                return $"{record.ToDisplayString()} has a Deconstruct marked [CompilerGenerated] that is not the one the " +
+                    "compiler writes for a record: that one is public, returns nothing, and gives each field as an out " +
+                    "parameter. Generated code reads a record's fields from the Deconstruct the compiler writes and marks, " +
+                    "and no other Deconstruct has that mark.";
             }
 
-            var full = positional.FirstOrDefault(candidate => positional.All(other =>
-                CoversFields(candidate.Parameters, other.Parameters)));
-            if (full is not null)
-                return full.Parameters;
+            if (written.Parameters.FirstOrDefault(parameter => !Reads(record, parameter)) is { } unread)
+            {
+                return $"{record.ToDisplayString()} has a Deconstruct marked [CompilerGenerated] that gives {unread.Name}, " +
+                    $"and no member {unread.Name} of that type that generated code can read. Generated code reads a " +
+                    "record's fields from the Deconstruct the compiler writes and marks, and each field by its name: no " +
+                    "other Deconstruct has that mark.";
+            }
         }
 
-        return ImmutableArray<IParameterSymbol>.Empty;
+        return null;
     }
+
+    // Whether generated code can read the field a Deconstruct gives, as a member of the record: the nearest instance
+    // member of the field's name that the record has or inherits is a property or a field of the field's type that the
+    // contract's assembly can read. A record the contract's assembly cannot name is refused as that, and nothing of it
+    // is accessible, so its members are not asked.
+    private bool Reads(INamedTypeSymbol record, IParameterSymbol field)
+    {
+        var named = _compilation.IsSymbolAccessibleWithin(record, _compilation.Assembly);
+        for (var type = record; type is not null; type = type.BaseType)
+        {
+            if (Members(type).FirstOrDefault(member => member.Name == field.Name && !member.IsStatic) is { } member)
+            {
+                return member switch
+                {
+                    IPropertySymbol property => Same(property.Type) && Getter(property) is { } getter && Accessible(getter),
+                    IFieldSymbol stored => Same(stored.Type) && Accessible(stored),
+                    _ => false,
+                };
+            }
+        }
+
+        return false;
+
+        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type);
+
+        bool Accessible(ISymbol member) => !named || _compilation.IsSymbolAccessibleWithin(member, _compilation.Assembly);
+    }
+
+    // The Deconstruct methods of a record the compilation does not declare that are marked as the compiler's.
+    private IEnumerable<IMethodSymbol> MarkedDeconstructs(INamedTypeSymbol record, CancellationToken cancellationToken) =>
+        record.GetMembers("Deconstruct").OfType<IMethodSymbol>()
+            .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
-    private static bool IsFieldlessCase(INamedTypeSymbol type) =>
-        type.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty) &&
-        !DeconstructsWithMatchingConstructors(type).Any();
-
-    private static IEnumerable<IMethodSymbol> DeconstructsWithMatchingConstructors(INamedTypeSymbol type) =>
-        type.GetMembers("Deconstruct").OfType<IMethodSymbol>().Where(method =>
-            method.DeclaredAccessibility == Accessibility.Public && !method.IsStatic && !method.IsGenericMethod &&
-            method.ReturnsVoid && !method.Parameters.IsEmpty && method.Parameters.All(parameter => parameter.RefKind == RefKind.Out) &&
-            type.InstanceConstructors.Any(ctor => MatchesConstructor(ctor, method)));
-
-    private static bool HasPositionalAccessors(INamedTypeSymbol record, IParameterSymbol parameter)
-    {
-        for (INamedTypeSymbol? type = record; type is not null; type = type.BaseType)
-        {
-            if (type.GetMembers(parameter.Name).OfType<IPropertySymbol>().Any(property =>
-                HasPositionalPropertyShape(property) &&
-                SymbolEqualityComparer.IncludeNullability.Equals(property.Type, parameter.Type)))
-                return true;
-        }
-        return false;
-    }
-
-    internal static bool HasPositionalPropertyShape(IPropertySymbol property) =>
+    // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
+    // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
+    // struct that is not readonly, and nothing a parameter cannot give its property.
+    internal bool HasPositionalPropertyShape(IPropertySymbol property, CancellationToken cancellationToken) =>
         !property.IsStatic && !property.IsIndexer && !property.IsVirtual && !property.IsRequired &&
-        property.SetMethod?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
-        IsPublicGeneratedAccessor(property.GetMethod) && IsPublicGeneratedAccessor(property.SetMethod);
+        Setter(property)?.IsInitOnly == (property.ContainingType.TypeKind != TypeKind.Struct || property.ContainingType.IsReadOnly) &&
+        IsPublicGeneratedAccessor(Getter(property), cancellationToken) && IsPublicGeneratedAccessor(Setter(property), cancellationToken);
 
-    private static bool IsPublicGeneratedAccessor(IMethodSymbol? accessor) =>
+    private bool IsPublicGeneratedAccessor(IMethodSymbol? accessor, CancellationToken cancellationToken) =>
         // A positional parameter can mark its property obsolete. Marking an individual
         // accessor obsolete requires an accessor declaration, even on an auto-property.
-        accessor is { DeclaredAccessibility: Accessibility.Public } && IsCompilerGenerated(accessor) &&
+        accessor is { DeclaredAccessibility: Accessibility.Public } && Marks(accessor, cancellationToken) &&
         !accessor.GetAttributes().Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.ObsoleteAttribute");
-
-    private static bool CoversFields(ImmutableArray<IParameterSymbol> fields, ImmutableArray<IParameterSymbol> other) =>
-        fields.Length >= other.Length && other.All(parameter => fields.Any(field => HasSameNameAndType(parameter, field)));
-
-    private static bool HasSameNameAndType(IParameterSymbol left, IParameterSymbol right) =>
-        left.Name == right.Name && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type);
-
-    private static bool MatchesConstructor(IMethodSymbol constructor, IMethodSymbol deconstruct)
-    {
-        if (constructor.Parameters.Length != deconstruct.Parameters.Length)
-            return false;
-
-        for (int i = 0; i < constructor.Parameters.Length; i++)
-        {
-            var input = constructor.Parameters[i];
-            var output = deconstruct.Parameters[i];
-            if (input.RefKind is not (RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter) || !HasSameNameAndType(input, output))
-                return false;
-        }
-
-        return true;
-    }
 
     private static IMethodSymbol? EqualityOperator(INamedTypeSymbol type) =>
         type.GetMembers("op_Equality").OfType<IMethodSymbol>().FirstOrDefault(method =>
@@ -320,7 +294,52 @@ internal sealed class ContractValues
         type.IsRecord || type.TypeKind == TypeKind.Struct && !Declares(type) &&
             EqualityOperator(type) is { } equality && Marks(equality, cancellationToken);
 
-    private static bool IsCompilerGenerated(ISymbol symbol) =>
+    // The priority a method's [OverloadResolutionPriority] gives it, or 0 without one. Of the methods that could take a
+    // call, the compiler looks only at those of the highest priority.
+    internal static int Priority(IMethodSymbol method) =>
+        method.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() ==
+            "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute")?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+
+    // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
+    // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.
+    internal bool IsAccessibleToGeneratedCode(ISymbol symbol, INamedTypeSymbol contract) =>
+        _compilation.IsSymbolAccessibleWithin(symbol, contract.ContainingAssembly);
+
+    // The types that derive directly from the type, in its own assembly and in the contract's: an analyzer sees no other
+    // assembly that might.
+    internal IEnumerable<INamedTypeSymbol> DerivedTypes(INamedTypeSymbol type, INamedTypeSymbol contract, CancellationToken cancellationToken) =>
+        new[] { type.ContainingAssembly, contract.ContainingAssembly }.Distinct<IAssemblySymbol>(SymbolEqualityComparer.Default)
+            .SelectMany(assembly => _derived.GetOrAdd(assembly, _ => ByBaseType(assembly, cancellationToken))[type]);
+
+    private static ILookup<INamedTypeSymbol, INamedTypeSymbol> ByBaseType(IAssemblySymbol assembly, CancellationToken cancellationToken) =>
+        Types(assembly.GlobalNamespace, cancellationToken).Where(type => type.BaseType is not null)
+            .ToLookup<INamedTypeSymbol, INamedTypeSymbol>(type => type.BaseType!.OriginalDefinition, SymbolEqualityComparer.Default);
+
+    // Every type in the namespace and the namespaces in it, nested types included.
+    private static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol container, CancellationToken cancellationToken)
+    {
+        foreach (var member in container.GetMembers())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (member is INamespaceSymbol @namespace)
+            {
+                foreach (var type in Types(@namespace, cancellationToken))
+                    yield return type;
+            }
+            else if (member is INamedTypeSymbol named)
+            {
+                yield return named;
+                foreach (var type in Types(named, cancellationToken))
+                    yield return type;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the symbol carries [CompilerGenerated]. The one test of the mark: <see cref="Marks"/> reads a compiled
+    /// symbol by it, and the model refuses a record's own Deconstruct that carries it.
+    /// </summary>
+    internal static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 }
