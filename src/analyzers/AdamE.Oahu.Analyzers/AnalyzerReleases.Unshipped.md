@@ -2,9 +2,9 @@
 
 Rule ID | Category | Severity | Notes
 --------|----------|----------|------
-OAHU001 | Contracts | Error | A contract record has an instance setter.
-OAHU002 | Contracts | Error | A contract record explicitly declares an init accessor.
-OAHU003 | Contracts | Error | A contract record struct must be readonly.
+OAHU001 | Contracts | Error | A contract record or union has an instance property with a set accessor.
+OAHU002 | Contracts | Error | A contract record or union declares an init accessor.
+OAHU003 | Contracts | Error | A contract record struct is not readonly.
 OAHU004 | Contracts | Error | A contract is generic, or declared in a generic type.
 OAHU005 | Contracts | Error | A contract, or a type it is nested in, is not public or internal.
 OAHU006 | Contracts | Error | A contract declares a nested type.
@@ -25,4 +25,14 @@ OAHU020 | Contracts | Error | A union's case is used on its own.
 OAHU021 | Contracts | Error | OahuUnit is used other than as the whole type of an events stream.
 OAHU022 | Contracts | Error | Two types a contract uses have equal names, ignoring letter case and underscores.
 OAHU023 | Contracts | Error | A record, a union, a union's case or an enum is generic, or declared in a generic type.
+OAHU024 | Contracts | Error | An enum, record or union a contract uses, or a type it is nested in, is not public or internal, is file-local, or is not accessible from the contract's assembly.
+OAHU025 | Contracts | Error | A contract record has state outside its primary constructor, such as a stored property, a field or a field-like event, or redeclares a positional property.
+OAHU026 | Contracts | Error | A contract record class declares its own copy constructor.
+OAHU027 | Contracts | Error | A contract record derives from a record other than its union, a record class other than a union is not sealed, or a case does not take and pass its union's parameters unchanged, or has a parameter named like a property it inherits, or a union's constructor has a higher [OverloadResolutionPriority] than the one that takes its fields.
+OAHU028 | Contracts | Error | A record suppresses the compiler's Deconstruct or marks one of its own [CompilerGenerated], a referenced record does not show its fields, or a record has no accessible constructor that takes its fields, or takes one by in or ref readonly, or one it can be built by has a higher [OverloadResolutionPriority].
+OAHU029 | Contracts | Error | A contract record has a required member.
+OAHU030 | Contracts | Error | A union has no case, a case is not sealed, or another type in the union's assembly or the contract's derives from the union.
+OAHU031 | Contracts | Error | A union's cases are in more than one declaration, or a case has more than one part.
+OAHU032 | Contracts | Error | A contract enum has no member, has [Flags], or two members with one number or with equal names.
+OAHU033 | Contracts | Error | Two fields of a contract record have equal names, ignoring letter case and underscores.
 OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
