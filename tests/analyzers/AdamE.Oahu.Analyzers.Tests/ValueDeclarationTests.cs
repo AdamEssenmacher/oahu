@@ -178,6 +178,7 @@ public sealed class ValueDeclarationTests
         { "a required member", ["public bool Big => Count > 10;", "public required int Extra { get => 1; init { } }"], ["OAHU002 Extra", "OAHU029 Extra"] },
         { "a union with no case", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Empty> Empty { get; }", "public enum Level", "public abstract record Empty;\n\npublic enum Level"], ["OAHU030 Empty"] },
         { "a case that is protected", ["public sealed record Square(", "protected sealed record Square("], ["OAHU024 Square"] },
+        { "a case that is private", ["public sealed record Square(", "private sealed record Square("], ["OAHU024 Square"] },
         { "a case that is not sealed", ["public sealed record Square(", "public record Square("], ["OAHU030 Square"] },
         { "a record beside the union that derives from it", ["public enum Level", "public sealed record Outside(string Label) : Shape(Label) { public override double Area => 0; }\n\npublic enum Level"], ["OAHU030 Outside"] },
         { "a record nested deeper that derives from the union", ["public override double Area => Math.PI * Radius * Radius;", "public override double Area => Math.PI * Radius * Radius;\n\n        public sealed record Deep(string Label) : Shape(Label) { public override double Area => 0; }"], ["OAHU030 Deep"] },
