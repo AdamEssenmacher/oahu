@@ -246,8 +246,8 @@ public sealed class NoExporterTests
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
-    // by the analyzer and by the error alike, and the error says that it is a use and names it. A record's field is
-    // named the same whether the record is read from a project or from a compiled assembly.
+    // by the analyzer and by the error alike, and the error quotes the analyzer's message, which names what the problem
+    // is of. A record's field is named the same whether the record is read from a project or from a compiled assembly.
     [Theory]
     [InlineData(true, "IOahuState<Sample> Sample { get; }", "property A.IScreen.Sample at Source0.cs(9,24)")]
     [InlineData(false, "IOahuState<Sample> Sample { get; }", "property A.IScreen.Sample at Source0.cs(9,24)")]
@@ -285,10 +285,9 @@ public sealed class NoExporterTests
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
 
         Assert.Equal("OAHU019", reported.Id);
-        Assert.EndsWith(
-            $" Problem: OAHU019 on field Rate of record Lib.Sample, which this project reaches through {use}: " +
-            reported.GetMessage(CultureInfo.InvariantCulture),
-            text);
+        var message = reported.GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith("Lib.Sample.Rate, in Lib: float is not a type a contract value may have.", message);
+        Assert.EndsWith($" Problem: OAHU019 on {use}: {message}", text);
         Assert.EndsWith(
             $" at {place.Path}({place.StartLinePosition.Line + 1},{place.StartLinePosition.Character + 1})",
             use);

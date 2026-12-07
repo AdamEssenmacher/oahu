@@ -52,14 +52,12 @@ internal static class NoExporter
     internal static Refused Read(
         INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, Compilation compilation, CancellationToken cancellation)
     {
-        // The problems are the builder's, in its order and by its count. Each is placed where its own Place says, as
-        // the analyzer places it.
+        // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
         var quoted = ImmutableArray.CreateBuilder<string>();
         foreach (var problem in problems.Take(Quoted))
         {
             cancellation.ThrowIfCancellationRequested();
-            var (on, location) = problem.Place(contract, compilation);
-            quoted.Add(Quote(problem, on, location));
+            quoted.Add(Quote(problem, contract, compilation));
         }
 
         return Of(
@@ -162,10 +160,7 @@ internal static class NoExporter
         {
             var clashes = read is not null && values() is { } given ? ClashesOf(read, given, cancellation) : [];
             foreach (var (contract, clash) in clashes)
-            {
-                var (on, at) = clash.Place(contract, compilation);
-                quoted.Add(Quote(clash, on, at));
-            }
+                quoted.Add(Quote(clash, contract, compilation));
 
             // The pipeline found the clash by the keys of the names, and the builder, asked with the compilation's
             // contracts, names none for this one. The two compare by one key, so this is a defect. The contract has
@@ -256,15 +251,13 @@ internal static class NoExporter
             "the contract's.";
     }
 
-    // One problem as the error quotes it: the rule, what the problem is of, where, and the builder's message. A problem
-    // of something outside the compilation is placed on the nearest use of it, and the text says so and names the use.
-    private static string Quote(ModelProblem problem, ISymbol on, Location location)
+    // One problem as the error quotes it: the analyzer's diagnostic of it, which is its rule, what it is on, where, and
+    // its message, word for word. A problem of something outside the compilation is on the nearest use of it, and its
+    // message names what it is of.
+    private static string Quote(ModelProblem problem, INamedTypeSymbol contract, Compilation compilation)
     {
-        var place = Place(location);
-        var where = SymbolEqualityComparer.Default.Equals(on, problem.Symbol)
-            ? $"on {Describe(problem.Symbol)} at {place}"
-            : $"on {Describe(problem.Symbol)}, which this project reaches through {Describe(on)} at {place}";
-        return $"{problem.Rule} {where}: {problem.Message}";
+        var (on, location, message) = problem.Shown(contract, compilation);
+        return $"{problem.Rule} on {Describe(on)} at {Place(location)}: {message}";
     }
 
     // A place as the compiler writes the place of its own errors: the path, then the line and the column in brackets.
