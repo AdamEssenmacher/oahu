@@ -187,6 +187,7 @@ public sealed class ValueDeclarationTests
         { "an enum with [Flags]", ["public enum Level", "[Flags]\npublic enum Level"], ["OAHU032 Level"] },
         { "two enum members with one number", ["    Low,\n    High,", "    Low = 1,\n    High = 1,"], ["OAHU032 High"] },
         { "two enum members with equal names", ["    Low,\n    High,", "    Low,\n    LOW,"], ["OAHU032 LOW"] },
+        { "an enum member with the number and the name of another", ["    Low,\n    High,", "    Low = 1,\n    LOW = 1,"], ["OAHU032 LOW", "OAHU032 LOW"] },
         { "two fields with names that differ in case", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, int Count, int count)"], ["OAHU033 count"] },
         { "two fields with names that differ in underscores", ["public sealed record Order(string Id, int Count)", "public sealed record Order(string Id, int Count, string I_d)"], ["OAHU033 I_d"] },
     };
@@ -715,6 +716,45 @@ public sealed class ValueDeclarationTests
         Assert.Equal(["OAHU027 Shape", "OAHU028 Item"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
             $"Referenced.Item.Item(string, {modifier} int), in Values: Item has the constructor", StringComparison.Ordinal));
+    }
+
+    // Two parts of a union with no parameter list, each with one case, in two files: neither is the union's home, so both
+    // cases are reported, whichever order the compiler is given the files in.
+    [Fact]
+    public async Task Cases_split_evenly_across_files_are_all_reported_in_either_order_of_the_files()
+    {
+        var contract = CSharpSyntaxTree.ParseText("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Mode> Mode { get; }
+            }
+
+            public abstract partial record Mode
+            {
+                public sealed record On : Mode;
+            }
+            """, Parse, path: "Contract.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var other = CSharpSyntaxTree.ParseText("""
+            public abstract partial record Mode
+            {
+                public sealed record Off : Mode;
+            }
+            """, Parse, path: "Other.cs", cancellationToken: TestContext.Current.CancellationToken);
+
+        foreach (var trees in new[] { new[] { contract, other }, [other, contract] })
+        {
+            var compilation = CSharpCompilation.Create(
+                "Contracts", trees, References,
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+            var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+                .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+            Assert.Equal(["OAHU031 Off", "OAHU031 On"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        }
     }
 
     // The priority in a message is written the same on every machine, whatever the culture writes a minus sign as.
