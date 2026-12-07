@@ -719,11 +719,15 @@ public sealed class ValueDeclarationTests
     }
 
     // Two parts of a union with no parameter list, each with one case, in two files: neither is the union's home, so both
-    // cases are reported, whichever order the compiler is given the files in.
-    [Fact]
-    public async Task Cases_split_evenly_across_files_are_all_reported_in_either_order_of_the_files()
+    // cases are reported, whichever order the compiler is given the files in. A case with a part in each file is reported
+    // for its parts, and is left out of choosing the home: which of its parts is first follows the order of the files.
+    [Theory]
+    [InlineData("", "", new[] { "OAHU031 Off", "OAHU031 On" })]
+    [InlineData("\n    public sealed partial record Both : Mode;", "\n    public sealed partial record Both : Mode;", new[] { "OAHU031 Both", "OAHU031 Off", "OAHU031 On" })]
+    public async Task Cases_split_evenly_across_files_are_all_reported_in_either_order_of_the_files(
+        string inContract, string inOther, string[] expected)
     {
-        var contract = CSharpSyntaxTree.ParseText("""
+        var contract = CSharpSyntaxTree.ParseText($$"""
             using AdamE.Oahu;
 
             [OahuContract]
@@ -734,13 +738,13 @@ public sealed class ValueDeclarationTests
 
             public abstract partial record Mode
             {
-                public sealed record On : Mode;
+                public sealed record On : Mode;{{inContract}}
             }
             """, Parse, path: "Contract.cs", cancellationToken: TestContext.Current.CancellationToken);
-        var other = CSharpSyntaxTree.ParseText("""
+        var other = CSharpSyntaxTree.ParseText($$"""
             public abstract partial record Mode
             {
-                public sealed record Off : Mode;
+                public sealed record Off : Mode;{{inOther}}
             }
             """, Parse, path: "Other.cs", cancellationToken: TestContext.Current.CancellationToken);
 
@@ -753,7 +757,7 @@ public sealed class ValueDeclarationTests
             var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
                 .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
-            Assert.Equal(["OAHU031 Off", "OAHU031 On"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+            Assert.Equal(expected, diagnostics.Select(Described).Order(StringComparer.Ordinal));
         }
     }
 
