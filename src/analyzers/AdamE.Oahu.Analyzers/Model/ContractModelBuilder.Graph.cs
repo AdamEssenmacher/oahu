@@ -118,9 +118,11 @@ internal sealed partial class ContractModelBuilder
     }
 
     // The record or union a field of this type holds: one that is not nullable and not in a list. Every other value
-    // can always be built, and is never no bytes.
+    // can always be built, and is never no bytes. A reference type with no nullable annotation may be null in C#, and is
+    // reported as that, OAHU038, alone: it is not taken to hold its type, so that it starts no cycle and is no list's
+    // item that is no bytes until it says whether it is nullable.
     private INamedTypeSymbol? Held(ITypeSymbol type) =>
-        type is INamedTypeSymbol named && type.NullableAnnotation != NullableAnnotation.Annotated &&
+        type is INamedTypeSymbol named && type.NullableAnnotation == NullableAnnotation.NotAnnotated &&
         named.TypeKind != TypeKind.Enum && _types.ContainsKey(named)
             ? named
             : null;
