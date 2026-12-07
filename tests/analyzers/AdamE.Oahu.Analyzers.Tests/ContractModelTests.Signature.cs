@@ -336,6 +336,9 @@ public sealed partial class ContractModelTests
     // breaks it, or, for a rule no signature can break, what the rule is about that a signature does not write.
     private static readonly Dictionary<string, (string? Refused, string? NotWritten)> RulesOfASignature = new()
     {
+        [ContractRules.NoSetters] = (null, "a record's accessors"),
+        [ContractRules.NoDeclaredInit] = (null, "a record's init accessors"),
+        [ContractRules.ReadonlyRecordStructs] = (null, "whether a record is a struct, and readonly"),
         [ContractRules.NotGeneric] = (null, "a contract's type parameters"),
         [ContractRules.Accessible] = (null, "a contract's accessibility"),
         [ContractRules.NoNestedTypes] = (null, "where a type is declared"),
@@ -356,6 +359,21 @@ public sealed partial class ContractModelTests
         [ContractRules.NoValueOutsideEvents] = ("unit as a field", null),
         [ContractRules.TypeNames] = ("a type with the contract's native name", null),
         [ContractRules.NotGenericValues] = (null, "a type's type parameters, and the type it is declared in"),
+        [ContractRules.AccessibleValues] = (null, "a type's accessibility"),
+        [ContractRules.RecordState] = (null, "a record's body and the properties it declares"),
+        [ContractRules.CopyConstructors] = (null, "a record's copy constructor"),
+        [ContractRules.DerivedRecords] = (null, "what a record derives from, and what a case passes to its union"),
+        [ContractRules.OnePrimaryConstructor] = (null, "a record's constructors and its Deconstruct"),
+        [ContractRules.NoRequiredMembers] = (null, "a record's required members"),
+        [ContractRules.Unions] = ("a union with no case", null),
+        [ContractRules.CaseOrder] = (null, "the declarations a union's cases are in"),
+        [ContractRules.Enums] = ("an enum with no member", null),
+        [ContractRules.FieldNames] = ("two fields whose names differ in case and underscores", null),
+        [ContractRules.Buildable] = ("a union with no case that can be built", null),
+        [ContractRules.Cycles] = ("a record that holds itself through records alone", null),
+        [ContractRules.ListItems] = ("a list of a record that is no bytes", null),
+        [ContractRules.Rows] = ("a row with no key", null),
+        [ContractRules.NullableReferenceTypes] = (null, "whether a reference type is oblivious, with no nullable annotation"),
         [ContractRules.ListDepth] = ("a ninth list", null),
     };
 
