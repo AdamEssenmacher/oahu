@@ -36,6 +36,55 @@ public sealed class OneProblemPerCauseTests
             ["CS1001"], None, null),
     ];
 
+    // A name declared twice is the compiler's, and no name rule compares the two. Names equal only when letter case and
+    // underscores are ignored compile, and so do methods of one name with other parameters: the rules report those.
+    private static readonly Row[] DeclaredTwice =
+    [
+        new("two streams of one name",
+            "[OahuContract] public interface IScreen\n{\n    IOahuState<int> Count { get; }\n    IOahuState<int> Count { get; }\n}", null,
+            ["CS0102"], None, null),
+        new("a stream and a method of one name",
+            "[OahuContract] public interface IScreen\n{\n    IOahuState<int> Count { get; }\n    void Count();\n}", null,
+            ["CS0102"], None, null),
+        new("two methods of one name and one signature",
+            "[OahuContract] public interface IScreen\n{\n    void Save(int value);\n    void Save(int other);\n}", null,
+            ["CS0111"], None, null),
+        new("two methods of one name and other signatures",
+            "[OahuContract] public interface IScreen\n{\n    void Save();\n    void Save(int value);\n}", null,
+            None, ["OAHU018 Save"], null),
+        new("two methods whose names differ in case",
+            "[OahuContract] public interface IScreen\n{\n    void Save();\n    void save();\n}", null,
+            None, ["OAHU018 save"], null),
+        new("two fields of one name",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public sealed record R(int Count, int Count);",
+            ["CS0100", "CS0102"], None, null),
+        new("two fields whose names differ in case",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public sealed record R(int Count, int count);",
+            None, ["OAHU033 count"], ["OAHU033 Value"]),
+        new("two enum members of one name",
+            "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
+            "public enum Level { Low, Low }",
+            ["CS0102"], None, null),
+        new("two enum members whose names differ in case",
+            "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
+            "public enum Level { Low, LOW }",
+            None, ["OAHU032 LOW"], ["OAHU032 Level"]),
+        new("a case with its union's name",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public sealed record Shape : global::Shape;\n    public sealed record Square(double Side) : global::Shape;\n}",
+            ["CS0542"], None, null),
+        new("a case with the name of its union's field",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Circle)\n{\n    public sealed record Circle(int Size) : Shape(Size);\n}",
+            ["CS0102"], None, null),
+        new("a case whose name differs in case from its union's field",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Circle)\n{\n    public sealed record CIRCLE(int Circle) : Shape(Circle);\n}",
+            None, ["OAHU042 CIRCLE"], ["OAHU042 Shape"]),
+    ];
+
     // A type parameter is declared only by what is generic, and each way one can reach a value is refused once, where
     // the generic method, contract, value or case is declared.
     private static readonly Row[] TypeParameters =
@@ -56,6 +105,10 @@ public sealed class OneProblemPerCauseTests
         new("a generic case",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape\n{\n    public sealed record Circle<T>(T Radius) : Shape;\n    public sealed record Square(double Side) : Shape;\n}",
+            None, ["OAHU023 Circle"], ["OAHU023 Shape"]),
+        new("a generic case with a field of its own type",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public sealed record Circle<T>(Circle<T>? Next, int Size) : Shape;\n    public sealed record Square(double Side) : Shape;\n}",
             None, ["OAHU023 Circle"], ["OAHU023 Shape"]),
     ];
 
@@ -175,7 +228,7 @@ public sealed class OneProblemPerCauseTests
             None, ["OAHU028 Deconstruct"], ["OAHU002 Shape", "OAHU025 Shape", "OAHU027 Shape", "OAHU028 Shape"]),
     ];
 
-    private static readonly Row[] Rows = [.. Unknown, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign];
+    private static readonly Row[] Rows = [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign];
 
     public static TheoryData<string> InSource => new(Rows.Select(row => row.What));
 

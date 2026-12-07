@@ -97,11 +97,19 @@ internal sealed partial class ContractModelBuilder
                 "position on the wire.");
         }
 
-        // Each member is compared with the first one before it of each number and of each name.
+        // Each member is compared with the first one before it of each number and of each name. A member of a name
+        // already declared is the compiler's.
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
+        var declared = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in members)
         {
+            if (!declared.Add(member.Name))
+            {
+                _unknown = true;
+                continue;
+            }
+
             var key = ContractNames.Key(member.Name);
             if (numbers.TryGetValue(member.ConstantValue!, out var sameNumber))
             {
@@ -375,11 +383,19 @@ internal sealed partial class ContractModelBuilder
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
+        // A parameter of a name already declared is the compiler's.
         foreach (var group in positional.GroupBy(parameter => ContractNames.Key(parameter.Name)))
         {
             var first = group.First();
+            var declared = new HashSet<string>(StringComparer.Ordinal) { first.Name };
             foreach (var other in group.Skip(1))
             {
+                if (!declared.Add(other.Name))
+                {
+                    _unknown = true;
+                    continue;
+                }
+
                 Problem(ContractRules.FieldNames, other,
                     $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
                     "underscores. Native code could not tell them apart.");
@@ -522,6 +538,14 @@ internal sealed partial class ContractModelBuilder
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
+        // A case with the exact name of its union's field is the compiler's to report, and could take no parameter of
+        // its own name: renaming it is the fix for both.
+        if (unionPositional.Any(parameter => parameter.Name == @case.Name))
+        {
+            _unknown = true;
+            return;
+        }
+
         foreach (var parameter in unionPositional)
         {
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))

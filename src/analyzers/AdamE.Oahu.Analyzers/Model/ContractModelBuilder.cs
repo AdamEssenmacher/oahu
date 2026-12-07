@@ -163,7 +163,10 @@ internal sealed partial class ContractModelBuilder
     // - Unknown is true of an error type, which the compiler reports, and of a type parameter, which only a generic
     //   method, contract, value or case declares, each refused already. Nothing is reported of an unknown type, and
     //   CheckName reports nothing of an empty name, which is the compiler's too.
-    // - A type that is refused as a value is not read further: Value and Named return null.
+    // - A type that is refused as a value is not read further: Value and Named return null. A generic record or union is
+    //   refused before its fields are read, and a union's generic case is refused and its fields are not read.
+    // - What the compiler refuses as declared twice is the compiler's: no name rule compares two exactly equal names that
+    //   the compiler takes for one member, and the contract has no model.
     // - CheckName reports the first rule a name breaks, and no other.
     // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
     //   to hold nothing: OAHU038 reports the type that has none.
@@ -579,20 +582,39 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // No two streams or methods have equal names, compared ignoring letter case and underscores.
+    // No two streams or methods have equal names, compared ignoring letter case and underscores. Two that the compiler
+    // refuses, as two declarations of one member, are the compiler's: a stream and a member of its exact name, or two
+    // methods of one name and one signature. Methods of one name and other signatures compile, and are overloads.
     private void CheckMemberNames(List<ISymbol> named)
     {
         foreach (var group in named.GroupBy(member => ContractNames.Key(member.Name), StringComparer.Ordinal))
         {
             var first = group.First();
+            var before = new List<ISymbol> { first };
             foreach (var other in group.Skip(1))
             {
+                var twice = before.Any(earlier => earlier.Name == other.Name && !(earlier is IMethodSymbol one &&
+                    other is IMethodSymbol two && !SameSignature(one, two)));
+                before.Add(other);
+                if (twice)
+                {
+                    _unknown = true;
+                    continue;
+                }
+
                 Problem(ContractRules.MemberNames, other,
                     $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
                     "case and underscores. Native code calls and names each by its name alone: give each its own name.");
             }
         }
     }
+
+    // Whether the compiler takes two methods of one name for one: the same number of type parameters, and parameters of
+    // the same types, each by value or each by reference.
+    private static bool SameSignature(IMethodSymbol one, IMethodSymbol two) =>
+        one.TypeParameters.Length == two.TypeParameters.Length && one.Parameters.Length == two.Parameters.Length &&
+        one.Parameters.Zip(two.Parameters, (first, second) => (first.RefKind == RefKind.None) == (second.RefKind == RefKind.None) &&
+            SymbolEqualityComparer.Default.Equals(first.Type, second.Type)).All(same => same);
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
@@ -845,9 +867,10 @@ internal sealed partial class ContractModelBuilder
     // order, and a union's are those of each of its cases, in order.
     private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values)
     {
-        // What has the fields: the record itself, or each of the union's cases.
+        // What has the fields: the record itself, or each of the union's cases. A generic case is refused, as Named
+        // refuses a generic record, and its fields are not read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
-            kind == NamedKind.Record ? [type] : [.. ContractValues.UnionCases(type)];
+            kind == NamedKind.Record ? [type] : [.. ContractValues.UnionCases(type).Where(@case => !@case.IsGenericType)];
 
         private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
         private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();

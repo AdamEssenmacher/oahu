@@ -167,14 +167,21 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A case's name is not its union's, not a field of its union's, and not another case's, compared ignoring letter case
-    // and underscores: native code writes them all in its own casing.
+    // and underscores: native code writes them all in its own casing. Exactly equal, they are the compiler's: a member
+    // does not have its type's name, and a property and a nested type do not share one.
     private void CheckCaseNames(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
-        var fields = new HashSet<string>(
-            _values.PositionalParameters(union, _cancellationToken).Select(field => ContractNames.Key(field.Name)));
+        var positional = _values.PositionalParameters(union, _cancellationToken);
+        var fields = new HashSet<string>(positional.Select(field => ContractNames.Key(field.Name)));
         var named = new Dictionary<string, INamedTypeSymbol>();
         foreach (var @case in cases)
         {
+            if (@case.Name == union.Name || positional.Any(field => field.Name == @case.Name))
+            {
+                _unknown = true;
+                continue;
+            }
+
             var key = ContractNames.Key(@case.Name);
             if (key == ContractNames.Key(union.Name))
             {
