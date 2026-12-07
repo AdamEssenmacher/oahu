@@ -537,15 +537,18 @@ internal sealed partial class ContractModelBuilder
                 .ArgumentList.Arguments;
             // Each argument goes to the parameter its name says, or else to the one at its position, which is how C# binds
             // it: a positional argument after a named one out of its place does not compile. Each is the case's own
-            // parameter of that name, so the order the case writes them in does not matter. The compiler takes no two
-            // arguments to one parameter, and none to a parameter the union does not have.
+            // parameter of that name, so the order the case writes them in does not matter. The names are checked against
+            // the union's parameters, each taken once: the compiler checks them only against the constructor the call
+            // binds to, and names of another constructor's parameters take the call to that one.
             var names = unionPositional.Select(parameter => parameter.Name).ToArray();
-            var passes = arguments is { } given && given.Count == names.Length &&
-                given.Select((argument, index) => (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names[index]))
-                    .All(passed =>
-                        passed.Argument.Expression is IdentifierNameSyntax identifier &&
-                        identifier.Identifier.ValueText == passed.To &&
-                        passed.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
+            var passed = arguments?.Select((argument, index) =>
+                (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
+            var passes = passed is not null && passed.Length == names.Length &&
+                new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
+                passed.All(each =>
+                    each.Argument.Expression is IdentifierNameSyntax identifier &&
+                    identifier.Identifier.ValueText == each.To &&
+                    each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
             if (!passes)
             {
                 Problem(ContractRules.DerivedRecords, @case,

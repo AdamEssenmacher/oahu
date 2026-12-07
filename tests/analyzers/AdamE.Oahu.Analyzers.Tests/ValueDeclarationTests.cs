@@ -796,7 +796,8 @@ public sealed class ValueDeclarationTests
     }
 
     // A case passes each of its union's parameters, by position or by name in any order, as the case's own parameter of
-    // that name. C# binds a named argument by its name, so the order it is written in changes nothing.
+    // that name. C# binds a named argument by its name, so the order it is written in changes nothing. Names that are
+    // another constructor's take the call to that one, though there are as many arguments as the union has parameters.
     [Theory]
     [InlineData("A, B", "")]
     [InlineData("B: B, A: A", "")]
@@ -805,6 +806,9 @@ public sealed class ValueDeclarationTests
     [InlineData("B, A", "OAHU027 C")]
     [InlineData("A: B, B: A", "OAHU027 C")]
     [InlineData("B: A, A: A", "OAHU027 C")]
+    [InlineData("A: A, Extra: Extra", "OAHU027 C")]
+    [InlineData("Extra: Extra, A: A", "OAHU027 C")]
+    [InlineData("A, Extra: Extra", "OAHU027 C")]
     public async Task A_case_passes_its_unions_parameters_by_position_or_by_name_in_any_order(string arguments, string expected)
     {
         var diagnostics = await Diagnostics($$"""
@@ -818,7 +822,9 @@ public sealed class ValueDeclarationTests
 
             public abstract record Row(string A, string B)
             {
-                public sealed record C(string A, string B) : Row({{arguments}});
+                protected Row(string A, int Extra) : this(A, "") { }
+
+                public sealed record C(string A, string B, int Extra) : Row({{arguments}});
             }
             """);
 
