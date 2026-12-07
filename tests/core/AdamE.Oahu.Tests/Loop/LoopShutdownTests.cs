@@ -164,22 +164,31 @@ public sealed class LoopShutdownTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    // A source's operation looks for the end when it checks its thread, before the app's code it calls. A worker that
-    // ends the loop inside that code, here a value's equality that finds the value unchanged, is seen when the drop it
-    // posted runs.
+    // A bound source's operation looks for the end when it checks its thread, before the app's code it calls. A worker
+    // that ends the loop inside that code, here a value's equality that finds the value unchanged, is not seen when the
+    // set returns, and is seen when the drop it posted runs.
     [Fact]
-    public void A_worker_that_ends_the_loop_inside_a_values_equality_during_a_set_is_seen_when_its_drop_runs()
+    public void A_worker_that_ends_the_loop_inside_a_values_equality_during_a_bound_set_is_seen_when_its_drop_runs()
     {
         using var host = new LoopHarness();
         var holding = new EventSource<int>(hold: 1);
         holding.Publish(1);
         var source = new StateSource<Comparing>(new Comparing(1, () => OtherThread.Run(host.Dispose)));
+        var observer = new RecordingObserver<Comparing>();
+        using var subscription = source.Subscribe(observer);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
 
         source.Set(new Comparing(1));
 
+        // The worker disposed the loop inside the comparison, and posted its drop. The set had checked its thread before
+        // it, and returned at the equal value, queuing nothing, with what the loop holds still there.
+        Assert.False(host.Loop.TakesWork);
+        Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(1, holding.HeldCount);
         host.Dispatcher.RunPosted();
         Assert.Equal(0, holding.HeldCount);
+        Assert.Single(observer.Values);
         Assert.Empty(host.Sink.Faults);
     }
 
