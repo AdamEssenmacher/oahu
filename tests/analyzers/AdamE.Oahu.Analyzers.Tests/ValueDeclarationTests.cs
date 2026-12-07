@@ -7,6 +7,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Emit;
 using Xunit;
+using static AdamE.Oahu.Analyzers.Tests.ContractAnalyzerTests;
 
 namespace AdamE.Oahu.Analyzers.Tests;
 
@@ -142,6 +143,7 @@ public sealed class ValueDeclarationTests
         { "a constructor of a lower overload resolution priority, which is allowed", ["public bool Big => Count > 10;", "public bool Big => Count > 10;\n\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]\n    public Order(string id, long count) : this(Id: id, Count: 0) { }"], [] },
         { "a constructor of a higher overload resolution priority below that of the one that takes the fields, which is allowed", ["public enum Level", "public sealed record Marker\n{\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(2)]\n    public Marker() { }\n\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]\n    public Marker(int x) { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], [] },
         { "a constructor of a higher overload resolution priority than the one that takes no fields", ["public enum Level", "public sealed record Marker\n{\n    public Marker() { }\n\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]\n    public Marker(int x = 0) { }\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"], ["OAHU028 Marker"] },
+        { "a constructor that takes the fields by in at the same priority, which is allowed", ["public bool Big => Count > 10;", "public bool Big => Count > 10;\n\n    public Order(string Id, in int Count) : this(Id, Count + 0) { }"], [] },
         { "a union constructor of a higher overload resolution priority", ["public abstract double Area { get; }", "[System.Runtime.CompilerServices.OverloadResolutionPriority(1)]\n    protected Shape(object label) : this(Label: \"\") { }\n\n    public abstract double Area { get; }"], ["OAHU027 Shape"] },
         { "a private union constructor of a higher overload resolution priority", ["public abstract double Area { get; }", "[System.Runtime.CompilerServices.OverloadResolutionPriority(1)]\n    private Shape(object label) : this(Label: \"\") { }\n\n    public abstract double Area { get; }"], ["OAHU027 Shape"] },
         { "a record that is not sealed", ["public sealed record Order(", "public record Order("], ["OAHU027 Order"] },
@@ -649,6 +651,140 @@ public sealed class ValueDeclarationTests
             diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A constructor that takes the fields by in or ref readonly could take the call as well. At one priority the
+    // compiler chooses the one that takes a plain argument plainly, and above it the other would take the call, the
+    // record built with N of 0. So it is refused like any other: in source on the constructor, and on the stream over a
+    // referenced project or assembly. A union's would take each case's call in the same way.
+    [Theory]
+    [InlineData("in", Referenced.AsProject)]
+    [InlineData("in", Referenced.AsAssembly)]
+    [InlineData("in", Referenced.AsReferenceAssembly)]
+    [InlineData("ref readonly", Referenced.AsProject)]
+    [InlineData("ref readonly", Referenced.AsAssembly)]
+    [InlineData("ref readonly", Referenced.AsReferenceAssembly)]
+    public async Task A_constructor_that_takes_the_fields_by_reference_at_a_higher_priority_would_take_the_call_and_is_refused(
+        string modifier, Referenced how)
+    {
+        var record = $$"""
+            namespace Referenced;
+
+            public sealed record Item(string Name, int N = 0)
+            {
+                [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+                public Item(string Name, {{modifier}} int N) : this(Name) { }
+            }
+
+            public abstract record Shape(string Label = "")
+            {
+                [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+                protected Shape({{modifier}} string Label) : this() { }
+
+                public sealed record Circle(string Label, double Radius) : Shape(Label);
+            }
+            """;
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+                IOahuState<Referenced.Shape> Shape { get; }
+            }
+            """;
+        var inSource = contract + "\n" + record.Replace("namespace Referenced;", "namespace Referenced\n{", StringComparison.Ordinal) + "\n}";
+
+        var compilation = Compile(inSource + """
+
+            internal static class Generated
+            {
+                internal static object Build() => new global::Referenced.Item(default(string)!, default(int));
+            }
+            """);
+        var tree = compilation.SyntaxTrees.Single();
+        var root = tree.GetRoot(TestContext.Current.CancellationToken);
+        var model = compilation.GetSemanticModel(tree);
+        foreach (var call in root.DescendantNodes().Where(node => node is ObjectCreationExpressionSyntax or PrimaryConstructorBaseTypeSyntax))
+        {
+            var bound = (IMethodSymbol)model.GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+            Assert.NotEqual(RefKind.None, bound.Parameters.Last().RefKind);
+        }
+
+        Assert.Equal(["OAHU027 Shape", "OAHU028 Item"], (await Diagnostics(inSource)).Select(Described).Order(StringComparer.Ordinal));
+        var diagnostics = await Diagnostics(contract, Library(record, how));
+        Assert.Equal(["OAHU027 Shape", "OAHU028 Item"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
+            $"Referenced.Item.Item(string, {modifier} int), in Values: Item has the constructor", StringComparison.Ordinal));
+    }
+
+    // The priority in a message is written the same on every machine, whatever the culture writes a minus sign as.
+    [Fact]
+    public async Task A_priority_in_a_message_is_written_without_the_culture()
+    {
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "\u2212";
+        var current = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = culture;
+        try
+        {
+            var diagnostic = Assert.Single(await Diagnostics(Edited("a lower priority", [
+                "public enum Level",
+                "public sealed record Marker\n{\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(-2)]\n    public Marker() { }\n\n    [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)]\n    public Marker(int x = 0) { }\n}\n\npublic enum Level",
+                "IOahuState<Level> Level { get; }",
+                "IOahuState<Level> Level { get; }\n    IOahuState<Marker> Marker { get; }"])));
+            Assert.Contains("with [OverloadResolutionPriority(-1)]", diagnostic.GetMessage(culture), StringComparison.Ordinal);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = current;
+        }
+    }
+
+    // A field-like event keeps its handlers in a field that record equality compares. A referenced record struct shows
+    // all of its fields, so a private event is refused as its field, and a public event once, as the event: the same in
+    // an editor, which is handed the referenced project and sees a private event but not its field, as in a build,
+    // which is handed an assembly and sees the field but not the event.
+    [Theory]
+    [InlineData("private", Referenced.AsProject)]
+    [InlineData("private", Referenced.AsAssembly)]
+    [InlineData("private", Referenced.AsReferenceAssembly)]
+    [InlineData("public", Referenced.AsProject)]
+    [InlineData("public", Referenced.AsAssembly)]
+    [InlineData("public", Referenced.AsReferenceAssembly)]
+    public async Task A_field_like_event_of_a_referenced_record_struct_is_refused_once_wherever_it_is_read(string access, Referenced how)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            public record struct Item(int N)
+            {
+                {{access}} event System.Action? Changed;
+            }
+            """, how);
+
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Item> Item { get; }
+            }
+            """;
+        var diagnostics = await Diagnostics(contract, values);
+
+        Assert.Equal(["OAHU003 Item", "OAHU025 Item"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        var compilation = Compile(contract, values);
+        var read = ContractValues.Create(compilation)!;
+        var (_, problems) = ContractModelBuilder.Build(Assert.Single(read.Contracts(TestContext.Current.CancellationToken)), read, TestContext.Current.CancellationToken);
+        Assert.Equal([ContractRules.ReadonlyRecordStructs, ContractRules.RecordState], problems.Select(problem => problem.Rule).Order(StringComparer.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).EndsWith(
+            access == "private"
+                ? "Item declares the field Changed. All of a record's state is in its primary constructor's parameters: compute anything else with a property that has a body."
+                : "Item declares the field-like event Changed, which keeps its handlers in a field that record equality compares. All of a record's state is in its primary constructor's parameters.",
+            StringComparison.Ordinal));
+    }
+
     // The mark is an attribute, which an author can put on a Deconstruct of a record with no parameter list. The one the
     // compiler writes is public, returns nothing and gives each field out, and each field is a member of the record by
     // its name and type. A marked one that is not so is refused, with why: generated code would not compile against it.
@@ -796,17 +932,34 @@ public sealed class ValueDeclarationTests
             StringComparison.Ordinal);
     }
 
+    // A record whose fields cannot be read is refused for that, and the rules across types do not read it as a record
+    // with no fields: a list of it, or of a record that holds it, is not a list of a record that is no bytes.
+    [Fact]
+    public async Task A_list_of_a_record_whose_fields_cannot_be_read_is_refused_only_for_that()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<OahuList<LegacyItem>> Items { get; }
+                IOahuState<OahuList<Holder>> Holders { get; }
+            }
+
+            public sealed record Holder(LegacyItem Item);
+            """, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp9.dll")));
+
+        Assert.Equal(["OAHU028 Items"], diagnostics.Select(Described));
+    }
+
     private static string Described(Diagnostic diagnostic) =>
         $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}";
 
     // A referenced assembly: a reference assembly, as a project reference gives it, or the assembly itself.
     private static MetadataReference Library(string source, bool referenceOnly)
     {
-        var library = CSharpCompilation.Create(
-            "Values",
-            [CSharpSyntaxTree.ParseText(source, Parse, cancellationToken: TestContext.Current.CancellationToken)],
-            References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var library = Values(source);
         using var stream = new MemoryStream();
         var emitted = library.Emit(
             stream,
@@ -815,6 +968,17 @@ public sealed class ValueDeclarationTests
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(stream.ToArray());
     }
+
+    // A referenced project as an editor is handed it, with its source, or as one of its assemblies, as a build is.
+    private static MetadataReference Library(string source, Referenced how) =>
+        how == Referenced.AsProject ? Values(source).ToMetadataReference() : Library(source, how == Referenced.AsReferenceAssembly);
+
+    private static CSharpCompilation Values(string source) =>
+        CSharpCompilation.Create(
+            "Values",
+            [CSharpSyntaxTree.ParseText(source, Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
     // Nothing the model does for a type with a problem goes back to a call for each type. A chain too long for the
     // thread's stack, with a problem in every record, is read over source and over a compiled assembly, and the uses of

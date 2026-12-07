@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -211,6 +212,20 @@ internal sealed partial class ContractModelBuilder
         foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => inherited.Name == parameter.Name)))
             CheckName(field, "Field");
 
+        // A field-like event keeps its handlers in a field the compiler writes, named like the event. Of a compiled
+        // type's private members, Roslyn gives a struct's fields and nothing else, so a build is given a private event's
+        // field and not the event, and the field is shown, as all of a struct's fields are. An editor, handed the
+        // referenced project, is given the event and not its field. So the event of a referenced record struct that is
+        // not shown is reported as its field, in the words a build gets.
+        if (!_values.Declares(record) && record.TypeKind == TypeKind.Struct)
+        {
+            foreach (var @event in record.GetMembers().OfType<IEventSymbol>().Where(@event => !@event.IsStatic &&
+                !_values.Shows(@event) && @event.AddMethod is { } add && _values.Marks(add, _cancellationToken)))
+            {
+                FieldProblem(record, @event);
+            }
+        }
+
         // The compiler writes a set accessor for each field of a record struct that is not readonly, and this covers them.
         if (record.TypeKind == TypeKind.Struct && !record.IsReadOnly)
         {
@@ -250,10 +265,8 @@ internal sealed partial class ContractModelBuilder
 
             switch (member)
             {
-                case IFieldSymbol field when !field.IsConst && !field.IsImplicitlyDeclared && !field.Name.StartsWith("<"):
-                    Problem(ContractRules.RecordState, field,
-                        $"{record.Name} declares the field {field.Name}. All of a record's state is in its primary " +
-                        "constructor's parameters: compute anything else with a property that has a body.");
+                case IFieldSymbol field when !field.IsConst && !field.IsImplicitlyDeclared && !field.Name.StartsWith("<", StringComparison.Ordinal):
+                    FieldProblem(record, field);
                     break;
                 case IEventSymbol { IsAbstract: false, AddMethod: { } add } @event when _values.Marks(add, _cancellationToken):
                     Problem(ContractRules.RecordState, @event,
@@ -354,12 +367,19 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
+    private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
+        Problem(ContractRules.RecordState, field,
+            $"{record.Name} declares the field {field.Name}. All of a record's state is in its primary " +
+            "constructor's parameters: compute anything else with a property that has a body.");
+
     // Generated code builds a record by calling the constructor that takes its fields with them, and a case passes its
     // union's parameters to the union's constructor that takes them. A constructor of a higher
     // [OverloadResolutionPriority] would take either call wherever the arguments convert to its parameters, as an int
     // does to a long: the compiler looks at no constructor of a lower priority. So no constructor that could take the
     // call has one above the constructor that takes the fields. Generated code can call those it can reach, and a case
-    // any of its union's.
+    // any of its union's. The call passes each field as a plain argument, so the constructor it means takes them with no
+    // modifier: at one priority, the compiler chooses it over one that takes them by in or ref readonly. Above it, that
+    // one would take the call, and is refused like any other.
     private void CheckPriorities(INamedTypeSymbol record, INamedTypeSymbol? union, Func<IMethodSymbol, bool> takes)
     {
         var isUnion = record.IsAbstract && union is null;
@@ -374,11 +394,12 @@ internal sealed partial class ContractModelBuilder
         if (takers.Length == 0)
             return;
 
-        var top = takers.Max(ContractValues.Priority);
+        var intended = takers.OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None)).First();
+        var top = ContractValues.Priority(intended);
         foreach (var other in callable.Where(constructor => ContractValues.Priority(constructor) > top &&
-            !takers.Contains(constructor, SymbolEqualityComparer.Default)))
+            !SymbolEqualityComparer.Default.Equals(constructor, intended)))
         {
-            var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other)})]";
+            var priority = $"[OverloadResolutionPriority({ContractValues.Priority(other).ToString(CultureInfo.InvariantCulture)})]";
             if (isUnion)
             {
                 Problem(ContractRules.DerivedRecords, other,
