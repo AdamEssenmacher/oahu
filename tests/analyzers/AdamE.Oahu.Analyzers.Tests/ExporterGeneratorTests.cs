@@ -314,6 +314,54 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // A second constructor with a higher [OverloadResolutionPriority] would take the call by position wherever the
+    // fields convert to its parameters: the compiler looks at no constructor of a lower priority. Built through it, a
+    // record sent with N of 7 would reach the view model with 8. So the contract has no model and no exporter, and the
+    // error quotes the rule, for a record and for a case alike.
+    [Fact]
+    public void A_record_or_case_whose_second_constructor_has_a_higher_priority_gets_no_exporter()
+    {
+        var run = Generated.Run(Usings + """
+            namespace App;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                void Run(Reading value);
+                void Take(Shape value);
+            }
+
+            public sealed record Reading(int N)
+            {
+                [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+                public Reading(long other) : this(N: checked((int)other + 1)) { }
+            }
+
+            public abstract record Shape
+            {
+                public sealed record Named(string Name, int N) : Shape
+                {
+                    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
+                    public Named(string name, long n) : this(Name: name, N: checked((int)n + 1)) { }
+                }
+            }
+            """);
+
+        Assert.Empty(run.Files);
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" The contract has 2 problems, and gets its exporter when they are fixed. ", text, StringComparison.Ordinal);
+        Assert.Contains(
+            " Problem 1 of 2: OAHU028 on constructor App.Reading.Reading(long) at Source0.cs(17,12): Reading has the " +
+            "constructor App.Reading.Reading(long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
+            text,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            " Problem 2 of 2: OAHU028 on constructor App.Shape.Named.Named(string, long) at Source0.cs(25,16): Named has the " +
+            "constructor App.Shape.Named.Named(string, long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
+            text,
+            StringComparison.Ordinal);
+    }
+
     // The vectors are a set that one module can hold, because the tests of every generator generate all of them into
     // one. So they compile together: each contract gets its exporter, and neither the analyzer nor the generator
     // reports anything. A vector that repeats the native name of another fails here.
