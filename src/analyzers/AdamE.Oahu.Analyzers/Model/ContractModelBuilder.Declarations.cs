@@ -454,10 +454,6 @@ internal sealed partial class ContractModelBuilder
                 declaration.DescendantNodes().Any(node => node.IsKind(SyntaxKind.FieldExpression))));
     }
 
-    private static bool IsCompilerGenerated(ISymbol? symbol) =>
-        symbol is not null && symbol.GetAttributes().Any(attribute =>
-            attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
-
     // Of a record the compilation declares only. Compiled code tells a record's fields by the Deconstruct the compiler
     // writes for a record with fields, and marks [CompilerGenerated]. The compiler writes none when the record declares
     // one with the same types, whatever its parameters are named, and no Deconstruct of the author's may carry the mark.
@@ -477,7 +473,7 @@ internal sealed partial class ContractModelBuilder
                 "compiler writes none. Generated code reads a record's fields from the Deconstruct the compiler writes.");
         }
 
-        foreach (var marked in deconstructs.Where(method => !method.IsImplicitlyDeclared && IsCompilerGenerated(method)))
+        foreach (var marked in deconstructs.Where(method => !method.IsImplicitlyDeclared && ContractValues.IsCompilerGenerated(method)))
         {
             Problem(ContractRules.OnePrimaryConstructor, marked,
                 $"{record.Name} marks a Deconstruct of its own [CompilerGenerated]. Generated code reads a record's fields " +
@@ -511,12 +507,13 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        // A parameter named like a property the case inherits gets no property of its own, so its argument is dropped.
+        // A parameter named like a property the case inherits gets no property of its own, so its argument is dropped. A
+        // private member of the union counts too: a case is nested in its union, so the compiler takes it as inherited.
         foreach (var parameter in casePositional.Where(own => !unionPositional.Any(inherited => inherited.Name == own.Name)))
         {
             // An abstract one is overridden by the parameter's property, or the case does not compile.
             if (_values.Members(union).Any(member => member.Name == parameter.Name && !member.IsStatic && !member.IsAbstract &&
-                member is IPropertySymbol or IFieldSymbol && member.DeclaredAccessibility is not Accessibility.Private))
+                member is IPropertySymbol or IFieldSymbol))
             {
                 Problem(ContractRules.DerivedRecords, parameter,
                     $"Case {union.Name}.{@case.Name} has a parameter {parameter.Name}, the name of a property it inherits " +
