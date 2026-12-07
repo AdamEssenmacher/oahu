@@ -268,13 +268,13 @@ internal static class NoExporter
             $"{(line.StartLinePosition.Character + 1).ToString(CultureInfo.InvariantCulture)})";
     }
 
-    // What a symbol is, in a word, and its name as the compiler's own errors write it. A record's positional parameter
-    // is its field, as the contracts page calls it: the builder reads it from the record's constructor in source and
-    // from its Deconstruct in a compiled assembly, and the text is the same for both.
+    // What a symbol of the compilation is, in a word, and its name as the compiler's own errors write it. A record's
+    // positional parameter is its field, as the contracts page calls it: the builder reads a record the compilation
+    // declares from its constructor.
     private static string Describe(ISymbol symbol) => symbol switch
     {
         IParameterSymbol { ContainingSymbol: IMethodSymbol { ContainingType: { IsRecord: true } record } method } parameter
-            when method.MethodKind == MethodKind.Constructor || method.Name == "Deconstruct" =>
+            when method.MethodKind == MethodKind.Constructor =>
             $"field {parameter.Name} of {Kind(record)} {record.ToDisplayString()}",
         IParameterSymbol parameter => $"parameter {parameter.Name} of {parameter.ContainingSymbol.ToDisplayString()}",
         INamedTypeSymbol type => $"{Kind(type)} {type.ToDisplayString()}",
