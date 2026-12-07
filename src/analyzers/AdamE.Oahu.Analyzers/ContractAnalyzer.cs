@@ -129,6 +129,21 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor NullableReferenceTypesRule = new(
         ContractRules.NullableReferenceTypes, "A contract's and its values' reference types have nullable annotations", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor AsciiNamesRule = new(
+        ContractRules.AsciiNames, "A name in a contract is ASCII", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NameStartsRule = new(
+        ContractRules.NameStarts, "A name in a contract starts with a letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor TypeNameCaseRule = new(
+        ContractRules.TypeNameCase, "A type's name starts with an upper-case letter", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor CaseNamesRule = new(
+        ContractRules.CaseNames, "A case's name is not its union's, a field's of its union or another case's", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor NativeNamesRule = new(
+        ContractRules.NativeNames, "A name in the module generated for an assembly's contracts is one thing", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor ListDepthRule = new(
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -172,6 +187,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ListItemsRule,
         RowsRule,
         NullableReferenceTypesRule,
+        AsciiNamesRule,
+        NameStartsRule,
+        TypeNameCaseRule,
+        CaseNamesRule,
+        NativeNamesRule,
         ListDepthRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
@@ -228,24 +248,37 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
-        var contracts = values.Contracts(cancellationToken);
+        var contracts = values.Contracts(cancellationToken).ToArray();
+
+        var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (_, problems) = ContractModelBuilder.Build(contract, values, cancellationToken);
+            var (_, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            read.Add((contract, types));
             foreach (var problem in problems)
-            {
-                var (on, location, message) = problem.Shown(contract, compilation);
-                var owner = Owner(on, contract);
-                if (!reported.Add((problem.Rule, location, message)))
-                    continue;
-
-                if (!owned.TryGetValue(owner, out var diagnostics))
-                    owned.Add(owner, diagnostics = []);
-                diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
-            }
+                Add(contract, problem);
         }
 
+        // Every contract's native model lands in one generated module, with the types the contracts use, so a name there
+        // is one thing across the contracts of the compilation too. The model reads one contract, so these problems are
+        // asked for here, with all of them, and each is its own contract's. The native code generator compares the
+        // contracts of an app's assemblies.
+        foreach (var (contract, problem) in ContractModelBuilder.NativeNameClashes(read))
+            Add(contract, problem);
+
         return owned;
+
+        void Add(INamedTypeSymbol contract, ModelProblem problem)
+        {
+            var (on, location, message) = problem.Shown(contract, compilation);
+            var owner = Owner(on, contract);
+            if (!reported.Add((problem.Rule, location, message)))
+                return;
+
+            if (!owned.TryGetValue(owner, out var diagnostics))
+                owned.Add(owner, diagnostics = []);
+            diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
+        }
     }
 
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
