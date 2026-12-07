@@ -182,7 +182,7 @@ public sealed class ValueDeclarationTests
         { "a record beside the union that derives from it", ["public enum Level", "public sealed record Outside(string Label) : Shape(Label) { public override double Area => 0; }\n\npublic enum Level"], ["OAHU030 Outside"] },
         { "a record nested deeper that derives from the union", ["public override double Area => Math.PI * Radius * Radius;", "public override double Area => Math.PI * Radius * Radius;\n\n        public sealed record Deep(string Label) : Shape(Label) { public override double Area => 0; }"], ["OAHU030 Deep"] },
         { "a case in another declaration of the union", ["public abstract record Shape(string Label)", "public abstract partial record Shape\n{\n    public sealed record Triangle(string Label) : Shape(Label) { public override double Area => 0; }\n}\n\npublic abstract partial record Shape(string Label)"], ["OAHU031 Triangle"] },
-        { "a case in another declaration of a union with no parameter list", ["public enum Level", "public abstract partial record Mode\n{\n    public sealed record Auto : Mode;\n}\n\npublic abstract partial record Mode\n{\n    public sealed record On : Mode;\n    public sealed record Off : Mode;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Mode> Mode { get; }"], ["OAHU031 Auto"] },
+        { "a case in another declaration of a union with no parameter list", ["public enum Level", "public abstract partial record Mode\n{\n    public sealed record Auto : Mode;\n}\n\npublic abstract partial record Mode\n{\n    public sealed record On : Mode;\n    public sealed record Off : Mode;\n}\n\npublic enum Level", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Mode> Mode { get; }"], ["OAHU031 Auto", "OAHU031 Off", "OAHU031 On"] },
         { "a case declared in two parts", ["public sealed record Square(string Label, double Side) : Shape(Label)", "public sealed partial record Square { public double Twice => Side * 2; }\n\n    public sealed partial record Square(string Label, double Side) : Shape(Label)"], ["OAHU031 Square"] },
         { "an enum with no member", ["public enum Level\n{\n    Low,\n    High,\n}", "public enum Level\n{\n}"], ["OAHU032 Level"] },
         { "an enum with [Flags]", ["public enum Level", "[Flags]\npublic enum Level"], ["OAHU032 Level"] },
@@ -719,35 +719,65 @@ public sealed class ValueDeclarationTests
             $"Referenced.Item.Item(string, {modifier} int), in Values: Item has the constructor", StringComparison.Ordinal));
     }
 
-    // Two parts of a union with no parameter list, each with one case, in two files: neither is the union's home, so both
-    // cases are reported, whichever order the compiler is given the files in. A case with a part in each file is reported
-    // for its parts, and is left out of choosing the home: which of its parts is first follows the order of the files.
-    [Theory]
-    [InlineData("", "", new[] { "OAHU031 Off", "OAHU031 On" })]
-    [InlineData("\n    public sealed partial record Both : Mode;", "\n    public sealed partial record Both : Mode;", new[] { "OAHU031 Both", "OAHU031 Off", "OAHU031 On" })]
-    public async Task Cases_split_evenly_across_files_are_all_reported_in_either_order_of_the_files(
-        string inContract, string inOther, string[] expected)
+    // Where a union's cases are, over two files, each compiled in both orders. Cases all in one declaration keep the rule,
+    // whichever it is. Cases in more than one belong in the declaration with the parameter list, and every case outside
+    // it is reported; a union with no parameter list has no such declaration, and every case is reported. A case of
+    // more than one part is reported for that, and counts toward no declaration.
+    public static TheoryData<string, string, string, string[]> CasesAcrossFiles => new()
     {
-        var contract = CSharpSyntaxTree.ParseText($$"""
-            using AdamE.Oahu;
+        {
+            "one case in each of two declarations, with no parameter list",
+            "public abstract partial record Mode\n{\n    public sealed record On : Mode;\n}",
+            "public abstract partial record Mode\n{\n    public sealed record Off : Mode;\n}",
+            ["OAHU031 Off", "OAHU031 On"]
+        },
+        {
+            "and a case with a part in each",
+            "public abstract partial record Mode\n{\n    public sealed record On : Mode;\n    public sealed partial record Both : Mode;\n}",
+            "public abstract partial record Mode\n{\n    public sealed record Off : Mode;\n    public sealed partial record Both : Mode;\n}",
+            ["OAHU031 Both", "OAHU031 Off", "OAHU031 On"]
+        },
+        {
+            "two cases in one declaration and one in another, with no parameter list",
+            "public abstract partial record Mode\n{\n    public sealed record Auto : Mode;\n}",
+            "public abstract partial record Mode\n{\n    public sealed record On : Mode;\n    public sealed record Off : Mode;\n}",
+            ["OAHU031 Auto", "OAHU031 Off", "OAHU031 On"]
+        },
+        {
+            "a case outside the declaration with the parameter list",
+            "public abstract partial record Mode(int K)\n{\n    public sealed record A(int K) : Mode(K);\n}",
+            "public abstract partial record Mode\n{\n    public sealed record B(int K) : Mode(K);\n}",
+            ["OAHU031 B"]
+        },
+        {
+            "cases in two declarations, neither with the parameter list",
+            "public abstract partial record Mode(int K);\n\npublic abstract partial record Mode\n{\n    public sealed record C(int K) : Mode(K);\n}",
+            "public abstract partial record Mode\n{\n    public sealed record A(int K) : Mode(K);\n    public sealed record B(int K) : Mode(K);\n}",
+            ["OAHU031 A", "OAHU031 B", "OAHU031 C"]
+        },
+        {
+            "the declaration with the parameter list holding only a part of a case",
+            "public abstract partial record Mode(int K)\n{\n    public sealed partial record Shared(int K) : Mode(K);\n}\n\npublic abstract partial record Mode\n{\n    public sealed record C(int K) : Mode(K);\n    public sealed partial record Shared;\n}",
+            "public abstract partial record Mode\n{\n    public sealed record A(int K) : Mode(K);\n    public sealed record B(int K) : Mode(K);\n}",
+            ["OAHU031 A", "OAHU031 B", "OAHU031 C", "OAHU031 Shared"]
+        },
+        {
+            "all cases in one declaration, not the one with the parameter list",
+            "public abstract partial record Mode(int K);",
+            "public abstract partial record Mode\n{\n    public sealed record A(int K) : Mode(K);\n    public sealed record B(int K) : Mode(K);\n}",
+            []
+        },
+    };
 
-            [OahuContract]
-            public interface IScreen
-            {
-                IOahuState<Mode> Mode { get; }
-            }
-
-            public abstract partial record Mode
-            {
-                public sealed record On : Mode;{{inContract}}
-            }
-            """, Parse, path: "Contract.cs", cancellationToken: TestContext.Current.CancellationToken);
-        var other = CSharpSyntaxTree.ParseText($$"""
-            public abstract partial record Mode
-            {
-                public sealed record Off : Mode;{{inOther}}
-            }
-            """, Parse, path: "Other.cs", cancellationToken: TestContext.Current.CancellationToken);
+    [Theory]
+    [MemberData(nameof(CasesAcrossFiles))]
+    public async Task Where_a_unions_cases_are_is_read_alike_in_either_order_of_the_files(
+        string what, string inContract, string inOther, string[] expected)
+    {
+        var contract = CSharpSyntaxTree.ParseText(
+            "using AdamE.Oahu;\n\n[OahuContract]\npublic interface IScreen\n{\n    IOahuState<Mode> Mode { get; }\n}\n\n" + inContract,
+            Parse, path: "Contract.cs", cancellationToken: TestContext.Current.CancellationToken);
+        var other = CSharpSyntaxTree.ParseText(inOther, Parse, path: "Other.cs", cancellationToken: TestContext.Current.CancellationToken);
 
         foreach (var trees in new[] { new[] { contract, other }, [other, contract] })
         {
@@ -758,7 +788,9 @@ public sealed class ValueDeclarationTests
             var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
                 .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
-            Assert.Equal(expected, diagnostics.Select(Described).Order(StringComparer.Ordinal));
+            Assert.True(
+                expected.SequenceEqual(diagnostics.Select(Described).Order(StringComparer.Ordinal)),
+                $"{what}, {trees[0].FilePath} first: {string.Join(", ", diagnostics.Select(Described).Order(StringComparer.Ordinal))}");
         }
     }
 
