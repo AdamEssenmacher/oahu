@@ -15,7 +15,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed class ValueGraphTests
 {
-    private const string Valid = """
+    internal const string Valid = """
         using AdamE.Oahu;
 
         namespace Values;

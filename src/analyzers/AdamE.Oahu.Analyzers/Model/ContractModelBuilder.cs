@@ -124,6 +124,18 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
+        var (model, problems, _) = BuildWithTypes(contract, values, cancellationToken);
+        return (model, problems);
+    }
+
+    /// <summary>
+    /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
+    /// declares beside its native model, each with the contract's own stream or parameter through which it is first
+    /// reached. What compares the contracts of a compilation with each other asks for these.
+    /// </summary>
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types) BuildWithTypes(
+        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
+    {
         if (!values.Declares(contract))
         {
             throw new ArgumentException(
@@ -134,7 +146,11 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
-        return builder._problems.Count == 0 ? (model, ImmutableArray<ModelProblem>.Empty) : (null, Once(builder._problems));
+        var reachedFrom = builder.ReachedFrom();
+        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
+        return builder._problems.Count == 0
+            ? (model, ImmutableArray<ModelProblem>.Empty, types)
+            : (null, Once(builder._problems), types);
     }
 
     // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
@@ -256,6 +272,7 @@ internal sealed partial class ContractModelBuilder
 
     private void CheckInterface(INamedTypeSymbol contract)
     {
+        CheckName(contract, "Contract", isType: true);
         if (contract.IsGenericType)
         {
             Problem(ContractRules.NotGeneric, contract,
@@ -359,6 +376,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         var kept = CheckMember(property, "Stream");
+        CheckName(property, "Stream");
 
         if (property.SetMethod is { } setter)
         {
@@ -448,6 +466,7 @@ internal sealed partial class ContractModelBuilder
     private void ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
     {
         var kept = CheckMember(method, "Method");
+        CheckName(method, "Method");
         if (method.IsGenericMethod)
         {
             Problem(ContractRules.NoGenericMethods, method,
@@ -509,6 +528,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var parameter in values)
         {
+            CheckName(parameter, "Parameter");
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
                 Problem(ContractRules.NoOptionalParameters, parameter,
