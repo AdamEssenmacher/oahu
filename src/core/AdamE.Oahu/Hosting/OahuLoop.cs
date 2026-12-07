@@ -734,10 +734,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     // Reports a fault with the stack trace of this call, and throws a second one, marked as reported, to the caller.
+    // Never inlined, so the trace starts at this frame on every runtime and tier, as for RaiseTraced.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private void ThrowReported(string message)
     {
-        var reported = new OahuFaultException(message);
-        ExceptionDispatchInfo.SetCurrentStackTrace(reported);
+        var reported = new OahuFaultException(message, Where());
         RaiseFault(reported);
 
         var thrown = new OahuFaultException(message);
@@ -941,7 +942,9 @@ public sealed class OahuLoop : IDisposable
             thread.IsBackground = false;
 
         // The sink has the fault before anything of the fault's own is read: its Message and ToString are the app's
-        // code, and can raise another fault.
+        // code, and can raise another fault. Nothing on the fault's way here runs the app's code or reads the thread's
+        // cultures. Hooks the app put on the runtime itself, first-chance handlers and event listeners on the runtime's
+        // event sources, run wherever the runtime runs them, and are outside that: docs/loop.md says so.
         try
         {
             _faultSink.HandleFatalFault(fault);
@@ -1065,12 +1068,25 @@ public sealed class OahuLoop : IDisposable
         RunTurn(action);
     }
 
-    // Raises a fault the loop detected itself, with the stack trace of the call that detected it.
-    private void RaiseTraced(string message)
+    // Raises a fault the loop detected itself, with the stack trace of the call that detected it. Never inlined, so the
+    // trace starts at this frame on every runtime and tier, as for ThrowReported.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
+
+    // The frames of the call that broke a rule, from the method that asks: taken, and not made into text, which would
+    // read the thread's UI culture before the sink has the fault. Taking them runs none of the app's code and reads no
+    // culture. It can still fail for want of memory, and then the fault goes on without them: the sink must have it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static StackTrace? Where()
     {
-        var fault = new OahuFaultException(message);
-        ExceptionDispatchInfo.SetCurrentStackTrace(fault);
-        RaiseFault(fault);
+        try
+        {
+            return new StackTrace(skipFrames: 1, fNeedFileInfo: false);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still

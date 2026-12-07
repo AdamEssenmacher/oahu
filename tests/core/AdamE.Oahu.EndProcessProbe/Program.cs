@@ -109,6 +109,17 @@ switch (scenario)
         BlockingCulture.Blocks = true;
         dispatcher.RunPosted();
         break;
+    case "a rule broken on a thread whose culture blocks":
+        // The thread's cultures block from the moment it breaks the rule: Oahu must hand the sink the fault without
+        // asking them anything, as when it records where the rule was broken.
+        OnThreads(1, _ =>
+        {
+            CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = new BlockingCulture();
+            Output.Say("WORKER ENTERED");
+            BlockingCulture.Blocks = true;
+            source.Set(2);
+        });
+        break;
     default:
         Output.Say("UNKNOWN SCENARIO");
         break;

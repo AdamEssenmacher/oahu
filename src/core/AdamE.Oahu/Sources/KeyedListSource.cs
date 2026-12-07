@@ -379,9 +379,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         catch
         {
             // Building the replay can throw, for want of memory, and so can the fault for the turn's delivery limit,
-            // before it is raised: the loop records its stack trace first, which needs memory and, on CoreCLR, reads
-            // the UI culture, which is the app's code. What the observer throws is a fault, and is not thrown. The
-            // caller gets no subscription to dispose then, so none may stay.
+            // before it is raised. What the observer throws is a fault, and is not thrown. The caller gets no
+            // subscription to dispose then, so none may stay.
             subscription.Detach();
             throw;
         }
