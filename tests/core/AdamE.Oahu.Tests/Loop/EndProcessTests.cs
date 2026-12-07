@@ -139,6 +139,18 @@ public sealed class EndProcessTests
 
     [Theory]
     [MemberData(nameof(Runtimes))]
+    public void A_rule_broken_on_a_thread_whose_culture_blocks_ends_the_process_once_the_sink_has_it(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a rule broken on a thread whose culture blocks");
+
+        // Where the rule was broken is recorded without asking the thread's culture, which would block the fault before
+        // the sink has it.
+        Assert.Equal(["WORKER ENTERED", "REPORTED OahuFaultException"], output);
+        AssertEnded(exitCode, error, OffThread);
+    }
+
+    [Theory]
+    [MemberData(nameof(Runtimes))]
     public void A_sink_that_throws_has_the_loop_end_the_process_naming_the_fault_and_what_the_sink_threw(string runtime)
     {
         var (exitCode, output, error) = RunProbe(runtime, "a sink that throws");
