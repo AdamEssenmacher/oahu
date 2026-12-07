@@ -614,7 +614,34 @@ internal sealed partial class ContractModelBuilder
     private static bool SameSignature(IMethodSymbol one, IMethodSymbol two) =>
         one.TypeParameters.Length == two.TypeParameters.Length && one.Parameters.Length == two.Parameters.Length &&
         one.Parameters.Zip(two.Parameters, (first, second) => (first.RefKind == RefKind.None) == (second.RefKind == RefKind.None) &&
-            SymbolEqualityComparer.Default.Equals(first.Type, second.Type)).All(same => same);
+            SameInSignature(first.Type, second.Type)).All(same => same);
+
+    // Whether two types are one in a signature, as the compiler compares them: a method's type parameter by its
+    // position, as in Save<T>(T) and Save<U>(U); with no regard to nullability or to the names of a tuple's elements;
+    // and dynamic as object.
+    private static bool SameInSignature(ITypeSymbol one, ITypeSymbol two)
+    {
+        if (one is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } first &&
+            two is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } second)
+            return first.Ordinal == second.Ordinal;
+
+        if (one.TypeKind == TypeKind.Dynamic || two.TypeKind == TypeKind.Dynamic)
+            return (one.TypeKind == TypeKind.Dynamic || one.SpecialType == SpecialType.System_Object) &&
+                (two.TypeKind == TypeKind.Dynamic || two.SpecialType == SpecialType.System_Object);
+
+        return (one, two) switch
+        {
+            (IArrayTypeSymbol oneArray, IArrayTypeSymbol twoArray) =>
+                oneArray.Rank == twoArray.Rank && SameInSignature(oneArray.ElementType, twoArray.ElementType),
+            (INamedTypeSymbol { IsGenericType: true } oneNamed, INamedTypeSymbol { IsGenericType: true } twoNamed) =>
+                SymbolEqualityComparer.Default.Equals(oneNamed.OriginalDefinition, twoNamed.OriginalDefinition) &&
+                oneNamed.TypeArguments.Zip(twoNamed.TypeArguments, SameInSignature).All(same => same) &&
+                (oneNamed.ContainingType is null || twoNamed.ContainingType is null
+                    ? oneNamed.ContainingType is null && twoNamed.ContainingType is null
+                    : SameInSignature(oneNamed.ContainingType, twoNamed.ContainingType)),
+            _ => SymbolEqualityComparer.Default.Equals(one, two),
+        };
+    }
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
 
