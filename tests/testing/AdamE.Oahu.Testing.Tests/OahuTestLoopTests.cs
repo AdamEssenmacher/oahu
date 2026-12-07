@@ -860,6 +860,93 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(() => test.Run(DisposeDuringRun));
     }
 
+    // A run is the test loop's thread at work: the drop that a dispose on another thread posts runs there, before the
+    // run throws.
+    [Fact]
+    public void A_run_under_way_when_another_thread_disposes_the_test_loop_drops_what_the_loop_holds_before_it_throws()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(() => Assert.Null(OnOtherThread(test.Dispose))));
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+    }
+
+    // Outside a run, the drop waits for the test loop's thread, which runs it on its next call to the test loop, whether
+    // that call throws or returns.
+    [Theory]
+    [InlineData("Dispose")]
+    [InlineData("RunPosted")]
+    [InlineData("Run")]
+    [InlineData("Finish")]
+    public void A_test_loop_disposed_on_another_thread_drops_what_the_loop_holds_on_its_threads_next_call(string call)
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        Assert.Null(OnOtherThread(test.Dispose));
+        Assert.True(IsAliveAfterCollecting(held));
+
+        switch (call)
+        {
+            case "Dispose":
+                test.Dispose();
+                break;
+            case "RunPosted":
+                Assert.Throws<ObjectDisposedException>(test.RunPosted);
+                break;
+            case "Run":
+                Assert.Throws<ObjectDisposedException>(() => test.Run(() => { }));
+                break;
+            default:
+                Assert.Throws<ObjectDisposedException>(test.Finish);
+                break;
+        }
+
+        Assert.False(IsAliveAfterCollecting(held));
+        Assert.Null(test.Loop.GetFirstFault());
+        GC.KeepAlive(source);
+    }
+
+    // The drop is the test loop's thread's to run: a later dispose on another thread leaves it waiting there.
+    [Fact]
+    public void A_second_dispose_on_another_thread_leaves_the_drop_to_the_test_loops_thread()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.True(IsAliveAfterCollecting(held));
+        Assert.Null(test.Loop.GetFirstFault());
+        test.Dispose();
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+    }
+
+    // A thread that never calls the test loop again drops what the loop holds when it next uses Oahu, here by
+    // creating another test loop.
+    [Fact]
+    public void A_test_loop_disposed_on_another_thread_drops_what_the_loop_holds_when_its_thread_creates_another()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        using var next = new OahuTestLoop();
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        next.Finish();
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
@@ -911,6 +998,26 @@ public sealed class OahuTestLoopTests
         test.RunPosted();
         Assert.True(ran);
         test.Finish();
+    }
+
+    /// <summary>
+    /// Publishes a new object to <paramref name="source"/>, which holds it for its first observer, and returns a weak
+    /// reference to it. Out of line, so that no local of the test keeps the object alive.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference PublishNew(EventSource<object> source)
+    {
+        var occurrence = new object();
+        source.Publish(occurrence);
+        return new WeakReference(occurrence);
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
     }
 
     /// <summary>Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.</summary>
