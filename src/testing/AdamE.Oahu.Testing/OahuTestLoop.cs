@@ -35,7 +35,16 @@ public sealed class OahuTestLoop : IDisposable
     private readonly Queue<Action> _queue = new();
     private bool _over;
 
-    // The test loop's thread only, except _ended, which Dispose reads and writes on any thread.
+    // Makes ends take turns: the first disposes the loop, so that the drop a dispose on another thread posts is kept,
+    // before it sets _over and _ended. A later end waits for it. The loop's Dispose runs under it, and no user code.
+    private readonly object _endGate = new();
+
+    // The drop that disposing the loop on another thread posted, until the test loop's thread takes it. Kept here, not
+    // in the host: a context an unfinished await captured keeps the host alive, and must keep nothing of the loop.
+    private Action? _drop;
+
+    // The test loop's thread only, except _ended, which ends write under _endGate and Dispose and Finish read on any
+    // thread.
     private bool _faultThrown;
     private volatile bool _ended;
     private bool _running;
@@ -384,19 +393,31 @@ public sealed class OahuTestLoop : IDisposable
         }
     }
 
-    // The loop is disposed first: on another thread that posts its drop, which the host keeps for the test loop's
-    // thread before the end is seen there. So a run under way that sees the end finds the drop.
+    // The loop is disposed first: on another thread that posts its drop, which is kept for the test loop's thread
+    // before the end is seen there, by _over or _ended. So whatever on that thread sees the end finds the drop. An end
+    // on that thread runs a drop that an end on another thread, at the same time, left.
     private void End()
     {
-        _ended = true;
-        _host.DisposeLoop(Loop);
-        Drop();
-        _host.Detach();
+        lock (_endGate)
+        {
+            if (!_ended)
+            {
+                _host.DisposeLoop(Loop);
+                Drop();
+                _host.Detach();
+                _ended = true;
+            }
+        }
+
+        if (IsOnThread)
+            RunDrop();
     }
+
+    private void KeepDrop(Action drop) => Volatile.Write(ref _drop, drop);
 
     // The test loop's thread only, once the test loop has ended: runs the drop a dispose on another thread posted, if it
     // has not run yet. The drop runs none of the app's code.
-    private void RunDrop() => _host.TakeDrop()?.Invoke();
+    private void RunDrop() => Interlocked.Exchange(ref _drop, null)?.Invoke();
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
     private sealed class Host(OahuTestLoop owner)
@@ -409,9 +430,6 @@ public sealed class OahuTestLoop : IDisposable
         // The host whose loop the calling thread is disposing, so that the drop it posts is told from other work.
         [ThreadStatic]
         private static Host? t_disposing;
-
-        // The drop that disposing the loop on another thread posted, until the test loop's thread takes it.
-        private Action? _drop;
 
         public bool IsOnThread => ReferenceEquals(Thread.CurrentThread, _thread);
 
@@ -434,15 +452,14 @@ public sealed class OahuTestLoop : IDisposable
             }
         }
 
-        public Action? TakeDrop() => Interlocked.Exchange(ref _drop, null);
-
         // Always true, and never throws: after the end, the work is dropped, except the drop that disposing the loop
         // posts, which is kept.
         public bool TryPost(Action action)
         {
             if (ReferenceEquals(t_disposing, this))
             {
-                Volatile.Write(ref _drop, action);
+                // The owner is detached only after the loop is disposed.
+                _owner?.KeepDrop(action);
                 return true;
             }
 

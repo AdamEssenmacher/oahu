@@ -947,6 +947,29 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    // A context an unfinished await captured outlives the test loop. It keeps nothing of the loop alive once the thread
+    // has let the loop go, even when a dispose on another thread posted a drop that never ran.
+    [Fact]
+    public void A_captured_context_keeps_no_loop_alive_that_was_disposed_on_another_thread()
+    {
+        var (loop, context) = DisposeOnAnotherThreadAndCaptureTheContext();
+
+        using var next = new OahuTestLoop();
+
+        Assert.False(IsAliveAfterCollecting(loop));
+        GC.KeepAlive(context);
+        next.Finish();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Loop, SynchronizationContext Context) DisposeOnAnotherThreadAndCaptureTheContext()
+    {
+        var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        Assert.Null(OnOtherThread(test.Dispose));
+        return (new WeakReference(test.Loop), context);
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
