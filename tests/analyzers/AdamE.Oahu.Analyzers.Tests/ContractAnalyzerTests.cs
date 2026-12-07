@@ -418,8 +418,6 @@ public sealed class ContractAnalyzerTests
             name, trees, References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
-    private static string Indented(string text) => text.Replace("\n", "\n    ", StringComparison.Ordinal);
-
     private static string Line(string rule, Location location, string message) =>
         $"{rule} {location.GetLineSpan().Span} {message}";
 
