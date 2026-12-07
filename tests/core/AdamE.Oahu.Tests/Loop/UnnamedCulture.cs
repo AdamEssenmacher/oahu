@@ -4,8 +4,8 @@ using Xunit;
 namespace AdamE.Oahu.Tests.Loop;
 
 /// <summary>
-/// A UI culture of the app's whose name cannot be read. On CoreCLR the runtime reads the UI culture's name as it
-/// records a stack trace, so a fault whose stack trace the loop records cannot be made under it.
+/// A UI culture of the app's whose name cannot be read. The runtime reads the UI culture's name as it makes the text of
+/// a stack trace, so the text of a fault's trace cannot be made under it.
 /// </summary>
 internal sealed class UnnamedCulture() : CultureInfo(string.Empty)
 {

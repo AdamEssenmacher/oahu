@@ -123,6 +123,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// <summary>The number of derived states watching this source. For tests.</summary>
     internal int WatcherCount => _watchers?.Count ?? 0;
 
+    /// <summary>The number of subscriptions not disposed. For tests.</summary>
+    internal int ObserverCount => _observers.Live;
+
     /// <summary>Creates a state whose value is <paramref name="initial"/>.</summary>
     /// <remarks>The source is not bound to a loop yet: it binds at its first subscribe or change.</remarks>
     /// <param name="initial">The value <see cref="Current"/> starts with.</param>
