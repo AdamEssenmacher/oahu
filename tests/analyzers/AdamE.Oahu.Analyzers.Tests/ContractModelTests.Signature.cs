@@ -374,6 +374,11 @@ public sealed partial class ContractModelTests
         [ContractRules.ListItems] = ("a list of a record that is no bytes", null),
         [ContractRules.Rows] = ("a row with no key", null),
         [ContractRules.NullableReferenceTypes] = (null, "whether a reference type is oblivious, with no nullable annotation"),
+        [ContractRules.AsciiNames] = ("a name that is not ASCII", null),
+        [ContractRules.NameStarts] = ("a name that starts with a digit", null),
+        [ContractRules.TypeNameCase] = ("a type named in lower case", null),
+        [ContractRules.CaseNames] = ("a case with its union's name", null),
+        [ContractRules.NativeNames] = (null, "the other contracts of an assembly"),
         [ContractRules.ListDepth] = ("a ninth list", null),
     };
 
