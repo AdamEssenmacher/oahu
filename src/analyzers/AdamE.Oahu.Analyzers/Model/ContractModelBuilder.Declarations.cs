@@ -164,8 +164,11 @@ internal sealed partial class ContractModelBuilder
                 "has one position.");
         }
 
+        // A case of more than one part has no one position, and is reported for that above. Which part holds its first
+        // declaration follows the order of the files, so it is left out here: placing it would move the home.
         var byDeclaration = cases
-            .Select(@case => (Case: @case, Parent: @case.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken).Parent))
+            .Where(@case => @case.DeclaringSyntaxReferences.Length == 1)
+            .Select(@case => (Case: @case, Parent: @case.DeclaringSyntaxReferences[0].GetSyntax(_cancellationToken).Parent))
             .Where(placed => placed.Parent is not null)
             .GroupBy(placed => placed.Parent!)
             .ToArray();
