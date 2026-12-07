@@ -588,13 +588,15 @@ internal sealed partial class ContractModelBuilder
     {
         if (typed.FirstOrDefault(member => Oblivious(member.Type)) is { Member: { } member })
         {
-            // A type of another assembly is not the contract's author's to change here: its own project enables them.
+            // A type of another assembly is not the contract's author's to change here: its own project enables them,
+            // where the type is declared. That project may enable them everywhere else, with the type in a region that
+            // disables them, so the message says only where the type is.
             Problem(ContractRules.NullableReferenceTypes, declared,
                 declared is INamedTypeSymbol type && !_values.Declares(type)
-                    ? $"{declared.Name}'s assembly was compiled without nullable reference types: the type of {member.Name} " +
-                      "has no nullable annotation. Enable them in the project that " +
-                      $"builds {type.ContainingAssembly.Name}, with <Nullable>enable</Nullable> or #nullable enable, so that a " +
-                      "type without ? is a value that is never null."
+                    ? $"{declared.Name} was declared without nullable reference types: the type of {member.Name} has no " +
+                      $"nullable annotation. Enable them where {declared.Name} is declared, in the project that builds " +
+                      $"{type.ContainingAssembly.Name}, with <Nullable>enable</Nullable> or #nullable enable, so that a type " +
+                      "without ? is a value that is never null."
                     : $"Nullable reference types are not enabled where {declared.Name} is declared: the type of {member.Name} has " +
                       "no nullable annotation. Enable them, with <Nullable>enable</Nullable> or #nullable enable, so that a type " +
                       "without ? is a value that is never null.");
