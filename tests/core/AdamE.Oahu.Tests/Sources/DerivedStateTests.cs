@@ -641,8 +641,9 @@ public sealed class DerivedStateTests
 
         using var next = new LoopHarness();
 
+        // The old loop's dispatcher has only the drop the worker's Dispose posted.
         Assert.Equal(0, next.Dispatcher.PostedCount);
-        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Equal(1, input.Observers);
         Assert.Empty(releaseThreads);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
@@ -653,6 +654,11 @@ public sealed class DerivedStateTests
         Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
         Assert.Equal(0, input.Observers);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+
+        // The old loop's drop, run once a replacement loop has the thread, leaves the replacement alone.
+        host.Dispatcher.RunNext();
+        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+        Assert.Equal(0, next.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(next.Sink.Faults);
     }
@@ -901,8 +907,9 @@ public sealed class DerivedStateTests
 
         OtherThread.Run(() => input.SetAndDeliver(2));
 
+        // Only the drop the worker's Dispose posted.
         Assert.Empty(host.Sink.Faults);
-        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Equal([2], observer.Values);
         Assert.Equal(4, doubled.Current);
         Assert.Equal(1, input.Observers);
@@ -941,8 +948,9 @@ public sealed class DerivedStateTests
         Assert.Equal([0], observer.Values);
         Assert.Equal(2, input.Observers);
 
-        Assert.Equal(1, host.Dispatcher.PostedCount);
-        host.Dispatcher.RunNext();
+        // The turn the change posted, and the drop the worker's Dispose posted.
+        Assert.Equal(2, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
         Assert.Equal(2, input.Observers);
         Assert.Equal([0], observer.Values);
         Assert.Empty(host.Sink.Faults);
@@ -960,18 +968,20 @@ public sealed class DerivedStateTests
         input.SetAndDeliver(2);
         OtherThread.Run(host.Dispose);
         Assert.Equal(1, host.Loop.QueuedCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        // The turn the change posted, and the drop the worker's Dispose posted.
+        Assert.Equal(2, host.Dispatcher.PostedCount);
 
         input.SetAndDeliver(3, snapshot: false);
 
         Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(2, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal([2], observer.Values);
         Assert.Equal(6, doubled.Current);
 
-        host.Dispatcher.RunNext();
+        host.Dispatcher.RunPosted();
         Assert.Equal(1, input.Observers);
         Assert.Equal([2], observer.Values);
     }
