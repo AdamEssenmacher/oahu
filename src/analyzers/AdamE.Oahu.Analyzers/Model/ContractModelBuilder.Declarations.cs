@@ -93,7 +93,8 @@ internal sealed partial class ContractModelBuilder
                     $"Enum member {type.Name}.{member.Name} has the number of {sameNumber.Name}. No two members of a " +
                     "contract enum have one number.");
             }
-            else if (names.TryGetValue(key, out var sameName))
+
+            if (names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -171,8 +172,12 @@ internal sealed partial class ContractModelBuilder
         if (byDeclaration.Length < 2)
             return;
 
+        // Where parts tie for the most cases, none of them is the home: picking one would follow the order the compiler
+        // was given the files in, which is the order this rule calls unstable. So the cases of every tied part are reported.
+        var most = byDeclaration.Max(group => group.Count());
+        var tied = byDeclaration.Where(group => group.Count() == most).ToArray();
         var home = byDeclaration.FirstOrDefault(group => group.Key is RecordDeclarationSyntax { ParameterList: not null }) ??
-            byDeclaration.OrderByDescending(group => group.Count()).First();
+            (tied.Length == 1 ? tied[0] : null);
         foreach (var group in byDeclaration.Where(group => !ReferenceEquals(group, home)))
         {
             foreach (var (@case, _) in group)
