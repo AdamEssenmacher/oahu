@@ -422,8 +422,8 @@ public sealed class ValueGraphTests
         var diagnostic = Assert.Single(diagnostics);
         Assert.Equal(expected, diagnostic.Id);
         Assert.StartsWith(
-            "Referenced.Value, in Values: Value's assembly was compiled without nullable reference types: the type of " +
-            "Name has no nullable annotation. Enable them in the project that builds Values,",
+            "Referenced.Value, in Values: Value was declared without nullable reference types: the type of Name has no " +
+            "nullable annotation. Enable them where Value is declared, in the project that builds Values,",
             diagnostic.GetMessage(CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
         Assert.Equal(
