@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -129,6 +131,51 @@ public sealed class NameTests
             diagnostics.Select(diagnostic =>
                     $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
                 .Order(StringComparer.Ordinal));
+    }
+
+    // The message names the character by its code point, as Unicode writes it.
+    [Fact]
+    public async Task A_name_that_is_not_ASCII_is_reported_with_its_first_other_character()
+    {
+        var diagnostic = Assert.Single(await ValueDeclarationTests.Diagnostics(Edited("Café", ["int Count2,", "int Café,"])));
+
+        Assert.Equal("OAHU039", diagnostic.Id);
+        Assert.StartsWith(
+            "Field Café has the character U+00E9. A name in a contract is ASCII",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    // C# takes no letter past U+FFFF in a name, but an assembly can have one, which is two UTF-16 units in the name
+    // Roslyn gives: the message names the letter, not its first unit. Metadata writes a name in UTF-8, so the record
+    // here is compiled with four ASCII letters that are then written over with the four bytes of U+1D465.
+    [Fact]
+    public async Task A_letter_past_U_FFFF_in_a_compiled_name_is_reported_as_one_character()
+    {
+        var library = CSharpCompilation.Create(
+            "Values",
+            [CSharpSyntaxTree.ParseText("namespace Referenced;\n\npublic sealed record Widget(int QQQQValue);", cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        Assert.True(library.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var image = stream.ToArray();
+        byte[] placeholder = "QQQQ"u8.ToArray(), letter = Encoding.UTF8.GetBytes("\U0001D465");
+        for (var at = image.AsSpan().IndexOf(placeholder); at >= 0; at = image.AsSpan().IndexOf(placeholder))
+            letter.CopyTo(image, at);
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Widget> Widget { get; }
+            }
+            """, MetadataReference.CreateFromImage(image));
+
+        Assert.Contains("Field \U0001D465Value has the character U+1D465. A name in a contract is ASCII",
+            Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     public static TheoryData<string, string> NamedAsABuiltIn => new MatrixTheoryData<string, string>(

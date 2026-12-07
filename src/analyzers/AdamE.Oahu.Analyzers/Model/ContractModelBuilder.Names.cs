@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
@@ -124,11 +125,16 @@ internal sealed partial class ContractModelBuilder
     private void CheckName(ISymbol symbol, string what, bool isType = false)
     {
         var name = symbol.Name;
-        if (name.Any(c => c is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_')))
+        var at = 0;
+        while (at < name.Length && name[at] is >= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_')
+            at++;
+
+        if (at < name.Length)
         {
-            var other = name.First(c => c is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9' or '_'));
+            // A character past U+FFFF, such as a mathematical letter C# accepts in a name, is two UTF-16 units.
+            var other = char.IsSurrogatePair(name, at) ? char.ConvertToUtf32(name, at) : name[at];
             Problem(ContractRules.AsciiNames, symbol,
-                $"{what} {name} has the character U+{(int)other:X4}. A name in a contract is ASCII: the letters A to Z and " +
+                $"{what} {name} has the character U+{other.ToString("X4", CultureInfo.InvariantCulture)}. A name in a contract is ASCII: the letters A to Z and " +
                 "a to z, the digits 0 to 9 and the underscore, which every native language accepts and compares alike.");
         }
         else if (name.Length == 0 || name[0] is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z'))
