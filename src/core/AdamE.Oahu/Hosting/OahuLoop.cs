@@ -45,7 +45,8 @@ namespace AdamE.Oahu.Hosting;
 /// <see langword="false"/> from <see cref="IOahuDispatcher.TryPost"/> or throwing from it, has stopped taking work, as
 /// a UI thread does while an app shuts down. The loop then stops: it drops its queue and takes no more work, as if it
 /// were disposed. That is not a fault, and nothing is reported. A stopped loop stays its thread's loop until it is
-/// disposed.
+/// disposed. The one exception is the drop that <see cref="Dispose"/> posts when it is called on another thread: the
+/// loop has ended already, so a refusal of it stops nothing.
 /// </para>
 /// <para>
 /// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws is a fault, and the
