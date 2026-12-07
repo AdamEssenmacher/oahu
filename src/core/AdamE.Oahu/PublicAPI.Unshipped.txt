@@ -195,6 +195,7 @@ override AdamE.Oahu.OahuColor.ToString() -> string!
 override AdamE.Oahu.OahuList<T>.Equals(object? obj) -> bool
 override AdamE.Oahu.OahuList<T>.GetHashCode() -> int
 override AdamE.Oahu.OahuList<T>.ToString() -> string!
+override AdamE.Oahu.OahuFaultException.StackTrace.get -> string?
 override AdamE.Oahu.OahuUnit.GetHashCode() -> int
 override AdamE.Oahu.OahuUnit.ToString() -> string!
 override sealed AdamE.Oahu.ListOp<T>.Clear.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
