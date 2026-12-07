@@ -18,7 +18,7 @@ public sealed class NameTests
 {
     // A name is the identifier as the compiler knows it: @event is event, \u0041ge is Age, and the compiler drops the
     // formatting character U+200D inside Ti\u200Dtle.
-    private const string Valid = """
+    internal const string Valid = """
         using System.Threading;
         using System.Threading.Tasks;
         using AdamE.Oahu;

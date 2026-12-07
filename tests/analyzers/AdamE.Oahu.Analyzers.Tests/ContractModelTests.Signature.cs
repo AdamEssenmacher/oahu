@@ -63,6 +63,51 @@ public sealed partial class ContractModelTests
         ReadsIntoItsModel(model);
     }
 
+    // Every model the builder accepts is read back from its signature into itself, less what only the C# generator
+    // reads: from each contract of the rules' tests, broken or not, and from the contract each of them keeps valid, in
+    // source, over its types compiled as an assembly and as a reference assembly, and over them as a referenced
+    // project. So a rule the reader holds is one the builder holds too: a contract the builder writes and the reader
+    // refuses fails here, as would one that reads back as another.
+    [Fact]
+    public void Every_model_the_builder_accepts_is_read_back_from_its_signature()
+    {
+        string[] forms = ["in source", "over an assembly", "over a reference assembly", "over a project"];
+        (string What, string Source)[] valid =
+        [
+            ("the valid contract of the contract rules", ContractRulesTests.Valid),
+            ("the valid contract of the value declarations", ValueDeclarationTests.Valid),
+            ("the valid contract of the value graph", ValueGraphTests.Valid),
+            ("the valid contract of the names", NameTests.Valid),
+            ("the base contract of the model", Base),
+        ];
+        var failures = new List<string>();
+        foreach (var (what, source) in SourceAndCompiledTests.All.Concat(valid))
+        {
+            foreach (var (compilation, form) in SourceAndCompiledTests.Readings(what, source).Zip(forms))
+            {
+                var values = ContractValues.Create(compilation)!;
+                foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
+                {
+                    if (ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model is not { } model)
+                    {
+                        // A valid contract has a model however it is read, so the test never passes on none.
+                        if (valid.Any(entry => entry.What == what))
+                            failures.Add($"{what}, {form}: has no model");
+                        continue;
+                    }
+
+                    var (read, problem) = ContractSignature.Parse(model.Signature);
+                    if (problem is not null)
+                        failures.Add($"{what}, {form}: {problem.Message} in\n{model.Signature}");
+                    else if (read != MarkedFacts().Aggregate(model, (less, fact) => (ContractModel)Rewrite(less, fact, Emptied)))
+                        failures.Add($"{what}, {form}: read back as another model, from\n{model.Signature}");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join("\n\n", failures));
+    }
+
     private static void ReadsIntoItsModel(ContractModel model)
     {
         var (read, problem) = ContractSignature.Parse(model.Signature);

@@ -26,7 +26,7 @@ public sealed class ValueDeclarationTests
     // The field keyword is a preview feature of the compiler the tests run.
     internal static readonly CSharpParseOptions Parse = new(LanguageVersion.Preview);
 
-    private const string Valid = """
+    internal const string Valid = """
         using System;
         using AdamE.Oahu;
 
