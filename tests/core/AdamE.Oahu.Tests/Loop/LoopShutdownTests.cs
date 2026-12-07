@@ -41,38 +41,32 @@ public sealed class LoopShutdownTests
     }
 
     // The first subscription moves what the source held to its pending occurrences and posts their release. A worker
-    // that disposes the loop while they move leaves Post to find the loop ended, and the occurrences go there. However
-    // late the worker is, they are gone once the thread has run what was posted: the release, or the worker's drop.
-    // Before, Post returned and nothing was posted, so all of them stayed.
+    // that ends the loop while the dispatcher takes that post leaves Post to find the loop ended as it returns, and the
+    // occurrences go there, before the thread has run anything posted. Before, Post returned and they stayed.
     [Fact]
-    public void A_worker_that_disposes_the_loop_while_the_first_subscription_takes_the_held_occurrences_leaves_none_held()
+    public void A_worker_that_disposes_the_loop_while_the_first_subscription_posts_its_release_leaves_nothing_held_when_Subscribe_returns()
     {
-        const int Held = 500_000;
         using var host = new LoopHarness();
-        var source = new EventSource<int>(hold: Held);
-        for (var i = 0; i < Held; i++)
-            source.Publish(i);
-
-        var started = new ManualResetEventSlim();
-        var worker = new Thread(() =>
+        var source = new EventSource<int>(hold: 2);
+        source.Publish(1);
+        source.Publish(2);
+        var pendingInsideTryPost = -1;
+        host.Dispatcher.BeforePost = () =>
         {
-            started.Set();
-            // The move has begun once the first occurrence is pending: dispose while the rest are moving.
-            var spin = new SpinWait();
-            while (source.PendingCount == 0)
-                spin.SpinOnce(sleep1Threshold: -1);
-            host.Dispose();
-        });
-        worker.Start();
-        started.Wait(TestContext.Current.CancellationToken);
-
+            host.Dispatcher.BeforePost = null;
+            pendingInsideTryPost = source.PendingCount;
+            OtherThread.Run(host.Dispose);
+        };
         var observer = new RecordingObserver<int>();
-        using var subscription = source.Subscribe(observer);
-        worker.Join();
-        host.Dispatcher.RunPosted();
 
+        using var subscription = source.Subscribe(observer);
+
+        Assert.Equal(2, pendingInsideTryPost);
         Assert.Equal(0, source.PendingCount);
         Assert.Equal(0, source.HeldCount);
+        Assert.False(host.Loop.IsStopped);
+
+        host.Dispatcher.RunPosted();
         Assert.Empty(observer.Values);
         Assert.Empty(host.Sink.Faults);
     }
@@ -227,38 +221,44 @@ public sealed class LoopShutdownTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    // The first subscription posts the source's release, and a dispatcher may run older work inside that TryPost: a
-    // drop there is no fault, since it delivers nothing, and the source then holds and delivers nothing.
+    // The first subscription posts the source's release. A dispatcher that runs older work inside that TryPost, here the
+    // drop a worker's Dispose posted, breaks the rule for all posted work: it is the same fault, whose report drops what
+    // the loop holds there, and the source then holds and delivers nothing.
     [Fact]
-    public void A_drop_the_dispatcher_runs_inside_the_first_subscriptions_TryPost_leaves_the_source_holding_nothing()
+    public void A_drop_the_dispatcher_runs_inside_the_first_subscriptions_TryPost_is_the_fault_of_posted_work_run_there_and_drops_it_all()
     {
         using var host = new LoopHarness();
         var source = new EventSource<int>(hold: 2);
         source.Publish(1);
         source.Publish(2);
         var pendingAfterDrop = -1;
+        var faultsAfterDrop = -1;
         host.Dispatcher.BeforePost = () =>
         {
             host.Dispatcher.BeforePost = null;
             OtherThread.Run(host.Dispose);
             host.Dispatcher.RunNext();
             pendingAfterDrop = source.PendingCount;
+            faultsAfterDrop = host.Sink.Faults.Count;
         };
         var observer = new RecordingObserver<int>();
 
         using var subscription = source.Subscribe(observer);
 
-        // The drop ran there and dropped them, and the post went through: nothing threw out of TryPost to look like a
-        // refusal.
+        // The fault was raised and the occurrences dropped there, inside TryPost, and nothing threw out of it to look
+        // like a refusal.
+        Assert.Equal(1, faultsAfterDrop);
         Assert.Equal(0, pendingAfterDrop);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("before IOahuDispatcher.TryPost returned", fault.Message, StringComparison.Ordinal);
+        Assert.True(host.Loop.IsFaulted);
         Assert.Equal(0, host.Dispatcher.Refusals);
         Assert.False(host.Loop.IsStopped);
         Assert.Equal(0, source.PendingCount);
         Assert.Equal(0, source.HeldCount);
-        Assert.Empty(host.Sink.Faults);
         host.Dispatcher.RunPosted();
         Assert.Empty(observer.Values);
-        Assert.Empty(host.Sink.Faults);
+        Assert.Single(host.Sink.Faults);
     }
 
     // The turn takes the actions that wait for its end before it runs them. A drop one of them reaches by pumping
@@ -301,10 +301,11 @@ public sealed class LoopShutdownTests
         Assert.Empty(host.Sink.Faults);
     }
 
-    // Work the dispatcher reached during a run waits, and is posted again, one by one, as the run ends. A drop reached
-    // inside one of those posts clears what still waits, and the posting stops there.
+    // When a run ends, the work that waited for it is posted again, one action at a time. A worker that ends the loop
+    // while the dispatcher takes one of them leaves Post to find the loop ended as it returns: the rest are dropped
+    // there and never posted, and what was posted drops itself when it runs.
     [Fact]
-    public void A_drop_reached_while_waiting_work_is_posted_again_stops_the_posting_and_none_of_it_runs()
+    public void A_worker_that_ends_the_loop_while_waiting_work_is_posted_again_stops_the_posting_and_none_of_it_runs()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("entry", _log, () =>
@@ -316,7 +317,6 @@ public sealed class LoopShutdownTests
             {
                 host.Dispatcher.BeforePost = null;
                 OtherThread.Run(host.Dispose);
-                host.Dispatcher.RunNext();
             };
         }));
         host.Loop.Post(() => _log.Add("w1"));
@@ -324,8 +324,8 @@ public sealed class LoopShutdownTests
 
         host.Dispatcher.RunNext();
 
-        // w1 was being posted again when the drop ran; w2 never was. Nothing threw out of TryPost.
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        // w1 was posted again, and the worker's drop after it; w2 never was. Nothing threw out of TryPost.
+        Assert.Equal(2, host.Dispatcher.PostedCount);
         Assert.False(host.Loop.IsStopped);
         host.Dispatcher.RunPosted();
         Assert.Equal(["entry"], _log);

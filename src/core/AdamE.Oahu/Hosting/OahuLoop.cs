@@ -423,8 +423,9 @@ public sealed class OahuLoop : IDisposable
     /// <para>
     /// A dispatcher that refuses the drop, or throws, has stopped taking work, so nothing more runs on that thread for
     /// the loop to drop: this ignores it, throws nothing, and does not mark the loop stopped. A dispatcher that runs
-    /// the drop off the loop's thread breaks the rule for all posted work, and it is the same fault as for other
-    /// posted work run there: nothing is dropped then.
+    /// the drop off the loop's thread, or inside <see cref="IOahuDispatcher.TryPost"/> on that thread, breaks the rule
+    /// for all posted work, and it is the same fault as for other posted work run there: off the thread nothing is
+    /// dropped, and inside <see cref="IOahuDispatcher.TryPost"/> the fault's report drops what the loop holds.
     /// </para>
     /// <para>
     /// A loop that ends releases nothing that an observer holds. A derived state stops watching its inputs when its
@@ -1031,14 +1032,23 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The drop a worker's Dispose posts. It drops what the loop holds wherever the loop's thread is: inside a run, value
-    // code, a native call or the dispatcher's TryPost, since dropping delivers nothing. The thread's registration is
-    // cleared where it always is, at the next lookup or creation of a loop there. Off the loop's thread it is the fault
-    // of any posted work run there, and drops nothing.
+    // code or a native call, since dropping delivers nothing. The thread's registration is cleared where it always is,
+    // at the next lookup or creation of a loop there. A dispatcher that runs it where it runs no posted work breaks the
+    // same rule as for other posted work, and it is the same fault: off the loop's thread, where it drops nothing, and
+    // inside the dispatcher's TryPost on the loop's thread, where the fault's report drops it all.
     private void RunPostedDrop()
     {
         if (!_dispatcher.IsOnThread)
         {
             RaiseTraced(PostedWorkOffThreadMessage);
+            return;
+        }
+
+        if (_insideTryPost)
+        {
+            // Not run here, as no work of the loop's is. Only a post made as this thread's own loop sets the flag, so
+            // the fault's report drops what the loop holds; a lookup that has let the loop go since dropped it then.
+            RaiseTraced(PostedWorkRanInsideTryPostMessage);
             return;
         }
 
