@@ -56,7 +56,7 @@ The loop's thread drops what an ended loop holds no later than this:
 
 - **Disposed on another thread:** when the drop that dispose posted runs.
 - **Disposed on its own thread:** in that dispose.
-- **Stopped or faulted:** at the next loop operation on that thread that checks for the end. No drop is posted, because a stopped loop's dispatcher has already refused work, and in an app a fault ends the process.
+- **Stopped or faulted:** at the next loop operation on that thread that checks for the end. A loop that faults during a run, which only a test's fault sink lets go on, is the exception: that run still delivers what was already queued and runs what waits for its delivery, as [After a fault](#after-a-fault) says, and what is left is dropped when the run ends. No drop is posted, because a stopped loop's dispatcher has already refused work, and in an app a fault ends the process.
 
 The thread often drops sooner, wherever it finds the loop ended. A posted turn that a nested run loop reaches inside a turn drops there and then. So does a post on the loop's thread, a lookup of the thread's loop, or a source's operation that checks its thread. These are examples, not a list to rely on. A loop operation that calls the dispatcher's `TryPost` checks after `TryPost` returns, so a worker that ends the loop inside that call is seen when it returns. A source's operation checks its thread before it calls the app's code, such as a value's equality. So an end during that code is seen at a later check, or when the drop runs. Ending value code or a nested native call releases nothing. A turn or posted work that the dispatcher runs inside `TryPost` on the loop's thread is a [fault](#faults) instead, and the fault's report drops it all.
 

@@ -219,6 +219,37 @@ public sealed class LoopShutdownTests
         Assert.Equal(0, host.Sink.EndsLeft);
     }
 
+    // A fault during a run, which only a test's sink lets go on, leaves that run to deliver what was already queued and
+    // to run what waits for its delivery. A lookup inside the run drops what sources hold, and keeps those.
+    [Fact]
+    public void A_lookup_inside_a_run_that_faulted_keeps_what_the_run_still_delivers_and_drops_what_sources_hold()
+    {
+        using var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var queuedAfterLookup = -1;
+        var heldAfterLookup = -1;
+        host.Loop.Enqueue(new LoggingEntry("faults", _log, () =>
+        {
+            host.Loop.WhenDelivered(() => _log.Add("delivered"), () => _log.Add("dropped"));
+            host.Loop.RaiseFault(new InvalidOperationException("In the run."));
+            Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+            queuedAfterLookup = host.Loop.QueuedCount;
+            heldAfterLookup = holding.HeldCount;
+        }));
+        host.Loop.Enqueue(new LoggingEntry("queued before", _log));
+
+        host.Dispatcher.RunNext();
+        host.Sink.TakeEnd();
+
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal(1, queuedAfterLookup);
+        Assert.Equal(0, heldAfterLookup);
+        Assert.Equal(["faults", "queued before", "delivered"], _log);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Equal(0, host.Sink.EndsLeft);
+    }
+
     // A lookup of the thread's loop after a worker disposed it, before the drop the worker posted has run, finds no
     // loop, and drops what the loop holds as it clears the thread's registration.
     [Fact]
