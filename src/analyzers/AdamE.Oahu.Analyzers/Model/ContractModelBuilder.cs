@@ -879,10 +879,9 @@ internal sealed partial class ContractModelBuilder
     // order, and a union's are those of each of its cases, in order.
     private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values)
     {
-        // What has the fields: the record itself, or each of the union's cases. A generic case is refused, as Named
-        // refuses a generic record, and its fields are not read.
+        // What has the fields: the record itself, or each of the union's cases that is read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
-            kind == NamedKind.Record ? [type] : [.. ContractValues.UnionCases(type).Where(@case => !@case.IsGenericType)];
+            kind == NamedKind.Record ? [type] : [.. ReadCases(type)];
 
         private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
         private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();
@@ -925,6 +924,11 @@ internal sealed partial class ContractModelBuilder
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
                 keyed, QualifiedName(type), type.IsValueType);
     }
+
+    // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
+    // unknown as a whole: no rule reads its fields, its key or its name.
+    private static IEnumerable<INamedTypeSymbol> ReadCases(INamedTypeSymbol union) =>
+        ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
     private bool IsKeyed(ITypeSymbol type) =>

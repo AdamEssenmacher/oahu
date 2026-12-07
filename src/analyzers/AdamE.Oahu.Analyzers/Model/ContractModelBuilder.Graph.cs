@@ -110,7 +110,7 @@ internal sealed partial class ContractModelBuilder
     // A record's fields, as one part, or a union's cases' fields, a part for each case.
     private ImmutableArray<Part> Parts(INamedTypeSymbol type)
     {
-        var owners = type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type };
+        var owners = type.IsAbstract ? ReadCases(type).ToArray() : new[] { type };
         return owners.Select(owner => new Part(owner,
                 _values.PositionalParameters(owner, _cancellationToken)
                     .Select(field => new Holding(field, Held(field.Type))).ToImmutableArray()))

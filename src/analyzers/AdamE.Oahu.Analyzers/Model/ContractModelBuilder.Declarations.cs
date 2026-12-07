@@ -64,7 +64,7 @@ internal sealed partial class ContractModelBuilder
         {
             // A case is a record, so a case that implements IOahuKeyed when its union does not is a row of its own. The
             // cases of a keyed union are its union's row, and CheckRow reads them there.
-            foreach (var @case in ContractValues.UnionCases(type).Where(@case => IsKeyed(@case)))
+            foreach (var @case in ReadCases(type).Where(@case => IsKeyed(@case)))
                 CheckRow(@case);
         }
     }
@@ -140,14 +140,17 @@ internal sealed partial class ContractModelBuilder
         }
 
         CheckRecord(union, union: null);
-        var cases = ContractValues.UnionCases(union).ToArray();
-        if (cases.Length == 0)
+
+        // A union whose only cases are generic has cases, each refused as generic. Only the cases that are read are
+        // checked.
+        if (!ContractValues.UnionCases(union).Any())
         {
             Problem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
                 "declared directly inside it that derives from it.");
         }
 
+        var cases = ReadCases(union).ToArray();
         foreach (var @case in cases)
         {
             CheckName(@case, "Case", isType: true);
@@ -678,7 +681,7 @@ internal sealed partial class ContractModelBuilder
             // An implementation is reported where it is declared, in words that name no row. However many rows have it,
             // as the cases of a keyed union do, or keyed cases of one that is not, which are read one by one, it is one
             // problem: Build keeps one of each rule, symbol and message.
-            foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
+            foreach (var owner in type.IsAbstract ? ReadCases(type).ToArray() : new[] { type })
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
@@ -694,7 +697,7 @@ internal sealed partial class ContractModelBuilder
         var unionFields = type.IsAbstract
             ? _values.PositionalParameters(type, _cancellationToken).Select(parameter => parameter.Name).ToArray()
             : [];
-        var owners = type.IsAbstract ? new[] { type }.Concat(ContractValues.UnionCases(type)) : new[] { type };
+        var owners = type.IsAbstract ? new[] { type }.Concat(ReadCases(type)) : new[] { type };
         foreach (var owner in owners)
         {
             var own = SymbolEqualityComparer.Default.Equals(owner, type);
