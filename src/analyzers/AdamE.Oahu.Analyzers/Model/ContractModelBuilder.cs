@@ -386,7 +386,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells.
-        if (Unknown(property.Type))
+        if (Unknown(property.Type, property))
             return true;
 
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
@@ -499,7 +499,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
-        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !Unknown(method.ReturnType)))
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !Unknown(method.ReturnType, method)))
         {
             Problem(ContractRules.MethodReturns, method,
                 $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
@@ -670,7 +670,7 @@ internal sealed partial class ContractModelBuilder
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        if (Unknown(type))
+        if (Unknown(type, where))
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
@@ -734,18 +734,30 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    // Whether the type is unknown: an error type, which the compiler reports, or a type parameter, which only a generic
-    // method, contract, value or case can declare, and each is refused already. Nothing is reported of an unknown type,
-    // and the contract has no model.
-    private bool Unknown(ITypeSymbol type)
+    // Whether the type of what is read is unknown, as IsUnknown says, and the contract then has no model. An error type
+    // written in source is the compiler's to report. One read from a referenced assembly is not, as a field of a record
+    // there whose type is in an assembly the compilation does not reference: it is OAHU045, at each use.
+    private bool Unknown(ITypeSymbol type, ISymbol where)
     {
         if (!IsUnknown(type))
             return false;
+
+        if (type.TypeKind == TypeKind.Error && !where.Locations.Any(location => location.IsInSource))
+        {
+            var assembly = type.ContainingAssembly is { } declaring ? $"the assembly {declaring.Name}" : "an assembly";
+            Problem(ContractRules.ReferencedTypes, where,
+                $"{type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString()} is declared in {assembly}, which " +
+                "the compilation does not reference, so what it is cannot be read. Reference that assembly from the " +
+                "contract's project: the type may be a value once it can be read.");
+        }
 
         _unknown = true;
         return true;
     }
 
+    // Whether a type is refused by a rule beneath every rule that would read it, so that none of them reads it: an error
+    // type, which the compiler reports where it is written in source and OAHU045 where it is not, or a type parameter,
+    // which only a generic method, contract, value or case declares, and OAHU017, OAHU004 or OAHU023 refuses each.
     private static bool IsUnknown(ITypeSymbol type) => type.TypeKind is TypeKind.Error or TypeKind.TypeParameter;
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.

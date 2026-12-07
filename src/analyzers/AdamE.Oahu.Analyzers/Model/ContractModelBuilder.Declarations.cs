@@ -657,7 +657,7 @@ internal sealed partial class ContractModelBuilder
         }
         else if (key.Type.SpecialType != SpecialType.System_String || key.Type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            if (!Unknown(key.Type))
+            if (!IsUnknown(key.Type))
             {
                 Problem(ContractRules.Rows, key,
                     $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");

@@ -425,6 +425,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseNames] = ("a case with its union's name", null),
         [ContractRules.NativeNames] = (null, "the other contracts of an assembly"),
         [ContractRules.ListDepth] = ("a ninth list", null),
+        [ContractRules.ReferencedTypes] = (null, "the assemblies a type's fields are in"),
     };
 
     // Every rule of the contract model that a signature can break, the reader refuses too: a rule added later fails
