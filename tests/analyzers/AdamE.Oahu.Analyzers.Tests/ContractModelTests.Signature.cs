@@ -369,6 +369,11 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = (null, "the declarations a union's cases are in"),
         [ContractRules.Enums] = ("an enum with no member", null),
         [ContractRules.FieldNames] = ("two fields whose names differ in case and underscores", null),
+        [ContractRules.Buildable] = ("a union with no case that can be built", null),
+        [ContractRules.Cycles] = ("a record that holds itself through records alone", null),
+        [ContractRules.ListItems] = ("a list of a record that is no bytes", null),
+        [ContractRules.Rows] = ("a row with no key", null),
+        [ContractRules.NullableReferenceTypes] = (null, "whether a reference type is oblivious, with no nullable annotation"),
         [ContractRules.ListDepth] = ("a ninth list", null),
     };
 
