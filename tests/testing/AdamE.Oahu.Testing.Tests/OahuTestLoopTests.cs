@@ -970,6 +970,54 @@ public sealed class OahuTestLoopTests
         return (new WeakReference(test.Loop), context);
     }
 
+    // A run that timed out leaves the test loop over and its loop undisposed. A dispose of the loop itself on another
+    // thread then posts a drop the test loop never runs: the thread's next call drops what the loop holds.
+    [Fact]
+    public void A_loop_disposed_directly_on_another_thread_after_a_timeout_drops_what_it_holds_on_its_threads_next_call()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        var unfinished = new TaskCompletionSource();
+        Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+
+        Assert.Null(OnOtherThread(test.Loop.Dispose));
+        Assert.True(IsAliveAfterCollecting(held));
+
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        unfinished.SetResult();
+    }
+
+    // An async run waits for its task between pieces of work. A dispose on another thread while it waits ends the
+    // wait: the run drops what the loop holds and throws.
+    [Fact]
+    public void An_async_run_waiting_for_its_task_when_another_thread_disposes_the_test_loop_drops_what_the_loop_holds()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        var unfinished = new TaskCompletionSource();
+        var disposer = new Thread(() =>
+        {
+            Thread.Sleep(50);
+            test.Dispose();
+        });
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(async () =>
+        {
+            disposer.Start();
+            await unfinished.Task;
+        }));
+        disposer.Join();
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        unfinished.SetResult();
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
