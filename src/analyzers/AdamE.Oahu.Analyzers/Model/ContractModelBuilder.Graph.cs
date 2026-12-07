@@ -86,8 +86,13 @@ internal sealed partial class ContractModelBuilder
         }
 
         // The records that are no bytes: those whose fields are all records that are no bytes, such as one with no fields.
-        // A union is never one of them, so neither is a record that holds one.
-        var none = Closure(records, [], part => part.Fields.All(field => field.Type is not null)
+        // A union is never one of them, so neither is a record that holds one. A record whose fields cannot be read is
+        // reported as that, and has no fields here, but it is not taken for one with none, nor is a record that holds it.
+        // As a record with no fields, it already ends and can be built.
+        var unreadable = new HashSet<INamedTypeSymbol>(
+            records.Select(pair => pair.Key).Where(type => _values.Unreadable(type, _cancellationToken) is not null),
+            SymbolEqualityComparer.Default);
+        var none = Closure(records.Where(pair => !unreadable.Contains(pair.Key)), [], part => part.Fields.All(field => field.Type is not null)
             ? part.Fields.Select(field => field.Type!)
             : null);
         foreach (var (item, where) in _lists)

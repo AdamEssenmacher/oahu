@@ -932,6 +932,27 @@ public sealed class ValueDeclarationTests
             StringComparison.Ordinal);
     }
 
+    // A record whose fields cannot be read is refused for that, and the rules across types do not read it as a record
+    // with no fields: a list of it, or of a record that holds it, is not a list of a record that is no bytes.
+    [Fact]
+    public async Task A_list_of_a_record_whose_fields_cannot_be_read_is_refused_only_for_that()
+    {
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<OahuList<LegacyItem>> Items { get; }
+                IOahuState<OahuList<Holder>> Holders { get; }
+            }
+
+            public sealed record Holder(LegacyItem Item);
+            """, MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "CSharp9.dll")));
+
+        Assert.Equal(["OAHU028 Items"], diagnostics.Select(Described));
+    }
+
     private static string Described(Diagnostic diagnostic) =>
         $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}";
 
