@@ -762,6 +762,36 @@ public sealed class ValueDeclarationTests
         }
     }
 
+    // A case passes each of its union's parameters, by position or by name in any order, as the case's own parameter of
+    // that name. C# binds a named argument by its name, so the order it is written in changes nothing.
+    [Theory]
+    [InlineData("A, B", "")]
+    [InlineData("B: B, A: A", "")]
+    [InlineData("A, B: B", "")]
+    [InlineData("A: A, B: B", "")]
+    [InlineData("B, A", "OAHU027 C")]
+    [InlineData("A: B, B: A", "OAHU027 C")]
+    [InlineData("B: A, A: A", "OAHU027 C")]
+    public async Task A_case_passes_its_unions_parameters_by_position_or_by_name_in_any_order(string arguments, string expected)
+    {
+        var diagnostics = await Diagnostics($$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Row> Row { get; }
+            }
+
+            public abstract record Row(string A, string B)
+            {
+                public sealed record C(string A, string B) : Row({{arguments}});
+            }
+            """);
+
+        Assert.Equal(expected is "" ? [] : [expected], diagnostics.Select(Described));
+    }
+
     // The priority in a message is written the same on every machine, whatever the culture writes a minus sign as.
     [Fact]
     public async Task A_priority_in_a_message_is_written_without_the_culture()

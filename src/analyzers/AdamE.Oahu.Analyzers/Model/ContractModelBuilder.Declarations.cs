@@ -555,17 +555,22 @@ internal sealed partial class ContractModelBuilder
 
             var arguments = declaration.BaseList?.Types.OfType<PrimaryConstructorBaseTypeSyntax>().FirstOrDefault()?
                 .ArgumentList.Arguments;
-            var passes = arguments is { } given && given.Count == unionPositional.Length &&
-                given.Select((argument, index) =>
-                    argument.Expression is IdentifierNameSyntax identifier &&
-                    identifier.Identifier.ValueText == unionPositional[index].Name &&
-                    (argument.NameColon is null || argument.NameColon.Name.Identifier.ValueText == unionPositional[index].Name) &&
-                    argument.RefKindKeyword.IsKind(SyntaxKind.None)).All(same => same);
+            // Each argument goes to the parameter its name says, or else to the one at its position, which is how C# binds
+            // it: a positional argument after a named one out of its place does not compile. Each is the case's own
+            // parameter of that name, so the order the case writes them in does not matter. The compiler takes no two
+            // arguments to one parameter, and none to a parameter the union does not have.
+            var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+            var passes = arguments is { } given && given.Count == names.Length &&
+                given.Select((argument, index) => (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names[index]))
+                    .All(passed =>
+                        passed.Argument.Expression is IdentifierNameSyntax identifier &&
+                        identifier.Identifier.ValueText == passed.To &&
+                        passed.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
             if (!passes)
             {
                 Problem(ContractRules.DerivedRecords, @case,
-                    $"Case {union.Name}.{@case.Name} does not pass its own parameters to {union.Name}, unchanged and in " +
-                    $"order: ({string.Join(", ", unionPositional.Select(parameter => parameter.Name))}).");
+                    $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
+                    $"name, unchanged: ({string.Join(", ", names)}).");
             }
         }
     }
