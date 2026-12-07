@@ -385,8 +385,8 @@ public sealed class NameTests
         var others = count switch
         {
             1 => "",
-            2 => ", and other contracts use 1 other type of that name",
-            _ => $", and other contracts use {count - 1} other types of that name",
+            2 => ", and contracts use 1 other type of that name",
+            _ => $", and contracts use {count - 1} other types of that name",
         };
         Assert.StartsWith(
             $"Contract N0000.IView0000 uses the type N0000.Item, and contract N0001.IView0001 uses the type N0001.Item{others}, whose names are equal",
@@ -516,8 +516,40 @@ public sealed class NameTests
 
         var user = Assert.Single(named, clash => clash.Contract.Name == "IUser").Problem;
         Assert.StartsWith(
-            "Contract IUser uses the type Item, and contract IBeta uses the type Why.Item, and other contracts use 1 other type of that name,",
+            "Contract IUser uses the type Item, and contract IBeta uses the type Why.Item, and contracts use 1 other type of that name,",
             user.Message, StringComparison.Ordinal);
+    }
+
+    // The other types of a name are counted without saying whose they are: here the contract named first uses them all,
+    // so a message that said other contracts use them would name the wrong owner.
+    [Fact]
+    public void The_other_types_of_a_name_are_counted_without_naming_who_uses_them()
+    {
+        var named = Clashes(Compile("""
+            [AdamE.Oahu.OahuContract]
+            public interface IC
+            {
+                AdamE.Oahu.IOahuState<A.Item> Current { get; }
+            }
+
+            [AdamE.Oahu.OahuContract]
+            public interface ID
+            {
+                AdamE.Oahu.IOahuState<B.Item> First { get; }
+                AdamE.Oahu.IOahuState<E.Item> Second { get; }
+            }
+
+            namespace A { public sealed record Item(int N); }
+
+            namespace B { public sealed record Item(int N); }
+
+            namespace E { public sealed record Item(int N); }
+            """));
+
+        var c = Assert.Single(named, clash => clash.Contract.Name == "IC").Problem;
+        Assert.StartsWith(
+            "Contract IC uses the type A.Item, and contract ID uses the type B.Item, and contracts use 1 other type of that name,",
+            c.Message, StringComparison.Ordinal);
     }
 
     // The types of one name are grouped and ordered once, and each use only skips its own contract's. When they were

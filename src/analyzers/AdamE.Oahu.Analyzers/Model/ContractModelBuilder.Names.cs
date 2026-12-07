@@ -95,7 +95,8 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 // Two types of one name that this contract uses are OAHU022, of this contract alone; so is a type of this
-                // contract's own. A type that other contracts use counts once.
+                // contract's own. A type that other contracts use counts once. The others are counted without saying whose
+                // they are: the contract named first may use them too.
                 var ofName = named[key];
                 var othersCount = ofName.Length - mineOfName[key];
                 if (othersCount > 0)
@@ -106,7 +107,7 @@ internal sealed partial class ContractModelBuilder
                         use,
                         $"Contract {name} uses the type {type.ToDisplayString()}, and contract {first.Contract} uses the " +
                         $"type {first.Display}" +
-                        (othersCount == 1 ? "" : $", and other contracts use {Count(othersCount - 1, "other type")} of that name") +
+                        (othersCount == 1 ? "" : $", and contracts use {Count(othersCount - 1, "other type")} of that name") +
                         ", whose names are equal compared ignoring letter case and underscores. Native code names a type by " +
                         "its name alone, and every contract's types are in one generated module: rename one.",
                         []));
