@@ -511,6 +511,11 @@ internal sealed partial class ContractModelBuilder
         var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
         foreach (var token in tokens)
         {
+            // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report. No rule of names
+            // reads a token's name, which native code never sees, so this is the one that withholds the model.
+            if (token.Name.Length == 0)
+                _unknown = true;
+
             string? why = null;
             if (tokens.Length > 1)
                 why = "takes more than one token";
@@ -561,10 +566,12 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (values.Length > 1)
+        // A parameter of an unknown type may be a token it misspells, so only the others are counted as values.
+        var known = values.Count(parameter => !IsUnknown(parameter.Type));
+        if (known > 1)
         {
             Problem(ContractRules.OneValue, method,
-                $"Method {method.Name} takes {values.Length} values. A method takes one value at most: take a record of them.");
+                $"Method {method.Name} takes {known} values. A method takes one value at most: take a record of them.");
             kept = false;
         }
 
@@ -797,11 +804,25 @@ internal sealed partial class ContractModelBuilder
             "values, or a nullable value of one of them.");
 
     // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
-    // declared in a generic type generic, and that is what both branches ask.
-    private void NotGeneric(INamedTypeSymbol type, ISymbol where) =>
-        Problem(ContractRules.NotGenericValues, where,
-            $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
-            "an enum are neither: declare one for each type.");
+    // declared in a generic type generic, and that is what both branches ask. The declaration breaks the rule, however
+    // many uses reach it: one the compilation declares is reported there, once. Any other is reported at each use, as a
+    // problem of what is not in the compilation is, so that a referenced project and its reference assembly agree.
+    private void NotGeneric(INamedTypeSymbol type, ISymbol where)
+    {
+        var declaration = type.OriginalDefinition;
+        if (_values.Declares(declaration))
+        {
+            Problem(ContractRules.NotGenericValues, declaration,
+                $"{declaration.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's " +
+                "case and an enum are neither: declare one for each type.");
+        }
+        else
+        {
+            Problem(ContractRules.NotGenericValues, where,
+                $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
+                "an enum are neither: declare one for each type.");
+        }
+    }
 
     // The name of an enum, a record or a union, which is read and listed the first time it is reached; or null after
     // reporting why the type is none of them.

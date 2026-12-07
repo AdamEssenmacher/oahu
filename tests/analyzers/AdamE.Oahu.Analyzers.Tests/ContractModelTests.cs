@@ -288,7 +288,7 @@ public sealed partial class ContractModelTests
         { "static abstract string Shown { get; }", "OAHU008", "Property Shown is not a stream." },
         {
             "IOahuState<Other.Outer<int>.Mode> Mode { get; }", "OAHU023",
-            "Other.Outer<int>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
+            "Other.Outer<T>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
             "are neither: declare one for each type."
         },
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
