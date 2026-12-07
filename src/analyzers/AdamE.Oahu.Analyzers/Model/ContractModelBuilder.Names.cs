@@ -54,16 +54,19 @@ internal sealed partial class ContractModelBuilder
 
             // Each problem names one other contract or type, the first of the rest in order, and counts the others, so
             // that its message is the same size however many clash.
-            var sameNative = natives[ownKey].Where(other => !Is(other.Contract, contract)).ToArray();
-            if (sameNative.Length > 0)
+            // The contract is one of its own native name's.
+            var sameNative = natives[ownKey];
+            var sameCount = sameNative.Count() - 1;
+            if (sameCount > 0)
             {
+                var first = sameNative.First(other => !Is(other.Contract, contract));
                 yield return (contract, new ModelProblem(
                     ContractRules.NativeNames,
                     contract,
                     $"Contract {name} has the native name {native}, and so " +
-                    (sameNative.Length == 1
-                        ? $"does {sameNative[0].Name}"
-                        : $"do {sameNative[0].Name} and {Count(sameNative.Length - 1, "other contract")}") +
+                    (sameCount == 1
+                        ? $"does {first.Name}"
+                        : $"do {first.Name} and {Count(sameCount - 1, "other contract")}") +
                     ", compared ignoring letter case and underscores. Every contract's native model is in one generated " +
                     "module: rename all but one of the interfaces.",
                     []));

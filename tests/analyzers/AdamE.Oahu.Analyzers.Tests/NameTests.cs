@@ -554,30 +554,45 @@ public sealed class NameTests
 
     // The types of one name are grouped and ordered once, and each use only skips its own contract's. When they were
     // grouped and ordered again at each use, n contracts that each use their own record Item cost the square of n:
-    // 1,000 allocated 277 MB. Here ten times the contracts allocate far less than a hundred times as much.
-    [Fact]
-    public void The_clashes_of_many_contracts_grow_with_their_count_and_not_its_square()
+    // 1,000 allocated 277 MB. Contracts of one native name are counted, and only the first other one is taken, where
+    // each contract copied all the others. Here ten times the contracts allocate far less than a hundred times as much.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_clashes_of_many_contracts_grow_with_their_count_and_not_its_square(bool oneNativeName)
     {
-        var hundred = Allocated(100);
-        var thousand = Allocated(1000);
+        var hundred = Allocated(100, oneNativeName);
+        var thousand = Allocated(1000, oneNativeName);
 
         Assert.True(thousand < 20 * hundred, $"1,000 contracts allocated {thousand} bytes, and 100 {hundred}.");
 
-        static long Allocated(int count)
+        static long Allocated(int count, bool oneNativeName)
         {
-            var compilation = Compile(string.Concat(Enumerable.Range(0, count).Select(n => $$"""
-                namespace N{{n:D4}}
-                {
-                    [AdamE.Oahu.OahuContract]
-                    public interface IView{{n:D4}}
+            var compilation = Compile(string.Concat(Enumerable.Range(0, count).Select(n => oneNativeName
+                ? $$"""
+                    namespace N{{n:D4}}
                     {
-                        AdamE.Oahu.IOahuState<Item> Current { get; }
+                        [AdamE.Oahu.OahuContract]
+                        public interface IView
+                        {
+                            AdamE.Oahu.IOahuState<int> Current { get; }
+                        }
                     }
 
-                    public sealed record Item(int N);
-                }
+                    """
+                : $$"""
+                    namespace N{{n:D4}}
+                    {
+                        [AdamE.Oahu.OahuContract]
+                        public interface IView{{n:D4}}
+                        {
+                            AdamE.Oahu.IOahuState<Item> Current { get; }
+                        }
 
-                """)));
+                        public sealed record Item(int N);
+                    }
+
+                    """)));
             var values = ContractValues.Create(compilation)!;
             var read = values.Contracts(TestContext.Current.CancellationToken)
                 .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
