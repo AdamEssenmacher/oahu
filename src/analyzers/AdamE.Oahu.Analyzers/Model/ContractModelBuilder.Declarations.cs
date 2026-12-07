@@ -629,19 +629,18 @@ internal sealed partial class ContractModelBuilder
                 : type;
         if (key is not null && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
-            // Cases that inherit one implementation from their union share it, and it is reported once.
-            var implementations = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+            // An implementation is reported where it is declared, in words that name no row. However many rows have it,
+            // as the cases of a keyed union do, or keyed cases of one that is not, which are read one by one, it is one
+            // problem: Build keeps one of each rule, symbol and message.
             foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
-                        Is(property.ContainingType, holder)) &&
-                    implementations.Add(implementation))
+                        Is(property.ContainingType, holder)))
                 {
                     Problem(ContractRules.Rows, implementation,
                         $"{implementation.ContainingType.Name} implements IOahuKeyed.Key with {implementation.ToDisplayString()}. The key the " +
-                        $"screen sees is the property of {type.Name}'s positional Key parameter, so that it is the key C# " +
-                        "compares.");
+                        "screen sees is the property of the row's positional Key parameter, so that it is the key C# compares.");
                 }
             }
         }
