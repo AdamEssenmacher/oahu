@@ -860,6 +860,205 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(() => test.Run(DisposeDuringRun));
     }
 
+    // A run is the test loop's thread at work: the drop that a dispose on another thread posts runs there, before the
+    // run throws.
+    [Fact]
+    public void A_run_under_way_when_another_thread_disposes_the_test_loop_drops_what_the_loop_holds_before_it_throws()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        Assert.Throws<ObjectDisposedException>(() => test.Run(() => Assert.Null(OnOtherThread(test.Dispose))));
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+    }
+
+    // Outside a run, the drop waits for the test loop's thread, which runs it on its next call to the test loop, whether
+    // that call throws or returns.
+    [Theory]
+    [InlineData("Dispose")]
+    [InlineData("RunPosted")]
+    [InlineData("Run")]
+    [InlineData("Finish")]
+    public void A_test_loop_disposed_on_another_thread_drops_what_the_loop_holds_on_its_threads_next_call(string call)
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        Assert.Null(OnOtherThread(test.Dispose));
+        Assert.True(IsAliveAfterCollecting(held));
+
+        switch (call)
+        {
+            case "Dispose":
+                test.Dispose();
+                break;
+            case "RunPosted":
+                Assert.Throws<ObjectDisposedException>(test.RunPosted);
+                break;
+            case "Run":
+                Assert.Throws<ObjectDisposedException>(() => test.Run(() => { }));
+                break;
+            default:
+                Assert.Throws<ObjectDisposedException>(test.Finish);
+                break;
+        }
+
+        Assert.False(IsAliveAfterCollecting(held));
+        Assert.Null(test.Loop.GetFirstFault());
+        GC.KeepAlive(source);
+    }
+
+    // The drop is the test loop's thread's to run: a later dispose on another thread leaves it waiting there.
+    [Fact]
+    public void A_second_dispose_on_another_thread_leaves_the_drop_to_the_test_loops_thread()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.True(IsAliveAfterCollecting(held));
+        Assert.Null(test.Loop.GetFirstFault());
+        test.Dispose();
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+    }
+
+    // A thread that never calls the test loop again drops what the loop holds when it next uses Oahu, here by
+    // creating another test loop.
+    [Fact]
+    public void A_test_loop_disposed_on_another_thread_drops_what_the_loop_holds_when_its_thread_creates_another()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        using var next = new OahuTestLoop();
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        next.Finish();
+    }
+
+    // A context an unfinished await captured outlives the test loop. It keeps nothing of the loop alive once the thread
+    // has let the loop go, even when a dispose on another thread posted a drop that never ran.
+    [Fact]
+    public void A_captured_context_keeps_no_loop_alive_that_was_disposed_on_another_thread()
+    {
+        var (loop, context) = DisposeOnAnotherThreadAndCaptureTheContext();
+
+        using var next = new OahuTestLoop();
+
+        Assert.False(IsAliveAfterCollecting(loop));
+        GC.KeepAlive(context);
+        next.Finish();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Loop, SynchronizationContext Context) DisposeOnAnotherThreadAndCaptureTheContext()
+    {
+        var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        Assert.Null(OnOtherThread(test.Dispose));
+        return (new WeakReference(test.Loop), context);
+    }
+
+    // A run that times out, or queued work that throws, ends the test loop and disposes its loop on the test's thread
+    // at once: what the loop held is dropped, and the thread can have another test loop.
+    [Fact]
+    public void A_run_that_times_out_drops_what_the_loop_holds_and_frees_the_thread_for_another_test_loop()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        var unfinished = new TaskCompletionSource();
+
+        Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        using (var next = new OahuTestLoop())
+            next.Finish();
+        unfinished.SetResult();
+    }
+
+    [Fact]
+    public void Queued_work_that_throws_drops_what_the_loop_holds_and_frees_the_thread_for_another_test_loop()
+    {
+        using var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        Assert.Throws<InvalidCastException>(() =>
+            test.Run(() => SynchronizationContext.Current!.Post(_ => throw new InvalidCastException(), null)));
+
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        using (var next = new OahuTestLoop())
+            next.Finish();
+    }
+
+    // A test that disposes the loop itself on another thread after a run timed out raises no fault: the time-out
+    // disposed the loop on its thread already, which dropped what it held.
+    [Fact]
+    public void A_loop_disposed_directly_on_another_thread_after_a_timeout_raises_no_fault_and_holds_nothing()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        var unfinished = new TaskCompletionSource();
+        Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+
+        Assert.Null(OnOtherThread(test.Loop.Dispose));
+
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        unfinished.SetResult();
+    }
+
+    // An async run waits for its task between pieces of work. A dispose on another thread while it waits wakes it: the
+    // run drops what the loop holds and throws, long before its deadline. The dispose waits until the test's thread is
+    // blocked, which in this run is only the wait for work.
+    [Fact]
+    public void An_async_run_waiting_for_its_task_when_another_thread_disposes_the_test_loop_drops_what_the_loop_holds()
+    {
+        var timeout = TimeSpan.FromSeconds(5);
+        using var test = new OahuTestLoop { RunTimeout = timeout };
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+        var unfinished = new TaskCompletionSource();
+        var owner = Thread.CurrentThread;
+        var waited = false;
+        var disposer = new Thread(() =>
+        {
+            waited = SpinWait.SpinUntil(() => (owner.ThreadState & ThreadState.WaitSleepJoin) != 0, timeout);
+            test.Dispose();
+        });
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Throws<ObjectDisposedException>(() => test.Run(async () =>
+        {
+            disposer.Start();
+            await unfinished.Task;
+        }));
+        var elapsed = clock.Elapsed;
+        disposer.Join();
+
+        Assert.True(waited);
+        Assert.True(elapsed < timeout / 2, $"The run ended after {elapsed}.");
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
+        unfinished.SetResult();
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
@@ -911,6 +1110,26 @@ public sealed class OahuTestLoopTests
         test.RunPosted();
         Assert.True(ran);
         test.Finish();
+    }
+
+    /// <summary>
+    /// Publishes a new object to <paramref name="source"/>, which holds it for its first observer, and returns a weak
+    /// reference to it. Out of line, so that no local of the test keeps the object alive.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference PublishNew(EventSource<object> source)
+    {
+        var occurrence = new object();
+        source.Publish(occurrence);
+        return new WeakReference(occurrence);
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
     }
 
     /// <summary>Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.</summary>
