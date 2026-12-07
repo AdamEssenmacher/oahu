@@ -162,8 +162,10 @@ internal sealed partial class ContractModelBuilder
     }
 
     // Of a union the compilation declares only: a compiled assembly does not record in which declaration of a partial
-    // union a case was, or that a case was partial. The cases belong in the union's declaration with its parameter list,
-    // or else in the one with the most cases: a case anywhere else is the one in the wrong place.
+    // union a case was, or that a case was partial. A union's cases are all in one of its declarations, which may be any
+    // of them. When they are in more than one, the declaration with the parameter list is where they belong, and every
+    // case outside it is reported; a union with no parameter list has no such declaration, and every case is reported.
+    // C# allows one declaration with a parameter list, so nothing here follows the order of the files.
     private void CheckCaseOrder(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
         if (!_values.Declares(union))
@@ -176,31 +178,32 @@ internal sealed partial class ContractModelBuilder
                 "has one position.");
         }
 
-        // A case of more than one part has no one position, and is reported for that above. Which part holds its first
-        // declaration follows the order of the files, so it is left out here: placing it would move the home.
-        var byDeclaration = cases
+        // A case of more than one part has no one place, and is reported for that above: it counts toward no declaration.
+        // A declaration is told by its file and where it starts in it.
+        var placed = cases
             .Where(@case => @case.DeclaringSyntaxReferences.Length == 1)
-            .Select(@case => (Case: @case, Parent: @case.DeclaringSyntaxReferences[0].GetSyntax(_cancellationToken).Parent))
-            .Where(placed => placed.Parent is not null)
-            .GroupBy(placed => placed.Parent!)
+            .Select(@case => (Case: @case, Part: @case.DeclaringSyntaxReferences[0].GetSyntax(_cancellationToken).Parent))
+            .Where(placed => placed.Part is not null)
+            .Select(placed => (placed.Case, In: (placed.Part!.SyntaxTree, placed.Part.SpanStart)))
             .ToArray();
-        if (byDeclaration.Length < 2)
+        if (placed.Select(placed => placed.In).Distinct().Count() < 2)
             return;
 
-        // Where parts tie for the most cases, none of them is the home: picking one would follow the order the compiler
-        // was given the files in, which is the order this rule calls unstable. So the cases of every tied part are reported.
-        var most = byDeclaration.Max(group => group.Count());
-        var tied = byDeclaration.Where(group => group.Count() == most).ToArray();
-        var home = byDeclaration.FirstOrDefault(group => group.Key is RecordDeclarationSyntax { ParameterList: not null }) ??
-            (tied.Length == 1 ? tied[0] : null);
-        foreach (var group in byDeclaration.Where(group => !ReferenceEquals(group, home)))
+        var home = union.DeclaringSyntaxReferences
+            .Select(reference => reference.GetSyntax(_cancellationToken))
+            .OfType<RecordDeclarationSyntax>()
+            .Where(declaration => declaration.ParameterList is not null)
+            .Select(declaration => ((SyntaxTree, int)?)(declaration.SyntaxTree, declaration.SpanStart))
+            .FirstOrDefault();
+        foreach (var (@case, _) in placed.Where(placed => placed.In != home))
         {
-            foreach (var (@case, _) in group)
-            {
-                Problem(ContractRules.CaseOrder, @case,
-                    $"Case {union.Name}.{@case.Name} is in another declaration of the union than its other cases. A union's " +
-                    "cases are all in one declaration: a case's position is its place in declaration order.");
-            }
+            Problem(ContractRules.CaseOrder, @case, home is null
+                ? $"Case {union.Name}.{@case.Name} is in one of several declarations of {union.Name} that hold its cases. A " +
+                  "union's cases are all in one declaration: a case's position is its place in declaration order, and " +
+                  "across declarations that order follows the order of the files."
+                : $"Case {union.Name}.{@case.Name} is not in the declaration of {union.Name} with its parameter list, and " +
+                  "its cases are in more than one declaration. A union's cases are all in one declaration: a case's " +
+                  "position is its place in declaration order.");
         }
     }
 
