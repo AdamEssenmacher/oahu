@@ -335,7 +335,11 @@ internal sealed class ContractValues
         }
     }
 
-    private static bool IsCompilerGenerated(ISymbol symbol) =>
+    /// <summary>
+    /// Whether the symbol carries [CompilerGenerated]. The one test of the mark: <see cref="Marks"/> reads a compiled
+    /// symbol by it, and the model refuses a record's own Deconstruct that carries it.
+    /// </summary>
+    internal static bool IsCompilerGenerated(ISymbol symbol) =>
         symbol.GetAttributes().Any(attribute =>
             attribute.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CompilerGeneratedAttribute");
 }
