@@ -1116,6 +1116,37 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void An_observer_that_throws_as_a_subscription_replays_after_the_end_is_a_fault_that_nothing_throws(string end)
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(5);
+        source.Subscribe(new Observer<int>());
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+        var broke = new InvalidOperationException("An observer broke.");
+        var replayed = new List<int>();
+
+        // On the test's thread, so no rule is broken: the subscription replays the value at once, and the observer
+        // throws there.
+        var thrown = Record.Exception(() => source.Subscribe(new Observer<int>(value =>
+        {
+            replayed.Add(value);
+            throw broke;
+        })));
+
+        // A fault, recorded by the loop and thrown by nothing: the test loop has ended, and Subscribe returns.
+        Assert.Null(thrown);
+        Assert.Equal([5], replayed);
+        Assert.Same(broke, test.Loop.GetFirstFault()?.InnerException);
+        test.Dispose();
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
