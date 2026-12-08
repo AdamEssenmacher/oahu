@@ -284,7 +284,7 @@ public sealed partial class ContractModelTests
         { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
         { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
         { "IOahuState<System.DateOnly> Day { get; }", "OAHU019", "System.DateOnly is not a type a contract value may have." },
-        { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Case Result.Done is generic. A union's case is not generic." },
+        { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Other.Result.Done<T> is generic, or declared in a generic type." },
         { "static abstract string Shown { get; }", "OAHU008", "Property Shown is not a stream." },
         {
             "IOahuState<Other.Outer<int>.Mode> Mode { get; }", "OAHU023",

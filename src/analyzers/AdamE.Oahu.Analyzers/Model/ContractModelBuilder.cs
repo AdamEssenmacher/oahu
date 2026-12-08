@@ -395,8 +395,12 @@ internal sealed partial class ContractModelBuilder
         }
 
         // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells.
+        // What every member keeps does not depend on the type, and is still read.
         if (Unknown(property.Type, property))
+        {
+            CheckMember(property, "Property");
             return true;
+        }
 
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
         if (kind is null)
@@ -565,7 +569,10 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var parameter in values)
         {
-            CheckName(parameter, "Parameter");
+            // A parameter of an unknown type may be a token it misspells, and no rule of names reads a token's name.
+            if (!IsUnknown(parameter.Type))
+                CheckName(parameter, "Parameter");
+
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
                 Problem(ContractRules.NoOptionalParameters, parameter,
@@ -890,11 +897,9 @@ internal sealed partial class ContractModelBuilder
         {
             foreach (var @case in ContractValues.UnionCases(type))
             {
+                // One message, as when the case is reached alone, so that the two are one problem.
                 if (@case.IsGenericType)
-                {
-                    Problem(ContractRules.NotGenericValues, @case,
-                        $"Case {type.Name}.{@case.Name} is generic. A union's case is not generic.");
-                }
+                    NotGeneric(@case, where);
             }
         }
 

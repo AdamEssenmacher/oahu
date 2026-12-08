@@ -601,12 +601,30 @@ internal sealed partial class ContractModelBuilder
     }
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
-    // what its annotation would be is not known. An unknown type is not compared at all: it is taken to be the other.
-    private static bool SameType(ITypeSymbol one, ITypeSymbol other) =>
-        IsUnknown(one) || IsUnknown(other) ? true :
-        Oblivious(one) || Oblivious(other)
+    // what its annotation would be is not known. An unknown type is not compared at all: it is taken to be the other,
+    // and inside a constructed type, as OahuList<Missing>, so is it, while the rest of the two types is still compared.
+    private static bool SameType(ITypeSymbol one, ITypeSymbol other)
+    {
+        if (IsUnknown(one) || IsUnknown(other))
+            return true;
+
+        if (HasUnknown(one) || HasUnknown(other))
+        {
+            return one is INamedTypeSymbol oneNamed && other is INamedTypeSymbol otherNamed &&
+                SymbolEqualityComparer.Default.Equals(oneNamed.OriginalDefinition, otherNamed.OriginalDefinition) &&
+                (one.NullableAnnotation == other.NullableAnnotation ||
+                    one.NullableAnnotation == NullableAnnotation.None || other.NullableAnnotation == NullableAnnotation.None) &&
+                oneNamed.TypeArguments.Zip(otherNamed.TypeArguments, SameType).All(same => same);
+        }
+
+        return Oblivious(one) || Oblivious(other)
             ? SymbolEqualityComparer.Default.Equals(one, other)
             : SymbolEqualityComparer.IncludeNullability.Equals(one, other);
+    }
+
+    // Whether a type is unknown, or has an unknown type inside it.
+    private static bool HasUnknown(ITypeSymbol type) =>
+        IsUnknown(type) || type is INamedTypeSymbol named && named.TypeArguments.Any(HasUnknown);
 
     // No reference type of a contract's, record's, union's or case's streams, parameters or fields lacks a nullable
     // annotation, which is what enabling nullable reference types gives it. Only the types are read, not the setting, so
