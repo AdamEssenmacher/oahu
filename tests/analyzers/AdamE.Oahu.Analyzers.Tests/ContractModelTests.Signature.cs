@@ -318,7 +318,7 @@ public sealed partial class ContractModelTests
         string rule, string what, string from, string to, string sourceFrom, string sourceTo, string also)
     {
         Assert.NotEmpty(rule);
-        Assert.NotNull(sourceFrom + sourceTo + also);
+        _ = (sourceFrom, sourceTo, also); // The row's change to the sample as C#, checked by the twin theory below.
         Assert.NotEmpty(what);
         Assert.Contains(from, Sample, StringComparison.Ordinal);
         var index = Sample.IndexOf(from, StringComparison.Ordinal);
@@ -382,10 +382,9 @@ public sealed partial class ContractModelTests
         string rule, string what, string from, string to, string sourceFrom, string sourceTo, string also)
     {
         Assert.NotEmpty(what);
-        Assert.NotEmpty(from + to);
-        var at = SampleSource.IndexOf(sourceFrom, StringComparison.Ordinal);
-        Assert.True(at >= 0 && SampleSource.IndexOf(sourceFrom, at + 1, StringComparison.Ordinal) < 0,
-            $"\"{sourceFrom}\" is not in the sample as C# exactly once.");
+        OnceIn(Sample, from, "the sample");
+        _ = to; // The row's change to the text, read back by the theory above.
+        var at = OnceIn(SampleSource, sourceFrom, "the sample as C#");
 
         var (model, problems) = BuiltFrom(SampleSource.Remove(at, sourceFrom.Length).Insert(at, sourceTo));
 
@@ -393,6 +392,16 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             also.Split(',', StringSplitOptions.RemoveEmptyEntries).Append(rule).Order(StringComparer.Ordinal),
             problems.Select(problem => problem.Rule).Distinct().Order(StringComparer.Ordinal));
+    }
+
+    // Where a row's part is in a whole that holds it exactly once, so that the row names one place to change. An empty
+    // part is in every place, so it is never in one place only.
+    private static int OnceIn(string whole, string part, string wholeName)
+    {
+        var at = whole.IndexOf(part, StringComparison.Ordinal);
+        Assert.True(at >= 0 && whole.IndexOf(part, at + 1, StringComparison.Ordinal) < 0,
+            $"\"{part}\" is not in {wholeName} exactly once.");
+        return at;
     }
 
     // The builder's model and problems for the contract in a source, which may not compile: the builder reads source
