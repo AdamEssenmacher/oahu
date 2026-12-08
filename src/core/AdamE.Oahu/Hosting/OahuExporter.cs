@@ -345,6 +345,12 @@ public abstract class OahuExporter : IDisposable
     /// cancel when its callbacks throw.
     /// </para>
     /// <para>
+    /// When a callback throws, the runtime builds an <see cref="AggregateException"/> of what they threw, and takes its
+    /// message from its resources, which reads the thread's UI culture. If the UI culture throws then, what it threw is
+    /// reported as the one failure in place of what the callbacks threw, which the runtime never gave out, and this
+    /// still throws nothing. When no callback throws, the UI culture is not read.
+    /// </para>
+    /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
     /// cancellation from a method that takes the token.
     /// </para>
@@ -409,6 +415,17 @@ public abstract class OahuExporter : IDisposable
                 if (failure is not OperationCanceledException)
                     _loop.ReportFailure(failure);
             }
+        }
+        catch (Exception thrown)
+        {
+            // The cancel throws nothing else of its own: the token source is never disposed, and every callback has
+            // run, since the cancel does not stop at the first that throws. When one throws, a cancellation included,
+            // the cancel builds its wrapper, whose message the runtime reads from its resources by the UI culture, and
+            // the culture is the app's. What the culture threw as the wrapper was built leaves in the wrapper's place,
+            // and the wrapper, with what the callbacks threw, was never made, so which of them threw what cannot be
+            // known. It is reported as a failure, as the cancelled path of a method's task reports what the culture
+            // threw there: it is the app's code that threw, and this throws nothing to the host.
+            _loop.ReportFailure(thrown);
         }
     }
 
@@ -962,8 +979,9 @@ public abstract class OahuExporter : IDisposable
         {
             // What awaiting it throws, which is a cancellation of the runtime's, never a fault. For a task that holds
             // no exception of its own, as Task.FromCanceled makes, the runtime builds that exception, and its message
-            // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. That
-            // is #234's case.
+            // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. No
+            // public API gives the cancellation without building it. Dispose reports what the culture throws as it
+            // builds the token's wrapper in the same way.
             if (!closed)
                 loop.ReportFailure(Thrown(task));
 
