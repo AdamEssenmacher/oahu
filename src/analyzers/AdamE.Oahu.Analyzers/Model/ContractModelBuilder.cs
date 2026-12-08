@@ -761,11 +761,22 @@ internal sealed partial class ContractModelBuilder
 
         if (type.TypeKind == TypeKind.Error && !LeaveToCompiler(where))
         {
-            var assembly = type.ContainingAssembly is { } declaring ? $"the assembly {declaring.Name}" : "an assembly";
+            // The type may not be found in the source of the project that uses it, which then does not compile, or the
+            // assembly it is expected in may be missing, or referenced in a version that does not declare it.
+            var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
+            var declaring = type.ContainingAssembly;
             Problem(ContractRules.ReferencedTypes, where,
-                $"{type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString()} is declared in {assembly}, which " +
-                "the compilation does not reference, so what it is cannot be read. Reference that assembly from the " +
-                "contract's project: the type may be a value once it can be read.");
+                declaring is not null && SymbolEqualityComparer.Default.Equals(declaring, where.ContainingAssembly)
+                    ? $"{shown} cannot be found in the project {declaring.Name}, which uses it, so what it is cannot be " +
+                      $"read. {declaring.Name} does not compile, and its own errors say why: the type may be a value once " +
+                      "it can be read."
+                    : declaring is not null && _values.References(declaring)
+                        ? $"{shown} is not in the assembly {declaring.Name} that the compilation references, so what it is " +
+                          $"cannot be read. Reference a version of {declaring.Name} that declares it, as the assembly that " +
+                          "uses it was built against: the type may be a value once it can be read."
+                        : $"{shown} is declared in {(declaring is not null ? $"the assembly {declaring.Name}" : "an assembly")}, " +
+                          "which the compilation does not reference, so what it is cannot be read. Reference that assembly " +
+                          "from the contract's project: the type may be a value once it can be read.");
         }
 
         _unknown = true;

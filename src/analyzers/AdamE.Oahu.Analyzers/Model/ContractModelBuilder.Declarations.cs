@@ -587,7 +587,8 @@ internal sealed partial class ContractModelBuilder
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
     // what its annotation would be is not known. An unknown type is not compared at all: it is taken to be the other,
-    // and inside a constructed type, as OahuList<Missing>, so is it, while the rest of the two types is still compared.
+    // and inside a constructed type, as OahuList<Missing> or Outer<Missing>.Field, so is it, while the rest of the two
+    // types, their containing types included, is still compared. Two types of one definition are nested alike.
     private static bool SameType(ITypeSymbol one, ITypeSymbol other)
     {
         if (IsUnknown(one) || IsUnknown(other))
@@ -599,7 +600,8 @@ internal sealed partial class ContractModelBuilder
                 SymbolEqualityComparer.Default.Equals(oneNamed.OriginalDefinition, otherNamed.OriginalDefinition) &&
                 (one.NullableAnnotation == other.NullableAnnotation ||
                     one.NullableAnnotation == NullableAnnotation.None || other.NullableAnnotation == NullableAnnotation.None) &&
-                oneNamed.TypeArguments.Zip(otherNamed.TypeArguments, SameType).All(same => same);
+                oneNamed.TypeArguments.Zip(otherNamed.TypeArguments, SameType).All(same => same) &&
+                (oneNamed.ContainingType is not { } oneOuter || SameType(oneOuter, otherNamed.ContainingType!));
         }
 
         return Oblivious(one) || Oblivious(other)
@@ -607,9 +609,11 @@ internal sealed partial class ContractModelBuilder
             : SymbolEqualityComparer.IncludeNullability.Equals(one, other);
     }
 
-    // Whether a type is unknown, or has an unknown type inside it.
+    // Whether a type is unknown, or has an unknown type inside it: among its type arguments, or its containing type's,
+    // as in Outer<Missing>.Field.
     private static bool HasUnknown(ITypeSymbol type) =>
-        IsUnknown(type) || type is INamedTypeSymbol named && named.TypeArguments.Any(HasUnknown);
+        IsUnknown(type) || type is INamedTypeSymbol named &&
+            (named.TypeArguments.Any(HasUnknown) || named.ContainingType is { } outer && HasUnknown(outer));
 
     // No reference type of a contract's, record's, union's or case's streams, parameters or fields lacks a nullable
     // annotation, which is what enabling nullable reference types gives it. Only the types are read, not the setting, so

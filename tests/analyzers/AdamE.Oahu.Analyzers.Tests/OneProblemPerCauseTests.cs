@@ -330,6 +330,14 @@ public sealed class OneProblemPerCauseTests
         new("a misspelled token with a name a value may not have",
             "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(int value, CancelationToken _token); }", null,
             ["CS0246"], None, null),
+        new("a case's parameter of a type in another constructed type, where the known part differs",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public static class Outer<T> { public sealed record Field<U>(U V); }\npublic abstract record Shape(Outer<int>.Field<string> Item)\n{\n    public sealed record More(Outer<long>.Field<Missing> Item) : Shape(Item);\n}",
+            ["CS0246", "CS1503", "CS8866"], ["OAHU023 Field", "OAHU027 More"], null),
+        new("a case's parameter of a type that does not exist, in its containing type",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public static class Outer<T> { public sealed record Field(int N); }\npublic abstract record Shape(Outer<int>.Field Item)\n{\n    public sealed record More(Outer<Missing>.Field Item) : Shape(Item);\n}",
+            ["CS0246", "CS1503", "CS8866"], ["OAHU023 Field"], null),
         new("a stream of a type that does not exist, with a body",
             "[OahuContract] public interface IScreen { Missing<int> Value { get => default!; } }", null,
             ["CS0246"], ["OAHU010 Value"], null),
@@ -482,6 +490,37 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(errors);
         Assert.Equal(["OAHU045 Value"], diagnostics);
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
+    // An assembly the compilation references, in a version that does not declare the type a referenced assembly was
+    // built against: the message says so, and not that the assembly is missing.
+    [Fact]
+    public async Task A_type_missing_from_a_referenced_assembly_is_told_apart_from_an_assembly_not_referenced()
+    {
+        var holder = Library("Holder", "public sealed record Holder(Detail Item);", Library("Details", "public sealed record Detail(int N);"));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            holder, Library("Details", "public sealed record Other(int N);"));
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(": Detail is not in the assembly Details that the compilation references", message, StringComparison.Ordinal);
+    }
+
+    // A type the referenced project's own source cannot find: the project does not compile, and the message sends the
+    // reader to its errors, not to a reference the contract's project lacks.
+    [Fact]
+    public async Task A_type_missing_from_a_referenced_project_that_does_not_compile_is_told_so()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            Project("Values", "public sealed record Holder(Missing Item);", allowErrors: true));
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(": Missing cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
     }
 
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder)

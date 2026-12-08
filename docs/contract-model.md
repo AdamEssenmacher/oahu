@@ -168,7 +168,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU042` | A case's name is not its union's, not a field's of its union, and not another case's of its union, compared ignoring letter case and underscores. |
 | `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
 | `OAHU044` | A value's type has at most 8 lists, one inside another. |
-| `OAHU045` | Every type a contract's values have is in an assembly the compilation references. A type read from a referenced assembly or project can have a field whose type is in an assembly the contract's compilation does not reference: the compiler reports nothing where the contract uses it, and what that type is cannot be read, so it is reported at each use. |
+| `OAHU045` | Every type a contract's values have is in an assembly the compilation references. A type read from a referenced assembly or project can have a field whose type cannot be read: its assembly is not referenced, or is referenced in a version that does not declare it, or the referenced project does not compile and its own source cannot find the type. The compiler reports nothing where the contract uses it, so it is reported at each use. |
 
 ### Rules that only source shows
 

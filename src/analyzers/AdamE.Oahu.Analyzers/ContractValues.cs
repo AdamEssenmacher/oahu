@@ -51,6 +51,12 @@ internal sealed class ContractValues
     internal bool Declares(INamedTypeSymbol type) =>
         SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
 
+    /// <summary>Whether the compilation being read references an assembly of the same identity as the one given.</summary>
+    /// <param name="assembly">The assembly, which may be one a referenced assembly expects and the compilation lacks.</param>
+    /// <returns>Whether the compilation references an assembly of that name, version, culture and key.</returns>
+    internal bool References(IAssemblySymbol assembly) =>
+        _compilation.SourceModule.ReferencedAssemblySymbols.Any(referenced => referenced.Identity.Equals(assembly.Identity));
+
     /// <summary>
     /// Whether the compiler of the compilation being read checks a symbol, and so reports what is wrong in it: the
     /// symbol is the compilation's own, declared in one of its syntax trees, as <c>ModelProblem.Place</c> asks. A symbol
