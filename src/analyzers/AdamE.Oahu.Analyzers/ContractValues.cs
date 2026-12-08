@@ -62,6 +62,16 @@ internal sealed class ContractValues
         SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly);
 
     /// <summary>
+    /// Whether the compiler checks a symbol's declaration in the compilation being read: whether it is in the
+    /// compilation's source module. A module linked into the compilation's assembly declares symbols of that assembly
+    /// too, but it was compiled on its own, so the compiler reports nothing of what is wrong in them here.
+    /// </summary>
+    /// <param name="symbol">A type, or a member or parameter of one.</param>
+    /// <returns>Whether the symbol is in the compilation's source.</returns>
+    internal bool Compiles(ISymbol symbol) =>
+        SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
+
+    /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
     /// project is not one of them: it is read in its own compilation.
     /// </summary>

@@ -589,6 +589,16 @@ public sealed class OneProblemPerCauseTests
 
     public static TheoryData<string> OverAnUnreferencedProject => new(Unreferenced.Select(row => row.What));
 
+    // A linked module's union whose own fields hold the type is left out: the reading takes a record of the
+    // compilation's assembly for one its source declares, so it finds none of the union's fields and reports the union
+    // before it meets the type. That gap of linked modules is not this rule's.
+    public static TheoryData<string> OverALinkedModule => new(Unreferenced.Select(row => row.What).Except(
+    [
+        "a union's own field, in a union with no case",
+        "a union's own field, in a union whose only case is generic",
+        "an interface of a keyed union's case, which may decide the case's key",
+    ]));
+
     public static TheoryData<string> OverAProjectThatDoesNotCompile => new(Rows.Where(row => row.Types is not null).Select(row => row.What));
 
     // What a project that does not compile declares, as an editor shows it through a project reference: the compiler
@@ -646,6 +656,16 @@ public sealed class OneProblemPerCauseTests
     {
         var detail = Library("Detail", DetailTypes);
         await OneProblemAtItsUse(what, types => Library("Holder", types, detail));
+    }
+
+    // A module linked into the contract's assembly, as /addmodule links one: its declarations are the assembly's own,
+    // but the compiler compiled them on their own and does not check them here, so it reports nothing of them either.
+    [Theory]
+    [MemberData(nameof(OverALinkedModule))]
+    public async Task A_type_in_an_assembly_a_linked_module_uses_and_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
+    {
+        var detail = Library("Detail", DetailTypes);
+        await OneProblemAtItsUse(what, types => Module("Holder", types, detail), user: "Holder.netmodule");
     }
 
     // A project reference in an editor is the project's compilation, whose types have source, in that compilation: the
@@ -975,7 +995,7 @@ public sealed class OneProblemPerCauseTests
             messages);
     }
 
-    private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder)
+    private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder, string user = "Holder")
     {
         var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
         var compilation = Compile(Head + contract, holder(types));
@@ -987,7 +1007,7 @@ public sealed class OneProblemPerCauseTests
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(", which Holder uses here, cannot be read: the compiler looked for it in the assembly Detail.", message, StringComparison.Ordinal);
+        Assert.Contains($", which {user} uses here, cannot be read: the compiler looked for it in the assembly Detail.", message, StringComparison.Ordinal);
     }
 
     // A contract with no model has a diagnostic of its own to say why: a problem of its own, which the analyzer reports,
@@ -1035,6 +1055,18 @@ public sealed class OneProblemPerCauseTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    // A module of the types, built against the assemblies given, to link into the compilation's assembly.
+    private static MetadataReference Module(string name, string types, params MetadataReference[] more)
+    {
+        var module = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], [.. ValueDeclarationTests.References, .. more],
+            new CSharpCompilationOptions(OutputKind.NetModule, nullableContextOptions: NullableContextOptions.Enable));
+        using var image = new MemoryStream();
+        var emitted = module.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        return ModuleMetadata.CreateFromImage(image.ToArray()).GetReference();
     }
 
     // A project's compilation, as an editor gives a project reference, of the types, built against the references given.

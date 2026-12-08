@@ -20,14 +20,15 @@ internal sealed partial class ContractModelBuilder
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
-    // One written by a declaration the compilation declares is the compiler's to report: the compiler binds the name,
+    // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
     // and says why it cannot, as it does for one behind an extern alias that nothing defines, which Roslyn puts in an
     // assembly of its own. No rule reads where the compilation's own type reaches a referenced declaration, as a generic
     // record's fields or an interface's type arguments, so a type in the compilation's own assembly is always written
-    // by one it declares. Any other is written by a referenced assembly or project, as a field of a record there whose
-    // type is in an assembly the compilation does not reference: the compiler reports nothing of it here, so it is
-    // OAHU045, once for each such type, at the contract's first use of it, naming what writes it. Gives those
-    // problems, and the names of the types the compiler reports.
+    // by one it declares. Any other is written by a referenced assembly or project, or by a module linked into the
+    // compilation's assembly, which was compiled on its own, as a field of a record there whose type is in an assembly
+    // the compilation does not reference: the compiler reports nothing of it here, so it is OAHU045, once for each such
+    // type, at the contract's first use of it, naming what writes it: the assembly, or a linked module, which the
+    // compilation's assembly would not name. Gives those problems, and the names of the types the compiler reports.
     private (ImmutableArray<ModelProblem> Problems, ImmutableArray<string> Unfound) Unknown(ContractValues values)
     {
         var problems = ImmutableArray.CreateBuilder<ModelProblem>();
@@ -37,7 +38,7 @@ internal sealed partial class ContractModelBuilder
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
-            if (values.Declares(writer))
+            if (values.Compiles(writer))
             {
                 if (!names.Contains(shown))
                     names.Add(shown);
@@ -50,7 +51,7 @@ internal sealed partial class ContractModelBuilder
             // The message gives what the compiler gives, and no guess at the cause: the type, the assembly that uses it,
             // and where the compiler looked for it, or that it found it ambiguous or inaccessible there, which is that
             // assembly's own error. Then every fix that can apply, as CS0012 names the assembly to reference.
-            var user = writer.ContainingAssembly?.Name ?? "the assembly that uses it";
+            var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
             var why = type is IErrorTypeSymbol { CandidateReason: CandidateReason.Ambiguous } ? $"it is ambiguous in {user}"
                 : type is IErrorTypeSymbol { CandidateReason: CandidateReason.Inaccessible } ? $"it is inaccessible in {user}"
                 : null;
