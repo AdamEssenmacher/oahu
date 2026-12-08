@@ -1461,6 +1461,58 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    // A dispose inside running work throws whatever another thread's end has done by then. While that end is under way,
+    // it waits for the test loop's queue lock, which the running work holds.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_dispose_inside_running_work_throws_whether_or_not_an_end_on_another_thread_has_finished(bool finished)
+    {
+        const System.Reflection.BindingFlags instance =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var test = new OahuTestLoop();
+        var gate = typeof(OahuTestLoop).GetField("_gate", instance)!.GetValue(test)!;
+        var disposing = false;
+        var other = new Thread(() =>
+        {
+            Volatile.Write(ref disposing, true);
+            test.Dispose();
+        });
+        Exception? inside = null;
+
+        var run = Record.Exception(() => test.Run(() =>
+        {
+            if (finished)
+            {
+                other.Start();
+                other.Join();
+                inside = Record.Exception(test.Dispose);
+                return;
+            }
+
+            Monitor.Enter(gate);
+            try
+            {
+                other.Start();
+                Assert.True(SpinWait.SpinUntil(
+                    () => Volatile.Read(ref disposing) && (other.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                    5000));
+                inside = Record.Exception(test.Dispose);
+            }
+            finally
+            {
+                Monitor.Exit(gate);
+                other.Join();
+            }
+        }));
+
+        Assert.IsType<InvalidOperationException>(inside);
+        Assert.IsType<ObjectDisposedException>(run);
+        test.Dispose();
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     [Fact]
     public void Send_runs_at_once_on_the_test_thread_and_is_not_supported_from_another()
     {

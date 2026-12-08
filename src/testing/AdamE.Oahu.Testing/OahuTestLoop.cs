@@ -243,14 +243,16 @@ public sealed class OahuTestLoop : IDisposable
     /// <exception cref="InvalidOperationException">Called inside a run.</exception>
     public void Dispose()
     {
+        // Checked first: inside a run it throws whether or not an end on another thread has finished.
+        if (IsOnThread && _running)
+            throw new InvalidOperationException("Dispose cannot be called inside a run of the test loop.");
+
         if (_ended)
         {
             DropHere();
             return;
         }
 
-        if (IsOnThread && _running)
-            throw new InvalidOperationException("Dispose cannot be called inside a run of the test loop.");
         End();
     }
 
