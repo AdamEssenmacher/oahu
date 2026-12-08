@@ -27,7 +27,7 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </param>
 /// <param name="ExternAliases">
 /// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
-/// aliases generated C# declares with <c>extern alias</c>. Empty when every name starts with <c>global::</c>.
+/// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
 internal sealed record ContractModel(
     string NativeName,
@@ -174,9 +174,10 @@ internal enum NamedKind
 /// <param name="QualifiedName">
 /// The type as generated C# writes it: a qualifier and <c>::</c>, its namespaces and the types it is nested in, and its
 /// name, with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global
-/// namespace is <c>global::Name</c>. The qualifier is the first, of <c>global</c> and then the extern aliases of the
-/// compilation's references in ordinal order, under which the name binds to this type, such as <c>Models</c> in
-/// <c>Models::Library.Point</c> for an assembly referenced only by that alias.
+/// namespace is its qualifier, <c>::</c> and its name. The qualifier is the first, of <c>global</c> and then the
+/// extern aliases of the compilation's references in ordinal order, under which the name binds to this type. An
+/// alias is written with <c>@</c>, such as <c>@Models::Library.Point</c> for an assembly referenced only by that
+/// alias.
 /// </param>
 /// <param name="IsValueType">
 /// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a

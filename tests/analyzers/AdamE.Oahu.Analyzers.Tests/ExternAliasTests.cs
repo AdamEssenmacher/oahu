@@ -59,22 +59,22 @@ public sealed class ExternAliasTests
             """,
             Library("Lib", Values, "Models"));
 
-        Assert.Equal(["Models"], model.ExternAliases);
+        Assert.Equal(["@Models"], model.ExternAliases);
         Assert.Equal(
             [
-                ("Point", "Models::Lib.Point"), ("Shape", "Models::Lib.Shape"), ("Mood", "Models::Lib.Mood"),
-                ("Inner", "Models::Lib.Outer.Inner"), ("Row", "Models::Lib.Row"),
+                ("Point", "@Models::Lib.Point"), ("Shape", "@Models::Lib.Shape"), ("Mood", "@Models::Lib.Mood"),
+                ("Inner", "@Models::Lib.Outer.Inner"), ("Row", "@Models::Lib.Row"),
             ],
             model.Types.Select(type => (type.Name, type.QualifiedName)));
         Assert.Equal(
-            ["Models::Lib.Shape.Circle", "Models::Lib.Shape.Square"],
+            ["@Models::Lib.Shape.Circle", "@Models::Lib.Shape.Square"],
             model.Types.Single(type => type.Name == "Shape").Cases.Select(@case => @case.QualifiedName));
         Assert.Equal("global::App.IScreen", model.QualifiedName);
 
         var text = Assert.Single(run.Files).Text;
-        Assert.Equal(1, Count(text, "extern alias Models;"));
-        Assert.True(text.IndexOf("namespace App", StringComparison.Ordinal) < text.IndexOf("extern alias Models;", StringComparison.Ordinal));
-        Assert.True(text.IndexOf("extern alias Models;", StringComparison.Ordinal) < text.IndexOf("class ScreenExporter", StringComparison.Ordinal));
+        Assert.Equal(1, Count(text, "extern alias @Models;"));
+        Assert.True(text.IndexOf("namespace App", StringComparison.Ordinal) < text.IndexOf("extern alias @Models;", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("extern alias @Models;", StringComparison.Ordinal) < text.IndexOf("class ScreenExporter", StringComparison.Ordinal));
         Assert.DoesNotContain("global::Lib.", text, StringComparison.Ordinal);
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
@@ -86,7 +86,7 @@ public sealed class ExternAliasTests
     [InlineData("", "Lib.Point", "global::Lib.Point", "")]
     [InlineData("global,Models", "Models::Lib.Point", "global::Lib.Point", "")]
     [InlineData("Models,global", "Lib.Point", "global::Lib.Point", "")]
-    [InlineData("Zeta,Alpha", "Zeta::Lib.Point", "Alpha::Lib.Point", "Alpha")]
+    [InlineData("Zeta,Alpha", "Zeta::Lib.Point", "@Alpha::Lib.Point", "@Alpha")]
     public void The_reference_decides_how_its_values_are_named(string aliases, string used, string named, string declared)
     {
         string[] split = aliases.Length == 0 ? [] : aliases.Split(',');
@@ -123,8 +123,8 @@ public sealed class ExternAliasTests
             Library("First", "namespace Lib;\npublic sealed record Item(int Count);", "First"),
             Library("Second", "namespace Lib;\npublic sealed record Item(bool On);", "Second"));
 
-        Assert.Equal($"{used}::Lib.Item", Assert.Single(model.Types).QualifiedName);
-        Assert.Equal([used], model.ExternAliases);
+        Assert.Equal($"@{used}::Lib.Item", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal(["@" + used], model.ExternAliases);
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
     }
@@ -149,9 +149,9 @@ public sealed class ExternAliasTests
             Library("B", "namespace B;\npublic sealed record Second(int N);", "Beta"),
             Library("A", "namespace A;\npublic sealed record First(int N);", "Alpha"));
 
-        Assert.Equal(["Alpha", "Beta"], model.ExternAliases);
+        Assert.Equal(["@Alpha", "@Beta"], model.ExternAliases);
         var text = Assert.Single(run.Files).Text;
-        Assert.Contains("extern alias Alpha;\n    extern alias Beta;\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("extern alias @Alpha;\n    extern alias @Beta;\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
     }
@@ -174,8 +174,8 @@ public sealed class ExternAliasTests
             Library("First", "namespace Lib;\npublic sealed record Point(int X);", Split(first)),
             Library("Second", "namespace Lib;\npublic sealed record Point(bool On);", Split(second)));
 
-        Assert.Equal("Zeta::Lib.Point", Assert.Single(model.Types).QualifiedName);
-        Assert.Equal(["Zeta"], model.ExternAliases);
+        Assert.Equal("@Zeta::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal(["@Zeta"], model.ExternAliases);
         run.AssertCompilesClean();
     }
 
@@ -208,25 +208,49 @@ public sealed class ExternAliasTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
-    // An alias that is a C# keyword is escaped where the file declares it and where it names a type with it.
+    // An alias is written verbatim, with @, where the file declares it and wherever it names a type: in a switch label
+    // of a union's cases and in a parameter's declaration, where a contextual keyword such as not or scoped would
+    // change how C# reads it. A plain alias binds the same with @.
     [Theory]
-    [InlineData("class", "@class")]
-    [InlineData("var", "var")]
-    public void An_alias_that_is_a_keyword_is_escaped(string alias, string written)
+    [InlineData("class")]
+    [InlineData("not")]
+    [InlineData("_")]
+    [InlineData("scoped")]
+    [InlineData("partial")]
+    [InlineData("var")]
+    [InlineData("Models")]
+    public void An_alias_is_written_verbatim(string alias)
     {
         var (run, model) = Generate(
             $$"""
-            extern alias {{written}};
+            extern alias @{{alias}};
             USINGS
             namespace App;
-            [OahuContract] public interface IScreen { IOahuState<{{written}}::Lib.Point> At { get; } }
+            [OahuContract] public interface IScreen { IOahuState<@{{alias}}::Lib.Shape> Shape { get; } void Pick(@{{alias}}::Lib.Shape shape); }
             """,
             Library("Lib", Values, alias));
 
-        Assert.Equal($"{written}::Lib.Point", Assert.Single(model.Types).QualifiedName);
-        Assert.Equal([written], model.ExternAliases);
-        Assert.Contains($"extern alias {written};", Assert.Single(run.Files).Text, StringComparison.Ordinal);
+        Assert.Equal($"@{alias}::Lib.Shape", model.Types.Single(type => type.Name == "Shape").QualifiedName);
+        Assert.Equal([$"@{alias}"], model.ExternAliases);
+        var text = Assert.Single(run.Files).Text;
+        Assert.Contains($"extern alias @{alias};", text, StringComparison.Ordinal);
+        Assert.Contains($"case @{alias}::Lib.Shape.Circle ", text, StringComparison.Ordinal);
+        Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
+    }
+
+    // global is no extern alias: @global would declare one, of the references that list global. A reference that lists
+    // global beside one with no alias, both declaring Lib.Point, is reached by global:: with the other, and by nothing
+    // alone.
+    [Fact]
+    public void Global_is_not_declared_as_an_alias()
+    {
+        var compilation = GeneratorCompilations.Create(["namespace App;\npublic sealed class Unused;"])
+            .AddReferences(Library("First", Values, "global"), Library("Second", "namespace Lib;\npublic sealed record Point(bool On);"));
+        var point = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
+            .Single(assembly => assembly.Name == "First").GetTypeByMetadataName("Lib.Point")!;
+
+        Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
     }
 
     // A global using alias named like an extern alias does not hide the extern alias the file declares in its namespace.
@@ -244,7 +268,7 @@ public sealed class ExternAliasTests
                 [Library("Lib", Values, "Models")],
                 "global using Models = System.String;"));
 
-        Assert.Equal("Models::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal("@Models::Lib.Point", Assert.Single(model.Types).QualifiedName);
         run.AssertCompilesClean();
     }
 
@@ -277,17 +301,17 @@ public sealed class ExternAliasTests
         }
 
         Assert.Empty(problems);
-        Assert.Equal($"{alias}::Lib.Point", model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        Assert.Equal($"@{alias}::Lib.Point", model!.Types.Single(type => type.Name == "Point").QualifiedName);
         var run = Generated.Run(compilation);
-        Assert.Contains($"\nextern alias {alias};", Assert.Single(run.Files).Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains($"\nextern alias @{alias};", Assert.Single(run.Files).Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         run.AssertCompilesClean();
     }
 
     // Two references to one image, which the compiler takes as one assembly with the aliases of both. Which comes
     // first changes nothing.
     [Theory]
-    [InlineData("Alpha", "Zeta", "Alpha::Lib.Point")]
-    [InlineData("Zeta", "Alpha", "Alpha::Lib.Point")]
+    [InlineData("Alpha", "Zeta", "@Alpha::Lib.Point")]
+    [InlineData("Zeta", "Alpha", "@Alpha::Lib.Point")]
     [InlineData("", "Zeta", "global::Lib.Point")]
     [InlineData("Zeta", "", "global::Lib.Point")]
     [InlineData("global", "Zeta", "global::Lib.Point")]
@@ -342,7 +366,7 @@ public sealed class ExternAliasTests
             Library("First", "namespace Lib;\npublic static class Outer { public sealed record Point(int X); }", "global", "Models"),
             Library("Second", "namespace Lib;\npublic static class Outer { }"));
 
-        Assert.Equal("Models::Lib.Outer.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal("@Models::Lib.Outer.Point", Assert.Single(model.Types).QualifiedName);
         run.AssertCompilesClean();
     }
 
@@ -394,7 +418,7 @@ public sealed class ExternAliasTests
         var compilation = GeneratorCompilations.Create([]).AddReferences(Library("Lib", Values, "Models"));
         var values = ContractValues.Create(compilation)!;
 
-        Assert.Equal("Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
+        Assert.Equal("@Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
     }
 
     // A library built against an earlier build of the project's own assembly: the compiler binds the library's
@@ -445,20 +469,22 @@ public sealed class ExternAliasTests
             Library("First", "namespace A;\npublic sealed record First(int X);", "Models"),
             Library("Second", "namespace B;\npublic sealed record Second(int Y);", "Models"));
 
-        Assert.Equal(["Models::A.First", "Models::B.Second"], model.Types.Select(type => type.QualifiedName));
-        Assert.Equal(1, Count(Assert.Single(run.Files).Text, "extern alias Models;"));
+        Assert.Equal(["@Models::A.First", "@Models::B.Second"], model.Types.Select(type => type.QualifiedName));
+        Assert.Equal(1, Count(Assert.Single(run.Files).Text, "extern alias @Models;"));
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
     }
 
     // Another reference's alias beside the one a value is named from, declared before it: one that is no identifier,
-    // which a reference may have though no code can declare it; global; and the probe's own name, which no namespace
-    // or type of the compilation has. None of them changes the value's name, in a namespace or at file scope.
+    // which a reference may have though no code can declare it; global; the probe's own name, which no namespace or
+    // type of the compilation has; and one C# reads as the value's alias, as it drops the soft hyphen, though no
+    // declaration reaches it. None of them changes the value's name, in a namespace or at file scope.
     [Theory]
     [InlineData("1bad", "zeta")]
     [InlineData("a b", "zeta")]
     [InlineData("global", "zeta")]
     [InlineData("Unrelated", "OahuProbe0")]
+    [InlineData("Mod\u00ADels", "Models")]
     public void An_alias_declared_before_another_leaves_it_binding(string other, string alias)
     {
         var compilation = GeneratorCompilations.Create(["namespace App;\npublic sealed class Unused;"])
@@ -469,8 +495,8 @@ public sealed class ExternAliasTests
             .Single(assembly => assembly.Name == "Lib").GetTypeByMetadataName("Lib.Point")!;
         var values = ContractValues.Create(compilation)!;
 
-        Assert.Equal(alias + "::Lib.Point", values.QualifiedName(point, atFileScope: false));
-        Assert.Equal(alias + "::Lib.Point", values.QualifiedName(point, atFileScope: true));
+        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: false));
+        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: true));
     }
 
     // A file-local type of one file with the name in source of a type the contract uses, from another file, in either
@@ -494,7 +520,7 @@ public sealed class ExternAliasTests
     // neither. A qualifier that reaches two such types is passed over as one that reaches two it can access is.
     [Theory]
     [InlineData("global", "")]
-    [InlineData("global,Models", "Models::Lib.Point")]
+    [InlineData("global,Models", "@Models::Lib.Point")]
     public void A_qualifier_that_reaches_two_types_the_probe_cannot_access_is_passed_over(string aliases, string named)
     {
         var compilation = GeneratorCompilations.Create([])
@@ -514,7 +540,7 @@ public sealed class ExternAliasTests
     [Theory]
     [InlineData("Lib", "", "")]
     [InlineData("Lib.Deep", "", "")]
-    [InlineData("Lib", "Spaces", "Spaces::Lib.Point")]
+    [InlineData("Lib", "Spaces", "@Spaces::Lib.Point")]
     public void A_namespace_a_type_has_the_name_of_is_bound(string space, string alias, string named)
     {
         var spaces = Image("Spaces", $"namespace {space};\npublic sealed record Point(int X);");

@@ -162,8 +162,8 @@ internal sealed class ContractValues
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
 
     /// <summary>
-    /// The type as generated C# names it: global:: or an extern alias, then its namespaces, containing types and name,
-    /// keywords escaped. The qualifier is the first, global then each alias of the references in ordinal order, under
+    /// The type as generated C# names it: global:: or an extern alias written with @, then its namespaces, containing
+    /// types and name, keywords escaped. The qualifier is the first, global then each alias of the references in ordinal order, under
     /// which the name binds to this type, as the compiler binds it in the generated file: in a namespace, or at file
     /// scope for a contract in the global namespace. Null when none does, as when two assemblies that one qualifier
     /// reaches declare the type's full name. The compilation is copied once for every name, the first time one is asked.
@@ -185,11 +185,14 @@ internal sealed class ContractValues
 
         internal NameProbe(Compilation compilation)
         {
-            // Each alias is declared once: one declared twice binds nothing. An alias that is no identifier, which
-            // a reference may have though no code can declare it, would break the declarations after it.
+            // Each alias is written verbatim, with @, so that no keyword, contextual or not, changes how C# reads it,
+            // and declared once: one declared twice binds nothing. An alias C# reads as another, as it drops a soft
+            // hyphen, or not as an identifier at all, is one no declaration reaches, and would break the declarations
+            // after it. global is no alias: @global would declare one, of the references that list global.
             _aliases = [.. compilation.References.SelectMany(reference => reference.Properties.Aliases)
-                .Where(SyntaxFacts.IsValidIdentifier).Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal)
-                .Select(alias => SyntaxFacts.GetKeywordKind(alias) == SyntaxKind.None ? alias : "@" + alias)];
+                .Where(alias => alias != "global" && SyntaxFactory.ParseToken("@" + alias) is var token &&
+                    token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == alias)
+                .Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal).Select(alias => "@" + alias)];
             var declared = string.Concat(_aliases.Select(alias => $"extern alias {alias};\n"));
 
             // The probe's class and namespace have a name that no namespace or type of the compilation has: one of the
