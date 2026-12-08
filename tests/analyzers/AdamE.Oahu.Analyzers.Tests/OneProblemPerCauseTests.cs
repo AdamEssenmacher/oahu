@@ -81,7 +81,7 @@ public sealed class OneProblemPerCauseTests
         new("a case with the name of its union's field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle)\n{\n    public sealed record Circle(int Size) : Shape(Size);\n}",
-            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU042 Circle"], null),
         new("a case whose name differs in case from its union's field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle)\n{\n    public sealed record CIRCLE(int Circle) : Shape(Circle);\n}",
@@ -246,7 +246,7 @@ public sealed class OneProblemPerCauseTests
         new("a case with the name of its union's field, beside a field it does not take",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int N) : Shape(N, 0);\n}",
-            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
         new("generic methods of one signature, their type parameters named apart",
             "[OahuContract] public interface IScreen\n{\n    void Save<T>(T item);\n    void Save<U>(U item);\n    void Load<T>(OahuList<T> items);\n    void Load<U>(OahuList<U> items);\n    void Keep<T>(T[] items);\n    void Keep<U>(U[] items);\n    void Pick<T>(Outer<T>.Inner item);\n    void Pick<U>(Outer<U>.Inner item);\n}",
             "public static class Outer<T> { public sealed class Inner { } }",
@@ -259,7 +259,7 @@ public sealed class OneProblemPerCauseTests
         new("a case with the name of its union's field, passing the union's other field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int Size) : Shape(0, Size);\n}",
-            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU042 Circle"], null),
         new("a type with its contract's native name, and one of that name another contract uses",
             "[OahuContract] public interface IView { IOahuState<A.View> V { get; } }\n[OahuContract] public interface IOther { IOahuState<B.View> W { get; } }",
             "namespace A { public sealed record View(int N); }\nnamespace B { public sealed record View(int N); }",
@@ -338,6 +338,18 @@ public sealed class OneProblemPerCauseTests
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public static class Outer<T> { public sealed record Field(int N); }\npublic abstract record Shape(Outer<int>.Field Item)\n{\n    public sealed record More(Outer<Missing>.Field Item) : Shape(Item);\n}",
             ["CS0246", "CS1503", "CS8866"], ["OAHU023 Field"], null),
+        new("a case without its union's optional field, passing the other",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Size, int Circle = 0)\n{\n    public sealed record Round(int Size) : Shape(Size);\n}",
+            None, ["OAHU027 Round"], ["OAHU027 Shape"]),
+        new("a case that takes its union's optional field, and passes nothing",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Size = 0)\n{\n    public sealed record Round(int Size) : Shape();\n}",
+            None, ["OAHU027 Round"], null),
+        new("a case with the name of its union's optional field, passing the other",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int Size, int Circle = 0)\n{\n    public sealed record Circle(int Size) : Shape(Size);\n}",
+            ["CS0102"], ["OAHU027 Circle", "OAHU042 Circle"], null),
         new("a stream of a type that does not exist, with a body",
             "[OahuContract] public interface IScreen { Missing<int> Value { get => default!; } }", null,
             ["CS0246"], ["OAHU010 Value"], null),
@@ -521,6 +533,23 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(": Missing cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
+    }
+
+    // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.
+    [Fact]
+    public async Task A_case_is_asked_to_pass_only_the_fields_it_takes()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
+            "public abstract record Shape(int Size, int Circle = 0)\n{\n    public sealed record Round(int Size) : Shape(0);\n}");
+        var messages = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
+            .Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(
+            ["Case Shape.Round does not pass each of its own parameters to Shape's of the same name, unchanged: (Size).",
+                "Case Shape.Round has no parameter Circle of type int. A case takes each of its union's parameters, with its name and type."],
+            messages);
     }
 
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder)

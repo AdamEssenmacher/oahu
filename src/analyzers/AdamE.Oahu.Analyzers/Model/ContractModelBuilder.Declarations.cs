@@ -566,13 +566,18 @@ internal sealed partial class ContractModelBuilder
             // it: a positional argument after a named one out of its place does not compile. Each is the case's own
             // parameter of that name, so the order the case writes them in does not matter. The names are checked against
             // the union's parameters, each taken once: the compiler checks them only against the constructor the call
-            // binds to, and names of another constructor's parameters take the call to that one.
+            // binds to, and an argument the union's parameters have no place for, or two for one of them, takes the call
+            // to another constructor. Of the union's parameters, only those the case takes are asked for: one it does not
+            // take is reported above, and what it would pass is not known.
             var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+            var taken = names.Where(name => casePositional.Any(own => own.Name == name)).ToArray();
             var passed = arguments?.Select((argument, index) =>
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
-            var passes = passed is not null && passed.Length == names.Length &&
-                new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
-                passed.All(each =>
+            var passes = passed is not null &&
+                passed.All(each => each.To is { } to && names.Contains(to)) &&
+                passed.Select(each => each.To).Distinct(StringComparer.Ordinal).Count() == passed.Length &&
+                taken.All(name => passed.Any(each => each.To == name)) &&
+                passed.Where(each => taken.Contains(each.To)).All(each =>
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&
                     each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
@@ -580,7 +585,7 @@ internal sealed partial class ContractModelBuilder
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
-                    $"name, unchanged: ({string.Join(", ", names)}).");
+                    $"name, unchanged: ({string.Join(", ", taken)}).");
             }
         }
     }
