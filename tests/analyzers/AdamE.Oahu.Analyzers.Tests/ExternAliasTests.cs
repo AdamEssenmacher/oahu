@@ -251,9 +251,10 @@ public sealed class ExternAliasTests
     // A contract in the global namespace has its exporter there, so the file declares the alias at file scope. There a
     // global using alias of that name would collide with it, and the type has no name: a problem, not a file that fails.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void In_the_global_namespace_the_alias_is_declared_at_file_scope(bool globalUsing)
+    [InlineData("Models", false)]
+    [InlineData("Models", true)]
+    [InlineData("OahuProbe0", false)]
+    public void In_the_global_namespace_the_alias_is_declared_at_file_scope(string alias, bool globalUsing)
     {
         var lib = Image("Lib", Values);
         var compilation = Compilation(
@@ -261,8 +262,8 @@ public sealed class ExternAliasTests
             USINGS
             [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
             """,
-            [Reference(lib, "Models"), Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(lib)])],
-            globalUsing ? ["global using Models = System.String;"] : []);
+            [Reference(lib, alias), Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(lib)])],
+            globalUsing ? [$"global using {alias} = System.String;"] : []);
 
         var (model, problems, _) = Build(compilation, "IScreen");
 
@@ -276,9 +277,9 @@ public sealed class ExternAliasTests
         }
 
         Assert.Empty(problems);
-        Assert.Equal("Models::Lib.Point", model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        Assert.Equal($"{alias}::Lib.Point", model!.Types.Single(type => type.Name == "Point").QualifiedName);
         var run = Generated.Run(compilation);
-        Assert.Contains("\nextern alias Models;", Assert.Single(run.Files).Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains($"\nextern alias {alias};", Assert.Single(run.Files).Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         run.AssertCompilesClean();
     }
 
@@ -326,38 +327,107 @@ public sealed class ExternAliasTests
         Assert.Contains(run.InGenerated(warningsOn: true), diagnostic => diagnostic.Id == "CS0436");
     }
 
-    // The type of the only full name of its kind, of an assembly global:: reaches, is named with nothing bound: the
-    // compilation is not copied, for a type of the project, nested or not, or of a reference with global among its
-    // aliases. A type an alias alone reaches is bound, in a copy made once.
-    [Theory]
-    [InlineData("", "global", false)]
-    [InlineData("global,Models", "global", false)]
-    [InlineData("Models", "Models", true)]
-    public void Only_a_name_global_does_not_give_alone_is_bound(string aliases, string used, bool probed)
+    // Two assemblies declare Lib.Outer, and only the first declares Lib.Outer.Point. global:: reaches both, so the
+    // name of Point's containing type is two types, CS0433, though Point's own full name is one.
+    [Fact]
+    public void A_qualifier_that_reaches_two_types_of_a_containing_name_is_passed_over()
     {
-        var compilation = Compilation(
-            $$"""
-            {{(used == "global" ? "" : $"extern alias {used};")}}
+        var (run, model) = Generate(
+            """
+            extern alias Models;
             USINGS
             namespace App;
-            [OahuContract] public interface IScreen
-            {
-                IOahuState<{{used}}::Lib.Point> At { get; }
-                IOahuState<Own> Mine { get; }
-                IOahuState<Outer.Inner> Nested { get; }
-            }
-            public sealed record Own(int N);
-            public static class Outer { public sealed record Inner(int N); }
+            [OahuContract] public interface IScreen { IOahuState<Models::Lib.Outer.Point> At { get; } }
             """,
-            [Library("Lib", Values, Split(aliases))]);
+            Library("First", "namespace Lib;\npublic static class Outer { public sealed record Point(int X); }", "global", "Models"),
+            Library("Second", "namespace Lib;\npublic static class Outer { }"));
 
-        var (model, problems, values) = Build(compilation);
+        Assert.Equal("Models::Lib.Outer.Point", Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // The probe's own declarations take a name no namespace or type of the compilation has. A project and a reference
+    // that both declare a namespace with the name the probe would take keep it to themselves: the project's type is
+    // named from global::, as the project's own code names it, with CS0436.
+    [Theory]
+    [InlineData("OahuProbe")]
+    [InlineData("OahuProbe0")]
+    public void The_probe_takes_names_the_compilation_does_not_have(string space)
+    {
+        var (run, model) = Generate(
+            GeneratorCompilations.Create(
+                    Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<" + space + ".Point> At { get; } }",
+                    $"namespace {space};\npublic sealed record Point(string Label);")
+                .AddReferences(Library("Other", $"namespace {space};\npublic sealed record Point(int X);")));
+
+        Assert.Equal($"global::{space}.Point", Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean(alsoWithWarningsOn: false);
+    }
+
+    // A type nested in a private type, which the probe cannot access, is named all the same: the rule of access reports
+    // it, and OAHU046 does not.
+    [Fact]
+    public void A_type_the_probe_cannot_access_is_named_and_left_to_the_rule_of_access()
+    {
+        var compilation = Compilation(
+            """
+            USINGS
+            namespace App;
+            public static class Holder
+            {
+                private sealed record Secret(int X);
+                [OahuContract] private interface IScreen { IOahuState<Secret> Kept { get; } }
+            }
+            """,
+            [Library("Other", "namespace App;\npublic static class Holder { public sealed record Secret(int X); }")]);
+
+        var (_, problems, _) = Build(compilation, "App.Holder+IScreen");
+
+        Assert.Contains(problems, problem => problem.Rule == ContractRules.AccessibleValues && problem.Symbol.Name == "Secret");
+        Assert.DoesNotContain(problems, problem => problem.Rule == ContractRules.QualifiedNames);
+    }
+
+    // A compilation with no source of its own binds a name with the default parse options.
+    [Fact]
+    public void A_compilation_with_no_source_binds_a_name()
+    {
+        var compilation = GeneratorCompilations.Create([]).AddReferences(Library("Lib", Values, "Models"));
+        var values = ContractValues.Create(compilation)!;
+
+        Assert.Equal("Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
+    }
+
+    // A type Lib of one assembly beside the namespace Lib of another: global::Lib reaches both, which the compiler
+    // does not resolve, CS0434. Without an alias no qualifier names a type of that namespace, so it is a problem. With
+    // an alias of its own, it is named from that.
+    [Theory]
+    [InlineData("Lib", "", "")]
+    [InlineData("Lib.Deep", "", "")]
+    [InlineData("Lib", "Spaces", "Spaces::Lib.Point")]
+    public void A_namespace_a_type_has_the_name_of_is_bound(string space, string alias, string named)
+    {
+        var spaces = Image("Spaces", $"namespace {space};\npublic sealed record Point(int X);");
+        var compilation = Compilation(
+            """
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
+            """,
+            [Reference(spaces, Split(alias)), Library("Types", "public sealed class Lib { }"),
+                Library("Hold", $"namespace Hold;\npublic sealed record Holder({space}.Point P);", [Reference(spaces)])]);
+
+        var (model, problems, _) = Build(compilation);
+
+        if (named.Length == 0)
+        {
+            Assert.Null(model);
+            Assert.Equal([(ContractRules.QualifiedNames, $"{space}.Point")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+            return;
+        }
 
         Assert.Empty(problems);
-        Assert.Equal(probed, values.Probed);
-        Assert.Equal(
-            [("Point", $"{used}::Lib.Point"), ("Own", "global::App.Own"), ("Inner", "global::App.Outer.Inner")],
-            model!.Types.Select(type => (type.Name, type.QualifiedName)));
+        Assert.Equal(named, model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        Generated.Run(compilation).AssertCompilesClean();
     }
 
     private static string[] Split(string aliases) => aliases.Length == 0 ? [] : aliases.Split(',');

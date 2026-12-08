@@ -876,9 +876,9 @@ internal sealed partial class ContractModelBuilder
         foreach (var (type, name) in named.Where(each => each.Item2.Length == 0))
         {
             Problem(ContractRules.QualifiedNames, type,
-                $"{type.ToDisplayString()} has no name the generated exporter can use: neither global:: nor an extern alias of " +
-                "the project's references names it and no other type of its full name. Give the reference to its assembly an " +
-                "alias that reaches no other type of that full name" +
+                $"{type.ToDisplayString()} has no name the generated exporter can use: under neither global:: nor an extern " +
+                "alias of the project's references does its name bind to it alone. Give the reference to its assembly an alias " +
+                "that reaches no other type or namespace of that name, or of a name it is in" +
                 (contract.ContainingNamespace.IsGlobalNamespace ? ", and no global using alias has, or declare the contract in a namespace." : "."));
         }
     }

@@ -166,44 +166,18 @@ internal sealed class ContractValues
     /// keywords escaped. The qualifier is the first, global then each alias of the references in ordinal order, under
     /// which the name binds to this type, as the compiler binds it in the generated file: in a namespace, or at file
     /// scope for a contract in the global namespace. Null when none does, as when two assemblies that one qualifier
-    /// reaches declare the type's full name.
+    /// reaches declare the type's full name. The compilation is copied once for every name, the first time one is asked.
     /// </summary>
     internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope) =>
-        _names[atFileScope ? 1 : 0].GetOrAdd(type, each => FindName(each, atFileScope));
-
-    /// <summary>Whether a name has been bound: the compilation is copied for that once, and only when it is.</summary>
-    internal bool Probed => _probe.IsValueCreated;
-
-    private string? FindName(INamedTypeSymbol type, bool atFileScope)
-    {
-        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
-
-        // Most types are the only type of their full name, in an assembly global:: reaches: then nothing is bound.
-        var reference = _compilation.GetMetadataReference(type.ContainingAssembly);
-        var types = _compilation.GetTypesByMetadataName(MetadataName(type));
-        return types.Length == 1 && SymbolEqualityComparer.Default.Equals(types[0], type) &&
-            (SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly) ||
-                reference is not null && (reference.Properties.Aliases.IsEmpty || reference.Properties.Aliases.Contains("global")))
-            ? "global::" + name
-            : _probe.Value.Name(type, name, atFileScope);
-    }
-
-    // A type's full name as metadata writes it: namespaces joined by dots, containing types by plus signs, unescaped.
-    private static string MetadataName(INamedTypeSymbol type)
-    {
-        if (type.ContainingType is { } outer)
-            return MetadataName(outer) + "+" + type.MetadataName;
-
-        var name = type.MetadataName;
-        for (var space = type.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
-            name = space.Name + "." + name;
-        return name;
-    }
+        _names[atFileScope ? 1 : 0].GetOrAdd(type, each => _probe.Value.Name(each, atFileScope));
 
     // The compilation with two files more, which declare every extern alias of its references, one at file scope and
     // one in a namespace, as the generated file does. A name is bound in them as it would be in the generated file.
     private sealed class NameProbe
     {
+        private static readonly SymbolDisplayFormat Unqualified =
+            SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
+
         private readonly IAssemblySymbol _own;
         private readonly Compilation _copy;
         private readonly ImmutableArray<string> _aliases;
@@ -218,29 +192,40 @@ internal sealed class ContractValues
                 .OrderBy(alias => alias, StringComparer.Ordinal)
                 .Select(alias => SyntaxFacts.GetKeywordKind(alias) == SyntaxKind.None ? alias : "@" + alias)];
             var declared = string.Concat(_aliases.Select(alias => $"extern alias {alias};\n"));
-            var options = compilation.SyntaxTrees.First().Options;
+
+            // The probe's class and namespace have a name that no namespace or type of the compilation has: one of the
+            // project's would merge with them and change what a name binds to. The two share the name, which the
+            // compiler reports in the probe's files alone.
+            var probe = Enumerable.Range(0, int.MaxValue).Select(count => "OahuProbe" + count)
+                .First(name => !compilation.GlobalNamespace.GetMembers(name).Any());
+
+            var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
             SyntaxTree[] trees =
             [
-                CSharpSyntaxTree.ParseText(declared + "class OahuProbe { }", (CSharpParseOptions)options),
-                CSharpSyntaxTree.ParseText("namespace OahuProbe {\n" + declared + "class OahuProbe { } }", (CSharpParseOptions)options),
+                CSharpSyntaxTree.ParseText(declared + $"class {probe} {{ }}", options),
+                CSharpSyntaxTree.ParseText($"namespace {probe} {{\n" + declared + "}", options),
             ];
             _copy = compilation.AddSyntaxTrees(trees);
             _scopes = [.. trees.Select(tree => (_copy.GetSemanticModel(tree), tree.ToString().LastIndexOf('}') - 1))];
         }
 
-        internal string? Name(INamedTypeSymbol type, string name, bool atFileScope)
+        internal string? Name(INamedTypeSymbol type, bool atFileScope)
         {
+            var name = type.ToDisplayString(Unqualified);
             var (model, position) = _scopes[atFileScope ? 0 : 1];
             foreach (var qualifier in _aliases.Insert(0, "global"))
             {
                 var candidate = qualifier + "::" + name;
-                var bound = model.GetSpeculativeSymbolInfo(position, SyntaxFactory.ParseTypeName(candidate),
-                    SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol;
+                var info = model.GetSpeculativeSymbolInfo(position, SyntaxFactory.ParseTypeName(candidate),
+                    SpeculativeBindingOption.BindAsTypeOrNamespace);
+
+                // A type the probe cannot access is named all the same, and the rules of access report it.
+                var bound = info.Symbol ?? (info.CandidateReason == CandidateReason.Inaccessible ? info.CandidateSymbols.FirstOrDefault() : null);
 
                 // A type of the compilation's own assembly is of the copy's own assembly when bound there.
                 if (SymbolEqualityComparer.Default.Equals(bound, type) || bound is INamedTypeSymbol named &&
                     SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _own) &&
-                    SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, _copy.Assembly) && MetadataName(named) == MetadataName(type))
+                    SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, _copy.Assembly) && named.ToDisplayString(Unqualified) == name)
                 {
                     return candidate;
                 }
