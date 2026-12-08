@@ -299,8 +299,42 @@ public sealed class OneProblemPerCauseTests
             None, ["OAHU023 Box"], ["OAHU023 First", "OAHU023 Second"]),
     ];
 
+    // What the second review of the rule found: what is unknown is taken as what reports nothing, the compiler is left
+    // only what it certainly reports, and what does not read the unknown is still read.
+    private static readonly Row[] Reviewed =
+    [
+        new("a union that a generic case would end",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape\n{\n    public sealed record End<T>(int Size) : Shape;\n    public sealed record More(Shape Next) : Shape;\n}",
+            None, ["OAHU023 End"], ["OAHU023 Shape"]),
+        new("a generic case reached through its union and alone",
+            "[OahuContract] public interface IOne { IOahuState<Shape> Shape { get; } }\n[OahuContract] public interface ITwo { IOahuState<Shape.End<int>> End { get; } }",
+            "public abstract record Shape\n{\n    public sealed record End<T>(int Size) : Shape;\n    public sealed record Plain(int N) : Shape;\n}",
+            None, ["OAHU023 End"], ["OAHU023 Shape", "OAHU023 End"]),
+        new("a case's list of a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(OahuList<string> Labels)\n{\n    public sealed record More(OahuList<Missing> Labels) : Shape(Labels);\n}",
+            ["CS0246", "CS1503", "CS8866"], None, null),
+        new("a case's list of a type that does not exist, where its union takes no list",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(string Labels)\n{\n    public sealed record More(OahuList<Missing> Labels) : Shape(Labels);\n}",
+            ["CS0246", "CS1503", "CS8866"], ["OAHU027 More"], null),
+        new("a method and one of its name with a variable argument list",
+            "[OahuContract] public interface IScreen\n{\n    void Save();\n    void Save(__arglist);\n}", null,
+            None, ["OAHU015 Save", "OAHU018 Save"], null),
+        new("generic methods of one signature through pointers, their type parameters named apart",
+            "[OahuContract] public unsafe interface IScreen\n{\n    void Save<T>(T* item) where T : unmanaged;\n    void Save<U>(U* item) where U : unmanaged;\n}", null,
+            ["CS0111", "CS0227"], ["OAHU017 Save", "OAHU019 item", "OAHU017 Save", "OAHU019 item"], null),
+        new("a misspelled token with a name a value may not have",
+            "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(int value, CancelationToken _token); }", null,
+            ["CS0246"], None, null),
+        new("a stream of a type that does not exist, with a body",
+            "[OahuContract] public interface IScreen { Missing<int> Value { get => default!; } }", null,
+            ["CS0246"], ["OAHU010 Value"], null),
+    ];
+
     private static readonly Row[] Rows =
-        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed];
+        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed, .. Reviewed];
 
     // A type whose assembly the compilation does not reference is no error of the compiler's where only a referenced
     // assembly has it, so the analyzer reports it, OAHU045, at the use in source: the model is never withheld with
@@ -325,6 +359,8 @@ public sealed class OneProblemPerCauseTests
     public static TheoryData<string> OverCompiledTypes => new(Rows.Where(row => row.Compiled is not null).Select(row => row.What));
 
     public static TheoryData<string> OverAnUnreferencedAssembly => new(Unreferenced.Select(row => row.What));
+
+    public static TheoryData<string> OverAnUnreferencedProject => new(Unreferenced.Select(row => row.What));
 
     [Theory]
     [MemberData(nameof(InSource))]
@@ -364,9 +400,24 @@ public sealed class OneProblemPerCauseTests
     [MemberData(nameof(OverAnUnreferencedAssembly))]
     public async Task A_type_in_an_assembly_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
     {
-        var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
         var detail = Library("Detail", "public sealed record Detail(int N);");
-        var compilation = Compile(Head + contract, Library("Holder", types, detail));
+        await OneProblemAtItsUse(what, types => Library("Holder", types, detail));
+    }
+
+    // A project reference in an editor is the project's compilation, whose types have source, in that compilation: the
+    // compiler reports nothing of them here either.
+    [Theory]
+    [MemberData(nameof(OverAnUnreferencedProject))]
+    public async Task A_type_in_a_project_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
+    {
+        var detail = Project("Detail", "public sealed record Detail(int N);");
+        await OneProblemAtItsUse(what, types => Project("Holder", types, detail));
+    }
+
+    private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder)
+    {
+        var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
+        var compilation = Compile(Head + contract, holder(types));
         var errors = Errors(compilation);
         var diagnostics = await Diagnostics(compilation);
 
@@ -417,6 +468,16 @@ public sealed class OneProblemPerCauseTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    // A project's compilation, as an editor gives a project reference, of the types, built against the references given.
+    private static MetadataReference Project(string name, string types, params MetadataReference[] more)
+    {
+        var project = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], [.. ValueDeclarationTests.References, .. more],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Empty(project.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        return project.ToMetadataReference();
     }
 
     private static CSharpCompilation Compile(string source, params MetadataReference[] more) =>

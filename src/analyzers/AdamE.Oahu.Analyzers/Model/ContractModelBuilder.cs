@@ -159,22 +159,29 @@ internal sealed partial class ContractModelBuilder
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
     // A rule reads only what the rules beneath it accept. What one of them refuses is unknown to every rule that reads
-    // it, and those report nothing that depends on it; every other rule still reads the rest of that declaration. The
-    // compiler is a rule beneath only where it reports the error, in source the user has: anything else the analyzer
-    // reports itself. So a contract with no model always has a diagnostic, the compiler's or the analyzer's.
+    // it, and those report nothing that depends on it; every other rule still reads the rest of that declaration. A
+    // check that would conclude something of what is unknown takes it to be what reports nothing. The compiler is a rule
+    // beneath only where it certainly reports the error, in the compilation's own source: where the analyzer cannot be
+    // sure that the compiler refuses something, it reports it, even beside the compiler's error. So a contract with no
+    // model always has a diagnostic, the compiler's or the analyzer's.
     //
     // A refused type, one that is not a value, is unknown as a whole: nothing in its declaration is read. A refused
     // member, name, annotation or key is unknown only to the checks that read it. Here:
     // - A type that is refused as a value is not read further: Value and Named return null, and a generic record or
-    //   union is refused before its fields are read. A union's generic case is refused, and no rule reads it: ReadCases
-    //   gives the cases that are read, to the fields, the graph, the rows and the case checks alike.
-    // - IsUnknown is true of an error type and of a type parameter. An error type written in source is the compiler's,
-    //   and one read only from a referenced assembly is OAHU045, at each use (Unknown). A type parameter is refused by
-    //   OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is declared. Nothing else reads
-    //   either: not a value's rules, OAHU008, OAHU012, OAHU013's count, OAHU037's key, OAHU038 or OAHU027's types.
+    //   union is refused before its fields are read. A union's generic case is refused, once, whether reached through
+    //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
+    //   the rows and the case checks. The graph takes it as a case with no fields, which ends its union (Parts).
+    // - IsUnknown is true of an error type and of a type parameter. An error type written in the compilation's own
+    //   source is the compiler's, and one read from a referenced assembly or project is OAHU045, at each use (Unknown).
+    //   A type parameter is refused by OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is
+    //   declared. Nothing else reads either: not a value's rules, OAHU008, OAHU012, OAHU013's count, a parameter's name,
+    //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A stream of an
+    //   unknown type still keeps the rules of every member (CheckMember).
     // - A name the compiler refuses is not compared: an empty one (CheckName, and a token's in ReadMethod), and one
     //   declared twice, of which only that comparison is skipped. An enum member's number is still compared, and a case
-    //   with its union's field's name is still asked for the union's other fields.
+    //   with its union's field's name is still asked for the union's other fields. Two methods are declared twice only
+    //   where the compiler certainly takes them for one (SameSignature): of one name, type parameter count, calling
+    //   convention and parameter types, compared as it compares them.
     // - CheckName reports the first rule a name breaks, and no other.
     // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
     //   to hold nothing: OAHU038 reports the type that has none.
