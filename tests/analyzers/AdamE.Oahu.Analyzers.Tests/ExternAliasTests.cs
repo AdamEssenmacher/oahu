@@ -397,6 +397,24 @@ public sealed class ExternAliasTests
         Assert.Equal("Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
     }
 
+    // An internal Lib.Point of each of two assemblies: global::Lib.Point reaches both, and the probe can access
+    // neither. A qualifier that reaches two such types is passed over as one that reaches two it can access is.
+    [Theory]
+    [InlineData("global", "")]
+    [InlineData("global,Models", "Models::Lib.Point")]
+    public void A_qualifier_that_reaches_two_types_the_probe_cannot_access_is_passed_over(string aliases, string named)
+    {
+        var compilation = GeneratorCompilations.Create([])
+            .AddReferences(
+                Library("First", "namespace Lib;\ninternal sealed record Point(int X);", Split(aliases)),
+                Library("Second", "namespace Lib;\ninternal sealed record Point(int X);"));
+        var first = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
+            .Single(assembly => assembly.Name == "First");
+        var values = ContractValues.Create(compilation)!;
+
+        Assert.Equal(named, values.QualifiedName(first.GetTypeByMetadataName("Lib.Point")!, atFileScope: false) ?? "");
+    }
+
     // A type Lib of one assembly beside the namespace Lib of another: global::Lib reaches both, which the compiler
     // does not resolve, CS0434. Without an alias no qualifier names a type of that namespace, so it is a problem. With
     // an alias of its own, it is named from that.

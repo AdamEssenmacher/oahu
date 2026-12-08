@@ -219,8 +219,10 @@ internal sealed class ContractValues
                 var info = model.GetSpeculativeSymbolInfo(position, SyntaxFactory.ParseTypeName(candidate),
                     SpeculativeBindingOption.BindAsTypeOrNamespace);
 
-                // A type the probe cannot access is named all the same, and the rules of access report it.
-                var bound = info.Symbol ?? (info.CandidateReason == CandidateReason.Inaccessible ? info.CandidateSymbols.FirstOrDefault() : null);
+                // A type the probe cannot access is named all the same, and the rules of access report it. Two such
+                // types the name reaches are as ambiguous as two it can access.
+                var bound = info.Symbol ??
+                    (info.CandidateReason == CandidateReason.Inaccessible && info.CandidateSymbols.Length == 1 ? info.CandidateSymbols[0] : null);
 
                 // A type of the compilation's own assembly is of the copy's own assembly when bound there.
                 if (SymbolEqualityComparer.Default.Equals(bound, type) || bound is INamedTypeSymbol named &&
