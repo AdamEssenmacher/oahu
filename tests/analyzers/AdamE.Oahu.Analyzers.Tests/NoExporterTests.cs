@@ -239,7 +239,9 @@ public sealed class NoExporterTests
                         diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
                             $"No exporter is generated for contract {reading.Contract},", StringComparison.Ordinal))
                     .GetMessage(CultureInfo.InvariantCulture);
-                Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}, ", text);
+                // The exporter is promised for fixing them only where they are every cause.
+                var known = reading.Refused is null or { Unfound.IsEmpty: true, Unknown: false };
+                Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}{(known ? ", and gets its exporter when " : ". Problem")}", text);
                 foreach (var (clash, index) in group.Take(NoExporter.Quoted).Select((clash, index) => (clash.Problem, index)))
                 {
                     var analyzers = Assert.Single(
@@ -1072,7 +1074,7 @@ public sealed class NoExporterTests
         Assert.Equal(2, texts.Length);
         Assert.All(run.Diagnostics, error => Assert.Equal(NoExporter.Id, error.Id));
         Assert.Contains(
-            "contract A.IScreen, so the type ScreenExporter does not exist, and that is the cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen",
+            "contract A.IScreen, so the type ScreenExporter does not exist, and that is the cause of each compiler error that names it, such as CS0246. The contract has 1 problem. Problem: OAHU043 on interface A.IScreen",
             texts.Single(text => text.Contains("contract A.IScreen,", StringComparison.Ordinal)),
             StringComparison.Ordinal);
     }
