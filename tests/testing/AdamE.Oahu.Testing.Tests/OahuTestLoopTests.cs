@@ -1065,31 +1065,48 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void A_dispose_that_overlaps_an_end_on_another_thread_returns_only_once_the_test_loop_has_ended()
     {
+        const System.Reflection.BindingFlags instance =
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var test = new OahuTestLoop();
         SynchronizationContext? context = null;
         test.Run(() => context = SynchronizationContext.Current);
         var ran = false;
         context!.Post(_ => ran = true, null);
-        var gate = typeof(OahuTestLoop)
-            .GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
-            .GetValue(test)!;
-        var other = new Thread(test.Dispose);
+        var gate = typeof(OahuTestLoop).GetField("_gate", instance)!.GetValue(test)!;
+        var host = typeof(OahuTestLoop).GetField("_host", instance)!.GetValue(test)!;
+        var owner = host.GetType().GetField("_owner", instance)!;
+        var disposing = false;
+        var other = new Thread(() =>
+        {
+            Volatile.Write(ref disposing, true);
+            test.Dispose();
+        });
         Exception? runPosted;
         Monitor.Enter(gate);
         try
         {
+            // Once the other thread has begun its dispose and waits, it waits for the lock, which is the first wait on
+            // its way: in its end, since this thread has not ended the test loop yet.
             other.Start();
-            Assert.True(SpinWait.SpinUntil(() => (other.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000));
+            Assert.True(SpinWait.SpinUntil(
+                () => Volatile.Read(ref disposing) && (other.ThreadState & ThreadState.WaitSleepJoin) != 0,
+                5000));
             test.Dispose();
             runPosted = Record.Exception(test.RunPosted);
+
+            // This end has detached the host from the test loop. Attached again, it is detached once more only by the
+            // other thread's end, which a dispose that found the test loop ended would not run: so the other thread
+            // was in its end, waiting, as this one ended the test loop.
+            Assert.Null(owner.GetValue(host));
+            owner.SetValue(host, test);
         }
         finally
         {
             Monitor.Exit(gate);
+            other.Join();
         }
 
-        other.Join();
-
+        Assert.Null(owner.GetValue(host));
         Assert.IsType<ObjectDisposedException>(runPosted);
         Assert.False(ran);
         using var next = new OahuTestLoop();
