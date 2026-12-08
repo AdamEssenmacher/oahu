@@ -128,8 +128,8 @@ public sealed class OahuLoop : IDisposable
     // The value of each entry in _reported. A static object, so that a reported exception does not keep a loop alive.
     private static readonly object s_reportedMark = new();
 
-    // The loop of the calling thread, if it has one. It may be a loop disposed from another thread, which
-    // ForCurrentThread and the constructor treat as none.
+    // The loop of the calling thread, if it has one. It may be a loop disposed from another thread whose drop has not
+    // run there yet, which ForCurrentThread and the constructor treat as none.
     [ThreadStatic]
     private static OahuLoop? t_current;
 
@@ -425,8 +425,9 @@ public sealed class OahuLoop : IDisposable
     /// drops sooner if it finds the loop ended first: when the turn running then stops, or when code on the thread
     /// uses a bound source in an operation that checks its thread, queues or posts work on the loop, runs a turn or
     /// work posted earlier, or looks for its loop. What Oahu's own sources hold for the loop, such as the occurrences
-    /// an event source holds for its first observer, is dropped with the queue. The next lookup or creation of a loop
-    /// on that thread clears the old registration.
+    /// an event source holds for its first observer, is dropped with the queue. The posted drop also lets the loop go
+    /// as the thread's loop, as a call on the loop's own thread does, so that the thread no longer keeps it, its
+    /// dispatcher or its sinks. Until it runs, the next lookup or creation of a loop on that thread does that.
     /// </para>
     /// <para>
     /// A dispatcher that refuses the drop, or throws, has stopped taking work, so nothing more runs on that thread for
@@ -804,6 +805,8 @@ public sealed class OahuLoop : IDisposable
         // setting the bit for one that turns out to be reported already changes nothing.
         Interlocked.CompareExchange(ref _firstCause, fault, null);
         Interlocked.Or(ref _state, Faulted);
+        // Returning early stops nothing that would otherwise stop. Every exception of the app's own is raised on the
+        // loop's thread, and each raised on another thread is a new one of Oahu's: no two threads raise one instance.
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
 
@@ -1040,10 +1043,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     // The drop a worker's Dispose posts. It drops what the loop holds wherever the loop's thread is: inside a run, value
-    // code or a native call, since dropping delivers nothing. The thread's registration is cleared where it always is,
-    // at the next lookup or creation of a loop there. A dispatcher that runs it where it runs no posted work breaks the
-    // same rule as for other posted work, and it is the same fault: off the loop's thread, where it drops nothing, and
-    // inside the dispatcher's TryPost on the loop's thread, where the fault's report drops it all.
+    // code or a native call, since dropping delivers nothing. It also clears the thread's registration there, as a
+    // Dispose on the loop's thread does, so that the thread keeps nothing of the loop and has no loop, as after that
+    // Dispose. A registration that is another loop's is left alone. A dispatcher that runs it where it runs no posted
+    // work breaks the same rule as for other posted work, and it is the same fault: off the loop's thread, where it
+    // drops nothing, and inside the dispatcher's TryPost on the loop's thread, where the fault's report drops it all.
     private void RunPostedDrop()
     {
         if (!_dispatcher.IsOnThread)
@@ -1060,7 +1064,10 @@ public sealed class OahuLoop : IDisposable
             return;
         }
 
-        DropWork();
+        if (ReferenceEquals(t_current, this))
+            Unregister();
+        else
+            DropWork();
     }
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the

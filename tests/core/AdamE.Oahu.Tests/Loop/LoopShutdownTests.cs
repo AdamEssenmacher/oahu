@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Sources;
 using Xunit;
@@ -162,6 +164,68 @@ public sealed class LoopShutdownTests
         host.Dispatcher.RunNext();
         Assert.Equal(0, holding.HeldCount);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    // The drop also lets the loop go as the thread's loop, as a Dispose on that thread does: a thread that goes on
+    // without looking for its loop again keeps nothing of it, its dispatcher or its sinks.
+    [Fact]
+    public void The_drop_a_worker_posts_leaves_the_thread_holding_nothing_of_the_loop()
+    {
+        var dispatcher = new FakeDispatcher();
+        var (loop, sink) = MadeAndDisposedOnAWorker(dispatcher);
+
+        dispatcher.RunNext();
+
+        Assert.False(IsAliveAfterCollecting(loop));
+        Assert.False(IsAliveAfterCollecting(sink));
+    }
+
+    // Reached inside a turn, the drop lets the loop go there too, as a Dispose inside the turn does. The rest of the turn
+    // goes on as after that Dispose: a post on the thread and a bound source's change fault nothing and run nothing.
+    [Fact]
+    public void A_drop_that_a_nested_run_loop_reaches_inside_a_turn_lets_the_loop_go_and_the_turn_goes_on_as_after_a_dispose_there()
+    {
+        var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        var registeredAfterPump = (object?)host.Loop;
+        host.Loop.Enqueue(new LoggingEntry("first", _log, () =>
+        {
+            OtherThread.Run(host.Dispose);
+            host.Dispatcher.RunPosted();
+            registeredAfterPump = Registered();
+            host.Loop.Post(() => _log.Add("posted"));
+            holding.Publish(2);
+            _log.Add("first returns");
+        }));
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Null(registeredAfterPump);
+        Assert.Equal(["first", "first returns"], _log);
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+        using var next = new LoopHarness();
+        Assert.Same(next.Loop, Registered());
+    }
+
+    // A thread that made another loop before the drop ran keeps that one: the drop lets go only of its own loop.
+    [Fact]
+    public void A_drop_that_runs_after_the_thread_made_another_loop_leaves_that_loop_the_threads()
+    {
+        var first = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
+        OtherThread.Run(first.Dispose);
+        using var second = new LoopHarness();
+
+        first.Dispatcher.RunNext();
+
+        Assert.Same(second.Loop, Registered());
+        Assert.Same(second.Loop, OahuLoop.ForCurrentThread);
+        Assert.Empty(first.Sink.Faults);
+        Assert.Empty(second.Sink.Faults);
     }
 
     // A worker whose post the dispatcher refuses stops the loop, and a stop posts no drop. A lookup of the thread's loop
@@ -542,6 +606,29 @@ public sealed class LoopShutdownTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("ran work posted to an Oahu loop off the loop's thread", fault.Message, StringComparison.Ordinal);
         Assert.Equal(1, holding.HeldCount);
+    }
+
+    // The thread's registration, read as it is, without the lookup that would clear one that is disposed.
+    private static OahuLoop? Registered() =>
+        (OahuLoop?)typeof(OahuLoop).GetField("t_current", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null);
+
+    // A loop made on this thread with its own sinks, and disposed on another thread, so that only the thread and the
+    // drop posted to the dispatcher still refer to it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference Loop, WeakReference Sink) MadeAndDisposedOnAWorker(FakeDispatcher dispatcher)
+    {
+        var sink = new RecordingFaultSink();
+        var loop = new OahuLoop(dispatcher, sink, new RecordingFailureSink());
+        OtherThread.Run(loop.Dispose);
+        return (new WeakReference(loop), new WeakReference(sink));
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
     }
 
     private sealed class DroppingEntry : IOahuLoopEntry

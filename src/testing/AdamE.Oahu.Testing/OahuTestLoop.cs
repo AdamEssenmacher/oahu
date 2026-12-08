@@ -35,7 +35,7 @@ public sealed class OahuTestLoop : IDisposable
     private readonly Queue<Action> _queue = new();
     private bool _over;
 
-    // The test loop's thread only, except _ended, which Dispose reads and writes on any thread.
+    // The test loop's thread only, except _ended, which Dispose reads and End writes on any thread.
     private bool _faultThrown;
     private volatile bool _ended;
     private bool _running;
@@ -230,6 +230,11 @@ public sealed class OahuTestLoop : IDisposable
     /// does before it throws. The same holds when the loop itself was disposed on another thread. A thread that does
     /// none of these again drops what the loop holds at its next use of Oahu that checks, such as creating another
     /// test loop.
+    /// <para>
+    /// It returns only once the test loop has ended, also while a dispose on another thread is ending it: a call that
+    /// finds the test loop not yet ended ends it itself, and ending it again changes nothing. So no queued work runs
+    /// after a dispose has returned.
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">Called inside a run.</exception>
     public void Dispose()
@@ -396,12 +401,16 @@ public sealed class OahuTestLoop : IDisposable
     // the loop is disposed already, and this does nothing.
     private void DropHere() => Loop.Dispose();
 
+    // Ended last, once all of it is done: a call that finds the test loop ended returns at once, so it must find
+    // nothing left to do. Until then, a call on any thread that overlaps another's end does it all again. Each step
+    // is safe to repeat, also after another end has finished: Drop clears under the gate, Detach sets null, and the
+    // loop's own Dispose ends it once.
     private void End()
     {
-        _ended = true;
         Drop();
         _host.Detach();
         Loop.Dispose();
+        _ended = true;
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.

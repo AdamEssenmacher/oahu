@@ -1059,6 +1059,63 @@ public sealed class OahuTestLoopTests
         unfinished.SetResult();
     }
 
+    // A dispose that overlaps another's end, on another thread, ends the test loop itself before it returns: nothing
+    // queued runs after it. The test holds the test loop's queue lock, as the test's thread may hold it in a run, so that
+    // the other thread's end waits at its first step.
+    [Fact]
+    public void A_dispose_that_overlaps_an_end_on_another_thread_returns_only_once_the_test_loop_has_ended()
+    {
+        var test = new OahuTestLoop();
+        SynchronizationContext? context = null;
+        test.Run(() => context = SynchronizationContext.Current);
+        var ran = false;
+        context!.Post(_ => ran = true, null);
+        var gate = typeof(OahuTestLoop)
+            .GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(test)!;
+        var other = new Thread(test.Dispose);
+        Exception? runPosted;
+        Monitor.Enter(gate);
+        try
+        {
+            other.Start();
+            Assert.True(SpinWait.SpinUntil(() => (other.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000));
+            test.Dispose();
+            runPosted = Record.Exception(test.RunPosted);
+        }
+        finally
+        {
+            Monitor.Exit(gate);
+        }
+
+        other.Join();
+
+        Assert.IsType<ObjectDisposedException>(runPosted);
+        Assert.False(ran);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // After the end, no run or Finish is left to throw a fault. What can still fault is a rule broken on another thread,
+    // and the code that broke it is thrown the fault itself.
+    [Fact]
+    public void A_rule_broken_on_another_thread_after_Finish_is_thrown_to_the_code_that_broke_it_and_not_by_the_test_loop()
+    {
+        var test = new OahuTestLoop();
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        test.Finish();
+
+        var offThread = OnOtherThread(() => source.Set(1));
+
+        Assert.IsType<OahuFaultException>(offThread);
+        Assert.NotNull(test.Loop.GetFirstFault());
+        test.Dispose();
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
