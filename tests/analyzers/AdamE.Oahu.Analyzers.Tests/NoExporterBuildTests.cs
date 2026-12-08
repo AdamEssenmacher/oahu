@@ -1,0 +1,275 @@
+using System.Diagnostics;
+using System.Text.RegularExpressions;
+using AdamE.Oahu.Analyzers.Generation;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// What a command-line build prints for an app whose contract has a problem. Each test is a real <c>dotnet build</c> of
+/// a project written to a temporary folder, with this repository's analyzer and generator as the project's analyzers:
+/// the compiler decides what a build prints, and the generator driver the other tests use does not show it.
+/// </summary>
+/// <remarks>
+/// The compiler stops at an error in a declaration before it prints what analyzers found. An app that holds its
+/// exporter in a field has one when the contract has a problem, because the exporter does not exist. The generator's
+/// error is printed all the same, and it is what gives the reason in that build's log.
+/// </remarks>
+public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds builds) : IClassFixture<NoExporterBuildTests.Builds>
+{
+    // The contract is the contracts page's own: the one its example of the error is for. Every build here is of it.
+    private static readonly string Page = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Docs", "contracts.md"));
+    private static readonly string Contract = Fenced("csharp", "public interface IScreen");
+
+    // The app holds its exporter in a field: the ordinary way, and a declaration that names the missing type.
+    private const string HeldInAField = """
+        namespace App;
+
+        public sealed class Shell
+        {
+            private readonly ScreenExporter _exporter;
+
+            public Shell(IScreen screen) => _exporter = new ScreenExporter(screen);
+
+            public object Exporter => _exporter;
+        }
+        """;
+
+    // The app names its exporter inside a method only, so no declaration has an error.
+    private const string NamedInAMethodOnly = """
+        namespace App;
+
+        public static class Shell
+        {
+            public static object Export(IScreen screen) => new ScreenExporter(screen);
+        }
+        """;
+
+    private const string Quoted = "Problem: OAHU012 on method App.IScreen.Count() at ";
+
+    [Fact]
+    public async Task With_the_exporter_in_a_field_the_build_prints_the_generators_error_and_not_the_analyzers()
+    {
+        var build = await builds.Of("field");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        AssertGivesTheReason(build);
+    }
+
+    [Fact]
+    public async Task With_analyzers_off_the_build_prints_the_generators_error_all_the_same()
+    {
+        var build = await builds.Of("analyzers off");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        AssertGivesTheReason(build);
+    }
+
+    [Fact]
+    public async Task With_the_rule_turned_off_the_build_prints_the_generators_error_which_still_quotes_the_rule()
+    {
+        var build = await builds.Of("rule off");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        AssertGivesTheReason(build);
+    }
+
+    // The price of the generator's error: where the analyzer's error is printed too, the problem is printed twice,
+    // once where it is and once on the contract.
+    [Fact]
+    public async Task With_the_exporter_named_in_a_method_only_the_build_prints_the_analyzers_error_as_well()
+    {
+        var build = await builds.Of("method only");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246", "OAHU012", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        AssertGivesTheReason(build);
+        var analyzers = Assert.Single(build.Errors, error => error.Id == "OAHU012");
+        Assert.Equal((8, 9), (analyzers.Line, analyzers.Column));
+    }
+
+    // The error is in the contract's syntax tree, so a pragma reaches it as it reaches any error. Nothing then says why.
+    [Fact]
+    public async Task A_pragma_around_the_contract_turns_the_generators_error_off()
+    {
+        var build = await builds.Of("pragma");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246"], build.Errors.Select(error => error.Id).Distinct());
+    }
+
+    [Fact]
+    public async Task With_the_problem_fixed_the_same_app_builds()
+    {
+        var build = await builds.Of("fixed");
+
+        Assert.True(build.ExitCode == 0, build.Output);
+        Assert.Empty(build.Errors);
+    }
+
+    // The page shows the error as a build prints it, with each path cut to the file's name. So the page cannot say
+    // one thing and the generator another.
+    [Fact]
+    public async Task The_contracts_page_shows_the_error_as_the_build_prints_it_for_the_pages_contract()
+    {
+        Assert.Contains("int Count();", Contract);
+        var build = await builds.Of("field");
+        var error = Assert.Single(build.Errors, error => error.Id == NoExporter.Id);
+        var folder = Path.GetDirectoryName(error.File) + Path.DirectorySeparatorChar;
+
+        Assert.Equal(
+            Fenced("text", $"error {NoExporter.Id}:"),
+            $"{error.File}({error.Line},{error.Column}): error {error.Id}: {error.Message}".Replace(folder, "", StringComparison.Ordinal));
+    }
+
+    // The one fenced block of the page in that language that has the text, without its fence.
+    private static string Fenced(string language, string having)
+    {
+        var blocks = FencedBlock().Matches(Page)
+            .Where(block => block.Groups["language"].Value == language && block.Groups["body"].Value.Contains(having, StringComparison.Ordinal))
+            .Select(block => block.Groups["body"].Value.ReplaceLineEndings("\n").TrimEnd('\n'))
+            .ToArray();
+        return Assert.Single(blocks);
+    }
+
+    [GeneratedRegex(@"^```(?<language>\w+)\r?\n(?<body>.*?)^```\r?$", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex FencedBlock();
+
+    // The generator's error is on the contract's name, and its text has the problem's rule, what it is on, its file and
+    // line, and the builder's message: a reader of the log needs no editor and no second build.
+    private static void AssertGivesTheReason(Build build)
+    {
+        var error = Assert.Single(build.Errors, error => error.Id == NoExporter.Id);
+        Assert.Equal("Contract.cs", Path.GetFileName(error.File));
+        Assert.Equal((6, 18), (error.Line, error.Column));
+        Assert.StartsWith(
+            "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
+            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its " +
+            "exporter when it is fixed. " + Quoted,
+            error.Message);
+        var place = error.Message[error.Message.IndexOf(Quoted, StringComparison.Ordinal)..][Quoted.Length..];
+        Assert.Matches(@"^.*Contract\.cs\(8,9\): Method Count returns int\. ", place);
+        Assert.All(build.Errors.Where(other => other.Id == "CS0246"), missing => Assert.Contains("'ScreenExporter'", missing.Message));
+    }
+
+    /// <summary>One error line of a build's output.</summary>
+    public sealed record Error(string File, int Line, int Column, string Id, string Message);
+
+    /// <summary>A build's exit code, what it printed, and the errors among it, each once.</summary>
+    public sealed record Build(int ExitCode, string Output, IReadOnlyList<Error> Errors);
+
+    /// <summary>The builds, each started when the first test asks, all at once, and each run once.</summary>
+    public sealed partial class Builds : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("oahu-no-exporter-");
+        private readonly Lazy<Dictionary<string, Task<Build>>> _builds;
+
+        public Builds() => _builds = new(() => new()
+        {
+            ["field"] = Run("field", Contract, HeldInAField),
+            ["analyzers off"] = Run("analyzers-off", Contract, HeldInAField, "-p:RunAnalyzers=false"),
+            ["rule off"] = Run("rule-off", Contract, HeldInAField, "-p:NoWarn=OAHU012"),
+            ["method only"] = Run("method-only", Contract, NamedInAMethodOnly),
+            ["pragma"] = Run(
+                "pragma",
+                Contract.Replace("[OahuContract]", $"#pragma warning disable {NoExporter.Id}\n[OahuContract]", StringComparison.Ordinal),
+                HeldInAField),
+            ["fixed"] = Run("fixed", Contract.Replace("int Count();", "void Count();", StringComparison.Ordinal), HeldInAField),
+        });
+
+        public Task<Build> Of(string name) => _builds.Value[name];
+
+        public void Dispose()
+        {
+            try
+            {
+                _directory.Delete(recursive: true);
+            }
+            catch (IOException)
+            {
+                // A build that was still ending holds a file. The folder is the system's temporary one.
+            }
+        }
+
+        private async Task<Build> Run(string name, string contract, string app, params string[] properties)
+        {
+            var project = _directory.CreateSubdirectory(name);
+            await File.WriteAllTextAsync(Path.Combine(project.FullName, "App.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net{Environment.Version.Major}.0</TargetFramework>
+                    <Nullable>enable</Nullable>
+                    <ImplicitUsings>enable</ImplicitUsings>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <Reference Include="{typeof(OahuContractAttribute).Assembly.Location}" />
+                    <Analyzer Include="{typeof(ExporterGenerator).Assembly.Location}" />
+                  </ItemGroup>
+                </Project>
+                """);
+            await File.WriteAllTextAsync(Path.Combine(project.FullName, "Contract.cs"), contract);
+            await File.WriteAllTextAsync(Path.Combine(project.FullName, "Shell.cs"), app);
+
+            // No compiler server and no build nodes are left running, and none that is running is used: each build
+            // loads the analyzer this test run built.
+            var start = new ProcessStartInfo("dotnet")
+            {
+                WorkingDirectory = project.FullName,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            string[] arguments =
+            [
+                "build", "App.csproj", "-nologo", "-v:q", "-clp:NoSummary", "--disable-build-servers",
+                "-p:UseSharedCompilation=false", "-nodeReuse:false", .. properties,
+            ];
+            foreach (var argument in arguments)
+                start.ArgumentList.Add(argument);
+
+            // The build is the temporary project's own: nothing of the build that started these tests is passed on.
+            foreach (var variable in start.Environment.Keys.Where(key =>
+                key.StartsWith("MSBUILD", StringComparison.OrdinalIgnoreCase) || key.StartsWith("DOTNET_CLI_", StringComparison.OrdinalIgnoreCase)).ToArray())
+            {
+                start.Environment.Remove(variable);
+            }
+
+            start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en";
+            start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
+            start.Environment["DOTNET_NOLOGO"] = "1";
+
+            using var build = Process.Start(start)!;
+            var output = build.StandardOutput.ReadToEndAsync();
+            var errors = build.StandardError.ReadToEndAsync();
+            using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+            try
+            {
+                await build.WaitForExitAsync(limit.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                build.Kill(entireProcessTree: true);
+                throw new TimeoutException($"The build of {name} did not end in five minutes.");
+            }
+
+            var printed = await output + await errors;
+            return new Build(
+                build.ExitCode,
+                printed,
+                [
+                    .. ErrorLine().Matches(printed).Select(match => new Error(
+                        match.Groups["file"].Value.Trim(),
+                        int.Parse(match.Groups["line"].Value, System.Globalization.CultureInfo.InvariantCulture),
+                        int.Parse(match.Groups["column"].Value, System.Globalization.CultureInfo.InvariantCulture),
+                        match.Groups["id"].Value,
+                        match.Groups["message"].Value.Trim())).Distinct(),
+                ]);
+        }
+
+        // "path(line,column): error ID: message [project]", as the compiler and MSBuild print an error.
+        [GeneratedRegex(@"^(?<file>.+?)\((?<line>\d+),(?<column>\d+)\): error (?<id>\w+): (?<message>.*?)( \[[^\]]*\])?\r?$", RegexOptions.Multiline)]
+        private static partial Regex ErrorLine();
+    }
+}

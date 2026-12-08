@@ -13,13 +13,15 @@ You need the .NET 11 SDK, version 11.0.100 or any later 11.0 release; `global.js
 ```sh
 dotnet build Oahu.slnx -c Release
 dotnet test Oahu.slnx -c Release
-dotnet format Oahu.slnx --verify-no-changes
+Configuration=Release dotnet format Oahu.slnx --verify-no-changes
 dotnet pack Oahu.slnx -c Release -o artifacts/packages
 ```
 
-Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tests`, and run on Microsoft.Testing.Platform through xUnit v3, so VSTest options such as `--logger` and `--collect` do not apply. To fix formatting rather than check it, run `dotnet format Oahu.slnx`. Packages are written to `artifacts/packages`, which git ignores. Each package comes with a `.snupkg` symbol package.
+Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tests`, and run on Microsoft.Testing.Platform through xUnit v3, so VSTest options such as `--logger` and `--collect` do not apply. Packages are written to `artifacts/packages`, which git ignores. Each package comes with a `.snupkg` symbol package.
 
-CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four must pass.
+The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the third line sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
+
+CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four must pass.
 
 ## Pull requests
 

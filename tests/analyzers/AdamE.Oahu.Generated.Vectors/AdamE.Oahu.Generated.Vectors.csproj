@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The contract model's vectors, built as an assembly of their own, as an app that has them all would be: the
+         generator runs in this project's build and writes an exporter for each, which the tests of generated code
+         construct. An assembly's contracts and the types they use are one generated module, where a name is one thing,
+         and the vectors are held to that as a set. The tests of generated code have contracts of their own, whose types
+         may have the names of a vector's types, so the vectors are apart from them. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="../../conformance/contract-model/*/Contract.cs" Link="ContractModel/%(RecursiveDir)Contract.cs" />
+    </ItemGroup>
+
+    <!-- The tests' view models are made by DispatchProxy, whose proxies are in an assembly of this name and implement
+         the internal contracts here. -->
+    <ItemGroup>
+        <InternalsVisibleTo Include="ProxyBuilder" />
+    </ItemGroup>
+
+</Project>
