@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Reflection;
 using System.Text;
 using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -256,62 +258,64 @@ public sealed partial class ContractModelTests
     // and changes the sample in one place. A row that takes a type's only use away gives it another, on the next line,
     // so that the text is in the order its types are reached. The builder holds each such rule and the reader does not,
     // so the reader reads the text, and it writes back as it is.
-    public static TheoryData<string, string, string, string> LeftToTheBuilder => new()
+    public static TheoryData<string, string, string, string, string, string> LeftToTheBuilder => new()
     {
-        { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?" },
-        { ContractRules.MemberNames, "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person" },
-        { ContractRules.MemberNames, "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()" },
-        { ContractRules.MemberNames, "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)" },
-        { ContractRules.NoValueOutsideEvents, "unit as an editable's value", "Title: string", "Title: unit" },
-        { ContractRules.NoValueOutsideEvents, "unit as a field", "{Text: string}", "{Text: unit}" },
-        { ContractRules.NoValueOutsideEvents, "a nullable unit", "{Text: string}", "{Text: unit?}" },
-        { ContractRules.NoValueOutsideEvents, "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?" },
-        { ContractRules.NoValueOutsideEvents, "unit as a state's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 state Person: unit\nstream 1 editable Title: Person" },
-        { ContractRules.NoValueOutsideEvents, "a nullable unit of an events stream", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: unit?\nstream 1 editable Title: Person" },
-        { ContractRules.NoValueOutsideEvents, "a list of unit as an events stream's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: list<unit>\nstream 1 editable Title: Person" },
-        { ContractRules.NoValueOutsideEvents, "unit as a method's value", "member 0 method Save()", "member 0 method Save(value: unit)" },
-        { ContractRules.TypeNames, "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}" },
-        { ContractRules.TypeNames, "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}" },
-        { ContractRules.Unions, "a union with no case", "union {Cat {Name: string}, Dog {}}", "union {}" },
-        { ContractRules.Enums, "an enum with no member", "enum {Calm, Busy}", "enum {}" },
-        { ContractRules.Enums, "two enum members whose names differ in case and underscores", "{Calm, Busy}", "{Calm, C_ALM}" },
-        { ContractRules.FieldNames, "two fields whose names differ in case and underscores", "{Text: string}", "{Text: string, T_EXT: int}" },
-        { ContractRules.FieldNames, "two fields of a case whose names differ in case", "Cat {Name: string}", "Cat {Name: string, name: int}" },
-        { ContractRules.Buildable, "a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}" },
-        { ContractRules.Buildable, "a union that holds a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Bad: Bad}}\ntype Bad = union {Again {Bad: Bad}}" },
-        { ContractRules.Buildable, "a union that holds itself only through a union that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Way: Way, Bad: Bad}}\ntype Way = union {Back {Pet: Pet}, End {}}\ntype Bad = union {Again {Bad: Bad}}" },
-        { ContractRules.Cycles, "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}" },
-        { ContractRules.Cycles, "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}" },
-        { ContractRules.Cycles, "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}" },
-        { ContractRules.Cycles, "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}" },
-        { ContractRules.Cycles, "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}" },
-        { ContractRules.Cycles, "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}" },
-        { ContractRules.Cycles, "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}" },
-        { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}" },
-        { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}" },
-        { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}" },
-        { ContractRules.Rows, "a list of a record that is no row", "= keyed record {", "= record {" },
-        { ContractRules.Rows, "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>" },
-        { ContractRules.Rows, "a row with no key", "{Key: string, Tags", "{Tags" },
-        { ContractRules.Rows, "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags" },
-        { ContractRules.Rows, "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}" },
-        { ContractRules.Rows, "a row with a field named Id", "Tags: list<string?>?", "I_D: string" },
-        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?" },
-        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?" },
-        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?" },
-        { ContractRules.Rows, "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags" },
-        { ContractRules.Rows, "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags" },
-        { ContractRules.Rows, "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}" },
-        { ContractRules.CaseNames, "a case with its union's name", "Cat {Name: string}", "P_ET {Name: string}" },
-        { ContractRules.CaseNames, "two cases whose names differ in case and underscores", "Dog {}", "C_AT {}" },
-        { ContractRules.CaseNames, "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}" },
+        { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?", "IOahuKeyedList<Row> Rows", "IOahuKeyedList<Row?> Rows" },
+        { ContractRules.MemberNames, "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person", "IOahuState<Person> Person { get; }", "IOahuState<Person> R_OWS { get; }" },
+        { ContractRules.MemberNames, "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()", "void Save();", "void TITLE();" },
+        { ContractRules.MemberNames, "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)", "void Find(Query query);", "void SAVE(Query query);" },
+        { ContractRules.NoValueOutsideEvents, "unit as an editable's value", "Title: string", "Title: unit", "IOahuEditable<string> Title", "IOahuEditable<OahuUnit> Title" },
+        { ContractRules.NoValueOutsideEvents, "unit as a field", "{Text: string}", "{Text: unit}", "public sealed record Query(string Text);", "public sealed record Query(OahuUnit Text);" },
+        { ContractRules.NoValueOutsideEvents, "a nullable unit", "{Text: string}", "{Text: unit?}", "public sealed record Query(string Text);", "public sealed record Query(OahuUnit? Text);" },
+        { ContractRules.NoValueOutsideEvents, "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?", "OahuList<string?>? Tags", "OahuList<OahuUnit>? Tags" },
+        { ContractRules.NoValueOutsideEvents, "unit as a state's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 state Person: unit\nstream 1 editable Title: Person", "IOahuState<Person> Person { get; }\n    void Save();\n    IOahuEditable<string> Title { get; }", "IOahuState<OahuUnit> Person { get; }\n    void Save();\n    IOahuEditable<Person> Title { get; }" },
+        { ContractRules.NoValueOutsideEvents, "a nullable unit of an events stream", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: unit?\nstream 1 editable Title: Person", "IOahuState<Person> Person { get; }\n    void Save();\n    IOahuEditable<string> Title { get; }", "IOahuEvents<OahuUnit?> Person { get; }\n    void Save();\n    IOahuEditable<Person> Title { get; }" },
+        { ContractRules.NoValueOutsideEvents, "a list of unit as an events stream's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: list<unit>\nstream 1 editable Title: Person", "IOahuState<Person> Person { get; }\n    void Save();\n    IOahuEditable<string> Title { get; }", "IOahuEvents<OahuList<OahuUnit>> Person { get; }\n    void Save();\n    IOahuEditable<Person> Title { get; }" },
+        { ContractRules.NoValueOutsideEvents, "unit as a method's value", "member 0 method Save()", "member 0 method Save(value: unit)", "void Save();", "void Save(OahuUnit value);" },
+        { ContractRules.TypeNames, "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Q_UERY More);\n\npublic enum Q_UERY { A }" },
+        { ContractRules.TypeNames, "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}", "public sealed record Query(string Text);", "public sealed record Query(string Text, S_creen More);\n\npublic enum S_creen { A }" },
+        { ContractRules.Unions, "a union with no case", "union {Cat {Name: string}, Dog {}}", "union {}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n}" },
+        { ContractRules.Enums, "an enum with no member", "enum {Calm, Busy}", "enum {}", "public enum Mood { Calm, Busy }", "public enum Mood { }" },
+        { ContractRules.Enums, "two enum members whose names differ in case and underscores", "{Calm, Busy}", "{Calm, C_ALM}", "{ Calm, Busy }", "{ Calm, C_ALM }" },
+        { ContractRules.FieldNames, "two fields whose names differ in case and underscores", "{Text: string}", "{Text: string, T_EXT: int}", "public sealed record Query(string Text);", "public sealed record Query(string Text, int T_EXT);" },
+        { ContractRules.FieldNames, "two fields of a case whose names differ in case", "Cat {Name: string}", "Cat {Name: string, name: int}", "record Cat(string Name)", "record Cat(string Name, int name)" },
+        { ContractRules.Buildable, "a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n    public sealed record Cat(string Name, Pet Next) : Pet;\n}" },
+        { ContractRules.Buildable, "a union that holds a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Bad: Bad}}\ntype Bad = union {Again {Bad: Bad}}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n    public sealed record Cat(Bad Bad) : Pet;\n}\n\npublic abstract record Bad\n{\n    public sealed record Again(Bad Bad) : Bad;\n}" },
+        { ContractRules.Buildable, "a union that holds itself only through a union that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Way: Way, Bad: Bad}}\ntype Way = union {Back {Pet: Pet}, End {}}\ntype Bad = union {Again {Bad: Bad}}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n    public sealed record Cat(Way Way, Bad Bad) : Pet;\n}\n\npublic abstract record Way\n{\n    public sealed record Back(Pet Pet) : Way;\n    public sealed record End : Way;\n}\n\npublic abstract record Bad\n{\n    public sealed record Again(Bad Bad) : Bad;\n}" },
+        { ContractRules.Cycles, "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Query Next);" },
+        { ContractRules.Cycles, "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Note Next);\n\npublic sealed record Note(Mark Next);\n\npublic sealed record Mark(Query Back);" },
+        { ContractRules.Cycles, "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Note Next);\n\npublic sealed record Note(Mark Next);\n\npublic sealed record Mark(Note Back);" },
+        { ContractRules.Cycles, "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Cee Cee, Ex Ex);\n\npublic sealed record Cee(Loop Loop);\n\npublic readonly record struct Loop(Loop Again);\n\npublic sealed record Ex(Cee Cee);" },
+        { ContractRules.Cycles, "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Note Next);\n\npublic sealed record Note(Query Back);" },
+        { ContractRules.Cycles, "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Loop Loop);\n\npublic readonly record struct Loop(Loop Again);" },
+        { ContractRules.Cycles, "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog(Loop Loop) : Pet;\n}\n\npublic readonly record struct Loop(Loop Again);" },
+        { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark;" },
+        { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<OahuList<Mark>?> Marks);\n\npublic sealed record Mark;" },
+        { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark(Middle Middle, Blank Other);\n\npublic sealed record Middle(Blank Blank);\n\npublic sealed record Blank;" },
+        { ContractRules.Rows, "a list of a record that is no row", "= keyed record {", "= record {", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string Key, OahuList<string?>? Tags);" },
+        { ContractRules.Rows, "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>", "IOahuKeyedList<Row> Rows", "IOahuKeyedList<OahuList<Row>> Rows" },
+        { ContractRules.Rows, "a row with no key", "{Key: string, Tags", "{Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(OahuList<string?>? Tags) : IOahuKeyed;" },
+        { ContractRules.Rows, "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string? Key, OahuList<string?>? Tags) : IOahuKeyed;" },
+        { ContractRules.Rows, "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public abstract record Row : IOahuKeyed\n{\n    public sealed record A(string Key) : Row;\n    public sealed record B(int Tags) : Row;\n}" },
+        { ContractRules.Rows, "a row with a field named Id", "Tags: list<string?>?", "I_D: string", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string Key, string I_D) : IOahuKeyed;" },
+        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Pet> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<Mood> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?", "IOahuKeyedList<Row> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<string?> Note { get; }", "IOahuKeyedList<string> Rows { get; }\n    void Find(Query query);\n    IOahuEditable<Row?> Note { get; }" },
+        { ContractRules.Rows, "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(int Key, OahuList<string?>? Tags) : IOahuKeyed;" },
+        { ContractRules.Rows, "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public sealed record Row(string K_EY, OahuList<string?>? Tags) : IOahuKeyed;" },
+        { ContractRules.Rows, "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public abstract record Row(string Key) : IOahuKeyed\n{\n    public sealed record A(string Key) : Row(Key);\n    public sealed record B(string Key, int id) : Row(Key);\n}" },
+        { ContractRules.CaseNames, "a case with its union's name", "Cat {Name: string}", "P_ET {Name: string}", "record Cat(string Name) : Pet;", "record P_ET(string Name) : Pet;" },
+        { ContractRules.CaseNames, "two cases whose names differ in case and underscores", "Dog {}", "C_AT {}", "record Dog : Pet;", "record C_AT : Pet;" },
+        { ContractRules.CaseNames, "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}", "public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;", "public abstract record Row(string Key) : IOahuKeyed\n{\n    public sealed record K_EY(string Key) : Row(Key);\n    public sealed record Card(string Key) : Row(Key);\n}" },
     };
 
     [Theory]
     [MemberData(nameof(LeftToTheBuilder))]
-    public void A_text_that_breaks_a_rule_the_builder_holds_is_read_and_writes_back(string rule, string what, string from, string to)
+    public void A_text_that_breaks_a_rule_the_builder_holds_is_read_and_writes_back(
+        string rule, string what, string from, string to, string sourceFrom, string sourceTo)
     {
         Assert.NotEmpty(rule);
+        _ = (sourceFrom, sourceTo); // The row's change to the sample as C#, checked by the twin theory below.
         Assert.NotEmpty(what);
         Assert.Contains(from, Sample, StringComparison.Ordinal);
         var index = Sample.IndexOf(from, StringComparison.Ordinal);
@@ -321,6 +325,90 @@ public sealed partial class ContractModelTests
 
         Assert.Null(problem);
         Assert.Equal(text, model!.Signature);
+    }
+
+    // The sample as C#: a contract whose model the builder writes as the sample's text, character for character. Each
+    // row of LeftToTheBuilder changes it in one place, as the row changes the text, so each pair is one edit from a
+    // contract with no problem.
+    private const string SampleSource = """
+        using AdamE.Oahu;
+
+        namespace Twin;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Person> Person { get; }
+            void Save();
+            IOahuEditable<string> Title { get; }
+            IOahuKeyedList<Row> Rows { get; }
+            void Find(Query query);
+            IOahuEditable<string?> Note { get; }
+        }
+
+        public sealed record Person(string First, Mood Mood, Pet? Pet);
+
+        public enum Mood { Calm, Busy }
+
+        public abstract record Pet
+        {
+            public sealed record Cat(string Name) : Pet;
+            public sealed record Dog : Pet;
+        }
+
+        public sealed record Row(string Key, OahuList<string?>? Tags) : IOahuKeyed;
+
+        public sealed record Query(string Text);
+        """;
+
+    [Fact]
+    public void The_sample_as_CSharp_is_a_contract_whose_signature_is_the_sample()
+    {
+        var (model, problems) = Build(Compile(SampleSource), "Twin.IScreen");
+
+        Assert.Empty(problems.Select(problem => problem.Message));
+        Assert.Equal(Sample, model!.Signature);
+    }
+
+    // The builder holds each rule a row of LeftToTheBuilder leaves to it: the row's change to the sample as C# is a
+    // contract the builder refuses with that rule, and with no other. So a row is not left to the builder under another
+    // rule's ID, or one the builder never gives it.
+    [Theory]
+    [MemberData(nameof(LeftToTheBuilder))]
+    public void The_builder_refuses_the_CSharp_twin_of_each_text_left_to_it_with_its_rule(
+        string rule, string what, string from, string to, string sourceFrom, string sourceTo)
+    {
+        Assert.NotEmpty(what);
+        OnceIn(Sample, from, "the sample");
+        _ = to; // The row's change to the text, read back by the theory above.
+        var at = OnceIn(SampleSource, sourceFrom, "the sample as C#");
+
+        var (model, problems) = BuiltFrom(SampleSource.Remove(at, sourceFrom.Length).Insert(at, sourceTo));
+
+        Assert.Null(model);
+        Assert.Equal([rule], problems.Select(problem => problem.Rule).Distinct());
+    }
+
+    // Where a row's part is in a whole that holds it exactly once, so that the row names one place to change. An empty
+    // part is in every place, so it is never in one place only.
+    private static int OnceIn(string whole, string part, string wholeName)
+    {
+        var at = whole.IndexOf(part, StringComparison.Ordinal);
+        Assert.True(at >= 0 && whole.IndexOf(part, at + 1, StringComparison.Ordinal) < 0,
+            $"\"{part}\" is not in {wholeName} exactly once.");
+        return at;
+    }
+
+    // The builder's model and problems for the contract in a source, which may not compile: the builder reads source
+    // the compiler refuses, as an editor hands it, and checks for itself what the compiler would.
+    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) BuiltFrom(string source)
+    {
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source, cancellationToken: TestContext.Current.CancellationToken)],
+            References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        return Build(compilation, "Twin.IScreen");
     }
 
     // What is a signature, near a text that breaks a rule the builder holds: each row changes the sample in one place,
