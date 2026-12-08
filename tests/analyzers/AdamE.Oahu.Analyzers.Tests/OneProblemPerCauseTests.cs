@@ -46,6 +46,9 @@ public sealed class OneProblemPerCauseTests
         new("a union deriving from a type that does not exist",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape : Missing\n{\n    public sealed record Circle(int N) : Shape;\n}", ["CS0246"], None, null),
+        new("a union whose only type that derives from it is a class",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape\n{\n    public sealed class End : Shape { }\n}", ["CS8865"], None, null),
         new("a case implementing an interface that does not exist",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape\n{\n    public sealed record Circle(int N) : Shape, IMissing;\n}", ["CS0246"], None, null),
@@ -612,6 +615,8 @@ public sealed class OneProblemPerCauseTests
             "public enum Mode { A, A }", ["OAHU032 Value"]),
         ("a field with no name", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int );", ["OAHU040 Value"]),
+        ("a union whose only type that derives from it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape { public sealed class End : Shape { } }", ["OAHU030 Value"]),
     ];
 
     public static TheoryData<string> DeclaredInAProjectThatDoesNotCompile => new(NotCompiled.Select(row => row.What));

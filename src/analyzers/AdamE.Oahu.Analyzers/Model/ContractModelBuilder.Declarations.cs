@@ -149,8 +149,10 @@ internal sealed partial class ContractModelBuilder
         }
 
         // A union whose only cases are generic has cases, each refused as generic. Only the cases that are read are
-        // checked.
-        if (!ContractValues.UnionCases(union).Any())
+        // checked. Any other nested type that derives from the union is no record, so no case, and is the compiler's
+        // CS8865 where it is declared: the union is then not known to have no case, as its author meant one.
+        if (!ContractValues.UnionCases(union).Any() && !union.GetTypeMembers().Any(nested =>
+                SymbolEqualityComparer.Default.Equals(nested.BaseType, union) && LeaveToCompiler(nested)))
         {
             Problem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
