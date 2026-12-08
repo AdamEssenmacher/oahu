@@ -515,13 +515,17 @@ public sealed class OneProblemPerCauseTests
             "public abstract record Shape : IDetail { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", ["OAHU045 Shape"]),
         ("a type nested in a type of an assembly the compilation does not reference", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(Outer.Detail Item);", ["OAHU045 Value"]),
+        ("an interface of a keyed union's case, which may decide the case's key", "[OahuContract] public interface IScreen { IOahuKeyedList<Shape> Shapes { get; } }",
+            "public abstract record Shape(string Key) : IOahuKeyed\n{\n    public sealed record End(string Key) : Shape(Key), IKeyedDetail { public new string Key => base.Key + base.Key; }\n}",
+            ["OAHU045 Shapes"]),
         ("a type used twice, through two streams", "[OahuContract] public interface IScreen\n{\n    IOahuState<Holder> First { get; }\n    IOahuState<Holder> Second { get; }\n}",
             "public sealed record Holder(Detail Item);", ["OAHU045 First"]),
     ];
 
     // The types of the assembly the contract's compilation does not reference.
     private const string DetailTypes =
-        "public sealed record Detail(int N);\npublic interface IDetail { }\npublic static class Outer { public sealed record Detail(int N); }";
+        "public sealed record Detail(int N);\npublic interface IDetail { }\npublic static class Outer { public sealed record Detail(int N); }\n" +
+        "public class DetailClass { }\npublic interface IKeyedDetail : IOahuKeyed { }";
 
     // What no rule reads, of a type that cannot be found: the compiler reports the type, and the contract has its model.
     // An interface is the declaration it is, whatever its type arguments are, and no rule reads them.
@@ -540,6 +544,9 @@ public sealed class OneProblemPerCauseTests
     // generated code calls, the compiler reads: an accessible constructor, what a record derives from.
     private static readonly (string What, string Contract, string Types)[] NotReadReferenced =
     [
+        ("a union's nested class, which is no record and so no case, that derives from a class of Detail's assembly",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); private sealed class Helper : DetailClass { } }"),
         ("a union's nested type that derives from a list of Detail", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }"),
         ("a private constructor that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
@@ -833,6 +840,45 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 Shape"], diagnostics);
         Assert.StartsWith(wording, Assert.Single(analyzed).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
+    // A type behind an extern alias that nothing defines, in a referenced project: Roslyn puts it in an assembly of its
+    // own, which the project does not reference, so the project's own source could not bind it. The project does not
+    // compile, and its own error says why.
+    [Fact]
+    public async Task A_type_behind_an_extern_alias_nothing_defines_in_a_referenced_project_is_told_as_that_project_not_compiling()
+    {
+        var project = CSharpCompilation.Create("Values", [CSharpSyntaxTree.ParseText(
+            "extern alias ghost;\n" + Head + "public sealed record Holder(ghost::Gone Item);", ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        Assert.Contains(project.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS0430");
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            project.ToMetadataReference());
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Gone cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
+    }
+
+    // A compiled assembly's type, which a later version of the assembly it was built against forwards to one the
+    // compilation does not reference: the compiled assembly does not reference that one either, but it compiled, and
+    // the reference the contract's project lacks is the one to add.
+    [Fact]
+    public async Task A_compiled_type_forwarded_to_an_assembly_not_referenced_is_told_as_that_assembly_not_referenced()
+    {
+        var holder = Library("Holder", "public sealed record Holder(Moved Item);", Library("Fwd", "public sealed record Moved(int N);"));
+        var real = Library("Real", "public sealed record Moved(int N);");
+        var forwarding = Library("Fwd", "[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(Moved))]", real);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", holder, forwarding);
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(": Moved is declared in the assembly Real, which the compilation does not reference", message, StringComparison.Ordinal);
     }
 
     // A type behind an extern alias that nothing defines: Roslyn puts it in an assembly of its own, but the compilation's

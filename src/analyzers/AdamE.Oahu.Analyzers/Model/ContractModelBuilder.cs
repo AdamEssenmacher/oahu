@@ -998,8 +998,16 @@ internal sealed partial class ContractModelBuilder
         ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
-    // An interface that cannot be found might extend IOahuKeyed. Each is written by the type or interface that names it.
+    // An interface that cannot be found might extend IOahuKeyed.
     private bool IsKeyed(ITypeSymbol type)
+    {
+        MeetInterfaces(type);
+        return _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
+    }
+
+    // Notes each interface a type implements that cannot be found, for a rule whose verdict depends on which interfaces
+    // it implements. Each is written by the type or interface that names it.
+    private void MeetInterfaces(ITypeSymbol type)
     {
         var writers = new List<ITypeSymbol>();
         for (var at = type; at is not null; at = at.BaseType)
@@ -1009,8 +1017,6 @@ internal sealed partial class ContractModelBuilder
             foreach (var implemented in writer.Interfaces)
                 MeetDeclaration(implemented, type, writer);
         }
-
-        return _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
     }
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.

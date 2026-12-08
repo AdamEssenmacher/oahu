@@ -140,8 +140,9 @@ internal sealed partial class ContractModelBuilder
 
         CheckRecord(union, union: null);
 
-        // A nested type is a case when it derives from the union. One whose base cannot be found may be one.
-        foreach (var nested in union.GetTypeMembers())
+        // A nested record is a case when it derives from the union. One whose base cannot be found may be one. Another
+        // nested type is no case, whatever it derives from.
+        foreach (var nested in ContractValues.CaseCandidates(union))
         {
             if (nested.BaseType is { } nestedBase)
                 MeetDeclaration(nestedBase, nested);
@@ -691,6 +692,9 @@ internal sealed partial class ContractModelBuilder
             // problem: Build keeps one of each rule, symbol and message.
             foreach (var owner in type.IsAbstract ? ReadCases(type).ToArray() : new[] { type })
             {
+                // Which member implements the key depends on the interfaces the row implements. A row's own are read
+                // where it is found to be keyed, and a keyed union's case's are read here.
+                MeetInterfaces(owner);
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
                         Is(property.ContainingType, holder)))

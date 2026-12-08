@@ -49,10 +49,11 @@ internal sealed partial class ContractModelBuilder
 
             // The type may not be found in the source of the project that writes it, which then does not compile, or the
             // assembly it is expected in may be missing, or referenced in a version that does not declare it.
+            var project = writer.ContainingAssembly;
             problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
-                declaring is not null && SymbolEqualityComparer.Default.Equals(declaring, writer.ContainingAssembly)
-                    ? $"{shown} cannot be found in the project {declaring.Name}, which uses it, so what it is cannot be " +
-                      $"read. {declaring.Name} does not compile, and its own errors say why: the type may be a value once " +
+                declaring is not null && NotCompiled(declaring, writer)
+                    ? $"{shown} cannot be found in the project {project.Name}, which uses it, so what it is cannot be " +
+                      $"read. {project.Name} does not compile, and its own errors say why: the type may be a value once " +
                       "it can be read."
                     : declaring is not null && values.References(declaring)
                         ? $"{shown} is not in the assembly {declaring.Name} that the compilation references, so what it is " +
@@ -66,6 +67,16 @@ internal sealed partial class ContractModelBuilder
 
         return (problems.ToImmutable(), names.ToImmutableArray());
     }
+
+    // Whether the project that writes a type could not bind it in its own source. A type its own source cannot find is
+    // in its own assembly. A project expects any other type in an assembly it references, so one in an assembly of a
+    // name it does not reference was never one it expected: Roslyn puts a type behind an extern alias that nothing
+    // defines in an assembly of its own, with a new name each time. Only a project's own source is asked: a compiled
+    // assembly's type forwarded to an assembly it does not reference is still that assembly's.
+    private static bool NotCompiled(IAssemblySymbol declaring, ISymbol writer) =>
+        SymbolEqualityComparer.Default.Equals(declaring, writer.ContainingAssembly) ||
+        (!writer.DeclaringSyntaxReferences.IsEmpty && writer.ContainingAssembly is { } project &&
+            !project.Modules.Any(module => module.ReferencedAssemblies.Any(identity => identity.Name == declaring.Name)));
 
     // The types that cannot be found that a type is or has inside it: as an array's or a pointer's element, in a function
     // pointer's signature, as a type argument, or in a type it is nested in. Of a type that cannot be found, nothing more

@@ -279,8 +279,14 @@ internal sealed class ContractValues
         record.GetMembers("Deconstruct").OfType<IMethodSymbol>()
             .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
+    // The types declared directly inside a union that may be its cases: its records. Only a record derives from a
+    // record, so no other type is one, whatever it derives from.
+    internal static IEnumerable<INamedTypeSymbol> CaseCandidates(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => nested.IsRecord);
+
+    // A union's cases: the candidates that derive from it.
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
-        record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+        CaseCandidates(record).Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
