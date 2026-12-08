@@ -795,17 +795,18 @@ internal sealed partial class ContractModelBuilder
     private void Meet(ITypeSymbol type, ISymbol where)
     {
         foreach (var unfound in UnfoundIn(type))
-            _unfound.Add(new Unfound(unfound, where, Named: true));
+            _unfound.Add(new Unfound(unfound, where, where));
     }
 
     // Notes a type that cannot be found, for a rule whose verdict depends only on which declaration a type is: a
     // stream's, what a method returns, an interface the contract extends, what a record derives from, an interface it
-    // implements, or a union's nested type's base. One that can be found with a type
-    // argument that cannot is still that declaration, and the rule reads no further.
-    private void MeetDeclaration(ITypeSymbol type, ISymbol where)
+    // implements, or a union's nested type's base. One that can be found with a type argument that cannot is still that
+    // declaration, and the rule reads no further. Writer is the declaration that names the type, where it is not the
+    // symbol the rule read: a base's base, or an interface an interface extends.
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null)
     {
         if (type.TypeKind == TypeKind.Error)
-            _unfound.Add(new Unfound(type, where, Named: false));
+            _unfound.Add(new Unfound(type, where, writer ?? where));
     }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
@@ -866,8 +867,9 @@ internal sealed partial class ContractModelBuilder
 
             // What the record derives from decides whether it is a case, and whether it derives from a record. Its base
             // is a record or object, and a record's own base is too, so an error is the last of the chain.
-            for (var at = type.BaseType; at is not null; at = at.BaseType)
-                MeetDeclaration(at, type);
+            // Each base is written by the type that derives from it.
+            for (var (from, at) = (type, type.BaseType); at is not null; (from, at) = (at, at.BaseType))
+                MeetDeclaration(at, type, from);
 
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.
@@ -996,11 +998,18 @@ internal sealed partial class ContractModelBuilder
         ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
-    // An interface that cannot be found might extend IOahuKeyed.
+    // An interface that cannot be found might extend IOahuKeyed. Each is written by the type or interface that names it.
     private bool IsKeyed(ITypeSymbol type)
     {
-        foreach (var implemented in type.AllInterfaces)
-            MeetDeclaration(implemented, type);
+        var writers = new List<ITypeSymbol>();
+        for (var at = type; at is not null; at = at.BaseType)
+            writers.Add(at);
+        foreach (var writer in writers.Concat(type.AllInterfaces))
+        {
+            foreach (var implemented in writer.Interfaces)
+                MeetDeclaration(implemented, type, writer);
+        }
+
         return _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
     }
 

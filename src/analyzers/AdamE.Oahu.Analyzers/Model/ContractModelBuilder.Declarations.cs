@@ -134,6 +134,10 @@ internal sealed partial class ContractModelBuilder
                 "derives from no record.");
         }
 
+        // A union's own parameters are its fields, which each case takes: read whatever cases it has.
+        foreach (var field in _values.PositionalParameters(union, _cancellationToken))
+            Meet(field.Type, field);
+
         CheckRecord(union, union: null);
 
         // A nested type is a case when it derives from the union. One whose base cannot be found may be one.
@@ -370,12 +374,13 @@ internal sealed partial class ContractModelBuilder
 
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. The compiler weighs each accessible constructor that takes as many arguments, so
-        // what each of those takes is read.
+        // itself is reported as that. The compiler may weigh any accessible constructor for that call, as one with an
+        // optional parameter or params, so what each of those takes is read, whatever its arity. One the call could not
+        // bind is read too: which ones it could is the compiler's question, and it is not asked here.
         if (!record.IsAbstract)
         {
             foreach (var constructor in record.InstanceConstructors.Where(constructor =>
-                constructor.Parameters.Length == positional.Length && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+                _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
                 foreach (var input in constructor.Parameters)
                     Meet(input.Type, input);
@@ -547,7 +552,6 @@ internal sealed partial class ContractModelBuilder
     {
         foreach (var parameter in unionPositional)
         {
-            Meet(parameter.Type, parameter);
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
             {
                 Problem(ContractRules.DerivedRecords, @case,

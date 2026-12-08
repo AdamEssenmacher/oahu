@@ -13,29 +13,31 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed partial class ContractModelBuilder
 {
     /// <summary>
-    /// A type that cannot be found, the symbol whose rule read it, and whether that symbol's declaration names the type:
-    /// it is in the symbol's own type, as a stream's, a parameter's or a field's, and not in what a type derives from or
-    /// implements, which may be what another declaration derives from or implements.
+    /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
+    /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
+    /// type inherits, as a base's base or an interface an interface extends.
     /// </summary>
-    private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, bool Named);
+    private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
-    // One the compilation's own source names is the compiler's to report: the compiler binds the name, and says why it
-    // cannot. Such a type is in the compilation's own assembly, wherever it is substituted, or else it is in the type of
-    // a symbol the compilation declares, as one an extern alias names that nothing defines. Any other is in the assembly
-    // a referenced assembly or project expected it in, as a field of a record there whose type is in an assembly the
-    // compilation does not reference: the compiler reports nothing of it here, so it is OAHU045, once for each such
-    // type, at the contract's first use of it. Gives those problems, and the names of the types the compiler reports.
+    // One written by a declaration the compilation declares is the compiler's to report: the compiler binds the name,
+    // and says why it cannot, as it does for one behind an extern alias that nothing defines, which Roslyn puts in an
+    // assembly of its own. No rule reads where the compilation's own type reaches a referenced declaration, as a generic
+    // record's fields or an interface's type arguments, so a type in the compilation's own assembly is always written
+    // by one it declares. Any other is written by a referenced assembly or project, as a field of a record there whose
+    // type is in an assembly the compilation does not reference: the compiler reports nothing of it here, so it is
+    // OAHU045, once for each such type, at the contract's first use of it, in words about what writes it. Gives those
+    // problems, and the names of the types the compiler reports.
     private (ImmutableArray<ModelProblem> Problems, ImmutableArray<string> Unfound) Unknown(ContractValues values)
     {
         var problems = ImmutableArray.CreateBuilder<ModelProblem>();
         var names = new List<string>();
         var given = new HashSet<(string, string?)>();
-        foreach (var (type, where, named) in _unfound)
+        foreach (var (type, where, writer) in _unfound)
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
-            if (values.Declares(type) || (named && values.Declares(where)))
+            if (values.Declares(writer))
             {
                 if (!names.Contains(shown))
                     names.Add(shown);
@@ -45,10 +47,10 @@ internal sealed partial class ContractModelBuilder
             if (!given.Add((shown, declaring?.Identity.ToString())))
                 continue;
 
-            // The type may not be found in the source of the project that uses it, which then does not compile, or the
+            // The type may not be found in the source of the project that writes it, which then does not compile, or the
             // assembly it is expected in may be missing, or referenced in a version that does not declare it.
             problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
-                declaring is not null && SymbolEqualityComparer.Default.Equals(declaring, where.ContainingAssembly)
+                declaring is not null && SymbolEqualityComparer.Default.Equals(declaring, writer.ContainingAssembly)
                     ? $"{shown} cannot be found in the project {declaring.Name}, which uses it, so what it is cannot be " +
                       $"read. {declaring.Name} does not compile, and its own errors say why: the type may be a value once " +
                       "it can be read."

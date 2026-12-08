@@ -498,8 +498,19 @@ public sealed class OneProblemPerCauseTests
             "public sealed record Holder(Detail[] Items);", ["OAHU045 Value"]),
         ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int N) { public Holder(Detail item) : this(item.N) { } }", ["OAHU045 Value"]),
+        ("a constructor's parameter, beside one that is optional", "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            "public sealed record Holder(int N) { public Holder(Detail item, string label = \"\") : this(item.N) { } }", ["OAHU045 value"]),
+        ("a parameter of a constructor of another arity, which the call that builds the record does not bind",
+            "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { public Holder(Detail item, string label) : this(item.N) { } }", ["OAHU045 Value"]),
+        ("a union's own field, in a union with no case", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(Detail Center);", ["OAHU045 Shape"]),
+        ("a union's own field, in a union whose only case is generic", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(Detail Center) { public sealed record Round<T>(Detail Center) : Shape(Center); }", ["OAHU045 Shape"]),
         ("an interface that an interface a record implements extends", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public interface IFace : IDetail { }\npublic sealed record Holder(int N) : IFace;", ["OAHU045 Value"]),
+        ("an interface a record's base implements", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public abstract record Base(int N) : IDetail;\npublic sealed record Holder(int N) : Base(N);", ["OAHU045 Value"]),
         ("an interface a union implements, which its cases inherit", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape : IDetail { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", ["OAHU045 Shape"]),
         ("a type nested in a type of an assembly the compilation does not reference", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
@@ -526,15 +537,13 @@ public sealed class OneProblemPerCauseTests
 
     // What no rule reads, of a referenced assembly's types built against Detail's, which the contract's compilation does
     // not reference: the contract gets its exporter, which compiles, as it would if nothing read Detail at all. What
-    // generated code calls, the compiler reads: a constructor of the fields' arity, what a record derives from.
+    // generated code calls, the compiler reads: an accessible constructor, what a record derives from.
     private static readonly (string What, string Contract, string Types)[] NotReadReferenced =
     [
         ("a union's nested type that derives from a list of Detail", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }"),
         ("a private constructor that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int N) { private Holder(Detail item) : this(item.N) { } }"),
-        ("a constructor of another arity that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public sealed record Holder(int N) { public Holder(Detail item, string label) : this(item.N) { } }"),
         ("a field of the record a value is nested in", "[OahuContract] public interface IScreen { IOahuState<Outer.Holder> Value { get; } }",
             "public sealed record Outer(Detail Item) { public sealed record Holder(int N); }"),
         ("a property with a body", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
@@ -797,23 +806,54 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains(": Missing cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
     }
 
-    // An interface a local record implements, which extends one that cannot be found: the referenced interface writes
-    // the type, so the compiler does not report it here, and it is one OAHU045 at the record that uses the interface.
+    // An interface a local record implements, which extends one that cannot be found, or a record a local record derives
+    // from, whose base cannot be found: the referenced declaration writes the type, so the compiler does not report it
+    // here, and it is one OAHU045 at the record that uses it, in words about the declaration that writes it.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task An_interface_a_referenced_interface_extends_is_one_problem_at_the_record_that_implements_it(bool compiled)
+    [InlineData(true, "public interface ITag : IDetail { }", "public sealed record Shape(int X) : ITag;",
+        "IDetail is declared in the assembly Detail, which the compilation does not reference")]
+    [InlineData(false, "public interface ITag : IMissing { }", "public sealed record Shape(int X) : ITag;",
+        "IMissing cannot be found in the project Tags, which uses it")]
+    [InlineData(true, "public abstract record Base(int N) : Detail(N);", "public sealed record Shape(int X) : Base(X);",
+        "Detail is declared in the assembly Detail, which the compilation does not reference")]
+    [InlineData(false, "public abstract record Base : MissingBase;", "public sealed record Shape(int X) : Base;",
+        "MissingBase cannot be found in the project Tags, which uses it")]
+    public async Task What_a_referenced_declaration_inherits_is_one_problem_at_the_record_that_uses_it_told_by_what_writes_it(
+        bool compiled, string tags, string shape, string wording)
     {
-        var tags = compiled
-            ? Library("Tags", "public interface ITag : IDetail { }", Library("Detail", DetailTypes))
-            : Project("Tags", "public interface ITag : IMissing { }", allowErrors: true);
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
-            "public sealed record Shape(int X) : ITag;", tags);
+        var reference = compiled
+            ? Library("Tags", tags, Library("Detail", DetailTypes.Replace("sealed record Detail(int N)", "record Detail(int N)", StringComparison.Ordinal)))
+            : Project("Tags", tags, allowErrors: true);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" + shape, reference);
         var errors = Errors(compilation);
+        var analyzed = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
         var diagnostics = await Diagnostics(compilation);
 
         Assert.Equal(["OAHU045 Shape"], diagnostics);
+        Assert.StartsWith(wording, Assert.Single(analyzed).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
+    // A type behind an extern alias that nothing defines: Roslyn puts it in an assembly of its own, but the compilation's
+    // own source writes it, and the compiler reports it there, wherever a rule reads it: a stream's type, a method's
+    // return type, an interface a contract extends, a record's base, an interface it implements, a union's nested type's
+    // base, and a field.
+    [Theory]
+    [InlineData("[OahuContract] public interface IScreen { ghost::Gone Value { get; } }")]
+    [InlineData("[OahuContract] public interface IScreen { ghost::Gone Make(); }")]
+    [InlineData("[OahuContract] public interface IScreen : ghost::IGone { IOahuState<int> Value { get; } }")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : ghost::Gone;")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : ghost::IGone;")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
+        "public abstract record Shape { public sealed record A(int N) : Shape; public sealed class Helper : ghost::Gone { } }")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(ghost::Gone Item);")]
+    public async Task A_type_behind_an_extern_alias_nothing_defines_is_the_compilers_where_it_is_written(string source)
+    {
+        var compilation = Compile("extern alias ghost;\n" + Head + source);
+
+        Assert.Contains("CS0430", Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
     }
 
     // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.
