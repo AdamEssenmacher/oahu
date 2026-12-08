@@ -260,7 +260,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var modelled = new List<INamedTypeSymbol>();
         foreach (var contract in contracts)
         {
-            var (model, problems, types, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             if (model is not null)
                 modelled.Add(contract);

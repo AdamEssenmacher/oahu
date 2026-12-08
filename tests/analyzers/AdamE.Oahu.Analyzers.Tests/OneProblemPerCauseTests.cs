@@ -361,7 +361,7 @@ public sealed class OneProblemPerCauseTests
         new("a case's list of a type that does not exist, where its union takes no list",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(string Labels)\n{\n    public sealed record More(OahuList<Missing> Labels) : Shape(Labels);\n}",
-            ["CS0246", "CS1503", "CS8866"], ["OAHU027 More"], null),
+            ["CS0246", "CS1503", "CS8866"], None, null),
         new("a method and one of its name with a variable argument list",
             "[OahuContract] public interface IScreen\n{\n    void Save();\n    void Save(__arglist);\n}", null,
             None, ["OAHU015 Save", "OAHU018 Save"], null),
@@ -374,11 +374,11 @@ public sealed class OneProblemPerCauseTests
         new("a case's parameter of a type in another constructed type, where the known part differs",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public static class Outer<T> { public sealed record Field<U>(U V); }\npublic abstract record Shape(Outer<int>.Field<string> Item)\n{\n    public sealed record More(Outer<long>.Field<Missing> Item) : Shape(Item);\n}",
-            ["CS0246", "CS1503", "CS8866"], ["OAHU023 Field", "OAHU027 More"], null),
+            ["CS0246", "CS1503", "CS8866"], None, null),
         new("a case's parameter of a type that does not exist, in its containing type",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public static class Outer<T> { public sealed record Field(int N); }\npublic abstract record Shape(Outer<int>.Field Item)\n{\n    public sealed record More(Outer<Missing>.Field Item) : Shape(Item);\n}",
-            ["CS0246", "CS1503", "CS8866"], ["OAHU023 Field"], null),
+            ["CS0246", "CS1503", "CS8866"], None, null),
         new("a case without its union's optional field, passing the other",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Size, int Circle = 0)\n{\n    public sealed record Round(int Size) : Shape(Size);\n}",
@@ -416,17 +416,47 @@ public sealed class OneProblemPerCauseTests
             ["CS0246"], None, null),
         new("a stream beside a method that returns a type that does not exist, of its name",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<int> Count { get; }\n    Missing count();\n}", null,
-            ["CS0246"], ["OAHU018 count"], null),
+            ["CS0246"], None, null),
         new("an editable of a value that does not exist, beside a method of its name",
             "[OahuContract] public interface IScreen\n{\n    IOahuEditable<Missing> Count { get; }\n    void count();\n}", null,
-            ["CS0246"], ["OAHU018 count"], null),
+            ["CS0246"], None, null),
         new("a stream of a type that does not exist, with a body",
             "[OahuContract] public interface IScreen { Missing<int> Value { get => default!; } }", null,
-            ["CS0246"], ["OAHU010 Value"], null),
+            ["CS0246"], None, null),
+    ];
+
+    // A type that cannot be found makes its contract unknown as a whole: no rule reads the contract, whatever else is
+    // wrong with it, until the type can be read. Each is a place the review found where a check read past it.
+    private static readonly Row[] WholeContract =
+    [
+        new("a row that implements a known interface of a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }",
+            "public interface ITag<T> { }\npublic sealed record Row(string Key) : ITag<Missing>;",
+            ["CS0246", "CS0311"], None, null),
+        new("a case's array of a type that does not exist, where its union's is of int",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int[] X)\n{\n    public sealed record One(Missing[] X) : Shape(X);\n}",
+            ["CS0246", "CS1503", "CS8866"], None, null),
+        new("a union whose only nested record derives from a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N)\n{\n    public sealed record Square(int N) : Shap(N);\n}",
+            ["CS0246", "CS1729"], None, null),
+        new("a union whose only case holds it, beside a nested record that derives from a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N)\n{\n    public sealed record Loop(int N, Shape Inner) : Shape(N);\n    public sealed record Square(int N) : Shap(N);\n}",
+            ["CS0246", "CS1729"], None, null),
+        new("a union with a case, beside a nested record that derives from a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N)\n{\n    public sealed record Round(int N) : Shape(N);\n    public sealed record Square(int N) : Shap(N);\n}",
+            ["CS0246", "CS1729"], None, null),
+        new("a union with a case, beside a nested record of the case's name that derives from a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N)\n{\n    public sealed record Round(int N) : Shape(N);\n    public sealed record round(int N) : Shap(N);\n}",
+            ["CS0246", "CS1729"], None, null),
     ];
 
     private static readonly Row[] Rows =
-        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed, .. Reviewed];
+        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed, .. Reviewed, .. WholeContract];
 
     // A type whose assembly the compilation does not reference is no error of the compiler's where only a referenced
     // assembly has it, so the analyzer reports it, OAHU045, at the use in source: the model is never withheld with
@@ -448,6 +478,16 @@ public sealed class OneProblemPerCauseTests
             "public sealed record Holder(int N) : IComparable<Detail> { public int CompareTo(Detail? other) => 0; }", ["OAHU045 Value"]),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(Detail Center) { public sealed record Circle(Detail Center, int Size) : Shape(Center); }", ["OAHU045 Shape"]),
+        ("an array's element", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(Detail[] Items);", ["OAHU045 Value"]),
+        ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { public Holder(Detail item) : this(item.N) { } }", ["OAHU045 Value"]),
+        ("an interface that an interface a record implements extends", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public interface IFace : IComparable<Detail> { }\npublic sealed record Holder(int N) : IFace { public int CompareTo(Detail? other) => 0; }", ["OAHU045 Value"]),
+        ("an interface a union implements, which its cases inherit", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public interface ITag<T> { }\npublic abstract record Shape : ITag<Detail> { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", ["OAHU045 Shape"]),
+        ("a type used twice, through two streams", "[OahuContract] public interface IScreen\n{\n    IOahuState<Holder> First { get; }\n    IOahuState<Holder> Second { get; }\n}",
+            "public sealed record Holder(Detail Item);", ["OAHU045 First"]),
     ];
 
     public static TheoryData<string> InSource => new(Rows.Select(row => row.What));
@@ -628,6 +668,25 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(": Missing cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
+    }
+
+    // An interface a local record implements, which extends one that cannot be found: the referenced interface writes
+    // the type, so the compiler does not report it here, and it is one OAHU045 at the record that uses the interface.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_interface_a_referenced_interface_extends_is_one_problem_at_the_record_that_implements_it(bool compiled)
+    {
+        var tags = compiled
+            ? Library("Tags", "public interface ITag : IComparable<Detail> { }", Library("Detail", "public sealed record Detail(int N);"))
+            : Project("Tags", "public interface ITag : IMissing { }", allowErrors: true);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
+            "public sealed record Shape(int X) : ITag;", tags);
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
+
+        Assert.Equal(["OAHU045 Shape"], diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
     }
 
     // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.

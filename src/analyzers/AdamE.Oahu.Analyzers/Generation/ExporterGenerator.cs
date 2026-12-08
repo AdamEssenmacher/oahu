@@ -72,7 +72,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// Reads a contract's model, its problems, the types it uses and whether it reaches something unknown, as
     /// <see cref="ContractModelBuilder.BuildWithTypes"/> does.
     /// </summary>
-    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types, bool Unknown) Builder(
+    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types, bool Unknown, ImmutableArray<string> Unfound) Builder(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation);
 
     /// <inheritdoc />
@@ -156,7 +156,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract))
                 return null;
 
-            var (model, problems, types, unknown) = _build(contract, values, cancellation);
+            var (model, problems, types, unknown, _) = _build(contract, values, cancellation);
             return new ContractReading(
                 MetadataName(contract),
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),

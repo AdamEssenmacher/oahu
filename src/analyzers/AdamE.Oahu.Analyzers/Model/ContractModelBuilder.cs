@@ -106,9 +106,13 @@ internal sealed partial class ContractModelBuilder
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
-    // Whether the contract reaches something unknown, as Unknown says. Then there is no model, though there may be no
-    // problem: the compiler, or another rule, reports why.
+    // Whether the contract leaves something to the compiler, as LeaveToCompiler says, or the rules met a type that
+    // cannot be found, which the closure gives none. Then there is no model, though there may be no problem: the
+    // compiler reports why.
     private bool _unknown;
+
+    // Whether the rules met a type that cannot be found, as Meet says.
+    private bool _met;
 
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
@@ -128,18 +132,20 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var (model, problems, _, _) = BuildWithTypes(contract, values, cancellationToken);
+        var (model, problems, _, _, _) = BuildWithTypes(contract, values, cancellationToken);
         return (model, problems);
     }
 
     /// <summary>
     /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
     /// declares beside its native model, each with the contract's own stream or parameter through which it is first
-    /// reached. What compares the contracts of a compilation with each other asks for these. Unknown tells whether the
-    /// contract reaches something unknown, which leaves it no model: with no problem, the compiler's errors give the
-    /// cause, and nothing of the analyzer's does.
+    /// reached. What compares the contracts of a compilation with each other asks for these: a contract whose closure
+    /// holds a type that cannot be found uses none, as no rule reads it. Unknown tells whether the contract has no model
+    /// for what the compiler reports: with no problem, the compiler's errors give the cause, and nothing of the
+    /// analyzer's does. Unfound names the types of the closure that cannot be found and that the compiler reports, each
+    /// once, in the order they are reached.
     /// </summary>
-    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, bool Unknown) BuildWithTypes(
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, bool Unknown, ImmutableArray<string> Unfound) BuildWithTypes(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
@@ -150,13 +156,33 @@ internal sealed partial class ContractModelBuilder
                 nameof(contract));
         }
 
+        var unfound = ClosureWalk.Of(contract, values, cancellationToken);
+        if (unfound.Count > 0)
+        {
+            var (problems, names) = Unknown(unfound, values);
+            return (null, problems, ImmutableArray<TypeUse>.Empty, true, names);
+        }
+
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
         return builder._problems.Count == 0 && !builder._unknown
-            ? (model, ImmutableArray<ModelProblem>.Empty, types, false)
-            : (null, Once(builder._problems), types, builder._unknown);
+            ? (model, ImmutableArray<ModelProblem>.Empty, types, false, ImmutableArray<string>.Empty)
+            : (null, Once(builder._problems), types, builder._unknown, ImmutableArray<string>.Empty);
+    }
+
+    /// <summary>
+    /// Whether the contract's closure holds a type that cannot be found, and whether the rules, made to read the contract
+    /// all the same, meet one. They meet one only where the closure holds one: the closure gives each such type first,
+    /// and then no rule reads the contract. For the test that holds the closure to that.
+    /// </summary>
+    internal static (bool Unfound, bool Met) ReadUnfound(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
+    {
+        var unfound = ClosureWalk.Of(contract, values, cancellationToken).Count > 0;
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        builder.Read(contract);
+        return (unfound, builder._met);
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
@@ -169,22 +195,19 @@ internal sealed partial class ContractModelBuilder
     //
     // A refused type, one that is not a value, is unknown as a whole: nothing in its declaration is read. A refused
     // member, name, annotation or key is unknown only to the checks that read it. Here:
+    // - A type that cannot be found makes its whole contract unknown (ClosureWalk): no rule reads the contract, and it is
+    //   OAHU045 where the compiler does not report it, as Unknown says. So no rule here meets such a type.
     // - A type that is refused as a value is not read further: Value and Named return null, and a generic record or
     //   union is refused before its fields are read. A union's generic case is refused, once, whether reached through
     //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
     //   the rows and the case checks. The graph takes it as a case with no fields, which ends its union (Parts).
-    // - What the compiler certainly reports is left to it in three places only, each through LeaveToCompiler, which asks
-    //   whether the compilation declares the symbol, as ModelProblem.Place does: is it in the compilation's own assembly?
-    //   There, an error type, an empty name and a token's empty name are the compiler's. Anywhere else, as in a
-    //   referenced project that does not compile or a file linked into one, each is the analyzer's, reported at the use.
-    // - IsUnknown is true of an error type and of a type parameter. An error type the compiler checks is its own, and
-    //   any other is OAHU045, at each use (Unknown). A type parameter is refused by OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is
-    //   declared. Nothing else reads either: not a value's rules, OAHU008, OAHU012, OAHU013's count, a parameter's name,
-    //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A property of
-    //   an unknown type may not be a stream, so no rule of names reads it, alone or beside the other members (ReadStream);
-    //   it still keeps the rules of every member (CheckMember). What a record, a union or a case derives from or
-    //   implements, and a union's own positional parameters, are read by ReadShape, and no rule reads them: when any is
-    //   unknown, whether the type is keyed is too, and OAHU037 does not ask it of a keyed list's row (UnknownBase).
+    // - A type parameter is refused by OAHU017 or OAHU004, where the generic method or contract is declared, the only
+    //   places one can be met: a generic record, union or case is refused before it is read. Nothing else reads it: not
+    //   a value's rules, a stream's, OAHU008, a parameter's name or OAHU013's count (IsTypeParameter).
+    // - What the compiler certainly reports is left to it through LeaveToCompiler, which asks whether the compilation
+    //   declares the symbol, as ModelProblem.Place does: is it in the compilation's own assembly? There, an empty name
+    //   and a token's empty name are the compiler's. Anywhere else, as in a referenced project that does not compile or
+    //   a file linked into one, each is the analyzer's, reported at the use.
     // - An empty name is not compared (CheckName, and a token's in ReadMethod). A name declared twice is compared, and
     //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
     //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
@@ -344,6 +367,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var extended in contract.Interfaces)
         {
+            Meet(extended);
             Problem(ContractRules.OneDeclaration, contract,
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
@@ -409,10 +433,10 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
-        // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells,
-        // or may not be a stream at all. So neither its name nor its name beside the other members' is read. What every
-        // member keeps does not depend on the type, and is still read.
-        if (Unknown(property.Type, property))
+        // A type parameter is refused where it is declared, and not judged: neither its name nor its name beside the
+        // other members' is read. What every member keeps does not depend on the type, and is still read.
+        Meet(property.Type);
+        if (IsTypeParameter(property.Type))
         {
             CheckMember(property, "Property");
             return false;
@@ -483,7 +507,7 @@ internal sealed partial class ContractModelBuilder
             var row = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
                 ? wrapped.TypeArguments[0]
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            if (!IsKeyed(row) && !UnknownBase(row))
+            if (!IsKeyed(row))
             {
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
@@ -527,8 +551,12 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
+        Meet(method.ReturnType);
+        foreach (var parameter in method.Parameters)
+            Meet(parameter.Type);
+
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
-        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !Unknown(method.ReturnType, method)))
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !IsTypeParameter(method.ReturnType)))
         {
             Problem(ContractRules.MethodReturns, method,
                 $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
@@ -586,8 +614,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var parameter in values)
         {
-            // A parameter of an unknown type may be a token it misspells, and no rule of names reads a token's name.
-            if (!IsUnknown(parameter.Type))
+            if (!IsTypeParameter(parameter.Type))
                 CheckName(parameter, "Parameter");
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
@@ -599,8 +626,7 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        // A parameter of an unknown type may be a token it misspells, so only the others are counted as values.
-        var known = values.Count(parameter => !IsUnknown(parameter.Type));
+        var known = values.Count(parameter => !IsTypeParameter(parameter.Type));
         if (known > 1)
         {
             Problem(ContractRules.OneValue, method,
@@ -693,7 +719,8 @@ internal sealed partial class ContractModelBuilder
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        if (Unknown(type, where))
+        Meet(type);
+        if (IsTypeParameter(type))
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
@@ -757,39 +784,6 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    // Whether the type of what is read is unknown, as IsUnknown says, and the contract then has no model. An error type
-    // written in the compilation's own source is the compiler's to report. One read from a referenced assembly or
-    // project is not, as a field of a record there whose type is in an assembly the compilation does not reference: the
-    // compiler reports nothing of it here, so it is OAHU045, at each use.
-    private bool Unknown(ITypeSymbol type, ISymbol where)
-    {
-        if (!IsUnknown(type))
-            return false;
-
-        if (type.TypeKind == TypeKind.Error && !LeaveToCompiler(where))
-        {
-            // The type may not be found in the source of the project that uses it, which then does not compile, or the
-            // assembly it is expected in may be missing, or referenced in a version that does not declare it.
-            var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
-            var declaring = type.ContainingAssembly;
-            Problem(ContractRules.ReferencedTypes, where,
-                declaring is not null && SymbolEqualityComparer.Default.Equals(declaring, where.ContainingAssembly)
-                    ? $"{shown} cannot be found in the project {declaring.Name}, which uses it, so what it is cannot be " +
-                      $"read. {declaring.Name} does not compile, and its own errors say why: the type may be a value once " +
-                      "it can be read."
-                    : declaring is not null && _values.References(declaring)
-                        ? $"{shown} is not in the assembly {declaring.Name} that the compilation references, so what it is " +
-                          $"cannot be read. Reference a version of {declaring.Name} that declares it, as the assembly that " +
-                          "uses it was built against: the type may be a value once it can be read."
-                        : $"{shown} is declared in {(declaring is not null ? $"the assembly {declaring.Name}" : "an assembly")}, " +
-                          "which the compilation does not reference, so what it is cannot be read. Reference that assembly " +
-                          "from the contract's project: the type may be a value once it can be read.");
-        }
-
-        _unknown = true;
-        return true;
-    }
-
     // Leaves what is wrong with a symbol to the compiler, which reports it, where the compiler checks the symbol: the
     // contract then has no model, and the compiler's error says why. Every check that defers to the compiler asks here,
     // and one that is told no reports the problem itself.
@@ -802,10 +796,37 @@ internal sealed partial class ContractModelBuilder
         return true;
     }
 
-    // Whether a type is refused by a rule beneath every rule that would read it, so that none of them reads it: an error
-    // type, which the compiler reports where it is written in source and OAHU045 where it is not, or a type parameter,
-    // which only a generic method, contract, value or case declares, and OAHU017, OAHU004 or OAHU023 refuses each.
-    private static bool IsUnknown(ITypeSymbol type) => type.TypeKind is TypeKind.Error or TypeKind.TypeParameter;
+    // Whether a type is a type parameter, which a rule beneath every rule that would read it refuses, so that none of
+    // them reads it: OAHU017 where a generic method declares it, and OAHU004 where a generic contract does.
+    private static bool IsTypeParameter(ITypeSymbol type) => type.TypeKind == TypeKind.TypeParameter;
+
+    // Notes a type the rules read that cannot be found, or has one inside it, which the closure leaves none of: the
+    // contract then has no model, and ReadUnfound tells the test that holds the closure to it.
+    private void Meet(ITypeSymbol type)
+    {
+        if (HasUnfound(type))
+            _met = _unknown = true;
+    }
+
+    // What a record's, a union's or a case's declaration is made of besides its fields, which the rules read: what it
+    // derives from and implements, the parameters of its constructors, and a union's nested types' bases.
+    private void MeetDeclaration(INamedTypeSymbol type)
+    {
+        for (var at = type.BaseType; at is not null; at = at.BaseType)
+            Meet(at);
+        foreach (var implemented in type.AllInterfaces)
+            Meet(implemented);
+        foreach (var parameter in _values.PositionalParameters(type, _cancellationToken).Concat(type.InstanceConstructors.SelectMany(constructor => constructor.Parameters)))
+            Meet(parameter.Type);
+        if (type.IsAbstract)
+        {
+            foreach (var nested in type.GetTypeMembers())
+            {
+                if (nested.BaseType is { } nestedBase)
+                    Meet(nestedBase);
+            }
+        }
+    }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
     private static ValueTypeModel? Nullable(ValueTypeModel? value) => value is null ? null : value with { IsNullable = true };
@@ -895,7 +916,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         if (kind != NamedKind.Enum)
-            ReadShape(type, union: kind == NamedKind.Union);
+            MeetDeclaration(type);
 
         CheckDeclaration(type, kind);
 
@@ -995,52 +1016,6 @@ internal sealed partial class ContractModelBuilder
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
-
-    // What a record's, a union's or a case's declaration is made of besides its fields: what it derives from and
-    // implements, and a union's own positional parameters, which no field reads. Value reads every type a value has, and
-    // this every other type a declaration names, so each unknown one reaches Unknown. Its rules read none of them.
-    private void ReadShape(INamedTypeSymbol type, bool union)
-    {
-        if (type.BaseType is { } baseType)
-            Unknowns(baseType, type);
-
-        foreach (var implemented in type.AllInterfaces)
-            Unknowns(implemented, type);
-
-        // A case that takes a union's parameter with the same type reads it as its own field, and reports it there.
-        if (union)
-        {
-            var taken = ReadCases(type).SelectMany(@case => _values.PositionalParameters(@case, _cancellationToken))
-                .Select(own => (own.Name, Type: own.Type.ToDisplayString())).ToArray();
-            foreach (var parameter in _values.PositionalParameters(type, _cancellationToken))
-            {
-                if (!taken.Contains((parameter.Name, parameter.Type.ToDisplayString())))
-                    Unknowns(parameter.Type, parameter);
-            }
-        }
-
-        // Each unknown type inside the type, as OahuList<Missing> or Outer<Missing>.Inner has.
-        void Unknowns(ITypeSymbol named, ISymbol where)
-        {
-            if (Unknown(named, where))
-                return;
-
-            if (named is IArrayTypeSymbol array)
-                Unknowns(array.ElementType, where);
-            else if (named is INamedTypeSymbol { } generic)
-            {
-                foreach (var argument in generic.TypeArguments)
-                    Unknowns(argument, where);
-                if (generic.ContainingType is { } outer)
-                    Unknowns(outer, where);
-            }
-        }
-    }
-
-    // Whether what the type derives from or implements, as ReadShape reads it, is unknown: then whether it implements
-    // IOahuKeyed is too.
-    private static bool UnknownBase(ITypeSymbol type) =>
-        (type.BaseType is { } baseType && HasUnknown(baseType)) || type.AllInterfaces.Any(HasUnknown);
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
     private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

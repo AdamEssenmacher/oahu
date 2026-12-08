@@ -948,7 +948,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], false) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], false, []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -968,7 +968,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true, []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
