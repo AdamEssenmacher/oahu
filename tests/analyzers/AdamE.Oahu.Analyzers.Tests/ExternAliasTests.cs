@@ -435,6 +435,61 @@ public sealed class ExternAliasTests
         Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
     }
 
+    // Two assemblies referenced by one alias, each with a value the contract uses: the probe declares the alias once,
+    // as the generated file does, and each value is named from it.
+    [Fact]
+    public void An_alias_two_references_have_names_the_values_of_both()
+    {
+        var (run, model) = Generate(
+            "extern alias Models;\nUSINGS\nnamespace App;\n[OahuContract] public interface IScreen { IOahuState<Models::A.First> First { get; } IOahuState<Models::B.Second> Second { get; } }",
+            Library("First", "namespace A;\npublic sealed record First(int X);", "Models"),
+            Library("Second", "namespace B;\npublic sealed record Second(int Y);", "Models"));
+
+        Assert.Equal(["Models::A.First", "Models::B.Second"], model.Types.Select(type => type.QualifiedName));
+        Assert.Equal(1, Count(Assert.Single(run.Files).Text, "extern alias Models;"));
+        Assert.Empty(run.Diagnostics);
+        run.AssertCompilesClean();
+    }
+
+    // Another reference's alias beside the one a value is named from, declared before it: one that is no identifier,
+    // which a reference may have though no code can declare it; global; and the probe's own name, which no namespace
+    // or type of the compilation has. None of them changes the value's name, in a namespace or at file scope.
+    [Theory]
+    [InlineData("1bad", "zeta")]
+    [InlineData("a b", "zeta")]
+    [InlineData("global", "zeta")]
+    [InlineData("Unrelated", "OahuProbe0")]
+    public void An_alias_declared_before_another_leaves_it_binding(string other, string alias)
+    {
+        var compilation = GeneratorCompilations.Create(["namespace App;\npublic sealed class Unused;"])
+            .AddReferences(
+                Library("Other", "namespace Other;\npublic sealed record Thing(int X);", other),
+                Library("Lib", Values, alias));
+        var point = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
+            .Single(assembly => assembly.Name == "Lib").GetTypeByMetadataName("Lib.Point")!;
+        var values = ContractValues.Create(compilation)!;
+
+        Assert.Equal(alias + "::Lib.Point", values.QualifiedName(point, atFileScope: false));
+        Assert.Equal(alias + "::Lib.Point", values.QualifiedName(point, atFileScope: true));
+    }
+
+    // A file-local type of one file with the name in source of a type the contract uses, from another file, in either
+    // order: the value is the public type, and it is named from global::.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_file_local_type_of_a_value_s_name_is_not_the_value(bool fileLocalFirst)
+    {
+        string[] sources = ["namespace Lib;\nfile class Point { }", "namespace Lib;\npublic sealed record Point(int X);"];
+        var (run, model) = Generate(Compilation(
+            "USINGS\nnamespace App;\n[OahuContract] public interface IScreen { IOahuState<Lib.Point> At { get; } }",
+            [], fileLocalFirst ? sources : [.. sources.Reverse()]));
+
+        Assert.Equal("global::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Empty(run.Diagnostics);
+        run.AssertCompilesClean();
+    }
+
     // An internal Lib.Point of each of two assemblies: global::Lib.Point reaches both, and the probe can access
     // neither. A qualifier that reaches two such types is passed over as one that reaches two it can access is.
     [Theory]

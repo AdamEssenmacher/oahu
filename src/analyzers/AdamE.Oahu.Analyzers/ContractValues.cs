@@ -185,10 +185,10 @@ internal sealed class ContractValues
 
         internal NameProbe(Compilation compilation)
         {
-            // An alias two references have is declared twice, and global, which needs no declaration, as well: the
-            // compiler reports those in this file alone, and binds each name as it would without them.
+            // Each alias is declared once: one declared twice binds nothing. An alias that is no identifier, which
+            // a reference may have though no code can declare it, would break the declarations after it.
             _aliases = [.. compilation.References.SelectMany(reference => reference.Properties.Aliases)
-                .OrderBy(alias => alias, StringComparer.Ordinal)
+                .Where(SyntaxFacts.IsValidIdentifier).Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal)
                 .Select(alias => SyntaxFacts.GetKeywordKind(alias) == SyntaxKind.None ? alias : "@" + alias)];
             var declared = string.Concat(_aliases.Select(alias => $"extern alias {alias};\n"));
 
@@ -246,11 +246,12 @@ internal sealed class ContractValues
             return null;
         }
 
-        // The assembly's type of the given one's namespaces, containing types, name and arity, which one assembly
-        // declares once at most.
+        // The assembly's type of the given one's namespaces, containing types and metadata name, which one assembly
+        // declares once at most. The metadata name carries the arity, and a file-local type's is its own, though its
+        // name in source may be another type's.
         private static INamedTypeSymbol? Find(IAssemblySymbol assembly, INamedTypeSymbol type) =>
             (type.ContainingType is { } outer ? Find(assembly, outer) : (INamespaceOrTypeSymbol?)Find(assembly, type.ContainingNamespace))
-            ?.GetTypeMembers(type.Name, type.Arity).FirstOrDefault();
+            ?.GetTypeMembers(type.Name).FirstOrDefault(member => member.MetadataName == type.MetadataName);
 
         private static INamespaceSymbol? Find(IAssemblySymbol assembly, INamespaceSymbol space) => space.IsGlobalNamespace
             ? assembly.GlobalNamespace
