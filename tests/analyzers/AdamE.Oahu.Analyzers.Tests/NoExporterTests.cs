@@ -42,6 +42,18 @@ public sealed class NoExporterTests
         Assert.DoesNotContain('\n', error.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // What the reading leaves to the compiler, a parameter with no name here, is a cause the problems do not count, so
+    // fixing them does not give the contract its exporter, and the error does not say it does.
+    [Fact]
+    public void The_error_promises_no_exporter_where_the_reading_leaves_something_to_the_compiler()
+    {
+        const string source = Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n    int Count();\n    void Save(int);\n}";
+        var text = Assert.Single(Generated.Run(source).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.StartsWith(Head + "The contract has 1 problem. Problem: OAHU012 on method A.IScreen.Count() at ", text);
+        Assert.DoesNotContain("gets its exporter", text);
+    }
+
     [Theory]
     [InlineData("IOahuState<float> Rate { get; }", "OAHU019 on property A.IScreen.Rate at Source0.cs(8,23): ")]
     [InlineData("void Go(float rate);", "OAHU019 on parameter rate of A.IScreen.Go(float) at Source0.cs(8,19): ")]

@@ -670,6 +670,26 @@ public sealed class OneProblemPerCauseTests
             each => Assert.NotNull(ContractModelBuilder.Build(each, values, TestContext.Current.CancellationToken).Model));
     }
 
+    // The generator's error promises the exporter for fixing the problems only where they are every cause: here the
+    // contract also uses a type the compiler cannot find, and another it cannot read until a reference is added.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_generators_error_promises_no_exporter_beside_a_type_that_cannot_be_read(bool compiled)
+    {
+        var detail = compiled ? Library("Detail", DetailTypes) : Project("Detail", DetailTypes);
+        const string Types = "public sealed record Holder(Detail Item);";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen\n{\n    IOahuState<Holder> Value { get; }\n" +
+            "    IOahuState<Missing> Lost { get; }\n}", compiled ? Library("Holder", Types, detail) : Project("Holder", Types, detail));
+
+        Assert.Equal(["CS0246"], Errors(compilation));
+        var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.Contains(" The contract has 1 problem. Problem: OAHU045 on property IScreen.Value at ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("gets its exporter", text, StringComparison.Ordinal);
+        Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
+    }
+
     // Through a reference assembly, which has no private member, and through a project's compilation, which has them all.
     [Theory]
     [MemberData(nameof(NotReadThroughAReference))]
