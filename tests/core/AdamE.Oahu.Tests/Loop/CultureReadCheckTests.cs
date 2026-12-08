@@ -542,10 +542,19 @@ public sealed class CultureReadCheckTests
         // end, or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told
         // the test has ended, and records a few reads more, so each end comes while reads are being recorded. Until a
         // take has found reads, the reader records only a number of them, and then waits outside the gate, so that
-        // the reads it holds stay bounded if none is ever taken, and so that the taker gets the gate. A take that
-        // begins once the reader waits must find what it recorded: if it finds nothing, nothing will be found. Once a
-        // read is taken, the test ends only after the reader has recorded another, so that a reader that waited has
-        // begun recording again when the test ends.
+        // the reads it holds stay bounded if none is ever taken, and so that the taker gets the gate.
+        //
+        // Each signal is set by one thread and seen by the other, and proves what happened before it:
+        // - waiting, set by the reader: it has recorded its number of reads, and each of those records has returned.
+        //   A take that begins after the taker sees it must find them, so one that then finds nothing fails the test,
+        //   at the first assertion.
+        // - firstTaken, set by the taker: a take has found reads. The reader records again from then on.
+        // - recordedSinceTheTake, set by the reader: a record that it began after it saw firstTaken has returned, so it
+        //   is recording again. A record begun before firstTaken does not count, even one that returns after it. The
+        //   test ends only once this is set, or fails at the second assertion, so each end races a read.
+        // - ended, set by the taker: the end has returned, or the test failed. Each record that the reader begins
+        //   after it sees this comes after the end, and is kept as late: the third and fourth assertions.
+        // - The join: every record has returned, and the reader's count includes each one: the last assertion.
         const string test = "a test that ends as its reads are made";
         const int ends = 200;
         const int readsAfterTheEnd = 10;
@@ -557,12 +566,13 @@ public sealed class CultureReadCheckTests
             using var ended = new ManualResetEventSlim();
             using var firstTaken = new ManualResetEventSlim();
             using var waiting = new ManualResetEventSlim();
+            using var recordedSinceTheTake = new ManualResetEventSlim();
             var recorded = 0;
-            var recording = new StrongBox<int>();
             CultureReads.Watch(test, s_tests);
             CultureInfo.CurrentCulture = before;
             var reader = new Thread(
-                () => recorded = RecordsReadsUntil(test, ended, readsAfterTheEnd, firstTaken, waiting, recording));
+                () => recorded = RecordsReadsUntil(
+                    test, ended, readsAfterTheEnd, firstTaken, waiting, recordedSinceTheTake));
             reader.Start();
 
             // The test ends once a read is taken, and the reader stops once the test has ended. The wait for that
@@ -585,20 +595,12 @@ public sealed class CultureReadCheckTests
                     Thread.Yield();
                 }
 
-                // The wait for the reader's next read has a bound of its own, and the test fails if it runs out: an
-                // end that came before the reader recorded again would not race a read.
+                // The wait for a record begun after the take has a bound of its own.
                 firstReadTaken = taken.Count > 0;
                 if (firstReadTaken)
                 {
-                    var recordedAtTheTake = Volatile.Read(ref recording.Value);
                     firstTaken.Set();
-                    var waitedForTheNext = Stopwatch.StartNew();
-                    var spin = new SpinWait();
-                    while (!(recordedAgain = Volatile.Read(ref recording.Value) != recordedAtTheTake) &&
-                        waitedForTheNext.Elapsed < ReadWait)
-                    {
-                        spin.SpinOnce();
-                    }
+                    recordedAgain = recordedSinceTheTake.Wait(ReadWait, TestContext.Current.CancellationToken);
                 }
 
                 taken.UnionWith(CultureReads.Unwatch(test));
@@ -665,15 +667,15 @@ public sealed class CultureReadCheckTests
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Until
     // it is told that a take has found reads, it records only a number of them, and then says it waits, and waits,
-    // outside the gate, to be told that or to stop. It says how many it has recorded as it goes. Returns how many it
-    // recorded.
+    // outside the gate, to be told that or to stop. Once a record that it began after it was told has returned, it
+    // says so. Returns how many it recorded.
     private static int RecordsReadsUntil(
         string test,
         ManualResetEventSlim stop,
         int more,
         ManualResetEventSlim taken,
         ManualResetEventSlim waiting,
-        StrongBox<int> recording)
+        ManualResetEventSlim recordedSinceTheTake)
     {
         const int readsBeforeATake = 10_000;
         var read = 0;
@@ -689,8 +691,10 @@ public sealed class CultureReadCheckTests
                 continue;
             }
 
+            var afterTheTake = taken.IsSet;
             CultureReads.Record($"read {read++}", test);
-            Volatile.Write(ref recording.Value, read);
+            if (afterTheTake && !recordedSinceTheTake.IsSet)
+                recordedSinceTheTake.Set();
         }
 
         for (var last = read + more; read < last; read++)
