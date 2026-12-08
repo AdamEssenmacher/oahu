@@ -1116,35 +1116,72 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    public static TheoryData<string, string> CodeOnTheTestsThreadAfterTheEnd => new()
+    {
+        { "Finish", "a state's replay" },
+        { "Dispose", "a state's replay" },
+        { "Finish", "a keyed list's replay" },
+        { "Finish", "a derived state's replay" },
+        { "Finish", "a derived state's release of an input of the app's" },
+        { "Dispose", "a derived state's release of an input of the app's" },
+    };
+
     [Theory]
-    [InlineData("Finish")]
-    [InlineData("Dispose")]
-    public void An_observer_that_throws_as_a_subscription_replays_after_the_end_is_a_fault_that_nothing_throws(string end)
+    [MemberData(nameof(CodeOnTheTestsThreadAfterTheEnd))]
+    public void Code_on_the_tests_thread_that_throws_after_the_end_is_a_fault_that_nothing_throws(string end, string what)
     {
         var test = new OahuTestLoop();
-        var source = new StateSource<int>(5);
-        source.Subscribe(new Observer<int>());
+        var broke = new InvalidOperationException("The app's code broke.");
+        var state = new StateSource<int>(5);
+        var list = new KeyedListSource<Row>();
+        list.Reconcile([new Row("a")]);
+        var input = new CustomState(5);
+        var derived = OahuState.Derive<int, int>(what.Contains("input", StringComparison.Ordinal) ? input : state, value => value);
+
+        // Each bound before the end.
+        state.Subscribe(new Observer<int>());
+        list.Subscribe(new Observer<IReadOnlyList<ListOp<Row>>>());
+        var watching = derived.Subscribe(new Observer<int>());
         if (end == "Finish")
             test.Finish();
         else
             test.Dispose();
-        var broke = new InvalidOperationException("An observer broke.");
-        var replayed = new List<int>();
 
-        // On the test's thread, so no rule is broken: the subscription replays the value at once, and the observer
-        // throws there.
-        var thrown = Record.Exception(() => source.Subscribe(new Observer<int>(value =>
+        // On the test's thread, so no rule is broken. A subscription replays at once, and disposing the derived
+        // state's last subscription releases its inputs.
+        var replays = 0;
+        var thrown = Record.Exception(() =>
         {
-            replayed.Add(value);
-            throw broke;
-        })));
+            switch (what)
+            {
+                case "a state's replay":
+                    state.Subscribe(new Observer<int>(_ => Throw()));
+                    break;
+                case "a keyed list's replay":
+                    list.Subscribe(new Observer<IReadOnlyList<ListOp<Row>>>(_ => Throw()));
+                    break;
+                case "a derived state's replay":
+                    derived.Subscribe(new Observer<int>(_ => Throw()));
+                    break;
+                default:
+                    input.Released = () => throw broke;
+                    watching.Dispose();
+                    break;
+            }
+        });
 
-        // A fault, recorded by the loop and thrown by nothing: the test loop has ended, and Subscribe returns.
+        // A fault, recorded by the loop and thrown by nothing: the test loop has ended, and the call returns.
         Assert.Null(thrown);
-        Assert.Equal([5], replayed);
+        Assert.Equal(what.Contains("replay", StringComparison.Ordinal) ? 1 : 0, replays);
         Assert.Same(broke, test.Loop.GetFirstFault()?.InnerException);
         test.Dispose();
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
+
+        void Throw()
+        {
+            replays++;
+            throw broke;
+        }
     }
 
     [Fact]
@@ -1265,11 +1302,19 @@ public sealed class OahuTestLoopTests
             return new Subscription(this);
         }
 
+        public Action? Released { get; set; }
+
         private sealed class Subscription(CustomState state) : IDisposable
         {
-            public void Dispose() => state.ActiveWatches--;
+            public void Dispose()
+            {
+                state.ActiveWatches--;
+                state.Released?.Invoke();
+            }
         }
     }
+
+    private sealed record Row(string Key) : IOahuKeyed;
 
     /// <summary>An observer that records each value, then does what the test gives it.</summary>
     private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
