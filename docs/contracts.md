@@ -70,7 +70,7 @@ The generated file compiles with nothing reported in it, whatever the app names 
 
 - **A language version below C# 9.** The file is written in C# 9. In a project whose `LangVersion` is lower, the compiler reports `CS8400` or `CS8370` in the file, and the message names the version to use.
 - **The exporter's name is taken.** A type or a namespace in the contract's namespace with the exporter's name is the compiler's `CS0101` in the file. Rename that type or namespace: the app constructs the exporter by its name, so the generator does not choose another.
-- **Something marked so that nothing may use it.** `[Obsolete("…", error: true)]` on a contract, on one of its streams or methods, or on a record, union, case, enum or enum member the contract uses, is the compiler's `CS0619` in the file. The exporter uses each of those, and no code may use what is marked that way. Remove what is marked, or mark it without `error: true`.
+- **Something marked so that nothing may use it.** `[Obsolete("…", error: true)]` on a contract, on one of its streams or methods, or on a record, union, case, enum or enum member the contract uses, is the compiler's `CS0619` in the file. So is `[property: Obsolete("…", true)]` on a positional property of a record from another assembly, when the exporter reads that property to send the record. The exporter uses each of those, and no code may use what is marked that way. Remove what is marked, or mark it without `error: true`.
 
 ## State and events
 
