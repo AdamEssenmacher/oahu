@@ -178,8 +178,9 @@ internal sealed partial class ContractModelBuilder
     // - IsUnknown is true of an error type and of a type parameter. An error type the compiler checks is its own, and
     //   any other is OAHU045, at each use (Unknown). A type parameter is refused by OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is
     //   declared. Nothing else reads either: not a value's rules, OAHU008, OAHU012, OAHU013's count, a parameter's name,
-    //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A stream of an
-    //   unknown type still keeps the rules of every member (CheckMember).
+    //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A property of
+    //   an unknown type may not be a stream, so no rule of names reads it, alone or beside the other members (ReadStream);
+    //   it still keeps the rules of every member (CheckMember).
     // - An empty name is not compared (CheckName, and a token's in ReadMethod). A name declared twice is compared, and
     //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
     //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
@@ -392,7 +393,8 @@ internal sealed partial class ContractModelBuilder
         return kept;
     }
 
-    // Reads a stream, and lists an editable's edit among the members. Returns whether it is a stream, whatever its value.
+    // Reads a stream, and lists an editable's edit among the members. Returns whether it is known to be a stream,
+    // whatever its value: only then is its name one of the members' names.
     private bool ReadStream(
         IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, List<(ISymbol Member, int EditedStream)> declared)
     {
@@ -403,12 +405,13 @@ internal sealed partial class ContractModelBuilder
             return false;
         }
 
-        // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells.
-        // What every member keeps does not depend on the type, and is still read.
+        // An unknown type is not judged, as Unknown says: one the compiler could not read may be a stream it misspells,
+        // or may not be a stream at all. So neither its name nor its name beside the other members' is read. What every
+        // member keeps does not depend on the type, and is still read.
         if (Unknown(property.Type, property))
         {
             CheckMember(property, "Property");
-            return true;
+            return false;
         }
 
         StreamKind? kind = property.Type is INamedTypeSymbol { IsGenericType: true } type ? StreamKindOf(type.OriginalDefinition) : null;
