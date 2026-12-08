@@ -875,14 +875,11 @@ public sealed class NoExporterTests
             error.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // The error has no place in a file, so a #pragma does not reach it, and the project's options do.
     [Fact]
     public void A_failure_in_writing_one_exporter_is_that_contracts_error_and_the_others_get_their_exporters()
     {
-        var run = RunWith(
-            new ExporterGenerator(
-                (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
-                model => model.NativeName == "Bad" ? throw new InvalidOperationException("The emitter\nbroke.") : ExporterEmitter.Emit(model)),
-            GoodAndBad);
+        var run = RunWith(BadEmitter(), GoodAndBad);
 
         Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
         var error = Assert.Single(run.Diagnostics);
@@ -892,6 +889,25 @@ public sealed class NoExporterTests
             Opening + " The generator failed while it wrote the exporter, which is a defect in Oahu's generator and may be " +
             "no problem of the contract's. The failure: InvalidOperationException: The emitter broke.",
             error.GetMessage(CultureInfo.InvariantCulture));
+
+        error = Assert.Single(RunWith(BadEmitter(), $"#pragma warning disable {NoExporter.Id}\n" + GoodAndBad).Diagnostics);
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
+        Assert.False(error.IsSuppressed);
+
+        var compilation = GeneratorCompilations.Create(GoodAndBad);
+        var off = RunWith(BadEmitter(), compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(NoExporter.Id, ReportDiagnostic.Suppress))));
+        Assert.Empty(off.Diagnostics);
+        Assert.Equal(["GoodExporter.g.cs"], off.Files.Select(file => file.HintName));
+
+        var warning = RunWith(BadEmitter(), compilation.WithOptions(compilation.Options.WithSpecificDiagnosticOptions(
+            ImmutableDictionary<string, ReportDiagnostic>.Empty.Add(NoExporter.Id, ReportDiagnostic.Warn))));
+        error = Assert.Single(warning.Diagnostics);
+        Assert.Equal((NoExporter.Id, DiagnosticSeverity.Warning), (error.Id, error.Severity));
+
+        static ExporterGenerator BadEmitter() => new(
+            (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+            model => model.NativeName == "Bad" ? throw new InvalidOperationException("The emitter\nbroke.") : ExporterEmitter.Emit(model));
     }
 
     [Fact]
@@ -1097,9 +1113,11 @@ public sealed class NoExporterTests
         return compilation;
     }
 
-    private static Generated RunWith(ExporterGenerator generator, params string[] sources)
+    private static Generated RunWith(ExporterGenerator generator, params string[] sources) =>
+        RunWith(generator, GeneratorCompilations.Create(sources));
+
+    private static Generated RunWith(ExporterGenerator generator, CSharpCompilation compilation)
     {
-        var compilation = GeneratorCompilations.Create(sources);
         return Generated.Run(
             compilation,
             CSharpGeneratorDriver.Create(
