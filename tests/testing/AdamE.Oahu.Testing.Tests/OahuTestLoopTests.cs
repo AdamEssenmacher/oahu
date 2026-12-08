@@ -1305,6 +1305,39 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_source_first_used_after_the_end_throws_to_its_caller_only_when_it_must_bind(string end)
+    {
+        var test = new OahuTestLoop();
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+        var state = new StateSource<int>(5);
+        var editable = new EditableSource<int>(5);
+        var list = new KeyedListSource<Row>();
+
+        // The thread has no loop. A change needs none: it changes the source, which stays unbound.
+        var changed = Record.Exception(() =>
+        {
+            state.Set(42);
+            editable.Set(42);
+            list.Reconcile([new Row("a")]);
+        });
+
+        Assert.Null(changed);
+        Assert.Equal(42, state.Current);
+        Assert.Equal(42, editable.Current);
+        Assert.Equal([new Row("a")], list.Items);
+
+        // A first subscription, and an edit, bind the source: they throw to their caller, and no fault is recorded.
+        Assert.Throws<InvalidOperationException>(() => new StateSource<int>(5).Subscribe(new Observer<int>()));
+        Assert.Throws<InvalidOperationException>(() => new EditableSource<int>(5).Edit(42));
+        Assert.Null(test.Loop.GetFirstFault());
+    }
+
     [Fact]
     public void A_run_inside_a_run_throws()
     {
