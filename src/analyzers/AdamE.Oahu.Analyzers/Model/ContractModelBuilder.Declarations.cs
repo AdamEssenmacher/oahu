@@ -551,7 +551,11 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (unionPositional.IsEmpty || !_values.Declares(@case))
+        // Of the union's parameters, only those the case takes are asked for: one it does not take is reported above, and
+        // what it would pass is not known. A case that takes none has nothing to pass, however it calls its union.
+        var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+        var taken = names.Where(name => casePositional.Any(own => own.Name == name)).ToArray();
+        if (taken.Length == 0 || !_values.Declares(@case))
             return;
 
         foreach (var reference in @case.DeclaringSyntaxReferences)
@@ -567,10 +571,7 @@ internal sealed partial class ContractModelBuilder
             // parameter of that name, so the order the case writes them in does not matter. The names are checked against
             // the union's parameters, each taken once: the compiler checks them only against the constructor the call
             // binds to, and an argument the union's parameters have no place for, or two for one of them, takes the call
-            // to another constructor. Of the union's parameters, only those the case takes are asked for: one it does not
-            // take is reported above, and what it would pass is not known.
-            var names = unionPositional.Select(parameter => parameter.Name).ToArray();
-            var taken = names.Where(name => casePositional.Any(own => own.Name == name)).ToArray();
+            // to another constructor.
             var passed = arguments?.Select((argument, index) =>
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
             var passes = passed is not null &&
