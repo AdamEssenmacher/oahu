@@ -280,9 +280,13 @@ internal sealed class ContractValues
             .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
     // The types declared directly inside a union that may be its cases: its records. Only a record derives from a
-    // record, so no other type is one, whatever it derives from.
+    // record, so no other type is one, whatever it derives from. A record whose base cannot be found may derive from the
+    // union, as one whose base is misspelled does, but not one whose base is expected in another assembly than the
+    // union's: the type that cannot be found keeps the assembly it was looked for in.
     internal static IEnumerable<INamedTypeSymbol> CaseCandidates(INamedTypeSymbol record) =>
-        record.GetTypeMembers().Where(nested => nested.IsRecord);
+        record.GetTypeMembers().Where(nested => nested.IsRecord &&
+            (nested.BaseType is not { TypeKind: TypeKind.Error } missing ||
+                SymbolEqualityComparer.Default.Equals(missing.ContainingAssembly, record.ContainingAssembly)));
 
     // A union's cases: the candidates that derive from it.
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>

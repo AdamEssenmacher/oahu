@@ -525,7 +525,7 @@ public sealed class OneProblemPerCauseTests
     // The types of the assembly the contract's compilation does not reference.
     private const string DetailTypes =
         "public sealed record Detail(int N);\npublic interface IDetail { }\npublic static class Outer { public sealed record Detail(int N); }\n" +
-        "public class DetailClass { }\npublic interface IKeyedDetail : IOahuKeyed { }";
+        "public class DetailClass { }\npublic interface IKeyedDetail : IOahuKeyed { }\npublic record DetailRecord(int N);";
 
     // What no rule reads, of a type that cannot be found: the compiler reports the type, and the contract has its model.
     // An interface is the declaration it is, whatever its type arguments are, and no rule reads them.
@@ -551,6 +551,10 @@ public sealed class OneProblemPerCauseTests
         ("a union's nested class, which is no record and so no case, that derives from a class of Detail's assembly",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); private sealed class Helper : DetailClass { } }",
+            compilation => compilation.GetTypeByMetadataName("Shape+Helper") is not null),
+        ("a union's nested record that derives from a record of Detail's assembly, which cannot be the union",
+            "[OahuContract] public interface IScreen { void Save(Shape value); }",
+            "public abstract record Shape(int N) { public sealed record End(int N) : Shape(N); public sealed record Helper(int N) : DetailRecord(N); }",
             compilation => compilation.GetTypeByMetadataName("Shape+Helper") is not null),
         ("a union's nested type that derives from a list of Detail", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }", null),
