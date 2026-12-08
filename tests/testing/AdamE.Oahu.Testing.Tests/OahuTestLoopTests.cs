@@ -1146,6 +1146,30 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    [Fact]
+    public void A_run_whose_taken_work_throws_after_a_dispose_on_another_thread_leaves_the_test_loop_ended()
+    {
+        var test = new OahuTestLoop();
+        var broke = new FormatException("Work taken before the dispose broke after it.");
+        SynchronizationContext? context = null;
+        test.Run(() => context = SynchronizationContext.Current);
+
+        // The run has taken this work when another thread ends the test loop. The work then throws, which closes the
+        // queue as a run's failure does: that close must not undo the end's.
+        context!.Post(
+            _ =>
+            {
+                OnOtherThread(test.Dispose);
+                throw broke;
+            },
+            null);
+
+        Assert.Same(broke, Record.Exception(test.RunPosted));
+        Assert.Throws<ObjectDisposedException>(test.Finish);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     // After the end, no run or Finish is left to throw a fault. What can still fault is a rule broken on another thread,
     // and the code that broke it is thrown the fault itself.
     [Fact]
