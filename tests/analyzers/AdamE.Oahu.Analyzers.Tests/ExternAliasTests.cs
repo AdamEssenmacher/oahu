@@ -73,7 +73,8 @@ public sealed class ExternAliasTests
 
         var text = Assert.Single(run.Files).Text;
         Assert.Equal(1, Count(text, "extern alias Models;"));
-        Assert.True(text.IndexOf("extern alias Models;", StringComparison.Ordinal) < text.IndexOf("namespace App", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("namespace App", StringComparison.Ordinal) < text.IndexOf("extern alias Models;", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("extern alias Models;", StringComparison.Ordinal) < text.IndexOf("class ScreenExporter", StringComparison.Ordinal));
         Assert.DoesNotContain("global::Lib.", text, StringComparison.Ordinal);
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
@@ -150,31 +151,260 @@ public sealed class ExternAliasTests
 
         Assert.Equal(["Alpha", "Beta"], model.ExternAliases);
         var text = Assert.Single(run.Files).Text;
-        Assert.Contains("extern alias Alpha;\nextern alias Beta;\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("extern alias Alpha;\n    extern alias Beta;\n", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Empty(run.Diagnostics);
         run.AssertCompilesClean();
     }
 
     // A compiled assembly, as a build references another project's, with the aliases given.
-    private static MetadataReference Library(string name, string source, params string[] aliases)
+    // Two assemblies declare Lib.Point, and one qualifier reaches both, so it names neither. The first assembly has
+    // another alias, which the contract uses, and which reaches it alone.
+    [Theory]
+    [InlineData("Alpha,Zeta", "Alpha")]
+    [InlineData("global,Zeta", "")]
+    public void A_qualifier_that_reaches_two_types_of_the_full_name_is_passed_over(string first, string second)
     {
-        using var image = new MemoryStream();
-        Assert.True(GeneratorCompilations.Compile(source).WithAssemblyName(name)
-            .Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
-        return MetadataReference.CreateFromImage(image.ToArray(), new MetadataReferenceProperties(aliases: [.. aliases]));
+        var (run, model) = Generate(
+            """
+            extern alias Zeta;
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<Zeta::Lib.Point> At { get; } }
+            """,
+            Library("First", "namespace Lib;\npublic sealed record Point(int X);", Split(first)),
+            Library("Second", "namespace Lib;\npublic sealed record Point(bool On);", Split(second)));
+
+        Assert.Equal("Zeta::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal(["Zeta"], model.ExternAliases);
+        run.AssertCompilesClean();
     }
 
-    // The generator's run over the contract, and the contract's model as the builder reads it.
-    private static (Generated Run, ContractModel Model) Generate(string contract, params MetadataReference[] references)
+    // Two default references declare Lib.Point, and the contract reaches one through a field of a record, never naming
+    // it. No qualifier names it, so the contract has a problem and no exporter, in either order of the references.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_type_no_qualifier_names_alone_is_a_problem(bool reversed)
     {
-        var compilation = GeneratorCompilations.Create(contract.Replace("USINGS", Usings.TrimEnd('\n'), StringComparison.Ordinal))
+        var first = Image("First", "namespace Lib;\npublic sealed record Point(int X);");
+        MetadataReference[] references =
+        [
+            Reference(first),
+            Library("Second", "namespace Lib;\npublic sealed record Point(bool On);"),
+            Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(first)]),
+        ];
+        var compilation = Compilation(
+            """
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
+            """,
+            reversed ? [.. references.Reverse()] : references);
+
+        var (model, problems, _) = Build(compilation);
+
+        Assert.Null(model);
+        Assert.Equal([(ContractRules.QualifiedNames, "Lib.Point")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // An alias that is a C# keyword is escaped where the file declares it and where it names a type with it.
+    [Theory]
+    [InlineData("class", "@class")]
+    [InlineData("var", "var")]
+    public void An_alias_that_is_a_keyword_is_escaped(string alias, string written)
+    {
+        var (run, model) = Generate(
+            $$"""
+            extern alias {{written}};
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<{{written}}::Lib.Point> At { get; } }
+            """,
+            Library("Lib", Values, alias));
+
+        Assert.Equal($"{written}::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal([written], model.ExternAliases);
+        Assert.Contains($"extern alias {written};", Assert.Single(run.Files).Text, StringComparison.Ordinal);
+        run.AssertCompilesClean();
+    }
+
+    // A global using alias named like an extern alias does not hide the extern alias the file declares in its namespace.
+    [Fact]
+    public void An_alias_a_global_using_has_is_declared_in_the_namespace()
+    {
+        var (run, model) = Generate(
+            Compilation(
+                """
+                USINGS
+                namespace App;
+                extern alias Models;
+                [OahuContract] public interface IScreen { IOahuState<Models::Lib.Point> At { get; } }
+                """,
+                [Library("Lib", Values, "Models")],
+                "global using Models = System.String;"));
+
+        Assert.Equal("Models::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // A contract in the global namespace has its exporter there, so the file declares the alias at file scope. There a
+    // global using alias of that name would collide with it, and the type has no name: a problem, not a file that fails.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void In_the_global_namespace_the_alias_is_declared_at_file_scope(bool globalUsing)
+    {
+        var lib = Image("Lib", Values);
+        var compilation = Compilation(
+            """
+            USINGS
+            [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
+            """,
+            [Reference(lib, "Models"), Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(lib)])],
+            globalUsing ? ["global using Models = System.String;"] : []);
+
+        var (model, problems, _) = Build(compilation, "IScreen");
+
+        if (globalUsing)
+        {
+            Assert.Null(model);
+            var problem = Assert.Single(problems);
+            Assert.Equal((ContractRules.QualifiedNames, "Lib.Point"), (problem.Rule, problem.Symbol.ToDisplayString()));
+            Assert.Contains("declare the contract in a namespace", problem.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Empty(problems);
+        Assert.Equal("Models::Lib.Point", model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        var run = Generated.Run(compilation);
+        Assert.Contains("\nextern alias Models;", Assert.Single(run.Files).Text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        run.AssertCompilesClean();
+    }
+
+    // Two references to one image, which the compiler takes as one assembly with the aliases of both. Which comes
+    // first changes nothing.
+    [Theory]
+    [InlineData("Alpha", "Zeta", "Alpha::Lib.Point")]
+    [InlineData("Zeta", "Alpha", "Alpha::Lib.Point")]
+    [InlineData("", "Zeta", "global::Lib.Point")]
+    [InlineData("Zeta", "", "global::Lib.Point")]
+    [InlineData("global", "Zeta", "global::Lib.Point")]
+    [InlineData("Zeta", "global", "global::Lib.Point")]
+    public void References_to_one_image_give_it_the_aliases_of_both(string first, string second, string named)
+    {
+        var lib = Image("Lib", Values);
+        var (run, model) = Generate(
+            """
+            extern alias Zeta;
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<Zeta::Lib.Point> At { get; } }
+            """,
+            Reference(lib, Split(first)), Reference(lib, Split(second)));
+
+        Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // A type of the project with the full name of a referenced assembly's type is the project's, as the compiler takes
+    // it in the project's own code, with CS0436. The file names it from global:: and turns that warning off, as it does
+    // every warning.
+    [Fact]
+    public void A_type_of_the_project_is_named_from_global_beside_a_referenced_type_of_its_full_name()
+    {
+        var compilation = GeneratorCompilations.Create(
+                Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Lib.Point> At { get; } }",
+                "namespace Lib;\npublic sealed record Point(string Label);")
+            .AddReferences(Library("Other", "namespace Lib;\npublic sealed record Point(int X);"));
+        Assert.Contains(compilation.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS0436");
+
+        var (run, model) = Generate(compilation);
+
+        Assert.Equal("global::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean(alsoWithWarningsOn: false);
+        Assert.Contains(run.InGenerated(warningsOn: true), diagnostic => diagnostic.Id == "CS0436");
+    }
+
+    // The type of the only full name of its kind, of an assembly global:: reaches, is named with nothing bound: the
+    // compilation is not copied, for a type of the project, nested or not, or of a reference with global among its
+    // aliases. A type an alias alone reaches is bound, in a copy made once.
+    [Theory]
+    [InlineData("", "global", false)]
+    [InlineData("global,Models", "global", false)]
+    [InlineData("Models", "Models", true)]
+    public void Only_a_name_global_does_not_give_alone_is_bound(string aliases, string used, bool probed)
+    {
+        var compilation = Compilation(
+            $$"""
+            {{(used == "global" ? "" : $"extern alias {used};")}}
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<{{used}}::Lib.Point> At { get; }
+                IOahuState<Own> Mine { get; }
+                IOahuState<Outer.Inner> Nested { get; }
+            }
+            public sealed record Own(int N);
+            public static class Outer { public sealed record Inner(int N); }
+            """,
+            [Library("Lib", Values, Split(aliases))]);
+
+        var (model, problems, values) = Build(compilation);
+
+        Assert.Empty(problems);
+        Assert.Equal(probed, values.Probed);
+        Assert.Equal(
+            [("Point", $"{used}::Lib.Point"), ("Own", "global::App.Own"), ("Inner", "global::App.Outer.Inner")],
+            model!.Types.Select(type => (type.Name, type.QualifiedName)));
+    }
+
+    private static string[] Split(string aliases) => aliases.Length == 0 ? [] : aliases.Split(',');
+
+    private static MetadataReference Library(string name, string source, params string[] aliases) => Reference(Image(name, source), aliases);
+
+    private static MetadataReference Library(string name, string source, MetadataReference[] references, params string[] aliases) =>
+        Reference(Image(name, source, references), aliases);
+
+    private static byte[] Image(string name, string source, params MetadataReference[] references)
+    {
+        using var image = new MemoryStream();
+        var compilation = GeneratorCompilations.Create(source).WithAssemblyName(name).AddReferences(references);
+        var emitted = compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, Generated.Lines(emitted.Diagnostics));
+        return image.ToArray();
+    }
+
+    private static MetadataReference Reference(byte[] image, params string[] aliases) =>
+        MetadataReference.CreateFromImage(image, new MetadataReferenceProperties(aliases: [.. aliases]));
+
+    private static CSharpCompilation Compilation(string contract, MetadataReference[] references, params string[] sources)
+    {
+        var compilation = GeneratorCompilations.Create([contract.Replace("USINGS", Usings.TrimEnd('\n'), StringComparison.Ordinal), .. sources])
             .AddReferences(references);
-        Assert.Empty(compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error);
+        Assert.True(!errors.Any(), Generated.Lines(errors));
+        return compilation;
+    }
+
+    private static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ContractValues Values) Build(
+        CSharpCompilation compilation, string contract = "App.IScreen")
+    {
         var values = ContractValues.Create(compilation)!;
         var built = ContractModelBuilder.BuildWithTypes(
-            compilation.GetTypeByMetadataName("App.IScreen")!, values, TestContext.Current.CancellationToken);
-        Assert.Empty(built.Problems);
-        return (Generated.Run(compilation), built.Model!);
+            compilation.GetTypeByMetadataName(contract)!, values, TestContext.Current.CancellationToken);
+        return (built.Model, built.Problems, values);
+    }
+
+    private static (Generated Run, ContractModel Model) Generate(string contract, params MetadataReference[] references) =>
+        Generate(Compilation(contract, references));
+
+    private static (Generated Run, ContractModel Model) Generate(CSharpCompilation compilation)
+    {
+        var (model, problems, _) = Build(compilation);
+        Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
+        return (Generated.Run(compilation), model!);
     }
 
     private static int Count(string text, string part)

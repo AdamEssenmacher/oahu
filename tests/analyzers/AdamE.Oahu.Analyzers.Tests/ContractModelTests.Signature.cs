@@ -407,6 +407,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = "the declarations a union's cases are in",
         [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
         [ContractRules.NativeNames] = "the other contracts of an assembly",
+        [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
     };
 
     // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;

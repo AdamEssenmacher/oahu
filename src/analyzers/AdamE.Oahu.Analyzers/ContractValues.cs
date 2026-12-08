@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers;
@@ -16,13 +17,16 @@ internal sealed class ContractValues
     private readonly Compilation _compilation;
     private readonly ConcurrentDictionary<IAssemblySymbol, ILookup<INamedTypeSymbol, INamedTypeSymbol>> _derived =
         new(SymbolEqualityComparer.Default);
-    private readonly ConcurrentDictionary<IAssemblySymbol, string?> _aliases = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<INamedTypeSymbol, string?>[] _names =
+        [new(SymbolEqualityComparer.Default), new(SymbolEqualityComparer.Default)];
+    private readonly Lazy<NameProbe> _probe;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
         _compilation = compilation;
+        _probe = new(() => new NameProbe(compilation), LazyThreadSafetyMode.ExecutionAndPublication);
         State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
         Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
@@ -157,22 +161,93 @@ internal sealed class ContractValues
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
 
-    // The extern alias generated C# names a type of the assembly by, or null when global:: names it: for the
-    // compilation's own assembly, and for an assembly a reference without aliases, or with global among them, gives.
-    // Otherwise the first of its aliases in ordinal order, so the name is the same in every run. Each assembly's alias
-    // is found once, so naming every type of a model scans the references once for each assembly and not each type.
-    internal string? ExternAlias(IAssemblySymbol assembly) => _aliases.GetOrAdd(assembly, FindExternAlias);
+    /// <summary>
+    /// The type as generated C# names it: global:: or an extern alias, then its namespaces, containing types and name,
+    /// keywords escaped. The qualifier is the first, global then each alias of the references in ordinal order, under
+    /// which the name binds to this type, as the compiler binds it in the generated file: in a namespace, or at file
+    /// scope for a contract in the global namespace. Null when none does, as when two assemblies that one qualifier
+    /// reaches declare the type's full name.
+    /// </summary>
+    internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope) =>
+        _names[atFileScope ? 1 : 0].GetOrAdd(type, each => FindName(each, atFileScope));
 
-    private string? FindExternAlias(IAssemblySymbol assembly)
+    /// <summary>Whether a name has been bound: the compilation is copied for that once, and only when it is.</summary>
+    internal bool Probed => _probe.IsValueCreated;
+
+    private string? FindName(INamedTypeSymbol type, bool atFileScope)
     {
-        var aliases = _compilation.References
-            .Where(reference => SymbolEqualityComparer.Default.Equals(_compilation.GetAssemblyOrModuleSymbol(reference), assembly))
-            .Select(reference => reference.Properties.Aliases)
-            .ToList();
-        if (aliases.Count == 0 || aliases.Any(each => each.IsEmpty || each.Contains("global")))
-            return null;
+        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted));
 
-        return aliases.SelectMany(each => each).OrderBy(alias => alias, StringComparer.Ordinal).First();
+        // Most types are the only type of their full name, in an assembly global:: reaches: then nothing is bound.
+        var reference = _compilation.GetMetadataReference(type.ContainingAssembly);
+        var types = _compilation.GetTypesByMetadataName(MetadataName(type));
+        return types.Length == 1 && SymbolEqualityComparer.Default.Equals(types[0], type) &&
+            (SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly) ||
+                reference is not null && (reference.Properties.Aliases.IsEmpty || reference.Properties.Aliases.Contains("global")))
+            ? "global::" + name
+            : _probe.Value.Name(type, name, atFileScope);
+    }
+
+    // A type's full name as metadata writes it: namespaces joined by dots, containing types by plus signs, unescaped.
+    private static string MetadataName(INamedTypeSymbol type)
+    {
+        if (type.ContainingType is { } outer)
+            return MetadataName(outer) + "+" + type.MetadataName;
+
+        var name = type.MetadataName;
+        for (var space = type.ContainingNamespace; space is { IsGlobalNamespace: false }; space = space.ContainingNamespace)
+            name = space.Name + "." + name;
+        return name;
+    }
+
+    // The compilation with two files more, which declare every extern alias of its references, one at file scope and
+    // one in a namespace, as the generated file does. A name is bound in them as it would be in the generated file.
+    private sealed class NameProbe
+    {
+        private readonly IAssemblySymbol _own;
+        private readonly Compilation _copy;
+        private readonly ImmutableArray<string> _aliases;
+        private readonly (SemanticModel Model, int Position)[] _scopes;
+
+        internal NameProbe(Compilation compilation)
+        {
+            _own = compilation.Assembly;
+            // An alias two references have is declared twice, and global, which needs no declaration, as well: the
+            // compiler reports those in this file alone, and binds each name as it would without them.
+            _aliases = [.. compilation.References.SelectMany(reference => reference.Properties.Aliases)
+                .OrderBy(alias => alias, StringComparer.Ordinal)
+                .Select(alias => SyntaxFacts.GetKeywordKind(alias) == SyntaxKind.None ? alias : "@" + alias)];
+            var declared = string.Concat(_aliases.Select(alias => $"extern alias {alias};\n"));
+            var options = compilation.SyntaxTrees.First().Options;
+            SyntaxTree[] trees =
+            [
+                CSharpSyntaxTree.ParseText(declared + "class OahuProbe { }", (CSharpParseOptions)options),
+                CSharpSyntaxTree.ParseText("namespace OahuProbe {\n" + declared + "class OahuProbe { } }", (CSharpParseOptions)options),
+            ];
+            _copy = compilation.AddSyntaxTrees(trees);
+            _scopes = [.. trees.Select(tree => (_copy.GetSemanticModel(tree), tree.ToString().LastIndexOf('}') - 1))];
+        }
+
+        internal string? Name(INamedTypeSymbol type, string name, bool atFileScope)
+        {
+            var (model, position) = _scopes[atFileScope ? 0 : 1];
+            foreach (var qualifier in _aliases.Insert(0, "global"))
+            {
+                var candidate = qualifier + "::" + name;
+                var bound = model.GetSpeculativeSymbolInfo(position, SyntaxFactory.ParseTypeName(candidate),
+                    SpeculativeBindingOption.BindAsTypeOrNamespace).Symbol;
+
+                // A type of the compilation's own assembly is of the copy's own assembly when bound there.
+                if (SymbolEqualityComparer.Default.Equals(bound, type) || bound is INamedTypeSymbol named &&
+                    SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _own) &&
+                    SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, _copy.Assembly) && MetadataName(named) == MetadataName(type))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
     }
 
     // A record's fields. Of a record the compilation declares, the parameters of its primary constructor. Of any other,

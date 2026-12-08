@@ -266,8 +266,10 @@ internal sealed partial class ContractModelBuilder
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
         CheckAcrossTypes();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract, _values),
-            Namespace(contract), IsPublic(contract), ExternAliases(_types.Where(type => type.Value is not null).Select(type => type.Key), _values));
+        var qualifiedName = QualifiedName(contract, _values);
+        CheckQualifiedNames(contract, qualifiedName);
+        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
+            Namespace(contract), IsPublic(contract), ExternAliases(types, qualifiedName));
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -777,7 +779,7 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type), _values));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, _contract));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -806,7 +808,7 @@ internal sealed partial class ContractModelBuilder
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values)
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, INamedTypeSymbol contract)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -838,7 +840,7 @@ internal sealed partial class ContractModelBuilder
                     return _parameters[_next++];
 
                 var holder = _holders[_read.Count];
-                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder, values)));
+                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder, values, contract)));
                 _fields.Clear();
                 _parameters = default;
             }
@@ -849,31 +851,43 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type, values), type.IsValueType)
+                keyed, QualifiedName(type, values, contract), type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type, values), type.IsValueType);
+                keyed, QualifiedName(type, values, contract), type.IsValueType);
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
-    // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
-    // A type of an assembly the compilation references only by extern aliases starts with the alias in place of
-    // global, as nothing names it from global::.
-    private static string QualifiedName(INamedTypeSymbol type, ContractValues values)
+    // A type as generated C# writes it, as ContractValues.QualifiedName finds it for the scope the contract's file
+    // declares extern aliases in; empty when nothing names it, which CheckQualifiedNames reports.
+    private static string QualifiedName(INamedTypeSymbol type, ContractValues values, INamedTypeSymbol contract) =>
+        values.QualifiedName(type, atFileScope: contract.ContainingNamespace.IsGlobalNamespace) ?? "";
+
+    private string QualifiedName(INamedTypeSymbol type, ContractValues values) => QualifiedName(type, values, _contract);
+
+    // Each type the model names has a name in the generated file. A case is named from its union's name, so a case
+    // has one when its union has.
+    private void CheckQualifiedNames(INamedTypeSymbol contract, string qualifiedName)
     {
-        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        const string Global = "global::";
-        return values.ExternAlias(type.ContainingAssembly) is { } alias && name.StartsWith(Global, StringComparison.Ordinal)
-            ? alias + "::" + name.Substring(Global.Length)
-            : name;
+        var named = _order.Where(type => _types[type] is not null).Select(type => (type, _types[type]!.QualifiedName))
+            .Prepend((contract, qualifiedName));
+        foreach (var (type, name) in named.Where(each => each.Item2.Length == 0))
+        {
+            Problem(ContractRules.QualifiedNames, type,
+                $"{type.ToDisplayString()} has no name the generated exporter can use: neither global:: nor an extern alias of " +
+                "the project's references names it and no other type of its full name. Give the reference to its assembly an " +
+                "alias that reaches no other type of that full name" +
+                (contract.ContainingNamespace.IsGlobalNamespace ? ", and no global using alias has, or declare the contract in a namespace." : "."));
+        }
     }
 
-    // The extern aliases the qualified names of these types start with, each once, in ordinal order.
-    private static ImmutableArray<string> ExternAliases(IEnumerable<INamedTypeSymbol> types, ContractValues values) =>
-        [.. types.Select(type => values.ExternAlias(type.ContainingAssembly)).OfType<string>().Distinct(StringComparer.Ordinal)
-            .OrderBy(alias => alias, StringComparer.Ordinal)];
+    // The extern aliases the qualified names start with, each once, in ordinal order.
+    private static ImmutableArray<string> ExternAliases(ImmutableArray<NamedTypeModel> types, string qualifiedName) =>
+        [.. types.SelectMany(type => type.Cases.Select(@case => @case.QualifiedName).Prepend(type.QualifiedName)).Prepend(qualifiedName)
+            .Select(name => name.Substring(0, Math.Max(name.IndexOf("::", StringComparison.Ordinal), 0)))
+            .Where(alias => alias.Length > 0 && alias != "global").Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal)];
 
     // The namespace a type is in as generated C# writes it after "namespace", a keyword escaped; empty for the global one.
     private static string Namespace(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } space

@@ -1036,9 +1036,14 @@ public sealed partial class ContractModelTests
         Assert.Equal(signature, FromSource(source).Signature);
 
         // The contract itself names CancellationToken, and source that names a type two references declare does not
-        // compile. The other two are reached through Lap, which names its own assembly's type.
+        // compile. The other two are reached through Lap, which names its own assembly's type. But global:: reaches the
+        // framework's type of that full name too, so generated C# has no name for it, and that is the problem.
         if (name != "CancellationToken")
-            Assert.Equal(signature, FromCompiledTypes(source).Signature);
+        {
+            var (model, problems) = Build(OverCompiledTypes(source), "Shadow.IClock");
+            Assert.Null(model);
+            Assert.Equal([(ContractRules.QualifiedNames, $"{space}.{name}")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+        }
     }
 
     // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task.

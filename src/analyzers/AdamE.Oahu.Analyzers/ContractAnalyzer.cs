@@ -147,6 +147,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ListDepthRule = new(
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
+        ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -193,6 +196,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseNamesRule,
         NativeNamesRule,
         ListDepthRule,
+        QualifiedNamesRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
