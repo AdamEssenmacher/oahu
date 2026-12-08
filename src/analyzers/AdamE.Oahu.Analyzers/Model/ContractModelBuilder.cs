@@ -869,9 +869,10 @@ internal sealed partial class ContractModelBuilder
 
             // What the record derives from decides whether it is a case, and whether it derives from a record. Its base
             // is a record or object, and a record's own base is too, so an error is the last of the chain.
-            // Each base is written by the type that derives from it.
+            // Each base is written by the type that derives from it. One that cannot be found is placed at the use: the
+            // record is not yet reached, and a case used alone never is.
             for (var (from, at) = (type, type.BaseType); at is not null; (from, at) = (at, at.BaseType))
-                MeetDeclaration(at, type, from);
+                MeetDeclaration(at, where, from);
 
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.

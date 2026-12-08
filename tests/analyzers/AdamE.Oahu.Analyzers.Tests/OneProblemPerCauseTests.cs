@@ -492,6 +492,8 @@ public sealed class OneProblemPerCauseTests
             "public abstract record Shape(string Label) { public sealed record Circle(string Label, Detail Center) : Shape(Label); }", ["OAHU045 Shape"]),
         ("an interface a record implements", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int N) : IDetail;", ["OAHU045 Value"]),
+        ("a base of a case used alone", "[OahuContract] public interface IScreen { IOahuState<Shape.Circle> Value { get; } }",
+            "public abstract record Shape() : DetailRecord(0) { public sealed record Circle(int X) : Shape; }", ["OAHU045 Value"]),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(Detail Center) { public sealed record Circle(Detail Center, int Size) : Shape(Center); }", ["OAHU045 Shape"]),
         ("an array's element", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
