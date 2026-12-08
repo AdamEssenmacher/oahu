@@ -628,13 +628,16 @@ internal sealed partial class ContractModelBuilder
     // Whether the compiler takes two methods of one name for one: the same number of type parameters, and parameters of
     // the same types, each by value or each by reference.
     private static bool SameSignature(IMethodSymbol one, IMethodSymbol two) =>
-        one.TypeParameters.Length == two.TypeParameters.Length && one.Parameters.Length == two.Parameters.Length &&
+        one.TypeParameters.Length == two.TypeParameters.Length && one.IsVararg == two.IsVararg &&
+        one.Parameters.Length == two.Parameters.Length &&
         one.Parameters.Zip(two.Parameters, (first, second) => (first.RefKind == RefKind.None) == (second.RefKind == RefKind.None) &&
             SameInSignature(first.Type, second.Type)).All(same => same);
 
     // Whether two types are one in a signature, as the compiler compares them: a method's type parameter by its
-    // position, as in Save<T>(T) and Save<U>(U); with no regard to nullability or to the names of a tuple's elements;
-    // and dynamic as object.
+    // position, as in Save<T>(T) and Save<U>(U), inside arrays, pointers and constructed types too; with no regard to
+    // nullability or to the names of a tuple's elements; and dynamic as object. What this does not compare as the
+    // compiler does, as a function pointer's signature, is taken for two methods, which are reported beside the
+    // compiler's error: the compiler is left a duplicate only where it certainly reports one.
     private static bool SameInSignature(ITypeSymbol one, ITypeSymbol two)
     {
         if (one is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } first &&
@@ -649,6 +652,8 @@ internal sealed partial class ContractModelBuilder
         {
             (IArrayTypeSymbol oneArray, IArrayTypeSymbol twoArray) =>
                 oneArray.Rank == twoArray.Rank && SameInSignature(oneArray.ElementType, twoArray.ElementType),
+            (IPointerTypeSymbol onePointer, IPointerTypeSymbol twoPointer) =>
+                SameInSignature(onePointer.PointedAtType, twoPointer.PointedAtType),
             (INamedTypeSymbol { IsGenericType: true } oneNamed, INamedTypeSymbol { IsGenericType: true } twoNamed) =>
                 SymbolEqualityComparer.Default.Equals(oneNamed.OriginalDefinition, twoNamed.OriginalDefinition) &&
                 oneNamed.TypeArguments.Zip(twoNamed.TypeArguments, SameInSignature).All(same => same) &&
@@ -778,14 +783,15 @@ internal sealed partial class ContractModelBuilder
     }
 
     // Whether the type of what is read is unknown, as IsUnknown says, and the contract then has no model. An error type
-    // written in source is the compiler's to report. One read from a referenced assembly is not, as a field of a record
-    // there whose type is in an assembly the compilation does not reference: it is OAHU045, at each use.
+    // written in the compilation's own source is the compiler's to report. One read from a referenced assembly or
+    // project is not, as a field of a record there whose type is in an assembly the compilation does not reference: the
+    // compiler reports nothing of it here, so it is OAHU045, at each use.
     private bool Unknown(ITypeSymbol type, ISymbol where)
     {
         if (!IsUnknown(type))
             return false;
 
-        if (type.TypeKind == TypeKind.Error && !where.Locations.Any(location => location.IsInSource))
+        if (type.TypeKind == TypeKind.Error && !_values.InSource(where))
         {
             var assembly = type.ContainingAssembly is { } declaring ? $"the assembly {declaring.Name}" : "an assembly";
             Problem(ContractRules.ReferencedTypes, where,

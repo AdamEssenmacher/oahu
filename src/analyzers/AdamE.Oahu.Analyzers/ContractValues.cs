@@ -52,6 +52,14 @@ internal sealed class ContractValues
         SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
 
     /// <summary>
+    /// Whether a symbol is written in the source of the compilation being read, where the compiler reports what is
+    /// wrong in it: one of its locations is in one of the compilation's syntax trees. A symbol of a referenced project
+    /// has source too, in that project's compilation, and the compiler reports nothing of it here.
+    /// </summary>
+    internal bool InSource(ISymbol symbol) =>
+        symbol.Locations.Any(location => location.SourceTree is { } tree && _compilation.ContainsSyntaxTree(tree));
+
+    /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
     /// project is not one of them: it is read in its own compilation.
     /// </summary>
