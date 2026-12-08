@@ -1360,6 +1360,27 @@ public sealed class ExporterMemberTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData("alone")]
+    [InlineData("in an aggregate")]
+    public void A_cancellation_the_UI_culture_throws_as_the_screen_closes_is_not_reported(string how)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => throw new InvalidOperationException("A callback broke."));
+
+        // Made before, as above: making either reads the UI culture.
+        var cancellation = new OperationCanceledException();
+        Exception thrown = how == "alone" ? cancellation : new AggregateException(cancellation);
+
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose, () => thrown));
+
+        // A cancellation after the close is not reported, whether the culture throws it bare or in an aggregate.
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void Callbacks_that_throw_nothing_leave_the_UI_culture_unread()
     {

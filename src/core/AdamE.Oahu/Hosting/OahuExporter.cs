@@ -350,8 +350,9 @@ public abstract class OahuExporter : IDisposable
     /// reported as the one failure in place of what the callbacks threw, which the runtime never gave out, and this
     /// still throws nothing. If what the culture throws is itself an <see cref="AggregateException"/>, it cannot be told
     /// from the runtime's: what it holds is reported as what the callbacks threw would be, each failure on its own and
-    /// no cancellation. An empty one, which the runtime's never is, is reported whole, as the one failure. When no
-    /// callback throws, the UI culture is not read.
+    /// no cancellation. An empty one, which the runtime's never is, is reported whole, as the one failure. If what the
+    /// culture throws is an <see cref="OperationCanceledException"/>, nothing is reported, as for a cancellation a
+    /// callback throws. When no callback throws, the UI culture is not read.
     /// </para>
     /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
@@ -421,6 +422,11 @@ public abstract class OahuExporter : IDisposable
                     _loop.ReportFailure(failure);
             }
         }
+        catch (OperationCanceledException)
+        {
+            // Thrown by the UI culture, as below: a cancellation, which after the close is not reported, as it is not
+            // when the culture's aggregate holds one, above.
+        }
         catch (Exception thrown)
         {
             // The cancel throws nothing else of its own: the token source is never disposed, and every callback has
@@ -428,9 +434,11 @@ public abstract class OahuExporter : IDisposable
             // the cancel builds its wrapper, whose message the runtime reads from its resources by the UI culture, and
             // the culture is the app's. What the culture threw as the wrapper was built leaves in the wrapper's place,
             // and the wrapper, with what the callbacks threw, was never made, so which of them threw what cannot be
-            // known. It is reported as a failure, as the cancelled path of a method's task reports what the culture
-            // threw there: it is the app's code that threw, and this throws nothing to the host. So is an empty
-            // aggregate, which only the culture throws, reported whole.
+            // known. What the culture threw is reported as a failure in their place: it is the app's code that threw,
+            // and this throws nothing to the host. So is an empty aggregate, which only the culture throws, reported
+            // whole. This is the close's own rule. A method's task that ends after the close reports nothing that
+            // replaces its cancellation, since that cancellation is expected, while here a callback threw, which may
+            // have been a failure.
             _loop.ReportFailure(thrown);
         }
     }
@@ -986,8 +994,9 @@ public abstract class OahuExporter : IDisposable
             // What awaiting it throws, which is a cancellation of the runtime's, never a fault. For a task that holds
             // no exception of its own, as Task.FromCanceled makes, the runtime builds that exception, and its message
             // reads the UI culture: if the culture throws, what it threw is reported in the cancellation's place. No
-            // public API gives the cancellation without building it. Dispose reports what the culture throws as it
-            // builds the token's wrapper in the same way.
+            // public API gives the cancellation without building it. After the close, the cancellation is expected,
+            // and nothing in its place is reported. Dispose, which always cancels the token, has a rule of its own for
+            // what the culture throws as it builds the token's wrapper.
             if (!closed)
                 loop.ReportFailure(Thrown(task));
 
