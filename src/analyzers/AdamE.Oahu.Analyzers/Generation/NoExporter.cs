@@ -47,10 +47,13 @@ internal static class NoExporter
 
     /// <summary>
     /// What a reading keeps of a contract the builder gave no model for: its names, and its problems as text. The
-    /// problems hold symbols, so they are quoted here and do not leave the reading.
+    /// problems hold symbols, so they are quoted here and do not leave the reading. A contract with no problem that
+    /// reaches something unknown has the compiler's errors to give the cause, as the builder's rule is, so it keeps
+    /// nothing to say of its own; one with no problem that reaches nothing unknown is a defect in the generator.
     /// </summary>
     internal static Refused Read(
-        INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, Compilation compilation, CancellationToken cancellation)
+        INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, bool unknown, Compilation compilation,
+        CancellationToken cancellation)
     {
         // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
         var quoted = ImmutableArray.CreateBuilder<string>();
@@ -64,7 +67,9 @@ internal static class NoExporter
             contract,
             quoted.ToImmutable(),
             problems.Length,
-            problems.IsEmpty ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator." : null);
+            problems.IsEmpty && !unknown
+                ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator."
+                : null);
     }
 
     /// <summary>What a reading keeps of a contract whose reading failed: its names, and the failure.</summary>
@@ -89,13 +94,16 @@ internal static class NoExporter
     }
 
     /// <summary>
-    /// The error for a reading, or none for a contract that gets its exporter. A contract whose names clash with
-    /// another contract's is refused with or without a model, and those problems are quoted first.
+    /// The error for a reading, or none for a contract that gets its exporter, or whose cause the compiler's errors
+    /// give. A contract whose names clash with another contract's is refused with or without a model, and those
+    /// problems are quoted first.
     /// </summary>
     internal static Refusal? For(ContractReading reading, EquatableArray<Clash> clashing)
     {
+        // A contract with no problem and no failure has nothing to say: the compiler's errors give the cause, as Read
+        // says. Its clash with another contract's names is still its problem, and is quoted.
         var clashes = Clash.Of(reading.Name, clashing);
-        if (reading.Refused is null && clashes == 0)
+        if (reading.Refused is null or { Count: 0, Failure: null } && clashes == 0)
             return null;
 
         return new Refusal(

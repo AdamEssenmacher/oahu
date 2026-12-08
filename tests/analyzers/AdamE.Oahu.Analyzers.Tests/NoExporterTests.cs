@@ -142,7 +142,7 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
@@ -153,11 +153,33 @@ public sealed class NoExporterTests
             var readings = run.Driver.GetRunResult().Results.Single().TrackedSteps.TryGetValue(ExporterGenerator.ReadingsStep, out var steps)
                 ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
                 : [];
+
+            // A run that writes nothing and reports nothing tracks no step, so its readings are not seen. Then each of
+            // its contracts is one whose cause the compiler's errors give: no model, no problem, and something unknown.
+            if (readings.Length == 0 && contracts.Count > 0)
+            {
+                Assert.Empty(run.Files);
+                Assert.Empty(run.Diagnostics);
+                var read = ContractValues.Create(run.Input)!;
+                foreach (var contract in contracts)
+                {
+                    var (model, problems, _, unknown) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
+                    Assert.True(model is null && problems.IsEmpty && unknown, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
+                    left++;
+                }
+
+                continue;
+            }
+
             Assert.Equal(contracts.Count, readings.Length);
 
-            // One error for each contract with no exporter, and none for a contract with one.
+            // One error for each contract with no exporter, and none for a contract with one, or for one whose cause
+            // the compiler's errors give and whose names clash with no other contract's.
             Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
-            Assert.True(contracts.Count - run.Files.Count == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
+            var clashingNames = Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).SingleOrDefault();
+            var compilers = readings.Count(reading => reading.Refused is { Count: 0, Failure: null } && Clash.Of(reading.Name, clashingNames) == 0);
+            left += compilers;
+            Assert.True(contracts.Count - run.Files.Count - compilers == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
             errors += run.Diagnostics.Count;
             withExporter += run.Files.Count;
 
@@ -236,13 +258,14 @@ public sealed class NoExporterTests
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
         Assert.True(counted >= 200, found);
         Assert.True(alone >= 150, found);
         Assert.True(withExporter >= 100, found);
         Assert.True(clashing >= 30, found);
+        Assert.True(left >= 50, found);
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
@@ -915,7 +938,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], false) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -925,6 +948,51 @@ public sealed class NoExporterTests
         Assert.Equal(
             Opening + " The contract's reading gave no model and named no problem, which is a defect in Oahu's generator.",
             error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // A reading with no model and no problem that reaches something unknown has the compiler's errors to give the
+    // cause, and the generator adds none of its own, as a generator does of what the compiler cannot read.
+    [Fact]
+    public void A_reading_with_no_model_and_no_problem_that_reaches_something_unknown_is_left_to_the_compiler()
+    {
+        var run = RunWith(
+            new ExporterGenerator(
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                ExporterEmitter.Emit),
+            GoodAndBad);
+
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        Assert.Empty(run.Diagnostics);
+    }
+
+    [Theory]
+    [InlineData("IOahuState<Missing> Value { get; }")]
+    [InlineData("void Save(int);")]
+    [InlineData("IOahuStat<int> Count { get; } void count();")]
+    public void A_contract_whose_cause_the_compilers_errors_give_has_no_error_of_the_generators(string members)
+    {
+        var run = Generated.Run(Usings + "namespace A;\n[OahuContract] public interface IScreen { " + members + " }");
+
+        Assert.NotEmpty(run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Diagnostics);
+    }
+
+    // Its names still clash with another contract's: that is its problem, and the generator quotes it.
+    [Fact]
+    public void A_contract_whose_cause_the_compilers_errors_give_still_has_its_clash_quoted()
+    {
+        var run = Generated.Run(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { IOahuState<Missing> Value { get; } }\n[OahuContract] public interface IS_creen { void Go(); }");
+
+        Assert.Empty(run.Files);
+        var texts = run.Diagnostics.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).ToArray();
+        Assert.Equal(2, texts.Length);
+        Assert.All(run.Diagnostics, error => Assert.Equal(NoExporter.Id, error.Id));
+        Assert.Contains(
+            "contract A.IScreen, so the type ScreenExporter does not exist, and that is the cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen",
+            texts.Single(text => text.Contains("contract A.IScreen,", StringComparison.Ordinal)),
+            StringComparison.Ordinal);
     }
 
     // A cancelled run is not a failure: it is the compiler's to end, and nothing reports it as a contract's error.

@@ -128,16 +128,18 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var (model, problems, _) = BuildWithTypes(contract, values, cancellationToken);
+        var (model, problems, _, _) = BuildWithTypes(contract, values, cancellationToken);
         return (model, problems);
     }
 
     /// <summary>
     /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
     /// declares beside its native model, each with the contract's own stream or parameter through which it is first
-    /// reached. What compares the contracts of a compilation with each other asks for these.
+    /// reached. What compares the contracts of a compilation with each other asks for these. Unknown tells whether the
+    /// contract reaches something unknown, which leaves it no model: with no problem, the compiler's errors give the
+    /// cause, and nothing of the analyzer's does.
     /// </summary>
-    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types) BuildWithTypes(
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, bool Unknown) BuildWithTypes(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
@@ -153,8 +155,8 @@ internal sealed partial class ContractModelBuilder
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
         return builder._problems.Count == 0 && !builder._unknown
-            ? (model, ImmutableArray<ModelProblem>.Empty, types)
-            : (null, Once(builder._problems), types);
+            ? (model, ImmutableArray<ModelProblem>.Empty, types, false)
+            : (null, Once(builder._problems), types, builder._unknown);
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
