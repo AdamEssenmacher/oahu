@@ -178,14 +178,13 @@ internal sealed class ContractValues
         private static readonly SymbolDisplayFormat Unqualified =
             SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted);
 
-        private readonly IAssemblySymbol _own;
+        private readonly Dictionary<IAssemblySymbol, IAssemblySymbol> _assemblies = new(SymbolEqualityComparer.Default);
         private readonly Compilation _copy;
         private readonly ImmutableArray<string> _aliases;
         private readonly (SemanticModel Model, int Position)[] _scopes;
 
         internal NameProbe(Compilation compilation)
         {
-            _own = compilation.Assembly;
             // An alias two references have is declared twice, and global, which needs no declaration, as well: the
             // compiler reports those in this file alone, and binds each name as it would without them.
             _aliases = [.. compilation.References.SelectMany(reference => reference.Properties.Aliases)
@@ -207,12 +206,27 @@ internal sealed class ContractValues
             ];
             _copy = compilation.AddSyntaxTrees(trees);
             _scopes = [.. trees.Select(tree => (_copy.GetSemanticModel(tree), tree.ToString().LastIndexOf('}') - 1))];
+
+            // Each assembly of the compilation, and the copy's of the same reference. The copy's assemblies are the
+            // compilation's, but for the compilation's own and any that references it, which the compiler binds anew.
+            _assemblies[compilation.Assembly] = _copy.Assembly;
+            foreach (var reference in compilation.References)
+            {
+                if (compilation.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol assembly &&
+                    _copy.GetAssemblyOrModuleSymbol(reference) is IAssemblySymbol copied)
+                {
+                    _assemblies[assembly] = copied;
+                }
+            }
         }
 
         internal string? Name(INamedTypeSymbol type, bool atFileScope)
         {
             var name = type.ToDisplayString(Unqualified);
             var (model, position) = _scopes[atFileScope ? 0 : 1];
+
+            // The type as the copy has it: of the copy's assembly for the same reference, by its full name there.
+            var expected = _assemblies.TryGetValue(type.ContainingAssembly, out var assembly) ? Find(assembly, type) : null;
             foreach (var qualifier in _aliases.Insert(0, "global"))
             {
                 var candidate = qualifier + "::" + name;
@@ -224,17 +238,23 @@ internal sealed class ContractValues
                 var bound = info.Symbol ??
                     (info.CandidateReason == CandidateReason.Inaccessible && info.CandidateSymbols.Length == 1 ? info.CandidateSymbols[0] : null);
 
-                // A type of the compilation's own assembly is of the copy's own assembly when bound there.
-                if (SymbolEqualityComparer.Default.Equals(bound, type) || bound is INamedTypeSymbol named &&
-                    SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _own) &&
-                    SymbolEqualityComparer.Default.Equals(named.ContainingAssembly, _copy.Assembly) && named.ToDisplayString(Unqualified) == name)
-                {
+                // A generic contract, which a rule of its own reports, binds as constructed from its definition.
+                if (expected is not null && SymbolEqualityComparer.Default.Equals(bound?.OriginalDefinition, expected))
                     return candidate;
-                }
             }
 
             return null;
         }
+
+        // The assembly's type of the given one's namespaces, containing types, name and arity, which one assembly
+        // declares once at most.
+        private static INamedTypeSymbol? Find(IAssemblySymbol assembly, INamedTypeSymbol type) =>
+            (type.ContainingType is { } outer ? Find(assembly, outer) : (INamespaceOrTypeSymbol?)Find(assembly, type.ContainingNamespace))
+            ?.GetTypeMembers(type.Name, type.Arity).FirstOrDefault();
+
+        private static INamespaceSymbol? Find(IAssemblySymbol assembly, INamespaceSymbol space) => space.IsGlobalNamespace
+            ? assembly.GlobalNamespace
+            : Find(assembly, space.ContainingNamespace)?.GetNamespaceMembers().FirstOrDefault(member => member.Name == space.Name);
     }
 
     // A record's fields. Of a record the compilation declares, the parameters of its primary constructor. Of any other,

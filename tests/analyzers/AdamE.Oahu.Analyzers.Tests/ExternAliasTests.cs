@@ -397,6 +397,44 @@ public sealed class ExternAliasTests
         Assert.Equal("Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
     }
 
+    // A library built against an earlier build of the project's own assembly: the compiler binds the library's
+    // reference to that assembly to the project, and does so again in the probe's copy, so the copy's library and its
+    // types are not the compilation's. The type is looked for in the copy's library all the same, and named global::.
+    [Fact]
+    public void A_type_of_a_library_that_references_the_project_is_named_from_the_copy_of_the_library()
+    {
+        var earlier = Image("Contracts", "namespace App;\npublic sealed class Anchor;");
+        var library = Library(
+            "Lib", "namespace Lib;\npublic sealed record Point(int X);\npublic static class Uses { public static App.Anchor? Anchor() => null; }",
+            [Reference(earlier)]);
+        var compilation = GeneratorCompilations.Create(
+            [
+                Usings + "namespace App;\npublic sealed class Anchor;\n[OahuContract] public interface IScreen { IOahuState<Lib.Point> At { get; } }",
+            ])
+            .WithAssemblyName("Contracts").AddReferences(library);
+
+        var (model, problems, _) = Build(compilation);
+
+        Assert.Empty(problems);
+        Assert.Equal("global::Lib.Point", Assert.Single(model!.Types).QualifiedName);
+        Generated.Run(compilation).AssertCompilesClean();
+    }
+
+    // A type of an assembly the project does not reference, such as a field's of a referenced record whose own
+    // reference is missing, is of no assembly the probe has, and has no name.
+    [Fact]
+    public void A_type_of_an_assembly_the_project_does_not_reference_has_no_name()
+    {
+        var missing = Reference(Image("Missing", "namespace Gone;\npublic sealed record Point(int X);"));
+        var compilation = GeneratorCompilations.Create([])
+            .AddReferences(Library("Lib", "namespace Lib;\npublic sealed record Line(Gone.Point A);", [missing]));
+        var line = compilation.GetTypeByMetadataName("Lib.Line")!;
+        var point = (INamedTypeSymbol)line.GetMembers("A").OfType<IPropertySymbol>().Single().Type;
+
+        Assert.Equal("Missing", point.ContainingAssembly.Name);
+        Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
+    }
+
     // An internal Lib.Point of each of two assemblies: global::Lib.Point reaches both, and the probe can access
     // neither. A qualifier that reaches two such types is passed over as one that reaches two it can access is.
     [Theory]
