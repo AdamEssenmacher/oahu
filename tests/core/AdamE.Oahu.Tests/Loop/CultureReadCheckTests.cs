@@ -476,8 +476,10 @@ public sealed class CultureReadCheckTests
     [Fact]
     public void A_read_made_as_the_test_takes_its_reads_is_taken_then_or_later()
     {
-        // The tests' own assembly stands in for Oahu's, and a test that does not exist for the one being run. Another
-        // thread makes reads, each of its own, while this one takes them as they come.
+        // A test that does not exist stands in for the one being run. Another thread records reads, each of its own,
+        // while this one takes them as they come. What is tested is the gate between recording and taking, so the
+        // reads are recorded as Oahu's without the stack walk that tells whose a read is, which other tests cover. The
+        // taker yields between takes, so that it does not keep the gate from the reads.
         const string test = "a test that takes its reads as they are made";
         const int reads = 200_000;
         var taken = new HashSet<string>(StringComparer.Ordinal);
@@ -488,7 +490,10 @@ public sealed class CultureReadCheckTests
             var reader = new Thread(static () => MakesReads(test, reads));
             reader.Start();
             while (reader.IsAlive)
+            {
                 taken.UnionWith(CultureReads.Take(test));
+                Thread.Yield();
+            }
 
             reader.Join();
         }
@@ -504,9 +509,9 @@ public sealed class CultureReadCheckTests
     [Fact]
     public void A_read_made_as_its_test_ends_is_the_tests_or_late()
     {
-        // As above, and the test ends while the reads are made: each read is taken during the test, taken at its end,
-        // or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told the
-        // test has ended, and makes a few reads more, so each end comes while reads are being made.
+        // As above, and the test ends while the reads are recorded: each read is taken during the test, taken at its
+        // end, or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told
+        // the test has ended, and records a few reads more, so each end comes while reads are being recorded.
         const string test = "a test that ends as its reads are made";
         const int ends = 200;
         const int readsAfterTheEnd = 10;
@@ -522,7 +527,10 @@ public sealed class CultureReadCheckTests
             var reader = new Thread(() => made = MakesReadsUntil(test, ended, readsAfterTheEnd));
             reader.Start();
             while (taken.Count == 0)
+            {
                 taken.UnionWith(CultureReads.Take(test));
+                Thread.Yield();
+            }
 
             taken.UnionWith(CultureReads.Unwatch(test));
             ended.Set();
@@ -565,25 +573,23 @@ public sealed class CultureReadCheckTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
 
-    // Makes reads numbered from 0, each of its own, for the test.
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    // Records reads numbered from 0, each of its own, for the test.
     private static void MakesReads(string test, int reads)
     {
         for (var read = 0; read < reads; read++)
-            CultureReads.Check($"read {read}", test, s_tests);
+            CultureReads.Record($"read {read}", test);
     }
 
     // Makes reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns how
     // many it made.
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static int MakesReadsUntil(string test, ManualResetEventSlim stop, int more)
     {
         var read = 0;
         while (!stop.IsSet)
-            CultureReads.Check($"read {read++}", test, s_tests);
+            CultureReads.Record($"read {read++}", test);
 
         for (var last = read + more; read < last; read++)
-            CultureReads.Check($"read {read}", test, s_tests);
+            CultureReads.Record($"read {read}", test);
 
         return read;
     }
