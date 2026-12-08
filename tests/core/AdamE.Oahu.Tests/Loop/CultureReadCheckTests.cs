@@ -526,17 +526,27 @@ public sealed class CultureReadCheckTests
             CultureInfo.CurrentCulture = before;
             var reader = new Thread(() => recorded = RecordsReadsUntil(test, ended, readsAfterTheEnd));
             reader.Start();
-            while (taken.Count == 0)
+
+            // The test ends once a read is taken, and the reader stops once the test has ended. The wait for that
+            // first read is bounded, so that if no read is ever taken the reader is still stopped, and the test fails
+            // here rather than runs until the runner is killed.
+            var waited = Stopwatch.StartNew();
+            while (taken.Count == 0 && waited.Elapsed < FirstReadWait)
             {
                 taken.UnionWith(CultureReads.Take(test));
                 Thread.Yield();
             }
 
+            var firstReadTaken = taken.Count > 0;
             taken.UnionWith(CultureReads.Unwatch(test));
             ended.Set();
             reader.Join();
             var late = CultureReads.TakeLate(test);
 
+            Assert.True(
+                firstReadTaken,
+                $"The first read was never taken: in {FirstReadWait.TotalSeconds:F0} s, at end {end + 1} of {ends}, " +
+                $"the reader recorded {recorded} read(s) and none was taken.");
             Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
             taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
@@ -572,6 +582,9 @@ public sealed class CultureReadCheckTests
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
+
+    // How long the test that ends as its reads are made waits for the first of them. A read is recorded at once.
+    private static readonly TimeSpan FirstReadWait = TimeSpan.FromSeconds(10);
 
     // Records reads numbered from 0, each of its own, for the test.
     private static void RecordsReads(string test, int reads)
