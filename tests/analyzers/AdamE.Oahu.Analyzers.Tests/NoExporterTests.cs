@@ -240,7 +240,7 @@ public sealed class NoExporterTests
                             $"No exporter is generated for contract {reading.Contract},", StringComparison.Ordinal))
                     .GetMessage(CultureInfo.InvariantCulture);
                 // The exporter is promised for fixing them only where they are every cause.
-                var known = reading.Refused is null or { Unfound.IsEmpty: true, Unknown: false };
+                var known = reading.Refused is null or { Unknown: false };
                 Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}{(known ? ", and gets its exporter when " : ". Problem")}", text);
                 foreach (var (clash, index) in group.Take(NoExporter.Quoted).Select((clash, index) => (clash.Problem, index)))
                 {

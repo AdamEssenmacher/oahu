@@ -211,8 +211,9 @@ internal static class NoExporter
     /// <summary>
     /// The error's text. It is one line: a build log ends a message at a line's end. The types the contract uses that
     /// could not be found are named after its problems, and a failure of the generator's own, when there is one, is
-    /// said last. Fixing the problems gives the contract its exporter only where they are all its causes: not where a
-    /// type could not be read, or where the reading left something to the compiler. The error promises it only then.
+    /// said last. Fixing the problems gives the contract its exporter only where they are all its causes: not where the
+    /// reading left something unknown, a type it could not read or what it left to the compiler. The error promises it
+    /// only then.
     /// </summary>
     internal static string Message(
         string contract, string exporter, IReadOnlyList<string> quoted, int count, IReadOnlyList<string> unfound, bool unknown,
@@ -225,11 +226,10 @@ internal static class NoExporter
         if (count > 0)
         {
             var all = count.ToString(CultureInfo.InvariantCulture);
-            var known = unfound.Count == 0 && !unknown;
             if (count == 1)
-                text.Append(known ? " The contract has 1 problem, and gets its exporter when it is fixed." : " The contract has 1 problem.");
+                text.Append(unknown ? " The contract has 1 problem." : " The contract has 1 problem, and gets its exporter when it is fixed.");
             else
-                text.Append(" The contract has ").Append(all).Append(known ? " problems, and gets its exporter when they are fixed." : " problems.");
+                text.Append(" The contract has ").Append(all).Append(unknown ? " problems." : " problems, and gets its exporter when they are fixed.");
 
             for (var index = 0; index < quoted.Count; index++)
             {
@@ -381,7 +381,10 @@ internal static class NoExporter
 /// <param name="Count">How many problems the contract has.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
-/// <param name="Unknown">Whether the reading left something to the compiler, whose errors are causes as well.</param>
+/// <param name="Unknown">
+/// Whether the reading left something unknown: a type it could not read, or what it left to the compiler, whose errors
+/// are causes as well.
+/// </param>
 internal sealed record Refused(
     string Contract,
     string NativeName,
@@ -404,7 +407,10 @@ internal sealed record Refused(
 /// <param name="Count">How many problems the contract has, its clashes among them.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
-/// <param name="Unknown">Whether the reading left something to the compiler, whose errors are causes as well.</param>
+/// <param name="Unknown">
+/// Whether the reading left something unknown: a type it could not read, or what it left to the compiler, whose errors
+/// are causes as well.
+/// </param>
 internal sealed record Refusal(
     string Contract,
     string Exporter,
