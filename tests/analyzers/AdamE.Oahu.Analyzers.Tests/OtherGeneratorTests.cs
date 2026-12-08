@@ -14,10 +14,10 @@ using Xunit;
 namespace AdamE.Oahu.Analyzers.Tests;
 
 /// <summary>
-/// A type that another source generator writes. No generator sees what another writes, so Oahu's generator finds the
-/// type unknown and leaves the cause to the compiler's errors, which give none: the compiler finds the type. The
-/// generator marks such a contract, and the analyzer, which reads the compilation with every generator's files,
-/// reports OAHU046 for a marked contract it reads with no problem.
+/// A type that another source generator writes. No generator sees what another writes, so Oahu's generator cannot find
+/// the type, and the contract gets no exporter. The compiler finds it, so none of its errors gives the cause: the
+/// generator's own error does, OAHU900, which names the type and both causes. A command-line build prints it, as
+/// NoExporterBuildTests shows.
 /// </summary>
 public sealed class OtherGeneratorTests
 {
@@ -27,21 +27,27 @@ public sealed class OtherGeneratorTests
 
     private const string Detail = "namespace App;\npublic sealed record Detail(int N);";
 
+    /// <summary>What the generator's error says of a type it could not find, after the opening that names the exporter.</summary>
+    internal const string Unfound =
+        " The contract uses Detail, which could not be found while the source generators ran. If the compiler cannot " +
+        "find it either, its error gives the cause. If another source generator writes it, Oahu's generator does not see " +
+        "it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.";
+
     [Fact]
-    public async Task A_type_another_generator_writes_is_OAHU046_on_the_contract_with_the_mark_and_no_exporter()
+    public async Task A_type_another_generator_writes_is_OAHU900_on_the_contract_naming_the_type()
     {
         var run = await Run([Contract], new Writes(Detail));
 
-        Assert.Equal(["Detail.g.cs", "ScreenExporter.unread.g.cs"], run.Files);
-        Assert.Empty(run.Generator);
+        Assert.Equal(["Detail.g.cs"], run.Files);
         Assert.Empty(run.Compiler);
-        var error = Assert.Single(run.Analyzer);
-        Assert.Equal(Unread.Id, error.Id);
+        Assert.Empty(run.Analyzer);
+        var error = Assert.Single(run.Generator);
+        Assert.Equal(NoExporter.Id, error.Id);
         Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
-        Assert.StartsWith(
-            "Contract App.IScreen has no exporter: Oahu's generator could not find a type the contract uses, and the compilation has it",
-            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Contains("// Oahu's generator wrote no ScreenExporter for contract App.IScreen:", run.Mark, StringComparison.Ordinal);
+        Assert.Equal(
+            "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
+            "cause of each compiler error that names it, such as CS0246." + Unfound,
+            error.GetMessage(CultureInfo.InvariantCulture));
     }
 
     // Every generator sees what another writes at its initialization.
@@ -56,70 +62,57 @@ public sealed class OtherGeneratorTests
         Assert.Empty(run.Analyzer);
     }
 
-    // The compiler cannot find a type that nothing declares, and its error gives the cause: the contract has the mark,
-    // and no model, so no OAHU046.
+    // The generator cannot tell a type nothing declares from one another generator writes: both are unknown to it. So
+    // the compiler's error is beside its own, which gives both causes.
     [Fact]
-    public async Task A_type_nothing_declares_has_the_mark_and_only_the_compilers_error()
+    public async Task A_type_nothing_declares_is_the_compilers_error_and_OAHU900()
     {
         var run = await Run([Contract.Replace("Detail", "Detial")]);
 
-        Assert.Equal(["ScreenExporter.unread.g.cs"], run.Files);
-        Assert.Empty(run.Generator);
+        Assert.Empty(run.Files);
         Assert.Equal(["CS0246"], run.Compiler);
         Assert.Empty(run.Analyzer);
+        var error = Assert.Single(run.Generator);
+        Assert.EndsWith(Unfound.Replace("Detail", "Detial"), error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    // A failure of the generator is its own error, OAHU900, and leaves no mark.
+    // A failure of the generator is its own error, which says so.
     [Fact]
-    public async Task A_contract_the_generator_fails_on_has_its_error_and_no_mark()
+    public async Task A_contract_the_generator_fails_on_has_its_error_for_the_failure()
     {
         var failing = new ExporterGenerator((_, _, _) => throw new InvalidOperationException("Broken."), ExporterEmitter.Emit);
         var run = await Run([Contract], failing, new Writes(Detail));
 
         Assert.Equal(["Detail.g.cs"], run.Files);
-        Assert.Equal([NoExporter.Id], run.Generator.Select(error => error.Id));
+        var error = Assert.Single(run.Generator);
+        Assert.Contains("Broken.", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be found", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Analyzer);
     }
 
-    // A clash of names is quoted in the generator's error, and leaves no mark.
+    // A clash of names is quoted in the generator's error, beside what it could not find.
     [Fact]
-    public async Task A_contract_whose_name_clashes_has_its_error_and_no_mark()
+    public async Task A_contract_whose_name_clashes_has_the_clash_and_the_type_in_its_error()
     {
         var run = await Run([Contract, Usings + "namespace Other;\n[OahuContract] public interface IScreen { void Go(); }"], new Writes(Detail));
 
         Assert.Equal(["Detail.g.cs"], run.Files);
         Assert.Equal([NoExporter.Id, NoExporter.Id], run.Generator.Select(error => error.Id));
+        Assert.Single(run.Generator, error => error.GetMessage(CultureInfo.InvariantCulture).EndsWith(Unfound, StringComparison.Ordinal));
         Assert.Equal([ContractRules.NativeNames, ContractRules.NativeNames], run.Analyzer.Select(error => error.Id));
     }
 
-    // A clash that only the compilation with the other generator's type has is a cause of its own, beside OAHU046:
-    // the generator could not see the type whose name is another contract's.
+    // A clash that only the compilation with the other generator's type has is a cause of its own, which the analyzer
+    // reports: the generator could not see the type whose name is another contract's.
     [Fact]
-    public async Task A_clash_with_the_type_another_generator_writes_is_reported_beside_OAHU046()
+    public async Task A_clash_with_the_type_another_generator_writes_is_the_analyzers_beside_OAHU900()
     {
         var run = await Run([Contract, Usings + "namespace App;\n[OahuContract] public interface IDetail { void Go(); }"], new Writes(Detail));
 
-        Assert.Equal(["Detail.g.cs", "DetailExporter.g.cs", "ScreenExporter.unread.g.cs"], run.Files);
-        Assert.Equal([ContractRules.NativeNames, Unread.Id], run.Analyzer.Select(error => error.Id).Order(StringComparer.Ordinal));
-    }
-
-    // Without Oahu's generator there is no mark, and a contract the analyzer reads with no problem has no error, as in
-    // every analyzer run without generators. A file of the mark's name that the generator did not write is no mark.
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Without_the_generators_mark_the_analyzer_reports_nothing(bool fileOfTheMarksName)
-    {
-        var compilation = GeneratorCompilations.Create(Contract, Detail);
-        if (fileOfTheMarksName)
-        {
-            compilation = compilation.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
-                "// Not the generator's.", path: Path.Combine(typeof(ExporterGenerator).Namespace!, "ScreenExporter.unread.g.cs"),
-                cancellationToken: TestContext.Current.CancellationToken));
-        }
-
-        Assert.Empty(await Analyzed(compilation));
+        Assert.Equal(["Detail.g.cs", "DetailExporter.g.cs"], run.Files);
+        Assert.Equal([NoExporter.Id], run.Generator.Select(error => error.Id));
+        Assert.Equal([ContractRules.NativeNames], run.Analyzer.Select(error => error.Id));
     }
 
     private static async Task<Ran> Run(string[] sources, params IIncrementalGenerator[] others) =>
@@ -135,17 +128,13 @@ public sealed class OtherGeneratorTests
         var files = driver.GetRunResult().Results.SelectMany(result => result.GeneratedSources).ToArray();
         return new Ran(
             [.. files.Select(file => file.HintName).Order(StringComparer.Ordinal)],
-            files.SingleOrDefault(file => file.HintName.EndsWith(".unread.g.cs", StringComparison.Ordinal)).SourceText?.ToString() ?? "",
             generator,
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error)
                 .Select(error => error.Id).Distinct().Order(StringComparer.Ordinal)],
-            await Analyzed(output));
+            await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
     }
 
-    private static async Task<ImmutableArray<Diagnostic>> Analyzed(Compilation compilation) =>
-        await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
-
-    private sealed record Ran(string[] Files, string Mark, ImmutableArray<Diagnostic> Generator, string[] Compiler, ImmutableArray<Diagnostic> Analyzer);
+    private sealed record Ran(string[] Files, ImmutableArray<Diagnostic> Generator, string[] Compiler, ImmutableArray<Diagnostic> Analyzer);
 
     // Another package's generator, which writes the source given in its ordinary output, or at its initialization.
     private sealed class Writes(string source, bool initialization = false) : IIncrementalGenerator

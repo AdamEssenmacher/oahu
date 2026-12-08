@@ -47,5 +47,4 @@ OAHU042 | Contracts | Error | A union's case has its union's name, the name of o
 OAHU043 | Contracts | Error | Across the contracts of an assembly, two contracts have one native name, a type one contract uses has another's native name, or two types that two contracts use have one name.
 OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
 OAHU045 | Contracts | Error | A type that a contract's values have, read from a referenced assembly or project, is in an assembly the compilation does not reference.
-OAHU046 | Contracts | Error | A contract uses a type that another source generator writes, which Oahu's generator does not see, so it has no exporter.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.

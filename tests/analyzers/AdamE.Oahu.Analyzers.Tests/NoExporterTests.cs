@@ -142,7 +142,7 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0, named = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
@@ -154,22 +154,48 @@ public sealed class NoExporterTests
                 ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
                 : [];
 
+            // A run that writes nothing and reports nothing tracks no step, so its readings are not seen. Then each of
+            // its contracts is one whose cause the compiler's errors certainly give: no model, no problem, no type it
+            // could not find, and something left to the compiler.
+            if (readings.Length == 0 && contracts.Count > 0)
+            {
+                Assert.Empty(run.Files);
+                Assert.Empty(run.Diagnostics);
+                var read = ContractValues.Create(run.Input)!;
+                foreach (var contract in contracts)
+                {
+                    var (model, problems, _, unknown, unfound) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
+                    Assert.True(model is null && problems.IsEmpty && unknown && unfound.IsEmpty, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
+                    left++;
+                }
+
+                continue;
+            }
+
             Assert.Equal(contracts.Count, readings.Length);
 
             // One error for each contract with no exporter, and none for a contract with one, or for one whose cause
-            // the compiler's errors give and whose names clash with no other contract's, which has the generator's mark
-            // instead: no model, no problem, and something unknown.
+            // the compiler's errors certainly give and whose names clash with no other contract's.
             Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
             var clashingNames = Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).SingleOrDefault();
-            var compilers = readings.Where(reading => reading.Refused is { Count: 0, Failure: null } && Clash.Of(reading.Name, clashingNames) == 0).ToArray();
-            var exporters = run.Files.Where(file => !file.HintName.EndsWith(".unread.g.cs", StringComparison.Ordinal)).ToArray();
-            Assert.Equal(
-                compilers.Select(reading => Unread.HintName(reading.NativeName)).Order(StringComparer.Ordinal),
-                run.Files.Except(exporters).Select(file => file.HintName).Order(StringComparer.Ordinal));
-            left += compilers.Length;
-            Assert.True(contracts.Count - exporters.Length - compilers.Length == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
+            var compilers = readings.Count(reading =>
+                reading.Refused is { Count: 0, Failure: null, Unfound.IsEmpty: true } && Clash.Of(reading.Name, clashingNames) == 0);
+            left += compilers;
+            Assert.True(contracts.Count - run.Files.Count - compilers == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
             errors += run.Diagnostics.Count;
-            withExporter += exporters.Length;
+            withExporter += run.Files.Count;
+
+            // An error names each type its contract uses that the generator could not find.
+            foreach (var reading in readings.Where(reading => reading.Refused is { Unfound.IsEmpty: false }))
+            {
+                named++;
+                var text = Assert.Single(
+                        run.Diagnostics,
+                        diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
+                            $"No exporter is generated for contract {reading.Contract},", StringComparison.Ordinal))
+                    .GetMessage(CultureInfo.InvariantCulture);
+                Assert.Contains($" The contract uses {reading.Refused!.Unfound[0]}", text, StringComparison.Ordinal);
+            }
 
             // A contract's name is the same from its model as from its symbol: the clash's message names both kinds.
             Assert.Equal(
@@ -246,14 +272,15 @@ public sealed class NoExporterTests
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors, {named} naming a type the generator could not find.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
         Assert.True(counted >= 200, found);
         Assert.True(alone >= 150, found);
         Assert.True(withExporter >= 100, found);
         Assert.True(clashing >= 30, found);
-        Assert.True(left >= 50, found);
+        Assert.True(left >= 3, found);
+        Assert.True(named >= 50, found);
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
@@ -960,11 +987,10 @@ public sealed class NoExporterTests
             error.GetMessage(CultureInfo.InvariantCulture));
     }
 
-    // A reading with no model and no problem that reaches something unknown has the compiler's errors to give the
-    // cause, and the generator adds none of its own, as a generator does of what the compiler cannot read. It marks
-    // the contract, for the analyzer to tell when the compiler gives no error, as OtherGeneratorTests shows.
+    // A reading with no model and no problem that leaves something to the compiler, and names no type it could not
+    // find, has the compiler's errors to give the cause, and the generator adds none of its own.
     [Fact]
-    public void A_reading_with_no_model_and_no_problem_that_reaches_something_unknown_is_left_to_the_compiler()
+    public void A_reading_with_no_model_and_no_problem_that_leaves_something_to_the_compiler_has_no_error()
     {
         var run = RunWith(
             new ExporterGenerator(
@@ -972,21 +998,53 @@ public sealed class NoExporterTests
                 ExporterEmitter.Emit),
             GoodAndBad);
 
-        Assert.Equal(["BadExporter.unread.g.cs", "GoodExporter.g.cs"], run.Files.Select(file => file.HintName).Order(StringComparer.Ordinal));
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
         Assert.Empty(run.Diagnostics);
     }
 
+    // One that names a type it could not find has the error, which names the type: another generator may write it,
+    // and then the compiler gives no error at all.
     [Theory]
-    [InlineData("IOahuState<Missing> Value { get; }")]
-    [InlineData("void Save(int);")]
-    [InlineData("IOahuStat<int> Count { get; } void count();")]
-    public void A_contract_whose_cause_the_compilers_errors_give_has_no_error_of_the_generators(string members)
+    [InlineData(new[] { "A.Detail" }, " The contract uses A.Detail, which could not be found while the source generators ran. If the compiler cannot find it either, its error gives the cause. If another source generator writes it, Oahu's generator does not see it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.")]
+    [InlineData(new[] { "A", "B" }, " The contract uses A and B, which could not be found while the source generators ran. If the compiler cannot find them either, its errors give the cause. If another source generator writes them, Oahu's generator does not see them: declare them in source, in a referenced assembly, or in that generator's post-initialization output.")]
+    [InlineData(new[] { "A", "B", "C", "D" }, " The contract uses A, B, C and 1 other type, which could not be found")]
+    [InlineData(new[] { "A", "B", "C", "D", "E" }, " The contract uses A, B, C and 2 other types, which could not be found")]
+    public void A_reading_with_no_model_that_names_a_type_it_could_not_find_is_that_contracts_error_and_names_it(string[] unfound, string named)
+    {
+        var run = RunWith(
+            new ExporterGenerator(
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true, [.. unfound]) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                ExporterEmitter.Emit),
+            GoodAndBad);
+
+        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith(Opening + named, text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_contract_whose_cause_the_compilers_errors_certainly_give_has_no_error_of_the_generators()
+    {
+        var run = Generated.Run(Usings + "namespace A;\n[OahuContract] public interface IScreen { void Save(int); }");
+
+        Assert.NotEmpty(run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Diagnostics);
+    }
+
+    // A type the compiler cannot find is one the generator cannot either, and it cannot tell that from one another
+    // generator writes: its error names the type, beside the compiler's.
+    [Theory]
+    [InlineData("IOahuState<Missing> Value { get; }", "Missing")]
+    [InlineData("IOahuStat<int> Count { get; } void count();", "IOahuStat<int>")]
+    public void A_contract_with_a_type_the_compiler_cannot_find_has_the_generators_error_naming_it(string members, string type)
     {
         var run = Generated.Run(Usings + "namespace A;\n[OahuContract] public interface IScreen { " + members + " }");
 
-        Assert.NotEmpty(run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        Assert.Equal(["ScreenExporter.unread.g.cs"], run.Files.Select(file => file.HintName));
-        Assert.Empty(run.Diagnostics);
+        Assert.Contains("CS0246", run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Select(diagnostic => diagnostic.Id));
+        Assert.Empty(run.Files);
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains($" The contract uses {type}, which could not be found", text, StringComparison.Ordinal);
     }
 
     // Its names still clash with another contract's: that is its problem, and the generator quotes it.
