@@ -879,7 +879,9 @@ internal sealed partial class ContractModelBuilder
     {
         var named = _order.Where(type => _types[type] is not null).Select(type => (type, _types[type]!.QualifiedName))
             .Prepend((contract, qualifiedName));
-        foreach (var (type, name) in named.Where(each => each.Item2.Length == 0))
+        // A file-local type, or one in a file-local type, is out of the generated file's reach whatever the aliases,
+        // and the rule of access reports it.
+        foreach (var (type, name) in named.Where(each => each.Item2.Length == 0 && !InFileLocalType(each.Item1)))
         {
             Problem(ContractRules.QualifiedNames, type,
                 $"{type.ToDisplayString()} has no name the generated exporter can use: under neither global:: nor an extern " +
@@ -888,6 +890,9 @@ internal sealed partial class ContractModelBuilder
                 (contract.ContainingNamespace.IsGlobalNamespace ? ", and no global using alias has, or declare the contract in a namespace." : "."));
         }
     }
+
+    private static bool InFileLocalType(INamedTypeSymbol type) =>
+        type.IsFileLocal || type.ContainingType is { } outer && InFileLocalType(outer);
 
     // The extern aliases the qualified names start with, each once, in ordinal order.
     private static ImmutableArray<string> ExternAliases(ImmutableArray<NamedTypeModel> types, string qualifiedName) =>

@@ -188,11 +188,14 @@ internal sealed class ContractValues
             // Each alias is written verbatim, with @, so that no keyword, contextual or not, changes how C# reads it,
             // and declared once: one declared twice binds nothing. An alias C# reads as another, as it drops a soft
             // hyphen, or not as an identifier at all, is one no declaration reaches, and would break the declarations
-            // after it. global is no alias: @global would declare one, of the references that list global.
-            _aliases = [.. compilation.References.SelectMany(reference => reference.Properties.Aliases)
-                .Where(alias => alias != "global" && SyntaxFactory.ParseToken("@" + alias) is var token &&
+            // after it. @global is an alias of the references that list global alone, where global:: reaches every
+            // reference without an alias as well: it is tried last, after global:: and the other aliases.
+            var aliases = compilation.References.SelectMany(reference => reference.Properties.Aliases)
+                .Where(alias => SyntaxFactory.ParseToken("@" + alias) is var token &&
                     token.IsKind(SyntaxKind.IdentifierToken) && token.ValueText == alias)
-                .Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal).Select(alias => "@" + alias)];
+                .Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal).ToArray();
+            _aliases = [.. aliases.Where(alias => alias != "global").Concat(aliases.Where(alias => alias == "global"))
+                .Select(alias => "@" + alias)];
             var declared = string.Concat(_aliases.Select(alias => $"extern alias {alias};\n"));
 
             // The probe's class and namespace have a name that no namespace or type of the compilation has: one of the

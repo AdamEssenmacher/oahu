@@ -239,18 +239,39 @@ public sealed class ExternAliasTests
         run.AssertCompilesClean();
     }
 
-    // global is no extern alias: @global would declare one, of the references that list global. A reference that lists
-    // global beside one with no alias, both declaring Lib.Point, is reached by global:: with the other, and by nothing
-    // alone.
+    // A reference that lists global as an alias beside one with no alias, both declaring Lib.Point: global:: reaches
+    // both, and @global, an alias of the references that list global alone, reaches the first. It is tried after
+    // global:: and the other aliases, and the file declares it, in the namespace or at file scope.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_reference_that_lists_global_is_named_from_at_global_when_global_reaches_two(bool inNamespace)
+    {
+        var compilation = Compilation(
+            "extern alias @global;\nUSINGS\n" + (inNamespace ? "namespace App;\n" : "") +
+            "[OahuContract] public interface IScreen { IOahuState<@global::Lib.Point> At { get; } }",
+            [Library("First", Values, "global"), Library("Second", "namespace Lib;\npublic sealed record Point(bool On);")]);
+
+        var (run, model) = Generate(compilation, inNamespace ? "App.IScreen" : "IScreen");
+
+        Assert.Equal("@global::Lib.Point", Assert.Single(model.Types).QualifiedName);
+        Assert.Equal(["@global"], model.ExternAliases);
+        Assert.Contains("extern alias @global;", Assert.Single(run.Files).Text, StringComparison.Ordinal);
+        Assert.Empty(run.Diagnostics);
+        run.AssertCompilesClean();
+    }
+
+    // @global is tried after the other aliases, even one that comes after global in ordinal order: the reference that
+    // lists global and zeta is named from zeta.
     [Fact]
-    public void Global_is_not_declared_as_an_alias()
+    public void At_global_is_tried_after_the_other_aliases()
     {
         var compilation = GeneratorCompilations.Create(["namespace App;\npublic sealed class Unused;"])
-            .AddReferences(Library("First", Values, "global"), Library("Second", "namespace Lib;\npublic sealed record Point(bool On);"));
+            .AddReferences(Library("First", Values, "global", "zeta"), Library("Second", "namespace Lib;\npublic sealed record Point(bool On);"));
         var point = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
             .Single(assembly => assembly.Name == "First").GetTypeByMetadataName("Lib.Point")!;
 
-        Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
+        Assert.Equal("@zeta::Lib.Point", ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
     }
 
     // A global using alias named like an extern alias does not hide the extern alias the file declares in its namespace.
@@ -516,10 +537,36 @@ public sealed class ExternAliasTests
         run.AssertCompilesClean();
     }
 
+    // A contract or a value of a file-local type, or of one nested in a file-local type, in a named source file: the
+    // generated file cannot name it, which the rule of access reports. An alias would not help, so it is not OAHU046.
+    [Theory]
+    [InlineData("namespace App;\n[OahuContract] file interface IScreen { IOahuState<int> Count { get; } }", "OAHU005 App.IScreen")]
+    [InlineData(
+        "namespace App;\nfile static class Holder { [OahuContract] internal interface IScreen { IOahuState<int> Count { get; } } }",
+        "OAHU005 App.Holder.IScreen")]
+    [InlineData(
+        "namespace App;\nfile sealed record Point(int X);\n[OahuContract] file interface IScreen { IOahuState<Point> At { get; } }",
+        "OAHU005 App.IScreen,OAHU024 App.Point")]
+    public void A_file_local_type_is_the_rule_of_access_alone(string source, string expected)
+    {
+        var compilation = GeneratorCompilations.Create(Usings + source);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        Assert.Equal("Source0.cs", tree.FilePath);
+        var contract = compilation.GetSemanticModel(tree).GetDeclaredSymbol(
+            tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InterfaceDeclarationSyntax>().Single(),
+            TestContext.Current.CancellationToken)!;
+        var values = ContractValues.Create(compilation)!;
+
+        var built = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected.Split(','), built.Problems.Select(problem => problem.Rule + " " + problem.Symbol.ToDisplayString()).Order(StringComparer.Ordinal));
+    }
+
     // An internal Lib.Point of each of two assemblies: global::Lib.Point reaches both, and the probe can access
     // neither. A qualifier that reaches two such types is passed over as one that reaches two it can access is.
     [Theory]
-    [InlineData("global", "")]
+    [InlineData("", "")]
+    [InlineData("global", "@global::Lib.Point")]
     [InlineData("global,Models", "@Models::Lib.Point")]
     public void A_qualifier_that_reaches_two_types_the_probe_cannot_access_is_passed_over(string aliases, string named)
     {
@@ -607,9 +654,9 @@ public sealed class ExternAliasTests
     private static (Generated Run, ContractModel Model) Generate(string contract, params MetadataReference[] references) =>
         Generate(Compilation(contract, references));
 
-    private static (Generated Run, ContractModel Model) Generate(CSharpCompilation compilation)
+    private static (Generated Run, ContractModel Model) Generate(CSharpCompilation compilation, string contract = "App.IScreen")
     {
-        var (model, problems, _) = Build(compilation);
+        var (model, problems, _) = Build(compilation, contract);
         Assert.True(problems.IsEmpty, string.Join(Environment.NewLine, problems.Select(problem => problem.Message)));
         return (Generated.Run(compilation), model!);
     }
