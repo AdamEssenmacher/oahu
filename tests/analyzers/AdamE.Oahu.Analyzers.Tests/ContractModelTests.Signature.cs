@@ -253,8 +253,9 @@ public sealed partial class ContractModelTests
     }
 
     // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
-    // and changes the sample in one place. The builder holds each such rule, once, and a signature is only ever written
-    // from a model it accepted, so the reader reads the text, and it writes back as it is.
+    // and changes the sample in one place. A row that takes a type's only use away gives it another, on the next line,
+    // so that the text is in the order its types are reached. The builder holds each such rule, once, so the reader
+    // reads the text, and it writes back as it is.
     public static TheoryData<string, string, string, string> LeftToTheBuilder => new()
     {
         { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?" },
@@ -265,6 +266,10 @@ public sealed partial class ContractModelTests
         { ContractRules.NoValueOutsideEvents, "unit as a field", "{Text: string}", "{Text: unit}" },
         { ContractRules.NoValueOutsideEvents, "a nullable unit", "{Text: string}", "{Text: unit?}" },
         { ContractRules.NoValueOutsideEvents, "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?" },
+        { ContractRules.NoValueOutsideEvents, "unit as a state's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 state Person: unit\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "a nullable unit of an events stream", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: unit?\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "a list of unit as an events stream's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: list<unit>\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "unit as a method's value", "member 0 method Save()", "member 0 method Save(value: unit)" },
         { ContractRules.TypeNames, "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}" },
         { ContractRules.TypeNames, "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}" },
         { ContractRules.Unions, "a union with no case", "union {Cat {Name: string}, Dog {}}", "union {}" },
@@ -274,16 +279,29 @@ public sealed partial class ContractModelTests
         { ContractRules.FieldNames, "two fields of a case whose names differ in case", "Cat {Name: string}", "Cat {Name: string, name: int}" },
         { ContractRules.Buildable, "a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}" },
         { ContractRules.Buildable, "a union that holds a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Bad: Bad}}\ntype Bad = union {Again {Bad: Bad}}" },
+        { ContractRules.Buildable, "a union that holds itself only through a union that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Way: Way, Bad: Bad}}\ntype Way = union {Back {Pet: Pet}, End {}}\ntype Bad = union {Again {Bad: Bad}}" },
         { ContractRules.Cycles, "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}" },
         { ContractRules.Cycles, "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}" },
+        { ContractRules.Cycles, "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}" },
+        { ContractRules.Cycles, "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}" },
+        { ContractRules.Cycles, "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}" },
+        { ContractRules.Cycles, "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}" },
+        { ContractRules.Cycles, "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}" },
         { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}" },
         { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}" },
+        { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}" },
         { ContractRules.Rows, "a list of a record that is no row", "= keyed record {", "= record {" },
         { ContractRules.Rows, "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>" },
         { ContractRules.Rows, "a row with no key", "{Key: string, Tags", "{Tags" },
         { ContractRules.Rows, "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags" },
         { ContractRules.Rows, "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}" },
         { ContractRules.Rows, "a row with a field named Id", "Tags: list<string?>?", "I_D: string" },
+        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags" },
+        { ContractRules.Rows, "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags" },
+        { ContractRules.Rows, "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}" },
         { ContractRules.CaseNames, "a case with its union's name", "Cat {Name: string}", "P_ET {Name: string}" },
         { ContractRules.CaseNames, "two cases whose names differ in case and underscores", "Dog {}", "C_AT {}" },
         { ContractRules.CaseNames, "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}" },
@@ -294,6 +312,43 @@ public sealed partial class ContractModelTests
     public void A_text_that_breaks_a_rule_the_builder_holds_is_read_and_writes_back(string rule, string what, string from, string to)
     {
         Assert.NotEmpty(rule);
+        Assert.NotEmpty(what);
+        Assert.Contains(from, Sample, StringComparison.Ordinal);
+        var index = Sample.IndexOf(from, StringComparison.Ordinal);
+        var text = Sample.Remove(index, from.Length).Insert(index, to);
+
+        var (model, problem) = ContractSignature.Parse(text);
+
+        Assert.Null(problem);
+        Assert.Equal(text, model!.Signature);
+    }
+
+    // What is a signature, near a text that breaks a rule the builder holds: each row changes the sample in one place,
+    // and the text is read, and writes back as it is.
+    public static TheoryData<string, string, string> Signatures => new()
+    {
+        { "a record that holds itself through a nullable field", "{Text: string}", "{Text: string, Next: Query?}" },
+        { "a record that holds itself through a list", "{Text: string}", "{Text: string, Next: list<Query>}" },
+        { "a record that holds itself through a union with a case that ends it", "Dog {}}", "Dog {}, Fox {Pet: Pet}}" },
+        { "a record that holds a union that holds the record", "{Text: string}", "{Text: string, Pet: Choice}\ntype Choice = union {Again {Query: Query}, Done {}}" },
+        { "a list of a nullable record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark?>}\ntype Mark = record {}" },
+        { "a list of a record of an enum", "{Text: string}", "{Text: string, Moods: list<Feeling>}\ntype Feeling = record {Mood: Mood}" },
+        { "a list of a record of a union", "{Text: string}", "{Text: string, Pets: list<Owner>}\ntype Owner = record {Pet: Pet}" },
+        { "a list of a record of a nullable record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Blank: Blank?}\ntype Blank = record {}" },
+        { "a record that is no bytes, not in a list", "{Text: string}", "{Text: string, Mark: Mark}\ntype Mark = record {}" },
+        { "a union row with its key on each case", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, Tags: int}}" },
+        { "a field named Id on a record that is no row", "{Text: string}", "{Text: string, Id: string}" },
+        { "a field named Key that is no string on a record that is no row", "{Text: string}", "{Text: string, Key: int}" },
+        { "fields with equal names on two records", "{First: string,", "{Text: string, First: string," },
+        { "a case with the name of a field", "Dog {}", "Name {}" },
+        { "a case named Key in a union that is no row", "Dog {}", "K_EY {}" },
+        { "an enum member with the name of a case", "{Calm, Busy}", "{Calm, Busy, Cat}" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Signatures))]
+    public void What_is_near_a_text_that_breaks_a_rule_is_read_and_writes_back(string what, string from, string to)
+    {
         Assert.NotEmpty(what);
         Assert.Contains(from, Sample, StringComparison.Ordinal);
         var index = Sample.IndexOf(from, StringComparison.Ordinal);
