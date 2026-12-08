@@ -817,6 +817,10 @@ internal sealed partial class ContractModelBuilder
         private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
         private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();
 
+        // The type's name in generated C#. A case is named from its union's name, where it is a member, so a case has
+        // a name when its union has.
+        private readonly string _name = QualifiedName(type, values, contract);
+
         // The fields of the holder being read, and how many of them have been handed out. Default between holders.
         private ImmutableArray<IParameterSymbol> _parameters;
         private int _next;
@@ -840,7 +844,9 @@ internal sealed partial class ContractModelBuilder
                     return _parameters[_next++];
 
                 var holder = _holders[_read.Count];
-                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder, values, contract)));
+                // A case's name starts with an upper-case letter, so it is no keyword. Of a record's read, the model
+                // keeps only the fields.
+                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), _name + "." + holder.Name));
                 _fields.Clear();
                 _parameters = default;
             }
@@ -851,9 +857,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type, values, contract), type.IsValueType)
+                keyed, _name, type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type, values, contract), type.IsValueType);
+                keyed, _name, type.IsValueType);
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
@@ -868,7 +874,7 @@ internal sealed partial class ContractModelBuilder
     private string QualifiedName(INamedTypeSymbol type, ContractValues values) => QualifiedName(type, values, _contract);
 
     // Each type the model names has a name in the generated file. A case is named from its union's name, so a case
-    // has one when its union has.
+    // has one when its union has: Reading builds it so, and binds no case of its own.
     private void CheckQualifiedNames(INamedTypeSymbol contract, string qualifiedName)
     {
         var named = _order.Where(type => _types[type] is not null).Select(type => (type, _types[type]!.QualifiedName))
