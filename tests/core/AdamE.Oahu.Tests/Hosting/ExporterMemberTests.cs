@@ -1335,7 +1335,7 @@ public sealed class ExporterMemberTests
     [Theory]
     [InlineData("empty")]
     [InlineData("holding failures and a cancellation")]
-    public void An_aggregate_the_UI_culture_throws_is_taken_for_the_cancels_own_and_what_it_holds_is_reported(
+    public void An_aggregate_the_UI_culture_throws_is_reported_whole_when_empty_and_otherwise_by_what_it_holds(
         string holding)
     {
         using var host = new LoopHarness();
@@ -1350,13 +1350,13 @@ public sealed class ExporterMemberTests
         // recurse, and the runtime ends the process for that.
         var aggregate = new AggregateException(held);
 
-        // The culture throws an aggregate of its own as the cancel builds its wrapper. Nothing tells the two apart:
-        // both are an AggregateException out of the cancel.
+        // The culture throws an aggregate of its own as the cancel builds its wrapper. Both are an AggregateException
+        // out of the cancel.
         Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose, () => aggregate));
 
-        // So what it holds is reported as what the callbacks threw would be: each failure, and no cancellation. An
-        // empty one holds nothing, and nothing is reported.
-        Assert.Equal(holding == "empty" ? [] : [first, second], host.Failures.Failures);
+        // So what it holds is reported as what the callbacks threw would be: each failure, and no cancellation. The
+        // cancel's own is never empty, so an empty one is the culture's, reported whole as the one failure.
+        Assert.Equal(holding == "empty" ? [aggregate] : [first, second], host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
 

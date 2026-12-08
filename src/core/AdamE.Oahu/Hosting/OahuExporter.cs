@@ -350,7 +350,8 @@ public abstract class OahuExporter : IDisposable
     /// reported as the one failure in place of what the callbacks threw, which the runtime never gave out, and this
     /// still throws nothing. If what the culture throws is itself an <see cref="AggregateException"/>, it cannot be told
     /// from the runtime's: what it holds is reported as what the callbacks threw would be, each failure on its own and
-    /// no cancellation, and an empty one reports nothing. When no callback throws, the UI culture is not read.
+    /// no cancellation. An empty one, which the runtime's never is, is reported whole, as the one failure. When no
+    /// callback throws, the UI culture is not read.
     /// </para>
     /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
@@ -405,14 +406,15 @@ public abstract class OahuExporter : IDisposable
         {
             _closing?.Cancel();
         }
-        catch (AggregateException thrown)
+        catch (AggregateException thrown) when (thrown.InnerExceptions.Count > 0)
         {
             // The wrapper is the cancel's own, around what each callback threw. Every callback has run. A callback is
             // the view model's code, or code it gave the token to, so what it threw is a failure as it was thrown, as
             // it is when a method throws: an aggregate a callback threw is one failure, reported whole, and that
             // includes the one a linked token source throws from its own cancel. A cancellation is expected here as it
             // is there. An aggregate that the UI culture throws as the cancel builds this wrapper comes out here too,
-            // and nothing tells it from the wrapper: what it holds is taken for what the callbacks threw.
+            // and nothing tells it from the wrapper: what it holds is taken for what the callbacks threw. An empty one
+            // is not the cancel's, which wraps at least the one callback that threw, so it goes on to the catch below.
             foreach (var failure in thrown.InnerExceptions)
             {
                 if (failure is not OperationCanceledException)
@@ -427,7 +429,8 @@ public abstract class OahuExporter : IDisposable
             // the culture is the app's. What the culture threw as the wrapper was built leaves in the wrapper's place,
             // and the wrapper, with what the callbacks threw, was never made, so which of them threw what cannot be
             // known. It is reported as a failure, as the cancelled path of a method's task reports what the culture
-            // threw there: it is the app's code that threw, and this throws nothing to the host.
+            // threw there: it is the app's code that threw, and this throws nothing to the host. So is an empty
+            // aggregate, which only the culture throws, reported whole.
             _loop.ReportFailure(thrown);
         }
     }
