@@ -484,10 +484,13 @@ public sealed class ExporterGeneratorTests
         run.AssertCompilesClean();
     }
 
-    // A positional property that another assembly marks obsolete as an error is the compiler's CS0619 in the file, as
-    // the contracts page says: the exporter reads it, and nothing reports it before.
-    [Fact]
-    public void A_positional_property_of_another_assembly_obsolete_as_an_error_is_CS0619_in_the_file()
+    // A positional property that another assembly marks obsolete as an error is the compiler's CS0619 in the file when
+    // the exporter sends the record, as the contracts page says: it reads the property, and nothing reports it before.
+    // A record the exporter only takes is built by its constructor, and the property is not read.
+    [Theory]
+    [InlineData("IOahuState<Lib.Label> Label { get; }", true)]
+    [InlineData("void Take(Lib.Label label);", false)]
+    public void A_positional_property_of_another_assembly_obsolete_as_an_error_is_CS0619_in_the_file_where_the_record_is_sent(string member, bool sent)
     {
         using var image = new MemoryStream();
         Assert.True(GeneratorCompilations.Compile(
@@ -495,13 +498,13 @@ public sealed class ExporterGeneratorTests
             .WithAssemblyName("Lib").Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
 
         var run = Generated.Run(GeneratorCompilations.Create(
-                Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Lib.Label> Label { get; } void Take(Lib.Label label); }")
+                Usings + "namespace App;\n[OahuContract] public interface IScreen { " + member + " }")
             .AddReferences(MetadataReference.CreateFromImage(image.ToArray())));
 
         Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
         Assert.Empty(run.Diagnostics);
         var errors = run.InGenerated();
-        Assert.NotEmpty(errors);
+        Assert.Equal(sent, errors.Count > 0);
         Assert.All(errors, error => Assert.Equal(
             ("CS0619", "'Label.Size' is obsolete: 'Use Text'"), (error.Id, error.GetMessage(CultureInfo.InvariantCulture))));
     }
