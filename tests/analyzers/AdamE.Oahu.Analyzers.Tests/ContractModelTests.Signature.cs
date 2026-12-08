@@ -254,8 +254,8 @@ public sealed partial class ContractModelTests
 
     // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
     // and changes the sample in one place. A row that takes a type's only use away gives it another, on the next line,
-    // so that the text is in the order its types are reached. The builder holds each such rule, once, so the reader
-    // reads the text, and it writes back as it is.
+    // so that the text is in the order its types are reached. The builder holds each such rule and the reader does not,
+    // so the reader reads the text, and it writes back as it is.
     public static TheoryData<string, string, string, string> LeftToTheBuilder => new()
     {
         { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?" },

@@ -9,8 +9,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <summary>
 /// Reading a signature back. Only the text <see cref="Of"/> writes is read: whatever is read writes back to the same
 /// text, character for character, so the hash of a signature that was read is the hash of the contract. The reader
-/// holds the signature's grammar and its one way of writing a model, and none of the contract model's other rules: the
-/// builder holds those, once, and a signature is only ever written from a model the builder accepted.
+/// holds the signature's grammar and its one way of writing a model, and none of the contract model's other rules: Oahu
+/// writes a signature from a model the builder accepted, and what generates from a signature checks the rules its own
+/// output needs.
 /// </summary>
 internal static partial class ContractSignature
 {
