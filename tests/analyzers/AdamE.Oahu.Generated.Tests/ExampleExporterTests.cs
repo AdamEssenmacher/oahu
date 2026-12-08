@@ -173,6 +173,29 @@ public sealed class ExampleExporterTests
     [Theory]
     [InlineData("Finish")]
     [InlineData("Dispose")]
+    public void A_call_through_the_exporter_on_another_thread_after_the_end_records_the_fault_and_returns(string end)
+    {
+        using var screen = new Screen();
+        if (end == "Finish")
+            screen.Loop.Finish();
+        else
+            screen.Loop.Dispose();
+
+        // A rule broken on another thread: the exporter's check records the fault, and the call does nothing and
+        // returns, where a source's own operation there throws the fault to its caller.
+        Exception? thrown = null;
+        var other = new Thread(() => thrown = Record.Exception(() => screen.Exporter.Subscribe(Status)));
+        other.Start();
+        other.Join();
+
+        Assert.Null(thrown);
+        Assert.IsType<OahuFaultException>(screen.Loop.Loop.GetFirstFault()?.InnerException);
+        Assert.Empty(screen.Sink.Of(Status));
+    }
+
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
     public void A_subscribe_through_the_exporter_after_the_end_to_a_stream_not_bound_yet_is_a_fault_nothing_throws(
         string end)
     {

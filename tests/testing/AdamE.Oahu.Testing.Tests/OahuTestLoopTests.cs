@@ -1198,19 +1198,28 @@ public sealed class OahuTestLoopTests
     }
 
     // After the end, no run or Finish is left to throw a fault. What can still fault is a rule broken on another thread,
-    // and the code that broke it is thrown the fault itself.
-    [Fact]
-    public void A_rule_broken_on_another_thread_after_Finish_is_thrown_to_the_code_that_broke_it_and_not_by_the_test_loop()
+    // and a source's own operation that broke it is thrown the fault itself. A call through an exporter on another
+    // thread returns instead, as ExampleExporterTests shows.
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_rule_broken_on_another_thread_after_the_end_is_thrown_to_the_code_that_broke_it_and_not_by_the_test_loop(
+        string end)
     {
         var test = new OahuTestLoop();
         var source = new StateSource<int>(0);
         source.Subscribe(new Observer<int>());
-        test.Finish();
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
 
         var offThread = OnOtherThread(() => source.Set(1));
 
+        // The loop records the fault it reported, and throws the caller another of the same message.
         Assert.IsType<OahuFaultException>(offThread);
-        Assert.NotNull(test.Loop.GetFirstFault());
+        var recorded = Assert.IsType<OahuFaultException>(test.Loop.GetFirstFault()?.InnerException);
+        Assert.Equal(offThread.Message, recorded.Message);
         test.Dispose();
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
         using var next = new OahuTestLoop();
