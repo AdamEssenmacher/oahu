@@ -156,6 +156,7 @@ internal sealed partial class ContractModelBuilder
                     $"Case {union.Name}.{@case.Name} is not sealed. A union's case is a sealed record.");
             }
 
+            ReadShape(@case, union: false);
             CheckRecord(@case, union);
         }
 

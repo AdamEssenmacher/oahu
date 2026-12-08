@@ -182,7 +182,9 @@ internal sealed partial class ContractModelBuilder
     //   declared. Nothing else reads either: not a value's rules, OAHU008, OAHU012, OAHU013's count, a parameter's name,
     //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A property of
     //   an unknown type may not be a stream, so no rule of names reads it, alone or beside the other members (ReadStream);
-    //   it still keeps the rules of every member (CheckMember).
+    //   it still keeps the rules of every member (CheckMember). What a record, a union or a case derives from or
+    //   implements, and a union's own positional parameters, are read by ReadShape, and no rule reads them: when any is
+    //   unknown, whether the type is keyed is too, and OAHU037 does not ask it of a keyed list's row (UnknownBase).
     // - An empty name is not compared (CheckName, and a token's in ReadMethod). A name declared twice is compared, and
     //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
     //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
@@ -481,7 +483,7 @@ internal sealed partial class ContractModelBuilder
             var row = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } wrapped
                 ? wrapped.TypeArguments[0]
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            if (!IsKeyed(row))
+            if (!IsKeyed(row) && !UnknownBase(row))
             {
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
@@ -892,6 +894,9 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
+        if (kind != NamedKind.Enum)
+            ReadShape(type, union: kind == NamedKind.Union);
+
         CheckDeclaration(type, kind);
 
         if (kind == NamedKind.Enum)
@@ -990,6 +995,52 @@ internal sealed partial class ContractModelBuilder
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
+
+    // What a record's, a union's or a case's declaration is made of besides its fields: what it derives from and
+    // implements, and a union's own positional parameters, which no field reads. Value reads every type a value has, and
+    // this every other type a declaration names, so each unknown one reaches Unknown. Its rules read none of them.
+    private void ReadShape(INamedTypeSymbol type, bool union)
+    {
+        if (type.BaseType is { } baseType)
+            Unknowns(baseType, type);
+
+        foreach (var implemented in type.AllInterfaces)
+            Unknowns(implemented, type);
+
+        // A case that takes a union's parameter with the same type reads it as its own field, and reports it there.
+        if (union)
+        {
+            var taken = ReadCases(type).SelectMany(@case => _values.PositionalParameters(@case, _cancellationToken))
+                .Select(own => (own.Name, Type: own.Type.ToDisplayString())).ToArray();
+            foreach (var parameter in _values.PositionalParameters(type, _cancellationToken))
+            {
+                if (!taken.Contains((parameter.Name, parameter.Type.ToDisplayString())))
+                    Unknowns(parameter.Type, parameter);
+            }
+        }
+
+        // Each unknown type inside the type, as OahuList<Missing> or Outer<Missing>.Inner has.
+        void Unknowns(ITypeSymbol named, ISymbol where)
+        {
+            if (Unknown(named, where))
+                return;
+
+            if (named is IArrayTypeSymbol array)
+                Unknowns(array.ElementType, where);
+            else if (named is INamedTypeSymbol { } generic)
+            {
+                foreach (var argument in generic.TypeArguments)
+                    Unknowns(argument, where);
+                if (generic.ContainingType is { } outer)
+                    Unknowns(outer, where);
+            }
+        }
+    }
+
+    // Whether what the type derives from or implements, as ReadShape reads it, is unknown: then whether it implements
+    // IOahuKeyed is too.
+    private static bool UnknownBase(ITypeSymbol type) =>
+        (type.BaseType is { } baseType && HasUnknown(baseType)) || type.AllInterfaces.Any(HasUnknown);
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
     private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
