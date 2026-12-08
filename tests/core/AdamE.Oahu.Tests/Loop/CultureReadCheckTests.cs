@@ -487,7 +487,7 @@ public sealed class CultureReadCheckTests
         CultureReads.Watch(test, s_tests);
         try
         {
-            var reader = new Thread(static () => MakesReads(test, reads));
+            var reader = new Thread(static () => RecordsReads(test, reads));
             reader.Start();
             while (reader.IsAlive)
             {
@@ -521,10 +521,10 @@ public sealed class CultureReadCheckTests
         {
             var taken = new HashSet<string>(StringComparer.Ordinal);
             using var ended = new ManualResetEventSlim();
-            var made = 0;
+            var recorded = 0;
             CultureReads.Watch(test, s_tests);
             CultureInfo.CurrentCulture = before;
-            var reader = new Thread(() => made = MakesReadsUntil(test, ended, readsAfterTheEnd));
+            var reader = new Thread(() => recorded = RecordsReadsUntil(test, ended, readsAfterTheEnd));
             reader.Start();
             while (taken.Count == 0)
             {
@@ -540,7 +540,7 @@ public sealed class CultureReadCheckTests
             Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
             taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
-            Assert.Equal(made, taken.Count);
+            Assert.Equal(recorded, taken.Count);
         }
     }
 
@@ -574,15 +574,15 @@ public sealed class CultureReadCheckTests
     private static string Prints(object value) => $"The value is {value}.";
 
     // Records reads numbered from 0, each of its own, for the test.
-    private static void MakesReads(string test, int reads)
+    private static void RecordsReads(string test, int reads)
     {
         for (var read = 0; read < reads; read++)
             CultureReads.Record($"read {read}", test);
     }
 
-    // Makes reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns how
-    // many it made.
-    private static int MakesReadsUntil(string test, ManualResetEventSlim stop, int more)
+    // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns
+    // how many it recorded.
+    private static int RecordsReadsUntil(string test, ManualResetEventSlim stop, int more)
     {
         var read = 0;
         while (!stop.IsSet)
