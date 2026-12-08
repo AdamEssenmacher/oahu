@@ -1132,10 +1132,20 @@ public sealed class OahuTestLoopTests
             }
         });
         other.Start();
-        holding.Wait(TestContext.Current.CancellationToken);
-        Volatile.Write(ref finishing, true);
-        var finished = Record.Exception(test.Finish);
-        other.Join();
+        Exception? finished;
+        try
+        {
+            holding.Wait(TestContext.Current.CancellationToken);
+            Volatile.Write(ref finishing, true);
+            finished = Record.Exception(test.Finish);
+        }
+        finally
+        {
+            // Released however the test's thread leaves, a cancelled wait too: the other thread goes on once Finish
+            // has begun, and this thread's join is a wait as Finish's is.
+            Volatile.Write(ref finishing, true);
+            other.Join();
+        }
 
         // Finish finds the end begun, and throws as after it, the queue it closed unchecked: not a pass with nothing
         // left, and not the work it dropped.

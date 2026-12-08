@@ -138,7 +138,6 @@ public sealed class ExampleExporterTests
     private static byte[] Bytes(Action<OahuWriter> write) =>
         new OahuWriter().WriteMessage(write, static (writer, write) => write(writer)).ToArray();
 
-    // The view model, its generated exporter and a sink, on a test loop.
     [Theory]
     [InlineData("Finish")]
     [InlineData("Dispose")]
@@ -171,6 +170,7 @@ public sealed class ExampleExporterTests
         Assert.Equal(["Cancel"], screen.ViewModel.Calls);
     }
 
+    // The view model, its generated exporter and a sink, on a test loop.
     private sealed class Screen : IDisposable
     {
         public Screen()
