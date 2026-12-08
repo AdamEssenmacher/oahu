@@ -1290,6 +1290,138 @@ public sealed class ExporterMemberTests
     }
 
     [Theory]
+    [InlineData("a failure")]
+    [InlineData("a cancellation")]
+    [InlineData("a failure and a cancellation")]
+    public void What_the_UI_culture_throws_as_the_cancel_wraps_what_the_callbacks_threw_is_the_one_failure(string threw)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Count);
+        var token = TokenOfARunningMethod(screen);
+        var ran = new List<string>();
+        token.Register(() =>
+        {
+            ran.Add("first");
+            if (threw.EndsWith("a cancellation", StringComparison.Ordinal))
+                throw new OperationCanceledException(token);
+        });
+        token.Register(() => ran.Add("second"));
+        token.Register(() =>
+        {
+            ran.Add("third");
+            if (threw.StartsWith("a failure", StringComparison.Ordinal))
+                throw new InvalidOperationException("A callback broke.");
+        });
+
+        // The cancel wraps what the callbacks threw in an AggregateException, whose message reads the UI culture's
+        // name, and that culture throws.
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose));
+
+        // Every callback ran, and the screen closed. What the culture threw is the one failure: the wrapper, with what
+        // the callbacks threw, was never made. The app goes on.
+        Assert.Equal(["third", "second", "first"], ran);
+        var failure = Assert.IsType<InvalidOperationException>(Assert.Single(host.Failures.Failures));
+        Assert.Equal("The culture's name was read.", failure.Message);
+        Assert.Equal(0, screen.Exporter.SubscribedCount);
+        Assert.Empty(host.Sink.Faults);
+        Assert.False(host.Loop.IsFaulted);
+
+        // Closed: a second call does nothing.
+        screen.Exporter.Dispose();
+        Assert.Single(host.Failures.Failures);
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("holding failures and a cancellation")]
+    public void An_aggregate_the_UI_culture_throws_is_reported_whole_when_empty_and_otherwise_by_what_it_holds(
+        string holding)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => throw new InvalidOperationException("A callback broke."));
+        var first = new IOException("What the culture held first.");
+        var second = new FormatException("What the culture held second.");
+        Exception[] held = holding == "empty" ? [] : [first, new OperationCanceledException(), second];
+
+        // Made before: making an aggregate reads the UI culture, so one made as the culture's name is read would
+        // recurse, and the runtime ends the process for that.
+        var aggregate = new AggregateException(held);
+
+        // The culture throws an aggregate of its own as the cancel builds its wrapper. Both are an AggregateException
+        // out of the cancel.
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose, () => aggregate));
+
+        // So what it holds is reported as what the callbacks threw would be: each failure, and no cancellation. The
+        // cancel's own is never empty, so an empty one is the culture's, reported whole as the one failure.
+        Assert.Equal(holding == "empty" ? [aggregate] : [first, second], host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("alone")]
+    [InlineData("in an aggregate")]
+    public void A_cancellation_the_UI_culture_throws_as_the_screen_closes_is_not_reported(string how)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => throw new InvalidOperationException("A callback broke."));
+
+        // Made before, as above: making either reads the UI culture.
+        var cancellation = new OperationCanceledException();
+        Exception thrown = how == "alone" ? cancellation : new AggregateException(cancellation);
+
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose, () => thrown));
+
+        // A cancellation after the close is not reported, whether the culture throws it bare or in an aggregate.
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void Callbacks_that_throw_nothing_leave_the_UI_culture_unread()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        var ran = 0;
+        token.Register(() => ran++);
+        token.Register(() => ran++);
+
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose));
+
+        Assert.Equal(2, ran);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_failure_sink_that_throws_as_it_is_told_what_the_UI_culture_threw_is_a_fault_and_the_close_throws_nothing()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => throw new InvalidOperationException("A callback broke."));
+        host.Failures.Throws = true;
+
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose));
+
+        // What the sink threw is a fault, as it is anywhere, and the fault sink had it before the culture was read.
+        // The recording sink then reads its trace, under that culture, and that throws, so the loop ended the app
+        // itself, as it does for any fault there.
+        var failure = Assert.IsType<InvalidOperationException>(Assert.Single(host.Failures.Failures));
+        Assert.Equal("The culture's name was read.", failure.Message);
+        Assert.Equal("The failure log is gone.", Assert.Single(host.Sink.Faults).Message);
+        Assert.Equal(
+            ["An Oahu fault ended the app: System.InvalidOperationException. The fault sink threw " +
+                "System.InvalidOperationException as it handled it."],
+            host.FailFasts);
+    }
+
+    [Theory]
     [InlineData("disposes the exporter again")]
     [InlineData("runs a member")]
     [InlineData("subscribes")]
