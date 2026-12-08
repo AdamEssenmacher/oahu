@@ -1096,6 +1096,56 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    [Fact]
+    public void A_Finish_that_meets_an_end_begun_on_another_thread_throws_as_after_that_end_and_runs_nothing()
+    {
+        var test = new OahuTestLoop();
+        SynchronizationContext? context = null;
+        test.Run(() => context = SynchronizationContext.Current);
+        var ran = 0;
+        context!.Post(_ => ran++, null);
+        context.Post(_ => ran++, null);
+        var gate = typeof(OahuTestLoop)
+            .GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(test)!;
+        var owner = Thread.CurrentThread;
+        using var holding = new ManualResetEventSlim();
+        var finishing = false;
+        var waited = false;
+
+        // The other thread holds the test loop's queue lock, and once Finish has begun on the test's thread and waits
+        // for that lock, ends the test loop: its close comes after whatever Finish did before the lock, and before
+        // what Finish does under it. The lock is the one Monitor, so the other thread's Dispose takes it again.
+        var other = new Thread(() =>
+        {
+            Monitor.Enter(gate);
+            try
+            {
+                holding.Set();
+                SpinWait.SpinUntil(() => Volatile.Read(ref finishing));
+                waited = SpinWait.SpinUntil(() => (owner.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000);
+                test.Dispose();
+            }
+            finally
+            {
+                Monitor.Exit(gate);
+            }
+        });
+        other.Start();
+        holding.Wait(TestContext.Current.CancellationToken);
+        Volatile.Write(ref finishing, true);
+        var finished = Record.Exception(test.Finish);
+        other.Join();
+
+        // Finish finds the end begun, and throws as after it, the queue it closed unchecked: not a pass with nothing
+        // left, and not the work it dropped.
+        Assert.True(waited);
+        Assert.IsType<ObjectDisposedException>(finished);
+        Assert.Equal(0, ran);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     // After the end, no run or Finish is left to throw a fault. What can still fault is a rule broken on another thread,
     // and the code that broke it is thrown the fault itself.
     [Fact]

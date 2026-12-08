@@ -29,11 +29,11 @@ public sealed class OahuTestLoop : IDisposable
 {
     private readonly Host _host;
 
-    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is
+    // Guards _queue and _closed, and is pulsed when work is queued. No user code runs, and nothing is
     // thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
-    private bool _over;
+    private Closed _closed;
 
     // The test loop's thread only, except _ended, which Dispose reads and End writes on any thread.
     private bool _faultThrown;
@@ -176,27 +176,29 @@ public sealed class OahuTestLoop : IDisposable
     /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or it was
     /// called on another thread, or inside a run.
     /// </exception>
-    /// <exception cref="ObjectDisposedException">The test loop was finished or disposed.</exception>
+    /// <exception cref="ObjectDisposedException">
+    /// The test loop was finished or disposed, also when a dispose on another thread has begun to end it: Finish then
+    /// finishes that end before it throws, and checks nothing.
+    /// </exception>
     public void Finish()
     {
         CheckThreadAndNotRunning(nameof(Finish));
-        if (_ended)
-        {
-            DropHere();
-            throw Over();
-        }
-
-        bool left;
+        bool endBegun, left;
         lock (_gate)
         {
-            left = _queue.Count > 0;
+            // Decided and closed in one step: an end begun on another thread, whose close has emptied the queue,
+            // is never taken for a test loop with nothing left. A close by a run is not an end: its checks follow.
+            endBegun = _closed == Closed.ByEnd;
+            left = !endBegun && _queue.Count > 0;
 
             // Under the same lock, so that a post from another thread is either checked here or dropped as one after
             // the end.
-            Drop();
+            Drop(Closed.ByEnd);
         }
 
         End();
+        if (endBegun)
+            throw Over();
 
         if (!_faultThrown && Loop.GetFirstFault() is { } first)
             throw first;
@@ -259,7 +261,7 @@ public sealed class OahuTestLoop : IDisposable
         CheckThreadAndNotRunning("A run");
         bool over;
         lock (_gate)
-            over = _over;
+            over = _closed != Closed.Open;
         if (over)
         {
             DropHere();
@@ -281,7 +283,7 @@ public sealed class OahuTestLoop : IDisposable
         {
             // The first fault reached the test, whether the host or the test itself threw the diagnostic.
             _faultThrown = true;
-            Drop();
+            Drop(Closed.ByRun);
             // The run has ended even if it never reached the posted fault. Dispose the loop on its own thread, which
             // frees the thread for another loop.
             Loop.Dispose();
@@ -315,7 +317,7 @@ public sealed class OahuTestLoop : IDisposable
                 while (true)
                 {
                     // Disposal ends the run even if its deadline passed while work was running.
-                    over = _over;
+                    over = _closed != Closed.Open;
                     if (over)
                         break;
 
@@ -353,7 +355,7 @@ public sealed class OahuTestLoop : IDisposable
                 // Queued work threw: the test loop is over, as the app would be, and its loop is disposed here.
                 if (!ran)
                 {
-                    Drop();
+                    Drop(Closed.ByRun);
                     DropHere();
                 }
             }
@@ -368,7 +370,7 @@ public sealed class OahuTestLoop : IDisposable
     // was waiting for may still post, and is dropped.
     private TimeoutException TimedOut()
     {
-        Drop();
+        Drop(Closed.ByRun);
         DropHere();
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
@@ -379,18 +381,20 @@ public sealed class OahuTestLoop : IDisposable
     {
         lock (_gate)
         {
-            if (_over)
+            if (_closed != Closed.Open)
                 return;
             _queue.Enqueue(action);
             Monitor.Pulse(_gate);
         }
     }
 
-    private void Drop()
+    // A close by an end stays one, whatever closes it again; a run's close becomes an end's once an end closes it.
+    private void Drop(Closed by)
     {
         lock (_gate)
         {
-            _over = true;
+            if (by == Closed.ByEnd || _closed == Closed.Open)
+                _closed = by;
             _queue.Clear();
             Monitor.PulseAll(_gate);
         }
@@ -409,10 +413,19 @@ public sealed class OahuTestLoop : IDisposable
     // loop's own Dispose ends it once.
     private void End()
     {
-        Drop();
+        Drop(Closed.ByEnd);
         _host.Detach();
         Loop.Dispose();
         _ended = true;
+    }
+
+    // Why the queue is closed: by a run, as queued work that threw, a timeout or a thrown first fault close it, after
+    // which Finish still checks; or by an end, Finish's or Dispose's on any thread, after which Finish throws.
+    private enum Closed
+    {
+        Open,
+        ByRun,
+        ByEnd,
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
