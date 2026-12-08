@@ -16,6 +16,7 @@ internal sealed class ContractValues
     private readonly Compilation _compilation;
     private readonly ConcurrentDictionary<IAssemblySymbol, ILookup<INamedTypeSymbol, INamedTypeSymbol>> _derived =
         new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<IAssemblySymbol, string?> _aliases = new(SymbolEqualityComparer.Default);
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
@@ -158,8 +159,11 @@ internal sealed class ContractValues
 
     // The extern alias generated C# names a type of the assembly by, or null when global:: names it: for the
     // compilation's own assembly, and for an assembly a reference without aliases, or with global among them, gives.
-    // Otherwise the first of its aliases in ordinal order, so the name is the same in every run.
-    internal string? ExternAlias(IAssemblySymbol assembly)
+    // Otherwise the first of its aliases in ordinal order, so the name is the same in every run. Each assembly's alias
+    // is found once, so naming every type of a model scans the references once for each assembly and not each type.
+    internal string? ExternAlias(IAssemblySymbol assembly) => _aliases.GetOrAdd(assembly, FindExternAlias);
+
+    private string? FindExternAlias(IAssemblySymbol assembly)
     {
         var aliases = _compilation.References
             .Where(reference => SymbolEqualityComparer.Default.Equals(_compilation.GetAssemblyOrModuleSymbol(reference), assembly))
