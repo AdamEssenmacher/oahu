@@ -25,6 +25,10 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <param name="IsPublic">
 /// Whether the interface and every type it is nested in are public, so that code generated beside it may be public too.
 /// </param>
+/// <param name="ExternAliases">
+/// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
+/// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
+/// </param>
 internal sealed record ContractModel(
     string NativeName,
     EquatableArray<StreamModel> Streams,
@@ -32,7 +36,8 @@ internal sealed record ContractModel(
     EquatableArray<NamedTypeModel> Types,
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] string Namespace,
-    [property: CSharpOnly] bool IsPublic)
+    [property: CSharpOnly] bool IsPublic,
+    [property: CSharpOnly] EquatableArray<string> ExternAliases = default)
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);
@@ -167,9 +172,12 @@ internal enum NamedKind
 /// uses it, and native code gives a row its identity from its key. An enum is never one.
 /// </param>
 /// <param name="QualifiedName">
-/// The type as generated C# writes it: <c>global::</c>, its namespaces and the types it is nested in, and its name,
-/// with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global namespace
-/// is <c>global::Name</c>.
+/// The type as generated C# writes it: a qualifier and <c>::</c>, its namespaces and the types it is nested in, and its
+/// name, with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global
+/// namespace is its qualifier, <c>::</c> and its name. The qualifier is the first under which the name binds to this
+/// type: <c>global</c>, then each other extern alias of the compilation's references in ordinal order, then
+/// <c>@global</c> last, an alias of the references that list <c>global</c> among their aliases. An alias is written
+/// with <c>@</c>, such as <c>@Models::Library.Point</c> for an assembly referenced only by that alias.
 /// </param>
 /// <param name="IsValueType">
 /// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a

@@ -747,12 +747,12 @@ public sealed partial class ContractModelTests
         Assert.Equal(1, title.EditedStream);
     }
 
-    // Every fact of the model that is text, a number or a flag, found by reflection from ContractModel, so that a fact
-    // added later is checked without a row here. What a fact is for is said by its mark alone.
+    // Every fact of the model that is text, a number, a flag or a list of names, found by reflection from ContractModel,
+    // so that a fact added later is checked without a row here. What a fact is for is said by its mark alone.
     public static TheoryData<string> Facts =>
     [
         .. ModelRecords().SelectMany(type => PrimaryConstructor(type)!.GetParameters()
-            .Where(parameter => IsTextNumberOrFlag(parameter.ParameterType))
+            .Where(parameter => IsTextNumberOrFlag(parameter.ParameterType) || parameter.ParameterType == typeof(EquatableArray<string>))
             .Select(parameter => $"{type.Name}.{parameter.Name}")).Order(StringComparer.Ordinal),
     ];
 
@@ -774,6 +774,7 @@ public sealed partial class ContractModelTests
             string text => text + "X",
             bool flag => !flag,
             int number => number + 1,
+            EquatableArray<string> names => (EquatableArray<string>)ImmutableArray.CreateRange(names.Append("X")),
             _ => throw new InvalidOperationException($"Say how to change {fact}."),
         });
 
@@ -793,7 +794,7 @@ public sealed partial class ContractModelTests
     public void The_facts_marked_as_the_CSharp_generators_alone_are_the_ones_the_page_lists() =>
         Assert.Equal(
             [
-                "CaseModel.QualifiedName", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
@@ -1035,9 +1036,14 @@ public sealed partial class ContractModelTests
         Assert.Equal(signature, FromSource(source).Signature);
 
         // The contract itself names CancellationToken, and source that names a type two references declare does not
-        // compile. The other two are reached through Lap, which names its own assembly's type.
+        // compile. The other two are reached through Lap, which names its own assembly's type. But global:: reaches the
+        // framework's type of that full name too, so generated C# has no name for it, and that is the problem.
         if (name != "CancellationToken")
-            Assert.Equal(signature, FromCompiledTypes(source).Signature);
+        {
+            var (model, problems) = Build(OverCompiledTypes(source), "Shadow.IClock");
+            Assert.Null(model);
+            Assert.Equal([(ContractRules.QualifiedNames, $"{space}.{name}")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+        }
     }
 
     // A method that returns a record the contract's assembly declares as System.Threading.Tasks.Task returns no task.

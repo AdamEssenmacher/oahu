@@ -8,8 +8,9 @@ namespace AdamE.Oahu.Analyzers.Generation;
 
 /// <summary>
 /// The C# that names, writes and reads a value of one contract, from its type in the model. Every name it writes is
-/// qualified from <c>global::</c>, and every generic argument and nullable default is written out, so nothing depends
-/// on a <c>using</c>, on type inference or on what the app has named its own types.
+/// qualified, from <c>global::</c> or from an extern alias such as <c>@Models::</c>, and every generic argument and
+/// nullable default is written out, so nothing depends on a <c>using</c>, on type inference or on what the app has
+/// named its own types.
 /// </summary>
 internal sealed class ValueCode(ContractModel model)
 {
