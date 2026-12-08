@@ -1322,6 +1322,41 @@ public sealed class OahuTestLoopTests
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
+    [Fact]
+    public void A_delivery_under_way_as_another_thread_ends_the_test_loop_finishes_and_no_other_source_is_delivered()
+    {
+        var test = new OahuTestLoop();
+        var events = new EventSource<int>();
+        var state = new StateSource<int>(0);
+        var told = new List<string>();
+        var values = new Observer<int>();
+        test.Run(() =>
+        {
+            events.Subscribe(new Observer<int>(_ =>
+            {
+                told.Add("first");
+                var other = new Thread(test.Dispose);
+                other.Start();
+                other.Join();
+            }));
+            events.Subscribe(new Observer<int>(_ => told.Add("second")));
+            state.Subscribe(values);
+        });
+
+        // The occurrence's delivery is under way when the other thread ends the test loop: it is work already taken,
+        // and its second observer is still told. The state's delivery, queued behind it in the same turn, is not run.
+        var thrown = Record.Exception(() => test.Run(() =>
+        {
+            events.Publish(1);
+            state.Set(2);
+        }));
+
+        Assert.IsType<ObjectDisposedException>(thrown);
+        Assert.Equal(["first", "second"], told);
+        Assert.Equal([0], values.Values);
+        Assert.Null(test.Loop.GetFirstFault());
+    }
+
     [Theory]
     [InlineData("Finish")]
     [InlineData("Dispose")]
