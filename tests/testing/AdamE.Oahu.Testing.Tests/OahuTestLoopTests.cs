@@ -1217,16 +1217,30 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
-    public static TheoryData<string, string> CodeOnTheTestsThreadAfterTheEnd => new()
+    // Each way, after each end.
+    public static TheoryData<string, string> CodeOnTheTestsThreadAfterTheEnd
     {
-        { "Finish", "a state's replay" },
-        { "Dispose", "a state's replay" },
-        { "Finish", "an editable's replay" },
-        { "Finish", "a keyed list's replay" },
-        { "Finish", "a derived state's replay" },
-        { "Finish", "a derived state's release of an input of the app's" },
-        { "Dispose", "a derived state's release of an input of the app's" },
-    };
+        get
+        {
+            var data = new TheoryData<string, string>();
+            foreach (var end in (string[])["Finish", "Dispose"])
+            {
+                foreach (var what in (string[])
+                    [
+                        "a state's replay",
+                        "an editable's replay",
+                        "a keyed list's replay",
+                        "a derived state's replay",
+                        "a derived state's release of an input of the app's",
+                    ])
+                {
+                    data.Add(end, what);
+                }
+            }
+
+            return data;
+        }
+    }
 
     [Theory]
     [MemberData(nameof(CodeOnTheTestsThreadAfterTheEnd))]
@@ -1354,6 +1368,42 @@ public sealed class OahuTestLoopTests
         Assert.IsType<ObjectDisposedException>(thrown);
         Assert.Equal(["first", "second"], told);
         Assert.Equal([0], values.Values);
+        Assert.Null(test.Loop.GetFirstFault());
+    }
+
+    // As above, under the turn's usual limits: here the occurrence's first observer takes the last of the turn's
+    // million observer deliveries, after 999 observers have each been told of 1,001 occurrences.
+    [Fact]
+    public void A_delivery_under_way_as_another_thread_ends_the_test_loop_stops_at_the_delivery_limit_with_no_fault()
+    {
+        var test = new OahuTestLoop();
+        var burst = new EventSource<int>();
+        var events = new EventSource<int>();
+        var told = new List<string>();
+        test.Run(() =>
+        {
+            var counted = new Observer<int>();
+            for (var i = 0; i < 999; i++)
+                burst.Subscribe(counted);
+            events.Subscribe(new Observer<int>(_ =>
+            {
+                told.Add("first");
+                var other = new Thread(test.Dispose);
+                other.Start();
+                other.Join();
+            }));
+            events.Subscribe(new Observer<int>(_ => told.Add("second")));
+        });
+
+        var thrown = Record.Exception(() => test.Run(() =>
+        {
+            for (var i = 0; i < 1_001; i++)
+                burst.Publish(i);
+            events.Publish(1);
+        }));
+
+        Assert.IsType<ObjectDisposedException>(thrown);
+        Assert.Equal(["first"], told);
         Assert.Null(test.Loop.GetFirstFault());
     }
 

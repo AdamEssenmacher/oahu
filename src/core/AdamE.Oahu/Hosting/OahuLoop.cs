@@ -805,8 +805,9 @@ public sealed class OahuLoop : IDisposable
         // setting the bit for one that turns out to be reported already changes nothing.
         Interlocked.CompareExchange(ref _firstCause, fault, null);
         Interlocked.Or(ref _state, Faulted);
-        // Returning early stops nothing that would otherwise stop. Every exception of the app's own is raised on the
-        // loop's thread, and each raised on another thread is a new one of Oahu's: no two threads raise one instance.
+        // Once an instance is in the table, raising it again, on any thread, skips the report: the raise that added it
+        // reports it. A raise that returns early may do so while that report is still in the sink on another thread,
+        // as when the app's code rethrows the first fault's cause while a worker reports it.
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
 

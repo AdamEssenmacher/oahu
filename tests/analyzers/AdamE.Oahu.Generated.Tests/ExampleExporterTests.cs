@@ -170,6 +170,27 @@ public sealed class ExampleExporterTests
         Assert.Equal(["Cancel"], screen.ViewModel.Calls);
     }
 
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_subscribe_through_the_exporter_after_the_end_to_a_stream_not_bound_yet_is_a_fault_nothing_throws(
+        string end)
+    {
+        using var screen = new Screen();
+        if (end == "Finish")
+            screen.Loop.Finish();
+        else
+            screen.Loop.Dispose();
+
+        // The editable was never used, so it is not bound yet, and the thread has no loop to bind it to. Its subscribe
+        // throws the InvalidOperationException a subscribe there throws outside an exporter, and the exporter makes it
+        // a fault.
+        Assert.Null(Record.Exception(() => screen.Exporter.Subscribe(FileName)));
+
+        Assert.IsType<InvalidOperationException>(screen.Loop.Loop.GetFirstFault()?.InnerException);
+        Assert.Empty(screen.Sink.Of(FileName));
+    }
+
     // The view model, its generated exporter and a sink, on a test loop.
     private sealed class Screen : IDisposable
     {
