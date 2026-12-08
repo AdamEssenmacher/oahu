@@ -148,7 +148,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor ReferencedTypesRule = new(
-        ContractRules.ReferencedTypes, "Every type a contract's rules read is in an assembly the compilation references", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+        ContractRules.ReferencedTypes, "Every type a contract's rules read can be read", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
