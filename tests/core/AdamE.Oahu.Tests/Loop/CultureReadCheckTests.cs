@@ -480,21 +480,33 @@ public sealed class CultureReadCheckTests
         // while this one takes them as they come. What is tested is the gate between recording and taking, so the
         // reads are recorded as Oahu's without the stack walk that tells whose a read is, which other tests cover. The
         // taker yields between takes, so that it does not keep the gate from the reads.
+        //
+        // The reader records until it is told to stop, and it is told only once the taker has taken reads a number of
+        // times: so each of those takes raced the reader, however fast it records. The wait is bounded, as the next
+        // test's is, so that if no read is ever taken the reader is still stopped.
         const string test = "a test that takes its reads as they are made";
-        const int reads = 200_000;
+        const int takesWhileRecording = 1_000;
         var taken = new HashSet<string>(StringComparer.Ordinal);
+        var takes = 0;
+        var recorded = 0;
         var before = CultureInfo.CurrentCulture;
         CultureReads.Watch(test, s_tests);
         try
         {
-            var reader = new Thread(static () => RecordsReads(test, reads));
+            using var stop = new ManualResetEventSlim();
+            var reader = new Thread(() => recorded = RecordsReadsUntil(test, stop, 0));
             reader.Start();
-            while (reader.IsAlive)
+            var waited = Stopwatch.StartNew();
+            while (takes < takesWhileRecording && waited.Elapsed < ReadWait)
             {
-                taken.UnionWith(CultureReads.Take(test));
+                var some = CultureReads.Take(test);
+                if (some.Count > 0)
+                    takes++;
+                taken.UnionWith(some);
                 Thread.Yield();
             }
 
+            stop.Set();
             reader.Join();
         }
         finally
@@ -503,7 +515,11 @@ public sealed class CultureReadCheckTests
             CultureInfo.CurrentCulture = before;
         }
 
-        Assert.Equal(reads, taken.Count);
+        Assert.True(
+            takes == takesWhileRecording,
+            $"Reads were taken {takes} time(s) while they were recorded, of {takesWhileRecording}, in " +
+            $"{ReadWait.TotalSeconds:F0} s: the reader recorded {recorded} read(s).");
+        Assert.Equal(recorded, taken.Count);
     }
 
     [Fact]
@@ -531,7 +547,7 @@ public sealed class CultureReadCheckTests
             // first read is bounded, so that if no read is ever taken the reader is still stopped, and the test fails
             // here rather than runs until the runner is killed.
             var waited = Stopwatch.StartNew();
-            while (taken.Count == 0 && waited.Elapsed < FirstReadWait)
+            while (taken.Count == 0 && waited.Elapsed < ReadWait)
             {
                 taken.UnionWith(CultureReads.Take(test));
                 Thread.Yield();
@@ -545,7 +561,7 @@ public sealed class CultureReadCheckTests
 
             Assert.True(
                 firstReadTaken,
-                $"The first read was never taken: in {FirstReadWait.TotalSeconds:F0} s, at end {end + 1} of {ends}, " +
+                $"The first read was never taken: in {ReadWait.TotalSeconds:F0} s, at end {end + 1} of {ends}, " +
                 $"the reader recorded {recorded} read(s) and none was taken.");
             Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
@@ -583,15 +599,8 @@ public sealed class CultureReadCheckTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
 
-    // How long the test that ends as its reads are made waits for the first of them. A read is recorded at once.
-    private static readonly TimeSpan FirstReadWait = TimeSpan.FromSeconds(10);
-
-    // Records reads numbered from 0, each of its own, for the test.
-    private static void RecordsReads(string test, int reads)
-    {
-        for (var read = 0; read < reads; read++)
-            CultureReads.Record($"read {read}", test);
-    }
+    // How long the race tests wait for the reads they take. A read is recorded at once.
+    private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns
     // how many it recorded.
