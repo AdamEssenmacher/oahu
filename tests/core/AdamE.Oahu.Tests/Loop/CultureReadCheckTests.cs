@@ -512,7 +512,7 @@ public sealed class CultureReadCheckTests
                     if (some.Count > 0)
                         Volatile.Write(ref taking.Value, ++takes);
                     taken.UnionWith(some);
-                    Thread.SpinWait(PauseBetweenTurns);
+                    Thread.SpinWait(PauseBetweenTakes);
                 }
             }
             finally
@@ -670,8 +670,11 @@ public sealed class CultureReadCheckTests
         return read;
     }
 
-    // How long each of the race's threads pauses between its turns, outside the gate.
-    private const int PauseBetweenTurns = 20;
+    // How long each of the take test's threads pauses between its turns, outside the gate. The taker's pause lets the
+    // reader in. The reader's is shorter: it leaves the gate free for a take that waits, and a reader that is quicker
+    // between reads gives a take that races it more reads to race.
+    private const int PauseBetweenTakes = 20;
+    private const int PauseBetweenReads = 4;
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
     // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
@@ -696,7 +699,7 @@ public sealed class CultureReadCheckTests
 
             CultureReads.Record($"read {read++}", test);
             since++;
-            Thread.SpinWait(PauseBetweenTurns);
+            Thread.SpinWait(PauseBetweenReads);
         }
 
         return read;
