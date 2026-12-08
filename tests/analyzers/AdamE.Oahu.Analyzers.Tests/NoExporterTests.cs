@@ -503,6 +503,28 @@ public sealed class NoExporterTests
         Assert.All(run.Diagnostics, error => Assert.Contains(" whose names are equal compared ignoring letter case and underscores.", error.GetMessage(CultureInfo.InvariantCulture)));
     }
 
+    // A type with its own contract's native name is OAHU022 there, and the pipeline leaves that use out of both sides
+    // of its comparisons, as the builder does: its contract has that one problem, and the other contract only its clash
+    // with the first's native name. One text, so that the harvest of the tests' sources reads the two contracts together.
+    [Fact]
+    public void A_type_with_its_own_contracts_native_name_is_counted_once_as_the_analyzer_reports_it()
+    {
+        var run = Generated.Run(
+            Usings + "[OahuContract] public interface IView { IOahuState<A.View> V { get; } }\n" +
+            "[OahuContract] public interface IOther { IOahuState<B.View> W { get; } }\n" +
+            "namespace A { public sealed record View(int N); }\nnamespace B { public sealed record View(int N); }");
+
+        Assert.Empty(run.Files);
+        Assert.Equal([new Clash("IOther", 1)], Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
+        var errors = run.Diagnostics.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, errors.Length);
+        Assert.StartsWith("No exporter is generated for contract IOther,", errors[0], StringComparison.Ordinal);
+        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on property IOther.W at ", errors[0]);
+        Assert.StartsWith("No exporter is generated for contract IView,", errors[1], StringComparison.Ordinal);
+        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU022 on property IView.V at ", errors[1]);
+        Assert.All(errors, error => Assert.DoesNotContain("defect", error, StringComparison.Ordinal));
+    }
+
     // A contract's clashes are counted with its own problems, quoted first, in the builder's order: its native name,
     // then each type it uses. A contract whose native name only a type of another's has keeps its exporter.
     [Fact]

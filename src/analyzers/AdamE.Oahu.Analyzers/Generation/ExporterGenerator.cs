@@ -205,14 +205,15 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// How many problems each contract has with the names of the others, as
     /// <see cref="ContractModelBuilder.NativeNameClashes"/> gives them, from the keys the names are compared by. A
     /// contract has one when another has its native name; and for each type it uses, one when another contract's
-    /// native name is the type's name, and one when another contract uses another type of that name. Only the
-    /// contracts that have one are given, each by its metadata name, in the order of the contracts.
+    /// native name is the type's name, and one when another contract uses another type of that name. A type with its
+    /// own contract's native name is OAHU022 there, and that use is left out of both sides, as the builder leaves it
+    /// out. Only the contracts that have one are given, each by its metadata name, in the order of the contracts.
     /// </summary>
     internal static EquatableArray<Clash> Clashing(ImmutableArray<ModuleNames> contracts)
     {
         var natives = contracts.Select(static (contract, index) => (contract.NativeKey, index))
             .ToLookup(static native => native.NativeKey, static native => native.index, StringComparer.Ordinal);
-        var named = contracts.SelectMany(static contract => contract.Types)
+        var named = contracts.SelectMany(static contract => Compared(contract))
             .ToLookup(static type => type.Key, static type => type.Identity, StringComparer.Ordinal);
 
         var clashes = ImmutableArray.CreateBuilder<Clash>();
@@ -221,7 +222,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             var contract = contracts[index];
             var count = natives[contract.NativeKey].Any(other => other != index) ? 1 : 0;
             var mine = new HashSet<string>(contract.Types.Select(static type => type.Identity), StringComparer.Ordinal);
-            foreach (var type in contract.Types)
+            foreach (var type in Compared(contract))
             {
                 if (natives[type.Key].Any(other => other != index))
                     count++;
@@ -235,6 +236,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         }
 
         return clashes.ToImmutable();
+
+        static IEnumerable<UsedType> Compared(ModuleNames contract) =>
+            contract.Types.Where(type => !string.Equals(type.Key, contract.NativeKey, StringComparison.Ordinal));
     }
 
     // The compilation's values. A compilation that does not reference the core has none, and then nothing is read
