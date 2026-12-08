@@ -542,25 +542,32 @@ public sealed class OneProblemPerCauseTests
     // What no rule reads, of a referenced assembly's types built against Detail's, which the contract's compilation does
     // not reference: the contract gets its exporter, which compiles, as it would if nothing read Detail at all. What
     // generated code calls, the compiler reads: an accessible constructor, what a record derives from.
-    private static readonly (string What, string Contract, string Types)[] NotReadReferenced =
+    // Present asks that the reference a row is given has the declaration the row is about, where a reference assembly
+    // might drop it, so that the row reads what it says in both forms. A compilation reads a referenced assembly's
+    // public and protected members, and no private or internal one, so a constructor that generated code cannot call
+    // is protected here.
+    private static readonly (string What, string Contract, string Types, Func<Compilation, bool>? Present)[] NotReadReferenced =
     [
         ("a union's nested class, which is no record and so no case, that derives from a class of Detail's assembly",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); private sealed class Helper : DetailClass { } }"),
+            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); private sealed class Helper : DetailClass { } }",
+            compilation => compilation.GetTypeByMetadataName("Shape+Helper") is not null),
         ("a union's nested type that derives from a list of Detail", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }"),
-        ("a private constructor that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public sealed record Holder(int N) { private Holder(Detail item) : this(item.N) { } }"),
+            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }", null),
+        ("a protected constructor that takes Detail, which generated code cannot call",
+            "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { protected Holder(Detail item) : this(item.N) { } }",
+            compilation => compilation.GetTypeByMetadataName("Holder")!.InstanceConstructors.Any(constructor => constructor.Parameters is [{ Name: "item" }])),
         ("a field of the record a value is nested in", "[OahuContract] public interface IScreen { IOahuState<Outer.Holder> Value { get; } }",
-            "public sealed record Outer(Detail Item) { public sealed record Holder(int N); }"),
+            "public sealed record Outer(Detail Item) { public sealed record Holder(int N); }", null),
         ("a property with a body", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public sealed record Holder(int N) { public Detail? Extra => null; }"),
+            "public sealed record Holder(int N) { public Detail? Extra => null; }", null),
         ("an interface of Detail a record implements", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public sealed record Holder(int N) : IComparable<Detail> { public int CompareTo(Detail? other) => 0; }"),
+            "public sealed record Holder(int N) : IComparable<Detail> { public int CompareTo(Detail? other) => 0; }", null),
         ("an interface that extends an interface of Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public interface IFace : IComparable<Detail> { }\npublic sealed record Holder(int N) : IFace { public int CompareTo(Detail? other) => 0; }"),
+            "public interface IFace : IComparable<Detail> { }\npublic sealed record Holder(int N) : IFace { public int CompareTo(Detail? other) => 0; }", null),
         ("an interface of Detail a union implements, which its cases inherit", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public interface ITag<T> { }\npublic abstract record Shape : ITag<Detail> { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }"),
+            "public interface ITag<T> { }\npublic abstract record Shape : ITag<Detail> { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", null),
     ];
 
     public static TheoryData<string> NotReadInSource => new(NotRead.Select(row => row.What));
@@ -664,12 +671,13 @@ public sealed class OneProblemPerCauseTests
     [MemberData(nameof(NotReadThroughAReference))]
     public async Task A_type_that_cannot_be_found_where_no_rule_reads_leaves_an_exporter_that_compiles(string what, bool compiled)
     {
-        var (_, contract, types) = NotReadReferenced.Single(row => row.What == what);
+        var (_, contract, types, present) = NotReadReferenced.Single(row => row.What == what);
         var holder = compiled
             ? Library("Holder", types, Library("Detail", DetailTypes))
             : Project("Holder", types, Project("Detail", DetailTypes));
         var compilation = Compile(Head + contract, holder);
 
+        Assert.True(present?.Invoke(compilation) ?? true, "The reference does not have the declaration the row is about.");
         Assert.Empty(Errors(compilation));
         Assert.Empty(await Diagnostics(compilation));
         var run = Generated.Run(compilation);
