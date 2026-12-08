@@ -55,12 +55,6 @@ public sealed class OneProblemPerCauseTests
         new("a keyed list's row implementing an interface whose own interface does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
             "public interface IFoo : IMissing { }\npublic sealed record Tag(string Key) : IFoo;", ["CS0246", "CS0311"], None, null),
-        new("a record implementing an interface nested in a type whose type argument does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
-            "public static class Outer<T> { public interface IFace { } }\npublic sealed record R(int N) : Outer<Missing>.IFace;", ["CS0246"], None, null),
-        new("a record implementing an interface of an array of a type that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
-            "public sealed record R(int N) : IComparable<Missing[]> { public int CompareTo(Missing[]? other) => 0; }", ["CS0246"], None, null),
         new("a row implementing an interface that does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
             "public sealed record Tag(string Key) : IOahuKeyed, IMissing;", ["CS0246"], None, null),
@@ -425,14 +419,16 @@ public sealed class OneProblemPerCauseTests
             ["CS0246"], None, null),
     ];
 
-    // A type that cannot be found makes its contract unknown as a whole: no rule reads the contract, whatever else is
-    // wrong with it, until the type can be read. Each is a place the review found where a check read past it.
+    // A type that cannot be found where a rule reads it makes its contract unknown as a whole: no other problem of the
+    // contract is reported, whatever else is wrong with it, until the type can be read. Each is a place a review found.
+    // An interface of a type that cannot be found is still that interface, which no rule reads further: a row that
+    // implements one and not IOahuKeyed is no row, as the compiler's CS0311 says too.
     private static readonly Row[] WholeContract =
     [
         new("a row that implements a known interface of a type that does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }",
             "public interface ITag<T> { }\npublic sealed record Row(string Key) : ITag<Missing>;",
-            ["CS0246", "CS0311"], None, null),
+            ["CS0246", "CS0311"], ["OAHU037 Rows"], null),
         new("a case's array of a type that does not exist, where its union's is of int",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int[] X)\n{\n    public sealed record One(Missing[] X) : Shape(X);\n}",
@@ -455,8 +451,28 @@ public sealed class OneProblemPerCauseTests
             ["CS0246", "CS1729"], None, null),
     ];
 
+    // A rule that asks only which declaration a type is reads no further. A known declaration with a type argument that
+    // cannot be found is still that declaration, and what is wrong with it is wrong whatever the argument is: it is
+    // reported beside the compiler's error.
+    private static readonly Row[] Declarations =
+    [
+        new("a property of a known type of a type that does not exist, which is no stream",
+            "[OahuContract] public interface IScreen { System.Collections.Generic.List<Missing> Items { get; } }", null,
+            ["CS0246"], ["OAHU008 Items"], null),
+        new("a method that returns a known type of a type that does not exist",
+            "[OahuContract] public interface IScreen { System.Collections.Generic.List<Missing> Make(); }", null,
+            ["CS0246"], ["OAHU012 Make"], null),
+        new("a contract that extends a known interface of a type that does not exist",
+            "public interface IFace<T> { }\n[OahuContract] public interface IScreen : IFace<Missing> { IOahuState<int> Value { get; } }", null,
+            ["CS0246"], ["OAHU007 IScreen"], null),
+        new("a record that derives from a known record of a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public record Base<T>(int N);\npublic sealed record R(int N) : Base<Missing>(N);",
+            ["CS0246"], ["OAHU027 R"], null),
+    ];
+
     private static readonly Row[] Rows =
-        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed, .. Reviewed, .. WholeContract];
+        [.. Unknown, .. DeclaredTwice, .. TypeParameters, .. Annotations, .. Keys, .. NativeNames, .. Refused, .. TwoCauses, .. ByDesign, .. Narrowed, .. Filed, .. Reviewed, .. WholeContract, .. Declarations];
 
     // A type whose assembly the compilation does not reference is no error of the compiler's where only a referenced
     // assembly has it, so the analyzer reports it, OAHU045, at the use in source: the model is never withheld with
@@ -475,7 +491,7 @@ public sealed class OneProblemPerCauseTests
         ("a case's parameter", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(string Label) { public sealed record Circle(string Label, Detail Center) : Shape(Label); }", ["OAHU045 Shape"]),
         ("an interface a record implements", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public sealed record Holder(int N) : IComparable<Detail> { public int CompareTo(Detail? other) => 0; }", ["OAHU045 Value"]),
+            "public sealed record Holder(int N) : IDetail;", ["OAHU045 Value"]),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(Detail Center) { public sealed record Circle(Detail Center, int Size) : Shape(Center); }", ["OAHU045 Shape"]),
         ("an array's element", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
@@ -483,12 +499,58 @@ public sealed class OneProblemPerCauseTests
         ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int N) { public Holder(Detail item) : this(item.N) { } }", ["OAHU045 Value"]),
         ("an interface that an interface a record implements extends", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            "public interface IFace : IComparable<Detail> { }\npublic sealed record Holder(int N) : IFace { public int CompareTo(Detail? other) => 0; }", ["OAHU045 Value"]),
+            "public interface IFace : IDetail { }\npublic sealed record Holder(int N) : IFace;", ["OAHU045 Value"]),
         ("an interface a union implements, which its cases inherit", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public interface ITag<T> { }\npublic abstract record Shape : ITag<Detail> { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", ["OAHU045 Shape"]),
+            "public abstract record Shape : IDetail { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }", ["OAHU045 Shape"]),
+        ("a type nested in a type of an assembly the compilation does not reference", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(Outer.Detail Item);", ["OAHU045 Value"]),
         ("a type used twice, through two streams", "[OahuContract] public interface IScreen\n{\n    IOahuState<Holder> First { get; }\n    IOahuState<Holder> Second { get; }\n}",
             "public sealed record Holder(Detail Item);", ["OAHU045 First"]),
     ];
+
+    // The types of the assembly the contract's compilation does not reference.
+    private const string DetailTypes =
+        "public sealed record Detail(int N);\npublic interface IDetail { }\npublic static class Outer { public sealed record Detail(int N); }";
+
+    // What no rule reads, of a type that cannot be found: the compiler reports the type, and the contract has its model.
+    // An interface is the declaration it is, whatever its type arguments are, and no rule reads them.
+    private static readonly (string What, string Contract, string Types)[] NotRead =
+    [
+        ("a record implementing an interface nested in a type whose type argument does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public static class Outer<T> { public interface IFace { } }\npublic sealed record R(int N) : Outer<Missing>.IFace;"),
+        ("a record implementing an interface of an array of a type that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public sealed record R(int N) : IComparable<Missing[]> { public int CompareTo(Missing[]? other) => 0; }"),
+    ];
+
+    // What no rule reads, of a referenced assembly's types built against Detail's, which the contract's compilation does
+    // not reference: the contract gets its exporter, which compiles, as it would if nothing read Detail at all. What
+    // generated code calls, the compiler reads: a constructor of the fields' arity, what a record derives from.
+    private static readonly (string What, string Contract, string Types)[] NotReadReferenced =
+    [
+        ("a union's nested type that derives from a list of Detail", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed class Helper : System.Collections.Generic.List<Detail> { } }"),
+        ("a private constructor that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { private Holder(Detail item) : this(item.N) { } }"),
+        ("a constructor of another arity that takes Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { public Holder(Detail item, string label) : this(item.N) { } }"),
+        ("a field of the record a value is nested in", "[OahuContract] public interface IScreen { IOahuState<Outer.Holder> Value { get; } }",
+            "public sealed record Outer(Detail Item) { public sealed record Holder(int N); }"),
+        ("a property with a body", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) { public Detail? Extra => null; }"),
+        ("an interface of Detail a record implements", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int N) : IComparable<Detail> { public int CompareTo(Detail? other) => 0; }"),
+        ("an interface that extends an interface of Detail", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public interface IFace : IComparable<Detail> { }\npublic sealed record Holder(int N) : IFace { public int CompareTo(Detail? other) => 0; }"),
+        ("an interface of Detail a union implements, which its cases inherit", "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
+            "public interface ITag<T> { }\npublic abstract record Shape : ITag<Detail> { public sealed record A(int N) : Shape; public sealed record B(int N) : Shape; }"),
+    ];
+
+    public static TheoryData<string> NotReadInSource => new(NotRead.Select(row => row.What));
+
+    public static TheoryData<string, bool> NotReadThroughAReference =>
+        new(NotReadReferenced.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
 
     public static TheoryData<string> InSource => new(Rows.Select(row => row.What));
 
@@ -553,7 +615,7 @@ public sealed class OneProblemPerCauseTests
     [MemberData(nameof(OverAnUnreferencedAssembly))]
     public async Task A_type_in_an_assembly_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
     {
-        var detail = Library("Detail", "public sealed record Detail(int N);");
+        var detail = Library("Detail", DetailTypes);
         await OneProblemAtItsUse(what, types => Library("Holder", types, detail));
     }
 
@@ -563,8 +625,73 @@ public sealed class OneProblemPerCauseTests
     [MemberData(nameof(OverAnUnreferencedProject))]
     public async Task A_type_in_a_project_the_compilation_does_not_reference_is_one_problem_at_its_use(string what)
     {
-        var detail = Project("Detail", "public sealed record Detail(int N);");
+        var detail = Project("Detail", DetailTypes);
         await OneProblemAtItsUse(what, types => Project("Holder", types, detail));
+    }
+
+    [Theory]
+    [MemberData(nameof(NotReadInSource))]
+    public async Task A_type_that_cannot_be_found_where_no_rule_reads_is_the_compilers_alone_and_leaves_the_model(string what)
+    {
+        var (_, contract, types) = NotRead.Single(row => row.What == what);
+        var compilation = Compile(Head + contract + "\n" + types);
+
+        Assert.Equal(["CS0246"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var values = ContractValues.Create(compilation)!;
+        Assert.All(values.Contracts(TestContext.Current.CancellationToken),
+            each => Assert.NotNull(ContractModelBuilder.Build(each, values, TestContext.Current.CancellationToken).Model));
+    }
+
+    // Through a reference assembly, which has no private member, and through a project's compilation, which has them all.
+    [Theory]
+    [MemberData(nameof(NotReadThroughAReference))]
+    public async Task A_type_that_cannot_be_found_where_no_rule_reads_leaves_an_exporter_that_compiles(string what, bool compiled)
+    {
+        var (_, contract, types) = NotReadReferenced.Single(row => row.What == what);
+        var holder = compiled
+            ? Library("Holder", types, Library("Detail", DetailTypes))
+            : Project("Holder", types, Project("Detail", DetailTypes));
+        var compilation = Compile(Head + contract, holder);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Empty(Errors(run.Output));
+    }
+
+    // A generic record whose field holds it with a type argument that wraps its own: each reading of it is another
+    // construction. It is refused as generic before its fields are read, so the reading ends.
+    [Theory(Timeout = 30_000)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_generic_record_that_holds_itself_with_a_wrapped_type_argument_is_refused_without_end(bool compiled)
+    {
+        const string Types = "public sealed record Node<T>(Node<OahuList<T>>? Next);";
+        const string Contract = "[OahuContract] public interface IScreen { IOahuState<Node<int>> Value { get; } }";
+        TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+        var compilation = compiled ? Compile(Head + Contract, Library("Nodes", Types)) : Compile(Head + Contract + "\n" + Types);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([compiled ? "OAHU023 Value" : "OAHU023 Node"], await Diagnostics(compilation));
+    }
+
+    // A local record that implements a referenced generic interface with a type argument that cannot be found: the
+    // record's own source names the type, so the compiler reports it there, wherever the interface substitutes it, and
+    // the analyzer reports nothing of it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_type_argument_this_source_names_is_the_compilers_where_a_referenced_interface_substitutes_it(bool compiled)
+    {
+        const string Tags = "public interface ITag<T> : IBase<T> { }\npublic interface IBase<T> { }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
+            "public sealed record Holder(int N) : ITag<Missing>;", compiled ? Library("Tags", Tags) : Project("Tags", Tags));
+
+        Assert.Equal(["CS0246"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
     }
 
     // Every row's types, in a project of their own that keeps whatever errors they have: a contract with no model has a
@@ -678,7 +805,7 @@ public sealed class OneProblemPerCauseTests
     public async Task An_interface_a_referenced_interface_extends_is_one_problem_at_the_record_that_implements_it(bool compiled)
     {
         var tags = compiled
-            ? Library("Tags", "public interface ITag : IComparable<Detail> { }", Library("Detail", "public sealed record Detail(int N);"))
+            ? Library("Tags", "public interface ITag : IDetail { }", Library("Detail", DetailTypes))
             : Project("Tags", "public interface ITag : IMissing { }", allowErrors: true);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
             "public sealed record Shape(int X) : ITag;", tags);
@@ -721,14 +848,19 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains("Detail is declared in the assembly Detail, which the compilation does not reference", message, StringComparison.Ordinal);
     }
 
-    // A contract with no model has a diagnostic to say why, the compiler's or the analyzer's.
+    // A contract with no model has a diagnostic of its own to say why: a problem of its own, which the analyzer reports,
+    // or something the reading leaves to the compiler, which the compiler certainly reports.
     private static void NoModelWithoutADiagnostic(Compilation compilation, string[] errors, string[] diagnostics)
     {
         var values = ContractValues.Create(compilation)!;
         foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
         {
-            if (ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model is null)
-                Assert.True(errors.Length > 0 || diagnostics.Length > 0, $"{contract.Name} has no model, and nothing says why.");
+            var (model, problems, _, unknown, _) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+            if (model is null)
+            {
+                Assert.True(problems.Length > 0 ? diagnostics.Length > 0 : unknown && errors.Length > 0,
+                    $"{contract.Name} has no model, and nothing of its own says why.");
+            }
         }
     }
 

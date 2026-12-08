@@ -106,13 +106,12 @@ internal sealed partial class ContractModelBuilder
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
-    // Whether the contract leaves something to the compiler, as LeaveToCompiler says, or the rules met a type that
-    // cannot be found, which the closure gives none. Then there is no model, though there may be no problem: the
-    // compiler reports why.
+    // Whether the contract leaves something to the compiler, as LeaveToCompiler says. Then there is no model, though
+    // there may be no problem: the compiler reports why.
     private bool _unknown;
 
-    // Whether the rules met a type that cannot be found, as Meet says.
-    private bool _met;
+    // The types that cannot be found that the rules met, in the order they met them, as Meet says.
+    private readonly List<Unfound> _unfound = [];
 
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
@@ -139,11 +138,11 @@ internal sealed partial class ContractModelBuilder
     /// <summary>
     /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
     /// declares beside its native model, each with the contract's own stream or parameter through which it is first
-    /// reached. What compares the contracts of a compilation with each other asks for these: a contract whose closure
-    /// holds a type that cannot be found uses none, as no rule reads it. Unknown tells whether the contract has no model
-    /// for what the compiler reports: with no problem, the compiler's errors give the cause, and nothing of the
-    /// analyzer's does. Unfound names the types of the closure that cannot be found and that the compiler reports, each
-    /// once, in the order they are reached.
+    /// reached. What compares the contracts of a compilation with each other asks for these: a contract whose rules met
+    /// a type that cannot be found uses none, as what they read of it is not known. Unknown tells whether the contract has
+    /// no model for what the compiler reports: with no problem, the compiler's errors give the cause, and nothing of the
+    /// analyzer's does. Unfound names the types the rules met that cannot be found and that the compiler reports, each
+    /// once, in the order they were met.
     /// </summary>
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, bool Unknown, ImmutableArray<string> Unfound) BuildWithTypes(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
@@ -156,33 +155,19 @@ internal sealed partial class ContractModelBuilder
                 nameof(contract));
         }
 
-        var unfound = ClosureWalk.Of(contract, values, cancellationToken);
-        if (unfound.Count > 0)
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        var model = builder.Read(contract);
+        if (builder._unfound.Count > 0)
         {
-            var (problems, names) = Unknown(unfound, values);
+            var (problems, names) = builder.Unknown(values);
             return (null, problems, ImmutableArray<TypeUse>.Empty, true, names);
         }
 
-        var builder = new ContractModelBuilder(contract, values, cancellationToken);
-        var model = builder.Read(contract);
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
         return builder._problems.Count == 0 && !builder._unknown
             ? (model, ImmutableArray<ModelProblem>.Empty, types, false, ImmutableArray<string>.Empty)
             : (null, Once(builder._problems), types, builder._unknown, ImmutableArray<string>.Empty);
-    }
-
-    /// <summary>
-    /// Whether the contract's closure holds a type that cannot be found, and whether the rules, made to read the contract
-    /// all the same, meet one. They meet one only where the closure holds one: the closure gives each such type first,
-    /// and then no rule reads the contract. For the test that holds the closure to that.
-    /// </summary>
-    internal static (bool Unfound, bool Met) ReadUnfound(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
-    {
-        var unfound = ClosureWalk.Of(contract, values, cancellationToken).Count > 0;
-        var builder = new ContractModelBuilder(contract, values, cancellationToken);
-        builder.Read(contract);
-        return (unfound, builder._met);
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
@@ -195,8 +180,12 @@ internal sealed partial class ContractModelBuilder
     //
     // A refused type, one that is not a value, is unknown as a whole: nothing in its declaration is read. A refused
     // member, name, annotation or key is unknown only to the checks that read it. Here:
-    // - A type that cannot be found makes its whole contract unknown (ClosureWalk): no rule reads the contract, and it is
-    //   OAHU045 where the compiler does not report it, as Unknown says. So no rule here meets such a type.
+    // - A type that cannot be found makes its whole contract unknown. Each rule reads a type through Meet, which notes
+    //   one that is or holds a type that cannot be found, where the rule's verdict depends on the whole type, or through
+    //   MeetDeclaration, which notes one that is such a type, where the verdict depends only on which declaration it is.
+    //   A contract whose rules met one has no model, and none of its other problems is reported: it is OAHU045 where the
+    //   compiler does not report the type, as Unknown says. A rule that refuses a type reads no further, so a type behind
+    //   it is met once that problem is fixed; the contract has a diagnostic all the while.
     // - A type that is refused as a value is not read further: Value and Named return null, and a generic record or
     //   union is refused before its fields are read. A union's generic case is refused, once, whether reached through
     //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
@@ -367,7 +356,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var extended in contract.Interfaces)
         {
-            Meet(extended);
+            MeetDeclaration(extended, contract);
             Problem(ContractRules.OneDeclaration, contract,
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
@@ -434,8 +423,9 @@ internal sealed partial class ContractModelBuilder
         }
 
         // A type parameter is refused where it is declared, and not judged: neither its name nor its name beside the
-        // other members' is read. What every member keeps does not depend on the type, and is still read.
-        Meet(property.Type);
+        // other members' is read. What every member keeps does not depend on the type, and is still read. The stream's
+        // kind is which declaration its type is, and its value is read as a value.
+        MeetDeclaration(property.Type, property);
         if (IsTypeParameter(property.Type))
         {
             CheckMember(property, "Property");
@@ -551,9 +541,8 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
-        Meet(method.ReturnType);
-        foreach (var parameter in method.Parameters)
-            Meet(parameter.Type);
+        // What a method returns is void, Task or something else, which declaration it is. Its values are read as values.
+        MeetDeclaration(method.ReturnType, method);
 
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
         if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !IsTypeParameter(method.ReturnType)))
@@ -719,7 +708,7 @@ internal sealed partial class ContractModelBuilder
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        Meet(type);
+        Meet(type, where);
         if (IsTypeParameter(type))
             return null;
 
@@ -800,32 +789,23 @@ internal sealed partial class ContractModelBuilder
     // them reads it: OAHU017 where a generic method declares it, and OAHU004 where a generic contract does.
     private static bool IsTypeParameter(ITypeSymbol type) => type.TypeKind == TypeKind.TypeParameter;
 
-    // Notes a type the rules read that cannot be found, or has one inside it, which the closure leaves none of: the
-    // contract then has no model, and ReadUnfound tells the test that holds the closure to it.
-    private void Meet(ITypeSymbol type)
+    // Notes each type that cannot be found that a type a rule reads is or has inside it, for a rule whose verdict
+    // depends on the whole type: a value's, a union's own parameter's, or a constructor's parameter's. Where is the symbol the rule
+    // read the type of.
+    private void Meet(ITypeSymbol type, ISymbol where)
     {
-        if (HasUnfound(type))
-            _met = _unknown = true;
+        foreach (var unfound in UnfoundIn(type))
+            _unfound.Add(new Unfound(unfound, where, Named: true));
     }
 
-    // What a record's, a union's or a case's declaration is made of besides its fields, which the rules read: what it
-    // derives from and implements, the parameters of its constructors, and a union's nested types' bases.
-    private void MeetDeclaration(INamedTypeSymbol type)
+    // Notes a type that cannot be found, for a rule whose verdict depends only on which declaration a type is: a
+    // stream's, what a method returns, an interface the contract extends, what a record derives from, an interface it
+    // implements, or a union's nested type's base. One that can be found with a type
+    // argument that cannot is still that declaration, and the rule reads no further.
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where)
     {
-        for (var at = type.BaseType; at is not null; at = at.BaseType)
-            Meet(at);
-        foreach (var implemented in type.AllInterfaces)
-            Meet(implemented);
-        foreach (var parameter in _values.PositionalParameters(type, _cancellationToken).Concat(type.InstanceConstructors.SelectMany(constructor => constructor.Parameters)))
-            Meet(parameter.Type);
-        if (type.IsAbstract)
-        {
-            foreach (var nested in type.GetTypeMembers())
-            {
-                if (nested.BaseType is { } nestedBase)
-                    Meet(nestedBase);
-            }
-        }
+        if (type.TypeKind == TypeKind.Error)
+            _unfound.Add(new Unfound(type, where, Named: false));
     }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
@@ -884,6 +864,11 @@ internal sealed partial class ContractModelBuilder
                 return null;
             }
 
+            // What the record derives from decides whether it is a case, and whether it derives from a record. Its base
+            // is a record or object, and a record's own base is too, so an error is the last of the chain.
+            for (var at = type.BaseType; at is not null; at = at.BaseType)
+                MeetDeclaration(at, type);
+
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.
             if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
@@ -914,9 +899,6 @@ internal sealed partial class ContractModelBuilder
                     NotGeneric(@case, where);
             }
         }
-
-        if (kind != NamedKind.Enum)
-            MeetDeclaration(type);
 
         CheckDeclaration(type, kind);
 
@@ -1014,8 +996,13 @@ internal sealed partial class ContractModelBuilder
         ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
-    private bool IsKeyed(ITypeSymbol type) =>
-        _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
+    // An interface that cannot be found might extend IOahuKeyed.
+    private bool IsKeyed(ITypeSymbol type)
+    {
+        foreach (var implemented in type.AllInterfaces)
+            MeetDeclaration(implemented, type);
+        return _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
+    }
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
     private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

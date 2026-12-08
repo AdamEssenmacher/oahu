@@ -136,6 +136,13 @@ internal sealed partial class ContractModelBuilder
 
         CheckRecord(union, union: null);
 
+        // A nested type is a case when it derives from the union. One whose base cannot be found may be one.
+        foreach (var nested in union.GetTypeMembers())
+        {
+            if (nested.BaseType is { } nestedBase)
+                MeetDeclaration(nestedBase, nested);
+        }
+
         // A union whose only cases are generic has cases, each refused as generic. Only the cases that are read are
         // checked.
         if (!ContractValues.UnionCases(union).Any())
@@ -156,7 +163,6 @@ internal sealed partial class ContractModelBuilder
                     $"Case {union.Name}.{@case.Name} is not sealed. A union's case is a sealed record.");
             }
 
-            MeetDeclaration(@case);
             CheckRecord(@case, union);
         }
 
@@ -364,7 +370,18 @@ internal sealed partial class ContractModelBuilder
 
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that.
+        // itself is reported as that. The compiler weighs each accessible constructor that takes as many arguments, so
+        // what each of those takes is read.
+        if (!record.IsAbstract)
+        {
+            foreach (var constructor in record.InstanceConstructors.Where(constructor =>
+                constructor.Parameters.Length == positional.Length && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            {
+                foreach (var input in constructor.Parameters)
+                    Meet(input.Type, input);
+            }
+        }
+
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
             Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
@@ -530,6 +547,7 @@ internal sealed partial class ContractModelBuilder
     {
         foreach (var parameter in unionPositional)
         {
+            Meet(parameter.Type, parameter);
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
             {
                 Problem(ContractRules.DerivedRecords, @case,
