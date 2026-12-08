@@ -139,6 +139,38 @@ public sealed class ExampleExporterTests
         new OahuWriter().WriteMessage(write, static (writer, write) => write(writer)).ToArray();
 
     // The view model, its generated exporter and a sink, on a test loop.
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_call_through_the_exporter_after_the_end_throws_nothing_and_a_fault_is_recorded_and_a_failure_kept(
+        string end)
+    {
+        using var screen = new Screen();
+        screen.Loop.Run(() =>
+        {
+            screen.Exporter.Subscribe(Status);
+            screen.Exporter.Unsubscribe(Status);
+        });
+        if (end == "Finish")
+            screen.Loop.Finish();
+        else
+            screen.Loop.Dispose();
+        var broke = new InvalidOperationException("The sink broke.");
+        var failed = new InvalidOperationException("The method broke.");
+        screen.Sink.Throws = broke;
+        screen.ViewModel.CancelThrows = failed;
+
+        // On the test's thread, after the end. The subscribe replays the state's value to the sink, which throws: a
+        // fault. The method runs and throws: a failure.
+        Assert.Null(Record.Exception(() => screen.Exporter.Subscribe(Status)));
+        Assert.Null(Record.Exception(() => screen.Exporter.Run(Cancel, [])));
+
+        // Neither is thrown by anything. The loop records the fault, and the failure is kept for TakeFailures.
+        Assert.Same(broke, screen.Loop.Loop.GetFirstFault()?.InnerException);
+        Assert.Equal([failed], screen.Loop.TakeFailures());
+        Assert.Equal(["Cancel"], screen.ViewModel.Calls);
+    }
+
     private sealed class Screen : IDisposable
     {
         public Screen()
@@ -180,7 +212,14 @@ public sealed class ExampleExporterTests
 
         public IOahuKeyedList<PartRow> Parts => PartsSource;
 
-        public void Cancel() => Calls.Add("Cancel");
+        public Exception? CancelThrows { get; set; }
+
+        public void Cancel()
+        {
+            Calls.Add("Cancel");
+            if (CancelThrows is { } thrown)
+                throw thrown;
+        }
 
         public Task SaveTo(Destination destination, CancellationToken cancellation)
         {

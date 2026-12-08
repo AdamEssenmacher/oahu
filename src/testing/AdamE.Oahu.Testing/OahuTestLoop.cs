@@ -234,8 +234,8 @@ public sealed class OahuTestLoop : IDisposable
     /// It returns only once the test loop has ended, also while a dispose on another thread is ending it: a call that
     /// finds the test loop not yet ended ends it itself, and ending it again changes nothing. So work still queued
     /// when a dispose returns never runs. Work that a run on the test loop's thread has already taken is not queued
-    /// any more: it runs, and it may start after a dispose on another thread has returned. The run then throws once
-    /// that work is done.
+    /// any more: it runs, and it may start after a dispose on another thread has returned. If that work returns, the
+    /// run then throws; if it throws, the run throws what it threw.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">Called inside a run.</exception>

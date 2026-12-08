@@ -1120,6 +1120,7 @@ public sealed class OahuTestLoopTests
     {
         { "Finish", "a state's replay" },
         { "Dispose", "a state's replay" },
+        { "Finish", "an editable's replay" },
         { "Finish", "a keyed list's replay" },
         { "Finish", "a derived state's replay" },
         { "Finish", "a derived state's release of an input of the app's" },
@@ -1133,6 +1134,7 @@ public sealed class OahuTestLoopTests
         var test = new OahuTestLoop();
         var broke = new InvalidOperationException("The app's code broke.");
         var state = new StateSource<int>(5);
+        var editable = new EditableSource<int>(5);
         var list = new KeyedListSource<Row>();
         list.Reconcile([new Row("a")]);
         var input = new CustomState(5);
@@ -1140,6 +1142,7 @@ public sealed class OahuTestLoopTests
 
         // Each bound before the end.
         state.Subscribe(new Observer<int>());
+        editable.Subscribe(new Observer<int>());
         list.Subscribe(new Observer<IReadOnlyList<ListOp<Row>>>());
         var watching = derived.Subscribe(new Observer<int>());
         if (end == "Finish")
@@ -1156,6 +1159,9 @@ public sealed class OahuTestLoopTests
             {
                 case "a state's replay":
                     state.Subscribe(new Observer<int>(_ => Throw()));
+                    break;
+                case "an editable's replay":
+                    editable.Subscribe(new Observer<int>(_ => Throw()));
                     break;
                 case "a keyed list's replay":
                     list.Subscribe(new Observer<IReadOnlyList<ListOp<Row>>>(_ => Throw()));
@@ -1182,6 +1188,37 @@ public sealed class OahuTestLoopTests
             replays++;
             throw broke;
         }
+    }
+
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void An_event_source_delivers_nothing_after_the_end_and_its_held_occurrences_neither(string end)
+    {
+        var test = new OahuTestLoop();
+        var held = new EventSource<int>(4);
+        var plain = new EventSource<int>();
+        plain.Subscribe(new Observer<int>());
+        held.Publish(1);
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+        var received = 0;
+
+        // Events are never replayed during a subscribe, and what a source made with a capacity held is delivered in a
+        // later pass of the loop, which no longer runs. So no observer runs, and none throws.
+        var thrown = Record.Exception(() =>
+        {
+            held.Subscribe(new Observer<int>(_ => received++));
+            plain.Subscribe(new Observer<int>(_ => received++));
+            plain.Publish(2);
+        });
+
+        Assert.Null(thrown);
+        Assert.Equal(0, received);
+        Assert.Null(test.Loop.GetFirstFault());
+        Assert.Throws<ObjectDisposedException>(test.RunPosted);
     }
 
     [Fact]
