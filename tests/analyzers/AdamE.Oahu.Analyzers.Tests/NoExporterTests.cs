@@ -472,6 +472,7 @@ public sealed class NoExporterTests
         {
             Assert.Empty(run.Diagnostics);
             Assert.Equal(["OneExporter.g.cs", "TwoExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
+            run.AssertCompilesClean();
             return;
         }
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
@@ -154,6 +155,21 @@ internal sealed class ContractValues
     internal bool IsContract(INamedTypeSymbol type) =>
         type.TypeKind == TypeKind.Interface && type.GetAttributes().Any(attribute =>
             SymbolEqualityComparer.Default.Equals(attribute.AttributeClass, _attribute));
+
+    // The extern alias generated C# names a type of the assembly by, or null when global:: names it: for the
+    // compilation's own assembly, and for an assembly a reference without aliases, or with global among them, gives.
+    // Otherwise the first of its aliases in ordinal order, so the name is the same in every run.
+    internal string? ExternAlias(IAssemblySymbol assembly)
+    {
+        var aliases = _compilation.References
+            .Where(reference => SymbolEqualityComparer.Default.Equals(_compilation.GetAssemblyOrModuleSymbol(reference), assembly))
+            .Select(reference => reference.Properties.Aliases)
+            .ToList();
+        if (aliases.Count == 0 || aliases.Any(each => each.IsEmpty || each.Contains("global")))
+            return null;
+
+        return aliases.SelectMany(each => each).OrderBy(alias => alias, StringComparer.Ordinal).First();
+    }
 
     // A record's fields. Of a record the compilation declares, the parameters of its primary constructor. Of any other,
     // read as a compiled assembly shows it, which does not mark that constructor, the parameters of the Deconstruct the

@@ -38,6 +38,16 @@ internal static class ExporterEmitter
         code.Line("#nullable enable");
         code.Line();
 
+        // A type of an assembly the project references only by an alias is named from that alias, which the file
+        // declares before anything else.
+        if (!model.ExternAliases.IsEmpty)
+        {
+            foreach (var alias in model.ExternAliases)
+                code.Line($"extern alias {alias};");
+
+            code.Line();
+        }
+
         var inNamespace = model.Namespace.Length > 0;
         if (inNamespace)
         {

@@ -266,8 +266,8 @@ internal sealed partial class ContractModelBuilder
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
         CheckAcrossTypes();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract),
-            Namespace(contract), IsPublic(contract));
+        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, QualifiedName(contract, _values),
+            Namespace(contract), IsPublic(contract), ExternAliases(_types.Where(type => type.Value is not null).Select(type => type.Key), _values));
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -771,7 +771,7 @@ internal sealed partial class ContractModelBuilder
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
                 type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).Select(field => field.Name)
                     .ToImmutableArray(),
-                IsKeyed: false, QualifiedName(type), IsValueType: true);
+                IsKeyed: false, QualifiedName(type, _values), IsValueType: true);
             return type.Name;
         }
 
@@ -838,7 +838,7 @@ internal sealed partial class ContractModelBuilder
                     return _parameters[_next++];
 
                 var holder = _holders[_read.Count];
-                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder)));
+                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), QualifiedName(holder, values)));
                 _fields.Clear();
                 _parameters = default;
             }
@@ -849,9 +849,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type), type.IsValueType)
+                keyed, QualifiedName(type, values), type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, QualifiedName(type), type.IsValueType);
+                keyed, QualifiedName(type, values), type.IsValueType);
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
@@ -859,7 +859,21 @@ internal sealed partial class ContractModelBuilder
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
     // A type as generated C# writes it: global::, its namespaces and containing types, and its name, a keyword escaped.
-    private static string QualifiedName(INamedTypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+    // A type of an assembly the compilation references only by extern aliases starts with the alias in place of
+    // global, as nothing names it from global::.
+    private static string QualifiedName(INamedTypeSymbol type, ContractValues values)
+    {
+        var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        const string Global = "global::";
+        return values.ExternAlias(type.ContainingAssembly) is { } alias && name.StartsWith(Global, StringComparison.Ordinal)
+            ? alias + "::" + name.Substring(Global.Length)
+            : name;
+    }
+
+    // The extern aliases the qualified names of these types start with, each once, in ordinal order.
+    private static ImmutableArray<string> ExternAliases(IEnumerable<INamedTypeSymbol> types, ContractValues values) =>
+        [.. types.Select(type => values.ExternAlias(type.ContainingAssembly)).OfType<string>().Distinct(StringComparer.Ordinal)
+            .OrderBy(alias => alias, StringComparer.Ordinal)];
 
     // The namespace a type is in as generated C# writes it after "namespace", a keyword escaped; empty for the global one.
     private static string Namespace(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } space
