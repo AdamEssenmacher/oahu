@@ -60,6 +60,10 @@ public sealed partial class ContractModelTests
         var model = FromSource(Base.Replace("Task Find(Query query);", "Task Find(Query query, CancellationToken cancellation);",
             StringComparison.Ordinal));
 
+        // Base is source alone, so none of its types is of an assembly referenced by an alias: the model is given one,
+        // as such a reference gives it.
+        model = model with { ExternAliases = ImmutableArray.Create("Models") };
+
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
         Assert.All(MarkedFacts(), fact => Assert.NotEqual(model, Rewrite(model, fact, Emptied)));
         ReadsIntoItsModel(model);
@@ -128,6 +132,7 @@ public sealed partial class ContractModelTests
     {
         string => "",
         bool => false,
+        EquatableArray<string> => default(EquatableArray<string>),
         _ => throw new InvalidOperationException($"Say what a signature leaves of a {value.GetType()}."),
     };
 
@@ -490,6 +495,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = "the declarations a union's cases are in",
         [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
         [ContractRules.NativeNames] = "the other contracts of an assembly",
+        [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
     };
 
     // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;

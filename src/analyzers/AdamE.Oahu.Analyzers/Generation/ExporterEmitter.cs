@@ -45,6 +45,16 @@ internal static class ExporterEmitter
             code.Open();
         }
 
+        // A type named from an extern alias needs the alias declared: in the namespace, where no global using alias of
+        // the project's has its name, and at file scope only for a contract in the global namespace.
+        if (!model.ExternAliases.IsEmpty)
+        {
+            foreach (var alias in model.ExternAliases)
+                code.Line($"extern alias {alias};");
+
+            code.Line();
+        }
+
         var name = ClassName(model);
         code.Line("/// <summary>");
         code.Line($"/// The exporter of <see cref=\"{model.QualifiedName}\"/>. Construct it from the view model, on the UI");
