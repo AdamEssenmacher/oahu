@@ -551,6 +551,27 @@ public sealed class OneProblemPerCauseTests
 
     // A type the referenced project's own source cannot find: the project does not compile, and the message sends the
     // reader to its errors, not to a reference the contract's project lacks.
+    // The compiler takes a reference for the assembly of its name, culture and key at any version, so a type missing
+    // from a lower version of a strong-named assembly is in the assembly the compilation references. Of another key,
+    // it is another assembly, which the compilation does not reference, as CS0012 says where source uses it.
+    [Theory]
+    [InlineData("1.0.0.0", true, ": Detail is not in the assembly Details that the compilation references")]
+    [InlineData("2.0.0.0", false, ": Detail is declared in the assembly Details, which the compilation does not reference")]
+    public async Task A_type_missing_from_a_strong_named_assembly_is_told_by_its_name_culture_and_key(
+        string version, bool signed, string wording)
+    {
+        var holder = Library("Holder", "public sealed record Holder(Detail Item);",
+            Signed("Details", "2.0.0.0", signed: true, "public sealed record Detail(int N);"));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            holder, Signed("Details", version, signed, "public sealed record Other(int N);"));
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(wording, message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_type_missing_from_a_referenced_project_that_does_not_compile_is_told_so()
     {
@@ -613,6 +634,24 @@ public sealed class OneProblemPerCauseTests
         var library = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
             cancellationToken: TestContext.Current.CancellationToken)], [.. ValueDeclarationTests.References, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var image = new MemoryStream();
+        var emitted = library.Emit(image, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false),
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(image.ToArray());
+    }
+
+    // A reference assembly of the version given, of the types, signed with a public key that is not a framework's,
+    // which the compiler would take for another version of the framework.
+    private static MetadataReference Signed(string name, string version, bool signed, string types)
+    {
+        var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+        if (signed)
+            options = options.WithPublicSign(true).WithCryptoPublicKey([.. typeof(Assert).Assembly.GetName().GetPublicKey()!]);
+
+        var library = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(
+            Head + $"[assembly: System.Reflection.AssemblyVersion(\"{version}\")]\n" + types, ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References, options);
         using var image = new MemoryStream();
         var emitted = library.Emit(image, options: new EmitOptions(metadataOnly: true, includePrivateMembers: false),
             cancellationToken: TestContext.Current.CancellationToken);
