@@ -44,30 +44,22 @@ internal sealed class ContractValues
     internal INamedTypeSymbol List => _list;
 
     /// <summary>
-    /// Whether the compilation being read declares a type. A type of a referenced project has syntax too, in that
-    /// project's compilation, so this asks for the assembly and not for syntax. The compilation being read is the one
-    /// these values were made from: a type of the same source in a later compilation is not declared by it.
+    /// Whether the compilation being read declares a symbol, and so whether its compiler checks it and reports what is
+    /// wrong in it. A symbol of a referenced project has syntax too, in that project's compilation, and a file linked
+    /// into both projects is in both compilations' syntax trees, so this asks for the assembly and not for syntax. The
+    /// compilation being read is the one these values were made from: a symbol of the same source in a later
+    /// compilation is not declared by it.
     /// </summary>
-    internal bool Declares(INamedTypeSymbol type) =>
-        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
+    /// <param name="symbol">A type, or a member or parameter of one.</param>
+    /// <returns>Whether the symbol is the compilation's own.</returns>
+    internal bool Declares(ISymbol symbol) =>
+        SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly);
 
     /// <summary>Whether the compilation being read references an assembly of the same identity as the one given.</summary>
     /// <param name="assembly">The assembly, which may be one a referenced assembly expects and the compilation lacks.</param>
     /// <returns>Whether the compilation references an assembly of that name, version, culture and key.</returns>
     internal bool References(IAssemblySymbol assembly) =>
         _compilation.SourceModule.ReferencedAssemblySymbols.Any(referenced => referenced.Identity.Equals(assembly.Identity));
-
-    /// <summary>
-    /// Whether the compiler of the compilation being read checks a symbol, and so reports what is wrong in it: the
-    /// symbol is the compilation's own, declared in one of its syntax trees, as <c>ModelProblem.Place</c> asks. A symbol
-    /// of a referenced project has source too, in that project's compilation, and a file linked into both projects is
-    /// in both compilations' trees; the compiler reports neither here.
-    /// </summary>
-    /// <param name="symbol">What is wrong, or what reaches it.</param>
-    /// <returns>Whether the compiler reports what is wrong in the symbol.</returns>
-    internal bool CompilerChecks(ISymbol symbol) =>
-        SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly) &&
-        symbol.Locations.Any(location => location.SourceTree is { } tree && _compilation.ContainsSyntaxTree(tree));
 
     /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or

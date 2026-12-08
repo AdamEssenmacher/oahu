@@ -172,7 +172,7 @@ internal sealed partial class ContractModelBuilder
     //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
     //   the rows and the case checks. The graph takes it as a case with no fields, which ends its union (Parts).
     // - What the compiler certainly reports is left to it in three places only, each through LeaveToCompiler, which asks
-    //   ModelProblem.Place's question: is the symbol in the compilation's own assembly and in one of its syntax trees?
+    //   whether the compilation declares the symbol, as ModelProblem.Place does: is it in the compilation's own assembly?
     //   There, an error type, an empty name and a token's empty name are the compiler's. Anywhere else, as in a
     //   referenced project that does not compile or a file linked into one, each is the analyzer's, reported at the use.
     // - IsUnknown is true of an error type and of a type parameter. An error type the compiler checks is its own, and
@@ -788,7 +788,7 @@ internal sealed partial class ContractModelBuilder
     // and one that is told no reports the problem itself.
     private bool LeaveToCompiler(ISymbol symbol)
     {
-        if (!_values.CompilerChecks(symbol))
+        if (!_values.Declares(symbol))
             return false;
 
         _unknown = true;
