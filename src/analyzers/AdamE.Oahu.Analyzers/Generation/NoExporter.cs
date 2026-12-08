@@ -109,26 +109,40 @@ internal static class NoExporter
     }
 
     /// <summary>
-    /// The error as a diagnostic in the contract's syntax tree, so that a <c>#pragma</c> and the project's options
-    /// reach it as they reach any error. Its place is asked of the compilation the error is reported to, and is kept
-    /// by nothing: the contract's name, in the declaration that has its attribute. A clash of names is the builder's
-    /// problem, asked for here with all the compilation's contracts and the types each uses, as the analyzer asks, and
-    /// is quoted at its own place: a type's on the stream or parameter that reaches the type.
+    /// The errors of a run, each as a diagnostic in its contract's syntax tree, so that a <c>#pragma</c> and the
+    /// project's options reach it as they reach any error. Its place is asked of the compilation the error is reported
+    /// to, and is kept by nothing: the contract's name, in the declaration that has its attribute. A clash of names is
+    /// the builder's problem, asked for here with all the compilation's contracts and the types each uses, as the
+    /// analyzer asks, and is quoted at its own place: a type's on the stream or parameter that reaches the type.
     /// </summary>
     /// <remarks>
-    /// It lets no exception out. If placing the error fails, the error is reported with no place and with the text
-    /// the refusal has, and says that it failed.
+    /// The compilation's contracts are read for the clashes once, for all the errors, and only when one of them has a
+    /// clash. A failure in that reading is the error's that asked, and the next one asks again. No exception is let
+    /// out: if placing an error fails, it is reported with no place and with the text the refusal has, and says that
+    /// it failed.
     /// </remarks>
-    /// <param name="refusal">The error, as text.</param>
-    /// <param name="compilation">The compilation the error is reported to.</param>
+    /// <param name="refusals">The errors, as text.</param>
+    /// <param name="compilation">The compilation the errors are reported to.</param>
     /// <param name="values">Gives the compilation's values, or null when it has none. It is asked for a clash only.</param>
     /// <param name="cancellation">Ends the report when the run is cancelled.</param>
-    /// <returns>The error.</returns>
-    internal static Diagnostic Report(Refusal refusal, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
+    /// <returns>The errors, in the order of the refusals.</returns>
+    internal static ImmutableArray<Diagnostic> Report(
+        ImmutableArray<Refusal> refusals, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
+    {
+        ILookup<INamedTypeSymbol, ModelProblem>? clashes = null;
+        var errors = ImmutableArray.CreateBuilder<Diagnostic>(refusals.Length);
+        foreach (var refusal in refusals)
+            errors.Add(Report(refusal, compilation, contract => (clashes ??= ClashesIn(values(), cancellation))[contract], cancellation));
+
+        return errors.MoveToImmutable();
+    }
+
+    private static Diagnostic Report(
+        Refusal refusal, Compilation compilation, Func<INamedTypeSymbol, IEnumerable<ModelProblem>> clashesOf, CancellationToken cancellation)
     {
         try
         {
-            return Placed(refusal, compilation, values, cancellation);
+            return Placed(refusal, compilation, clashesOf, cancellation);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
@@ -150,7 +164,8 @@ internal static class NoExporter
         }
     }
 
-    private static Diagnostic Placed(Refusal refusal, Compilation compilation, Func<ContractValues?> values, CancellationToken cancellation)
+    private static Diagnostic Placed(
+        Refusal refusal, Compilation compilation, Func<INamedTypeSymbol, IEnumerable<ModelProblem>> clashesOf, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
         var read = compilation.Assembly.GetTypeByMetadataName(refusal.Name);
@@ -158,9 +173,8 @@ internal static class NoExporter
         var quoted = new List<string>(Quoted + refusal.Clashes);
         if (refusal.Clashes > 0)
         {
-            var clashes = read is not null && values() is { } given ? ClashesOf(read, given, cancellation) : [];
-            foreach (var (contract, clash) in clashes)
-                quoted.Add(Quote(clash, contract, compilation));
+            var clashes = read is null ? [] : clashesOf(read).Select(clash => Quote(clash, read, compilation)).ToList();
+            quoted.AddRange(clashes);
 
             // The pipeline found the clash by the keys of the names, and the builder, asked with the compilation's
             // contracts, names none for this one. The two compare by one key, so this is a defect. The contract has
@@ -229,16 +243,17 @@ internal static class NoExporter
     private static string OneLine(string text) =>
         string.Join(" ", text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(line => line.Trim()));
 
-    // The builder's problems of names that are the contract's, in its order: the contract's native name first, then
-    // each type it uses. The builder is asked with every contract of the compilation and the types each uses.
-    private static List<(INamedTypeSymbol Contract, ModelProblem Problem)> ClashesOf(
-        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation)
+    // The builder's problems of names, by the contract whose each is, in its order: the contract's native name first,
+    // then each type it uses. The builder is asked with every contract of the compilation and the types each uses. A
+    // compilation without values has no contract, and no clash.
+    private static ILookup<INamedTypeSymbol, ModelProblem> ClashesIn(ContractValues? values, CancellationToken cancellation)
     {
-        var contracts = values.Contracts(cancellation)
-            .Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, cancellation).Types))
-            .ToArray();
-        return [.. ContractModelBuilder.NativeNameClashes(contracts)
-            .Where(clash => SymbolEqualityComparer.Default.Equals(clash.Contract, contract))];
+        (INamedTypeSymbol, ImmutableArray<ContractModelBuilder.TypeUse>)[] contracts = values is null
+            ? []
+            : [.. values.Contracts(cancellation).Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, cancellation).Types))];
+        return ContractModelBuilder.NativeNameClashes(contracts)
+            .ToLookup<(INamedTypeSymbol Contract, ModelProblem Problem), INamedTypeSymbol, ModelProblem>(
+                clash => clash.Contract, clash => clash.Problem, SymbolEqualityComparer.Default);
     }
 
     // The clash as the error quotes it when it cannot quote the builder's.

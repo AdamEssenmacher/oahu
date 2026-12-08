@@ -118,9 +118,16 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
         // This output writes no file. It is joined to the compilation, so it runs on every edit while a contract has
         // no exporter, and that is what lets it place the error in the contract's syntax tree, where a #pragma reaches
-        // it. The output that writes files is not joined to the compilation, and stays cached.
-        context.RegisterSourceOutput(refusals.Combine(context.CompilationProvider), static (output, pair) =>
-            output.ReportDiagnostic(NoExporter.Report(pair.Left, pair.Right, () => ValuesIn(pair.Right), output.CancellationToken)));
+        // it. It takes the run's errors together, so that a clash of names, which asks for every contract of the
+        // compilation, is asked for once in a run. With no error there is nothing to take, and it does not run. The
+        // output that writes files is not joined to the compilation, and stays cached.
+        var errors = refusals.Collect()
+            .SelectMany(static (all, _) => all.IsEmpty ? ImmutableArray<ImmutableArray<Refusal>>.Empty : [all]);
+        context.RegisterSourceOutput(errors.Combine(context.CompilationProvider), static (output, pair) =>
+        {
+            foreach (var error in NoExporter.Report(pair.Left, pair.Right, () => ValuesIn(pair.Right), output.CancellationToken))
+                output.ReportDiagnostic(error);
+        });
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and

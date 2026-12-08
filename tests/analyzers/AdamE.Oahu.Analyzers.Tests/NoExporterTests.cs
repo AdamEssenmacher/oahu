@@ -940,7 +940,7 @@ public sealed class NoExporterTests
         var name = compilation.SyntaxTrees.Single().GetRoot(TestContext.Current.CancellationToken)
             .DescendantNodes().OfType<InterfaceDeclarationSyntax>().Single().Identifier.Span;
 
-        var error = NoExporter.Report(refusal, compilation, () => values, TestContext.Current.CancellationToken);
+        var error = Assert.Single(NoExporter.Report([refusal], compilation, () => values, TestContext.Current.CancellationToken));
 
         Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
         Assert.Equal(name, error.Location.SourceSpan);
@@ -951,29 +951,29 @@ public sealed class NoExporterTests
             error.GetMessage(CultureInfo.InvariantCulture));
 
         // Without the compilation's values, the error is on the contract's name all the same, and quotes no clash.
-        error = NoExporter.Report(refusal, compilation, () => null, TestContext.Current.CancellationToken);
+        error = Assert.Single(NoExporter.Report([refusal], compilation, () => null, TestContext.Current.CancellationToken));
         Assert.Equal(name, error.Location.SourceSpan);
         Assert.EndsWith(" Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash, error.GetMessage(CultureInfo.InvariantCulture));
 
         // A contract the compilation does not declare has no place, and its text all the same.
-        error = NoExporter.Report(refusal with { Contract = "B.IMissing", Name = "B.IMissing" }, compilation, () => values, TestContext.Current.CancellationToken);
+        error = Assert.Single(NoExporter.Report([refusal with { Contract = "B.IMissing", Name = "B.IMissing" }], compilation, () => values, TestContext.Current.CancellationToken));
         Assert.Equal(Location.None, error.Location);
         Assert.EndsWith(" Problem: OAHU043 on interface B.IMissing: " + UnquotedClash, error.GetMessage(CultureInfo.InvariantCulture));
 
         // A contract's problems of its own are quoted after the clash.
-        error = NoExporter.Report(
-            refusal with { Problems = ImmutableArray.Create("First."), Count = 2 },
+        error = Assert.Single(NoExporter.Report(
+            [refusal with { Problems = ImmutableArray.Create("First."), Count = 2 }],
             compilation,
             () => values,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken));
         Assert.Equal(name, error.Location.SourceSpan);
         Assert.EndsWith(" Problem 1 of 2: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash + " Problem 2 of 2: First.", error.GetMessage(CultureInfo.InvariantCulture));
 
-        error = NoExporter.Report(
-            new Refusal("B.IMissing", "MissingExporter", "B.IMissing", Clashes: 0, ImmutableArray.Create("First."), 1, null),
+        error = Assert.Single(NoExporter.Report(
+            [new Refusal("B.IMissing", "MissingExporter", "B.IMissing", Clashes: 0, ImmutableArray.Create("First."), 1, null)],
             compilation,
             () => values,
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken));
         Assert.Equal(Location.None, error.Location);
         Assert.EndsWith(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: First.", error.GetMessage(CultureInfo.InvariantCulture));
     }
@@ -991,8 +991,8 @@ public sealed class NoExporterTests
         var refusal = new Refusal(
             "A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, ImmutableArray.Create("First.", "Second."), 3, "The reading failed.");
 
-        var error = NoExporter.Report(
-            refusal, compilation, () => throw new InvalidOperationException("No\n  values."), TestContext.Current.CancellationToken);
+        var error = Assert.Single(NoExporter.Report(
+            [refusal], compilation, () => throw new InvalidOperationException("No\n  values."), TestContext.Current.CancellationToken));
 
         Assert.Equal((NoExporter.Id, DiagnosticSeverity.Error), (error.Id, error.Severity));
         Assert.Equal(Location.None, error.Location);
@@ -1010,11 +1010,11 @@ public sealed class NoExporterTests
         Assert.DoesNotContain('\n', text);
 
         // The same for a contract with a model, which has no problem and no failure of its own.
-        error = NoExporter.Report(
-            refusal with { Problems = default, Count = 1, Failure = null },
+        error = Assert.Single(NoExporter.Report(
+            [refusal with { Problems = default, Count = 1, Failure = null }],
             compilation,
             () => throw new InvalidOperationException("No values."),
-            TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken));
         Assert.Equal(Location.None, error.Location);
         Assert.EndsWith(
             " and may be no problem of the contract's. The generator failed while it placed this error, which is a defect in " +
@@ -1033,8 +1033,57 @@ public sealed class NoExporterTests
         foreach (var cancelled in new[] { refusal, refusal with { Clashes = 0, Problems = ImmutableArray.Create("First.") } })
         {
             Assert.ThrowsAny<OperationCanceledException>(() =>
-                NoExporter.Report(cancelled, compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true)));
+                Assert.Single(NoExporter.Report([cancelled], compilation, () => ContractValues.Create(compilation), new CancellationToken(canceled: true))));
         }
+    }
+
+    // The report output runs on every edit while a contract has no exporter, and a clash of names asks for every
+    // contract of the compilation. So the contracts are read for the clashes once in a run, for all its errors, and
+    // not at all when no error has a clash. A failure in that reading is the error's that asked, and the next asks
+    // again.
+    [Fact]
+    public void A_runs_errors_read_the_contracts_for_their_clashes_once_and_only_for_a_clash()
+    {
+        var compilation = GeneratorCompilations.Create(
+            Usings + "namespace A;\n[OahuContract] public interface IScreen { void Go(); }\n[OahuContract] public interface IS_creen { void Go(); }");
+        var values = ContractValues.Create(compilation)!;
+        var first = new Refusal("A.IScreen", "ScreenExporter", "A.IScreen", Clashes: 1, default, 1, null);
+        var second = new Refusal("A.IS_creen", "S_creenExporter", "A.IS_creen", Clashes: 1, default, 1, null);
+        var asked = 0;
+
+        var errors = NoExporter.Report([first, second], compilation, () => { asked++; return values; }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, asked);
+        Assert.Contains(
+            " Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so does A.IS_creen, ",
+            errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(
+            " Problem: OAHU043 on interface A.IS_creen at Source0.cs(7,33): Contract A.IS_creen has the native name S_creen, and so does A.IScreen, ",
+            errors[1].GetMessage(CultureInfo.InvariantCulture));
+
+        // Errors with problems of their contracts' own only ask for nothing.
+        asked = 0;
+        errors = NoExporter.Report(
+            [first with { Clashes = 0, Problems = ImmutableArray.Create("First.") }, second with { Clashes = 0, Problems = ImmutableArray.Create("Second.") }],
+            compilation,
+            () => { asked++; return values; },
+            TestContext.Current.CancellationToken);
+        Assert.Equal(0, asked);
+        Assert.EndsWith(" Problem: First.", errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.EndsWith(" Problem: Second.", errors[1].GetMessage(CultureInfo.InvariantCulture));
+
+        // The first error's reading fails, and the second's reads again.
+        asked = 0;
+        errors = NoExporter.Report(
+            [first, second],
+            compilation,
+            () => ++asked == 1 ? throw new InvalidOperationException("Once.") : values,
+            TestContext.Current.CancellationToken);
+        Assert.Equal(2, asked);
+        Assert.EndsWith(" The failure: InvalidOperationException: Once.", errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(
+            " Problem: OAHU043 on interface A.IS_creen at Source0.cs(7,33): Contract A.IS_creen has the native name S_creen, and so does A.IScreen, ",
+            errors[1].GetMessage(CultureInfo.InvariantCulture));
     }
 
     // A compilation of the sources in which every file has one path, as files of one name in two folders have when
