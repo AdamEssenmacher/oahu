@@ -172,10 +172,11 @@ internal enum NamedKind
 /// uses it, and native code gives a row its identity from its key. An enum is never one.
 /// </param>
 /// <param name="QualifiedName">
-/// The type as generated C# writes it: <c>global::</c>, its namespaces and the types it is nested in, and its name,
-/// with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global namespace
-/// is <c>global::Name</c>. A type of an assembly the compilation references only by extern aliases starts with the
-/// first of them in ordinal order instead of <c>global</c>, such as <c>Models::Library.Point</c>.
+/// The type as generated C# writes it: a qualifier and <c>::</c>, its namespaces and the types it is nested in, and its
+/// name, with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global
+/// namespace is <c>global::Name</c>. The qualifier is the first, of <c>global</c> and then the extern aliases of the
+/// compilation's references in ordinal order, under which the name binds to this type, such as <c>Models</c> in
+/// <c>Models::Library.Point</c> for an assembly referenced only by that alias.
 /// </param>
 /// <param name="IsValueType">
 /// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a
