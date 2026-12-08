@@ -56,18 +56,6 @@ internal sealed class ContractValues
         SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly);
 
     /// <summary>
-    /// Whether the compilation being read references an assembly of the same identity as the one given. The compiler
-    /// takes a referenced assembly's reference to another for the one the compilation references of its name, culture
-    /// and public key, at any version: higher with CS1701, lower with CS1705 where source uses it. So a type missing
-    /// from such an assembly is in the one referenced, of that identity. Of another name, culture or key, it is in an
-    /// assembly the compilation does not reference, as CS0012 says.
-    /// </summary>
-    /// <param name="assembly">The assembly, which may be one a referenced assembly expects and the compilation lacks.</param>
-    /// <returns>Whether the compilation references an assembly of that name, version, culture and key.</returns>
-    internal bool References(IAssemblySymbol assembly) =>
-        _compilation.SourceModule.ReferencedAssemblySymbols.Any(referenced => referenced.Identity.Equals(assembly.Identity));
-
-    /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
     /// project is not one of them: it is read in its own compilation.
     /// </summary>

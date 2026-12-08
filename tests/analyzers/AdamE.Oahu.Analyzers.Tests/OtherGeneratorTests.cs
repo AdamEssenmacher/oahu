@@ -29,9 +29,9 @@ public sealed class OtherGeneratorTests
 
     /// <summary>What the generator's error says of a type it could not find, after the opening that names the exporter.</summary>
     internal const string Unfound =
-        " The contract uses Detail, which could not be found while the source generators ran. If the compiler cannot " +
-        "find it either, its error gives the cause. If another source generator writes it, Oahu's generator does not see " +
-        "it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.";
+        " The contract uses Detail, which could not be read while the source generators ran. If the compiler reports an " +
+        "error on it, that error gives the cause. If not, another source generator may write it, and Oahu's generator does " +
+        "not see it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.";
 
     [Fact]
     public async Task A_type_another_generator_writes_is_OAHU900_on_the_contract_naming_the_type()
@@ -86,7 +86,7 @@ public sealed class OtherGeneratorTests
         Assert.Equal(["Detail.g.cs"], run.Files);
         var error = Assert.Single(run.Generator);
         Assert.Contains("Broken.", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.DoesNotContain("could not be found", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain("could not be read", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Analyzer);
     }

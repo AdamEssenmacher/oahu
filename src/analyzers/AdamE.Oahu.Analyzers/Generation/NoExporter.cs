@@ -246,7 +246,8 @@ internal static class NoExporter
 
         // The generator cannot tell a type nothing declares from one another source generator writes: it sees only
         // its own input, and a type it cannot find carries nothing but the name it is written with. So both causes are
-        // given, and the compiler's error says which where there is one.
+        // given, and the compiler's error says which where there is one, as for a type it found ambiguous or
+        // inaccessible.
         if (unfound.Count > 0)
         {
             var one = unfound.Count == 1;
@@ -256,11 +257,11 @@ internal static class NoExporter
 
             text.Append(" The contract uses ")
                 .Append(named.Count == 1 ? named[0] : string.Join(", ", named.Take(named.Count - 1)) + " and " + named[named.Count - 1])
-                .Append(", which could not be found while the source generators ran. If the compiler cannot find ")
-                .Append(one ? "it either, its error gives" : "them either, its errors give")
-                .Append(" the cause. If another source generator writes ")
+                .Append(", which could not be read while the source generators ran. If the compiler reports an error on ")
+                .Append(one ? "it, that error gives" : "them, those errors give")
+                .Append(" the cause. If not, another source generator may write ")
                 .Append(one ? "it" : "them")
-                .Append(", Oahu's generator does not see ")
+                .Append(", and Oahu's generator does not see ")
                 .Append(one ? "it" : "them")
                 .Append(": declare ")
                 .Append(one ? "it" : "them")

@@ -774,9 +774,9 @@ public sealed class OneProblemPerCauseTests
     }
 
     // An assembly the compilation references, in a version that does not declare the type a referenced assembly was
-    // built against: the message says so, and not that the assembly is missing.
+    // built against: the message names that assembly, and gives each fix without guessing which applies.
     [Fact]
-    public async Task A_type_missing_from_a_referenced_assembly_is_told_apart_from_an_assembly_not_referenced()
+    public async Task A_type_missing_from_a_referenced_version_of_its_assembly_names_that_assembly()
     {
         var holder = Library("Holder", "public sealed record Holder(Detail Item);", Library("Details", "public sealed record Detail(int N);"));
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
@@ -786,19 +786,17 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": Detail is not in the assembly Details that the compilation references", message, StringComparison.Ordinal);
+        Assert.Contains(": Detail, which Holder uses here, cannot be read: the compiler looked for it in the assembly Details. Reference that assembly from " +
+            "the contract's project, in a version that declares the type, as Holder was built against, or fix the errors of " +
+            "Holder if it does not compile: the type may be a value once it can be read.", message, StringComparison.Ordinal);
     }
 
-    // A type the referenced project's own source cannot find: the project does not compile, and the message sends the
-    // reader to its errors, not to a reference the contract's project lacks.
-    // The compiler takes a reference for the assembly of its name, culture and key at any version, so a type missing
-    // from a lower version of a strong-named assembly is in the assembly the compilation references. Of another key,
-    // it is another assembly, which the compilation does not reference, as CS0012 says where source uses it.
+    // A type missing from a lower version of a strong-named assembly, or from one of another key: the message names the
+    // assembly the compiler looked in, whichever the compilation has.
     [Theory]
-    [InlineData("1.0.0.0", true, ": Detail is not in the assembly Details that the compilation references")]
-    [InlineData("2.0.0.0", false, ": Detail is declared in the assembly Details, which the compilation does not reference")]
-    public async Task A_type_missing_from_a_strong_named_assembly_is_told_by_its_name_culture_and_key(
-        string version, bool signed, string wording)
+    [InlineData("1.0.0.0", true)]
+    [InlineData("2.0.0.0", false)]
+    public async Task A_type_missing_from_a_strong_named_assembly_names_the_assembly_the_compiler_looked_in(string version, bool signed)
     {
         var holder = Library("Holder", "public sealed record Holder(Detail Item);",
             Signed("Details", "2.0.0.0", signed: true, "public sealed record Detail(int N);"));
@@ -809,11 +807,11 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(wording, message, StringComparison.Ordinal);
+        Assert.Contains(": Detail, which Holder uses here, cannot be read: the compiler looked for it in the assembly Details.", message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_type_missing_from_a_referenced_project_that_does_not_compile_is_told_so()
+    public async Task A_type_missing_from_a_referenced_project_that_does_not_compile_names_that_project()
     {
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             Project("Values", "public sealed record Holder(Missing Item);", allowErrors: true));
@@ -822,22 +820,23 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": Missing cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
+        Assert.Contains(": Missing, which Values uses here, cannot be read: the compiler looked for it in the assembly Values.", message, StringComparison.Ordinal);
+        Assert.Contains("or fix the errors of Values if it does not compile", message, StringComparison.Ordinal);
     }
 
     // An interface a local record implements, which extends one that cannot be found, or a record a local record derives
     // from, whose base cannot be found: the referenced declaration writes the type, so the compiler does not report it
-    // here, and it is one OAHU045 at the record that uses it, in words about the declaration that writes it.
+    // here, and it is one OAHU045 at the record that uses it, naming the assembly of the declaration that writes it.
     [Theory]
     [InlineData(true, "public interface ITag : IDetail { }", "public sealed record Shape(int X) : ITag;",
-        "IDetail is declared in the assembly Detail, which the compilation does not reference")]
+        "IDetail, which Tags uses here, cannot be read: the compiler looked for it in the assembly Detail.")]
     [InlineData(false, "public interface ITag : IMissing { }", "public sealed record Shape(int X) : ITag;",
-        "IMissing cannot be found in the project Tags, which uses it")]
+        "IMissing, which Tags uses here, cannot be read: the compiler looked for it in the assembly Tags.")]
     [InlineData(true, "public abstract record Base(int N) : Detail(N);", "public sealed record Shape(int X) : Base(X);",
-        "Detail is declared in the assembly Detail, which the compilation does not reference")]
+        "Detail, which Tags uses here, cannot be read: the compiler looked for it in the assembly Detail.")]
     [InlineData(false, "public abstract record Base : MissingBase;", "public sealed record Shape(int X) : Base;",
-        "MissingBase cannot be found in the project Tags, which uses it")]
-    public async Task What_a_referenced_declaration_inherits_is_one_problem_at_the_record_that_uses_it_told_by_what_writes_it(
+        "MissingBase, which Tags uses here, cannot be read: the compiler looked for it in the assembly Tags.")]
+    public async Task What_a_referenced_declaration_inherits_is_one_problem_at_the_record_that_uses_it_naming_what_writes_it(
         bool compiled, string tags, string shape, string wording)
     {
         var reference = compiled
@@ -854,11 +853,11 @@ public sealed class OneProblemPerCauseTests
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
     }
 
-    // A type behind an extern alias that nothing defines, in a referenced project: Roslyn puts it in an assembly of its
-    // own, which the project does not reference, so the project's own source could not bind it. The project does not
-    // compile, and its own error says why.
+    // A type behind an extern alias that nothing defines, in a referenced project: the compiler puts it in an assembly of
+    // its own, with a new name each time, and the project does not compile. The message names the project, and fixing
+    // its errors is among the fixes.
     [Fact]
-    public async Task A_type_behind_an_extern_alias_nothing_defines_in_a_referenced_project_is_told_as_that_project_not_compiling()
+    public async Task A_type_behind_an_extern_alias_nothing_defines_in_a_referenced_project_names_that_project()
     {
         var project = CSharpCompilation.Create("Values", [CSharpSyntaxTree.ParseText(
             "extern alias ghost;\n" + Head + "public sealed record Holder(ghost::Gone Item);", ValueDeclarationTests.Parse,
@@ -872,16 +871,20 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Gone cannot be found in the project Values, which uses it", message, StringComparison.Ordinal);
+        Assert.Contains(": Gone, which Values uses here, cannot be read: the compiler looked for it in the assembly ", message, StringComparison.Ordinal);
+        Assert.Contains("or fix the errors of Values if it does not compile", message, StringComparison.Ordinal);
     }
 
-    // A compiled assembly's type, which a later version of the assembly it was built against forwards to one the
-    // compilation does not reference: the compiled assembly does not reference that one either, but it compiled, and
-    // the reference the contract's project lacks is the one to add.
-    [Fact]
-    public async Task A_compiled_type_forwarded_to_an_assembly_not_referenced_is_told_as_that_assembly_not_referenced()
+    // A type that a later version of the assembly it was built against forwards to one the compilation does not
+    // reference, through a reference assembly and through a project: the message names the assembly it is forwarded to.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_forwarded_to_an_assembly_not_referenced_names_that_assembly(bool compiled)
     {
-        var holder = Library("Holder", "public sealed record Holder(Moved Item);", Library("Fwd", "public sealed record Moved(int N);"));
+        var holder = compiled
+            ? Library("Holder", "public sealed record Holder(Moved Item);", Library("Fwd", "public sealed record Moved(int N);"))
+            : Project("Holder", "public sealed record Holder(Moved Item);", Library("Fwd", "public sealed record Moved(int N);"));
         var real = Library("Real", "public sealed record Moved(int N);");
         var forwarding = Library("Fwd", "[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(Moved))]", real);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", holder, forwarding);
@@ -890,7 +893,26 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": Moved is declared in the assembly Real, which the compilation does not reference", message, StringComparison.Ordinal);
+        Assert.Contains(": Moved, which Holder uses here, cannot be read: the compiler looked for it in the assembly Real.", message, StringComparison.Ordinal);
+    }
+
+    // A type the compiler found in a referenced project, but ambiguous or inaccessible there: the project does not
+    // compile, the message says what the compiler found, and the fix is the project's own errors.
+    [Theory]
+    [InlineData("using A;\nusing B;\npublic sealed record Holder(Item Value);", "A.Item, which Values uses here, cannot be read: it is ambiguous in Values.")]
+    [InlineData("public sealed record Holder(A.Hidden Value);", "A.Hidden, which Values uses here, cannot be read: it is inaccessible in Values.")]
+    public async Task A_type_ambiguous_or_inaccessible_in_a_referenced_project_says_so(string types, string wording)
+    {
+        var a = Library("A", "namespace A { public sealed record Item(int N); internal sealed record Hidden(int N); }");
+        var b = Library("B", "namespace B { public sealed record Item(int N); }");
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            Project("Values", types, allowErrors: true, a, b), a, b);
+        var diagnostics = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(": " + wording + " Fix the errors of Values: the type may be a value once it can be read.", message, StringComparison.Ordinal);
     }
 
     // A type behind an extern alias that nothing defines: Roslyn puts it in an assembly of its own, but the compilation's
@@ -943,7 +965,7 @@ public sealed class OneProblemPerCauseTests
         NoModelWithoutADiagnostic(compilation, errors, diagnostics);
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains("Detail is declared in the assembly Detail, which the compilation does not reference", message, StringComparison.Ordinal);
+        Assert.Contains(", which Holder uses here, cannot be read: the compiler looked for it in the assembly Detail.", message, StringComparison.Ordinal);
     }
 
     // A contract with no model has a diagnostic of its own to say why: a problem of its own, which the analyzer reports,

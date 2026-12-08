@@ -1005,10 +1005,10 @@ public sealed class NoExporterTests
     // One that names a type it could not find has the error, which names the type: another generator may write it,
     // and then the compiler gives no error at all.
     [Theory]
-    [InlineData(new[] { "A.Detail" }, " The contract uses A.Detail, which could not be found while the source generators ran. If the compiler cannot find it either, its error gives the cause. If another source generator writes it, Oahu's generator does not see it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.")]
-    [InlineData(new[] { "A", "B" }, " The contract uses A and B, which could not be found while the source generators ran. If the compiler cannot find them either, its errors give the cause. If another source generator writes them, Oahu's generator does not see them: declare them in source, in a referenced assembly, or in that generator's post-initialization output.")]
-    [InlineData(new[] { "A", "B", "C", "D" }, " The contract uses A, B, C and 1 other type, which could not be found")]
-    [InlineData(new[] { "A", "B", "C", "D", "E" }, " The contract uses A, B, C and 2 other types, which could not be found")]
+    [InlineData(new[] { "A.Detail" }, " The contract uses A.Detail, which could not be read while the source generators ran. If the compiler reports an error on it, that error gives the cause. If not, another source generator may write it, and Oahu's generator does not see it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.")]
+    [InlineData(new[] { "A", "B" }, " The contract uses A and B, which could not be read while the source generators ran. If the compiler reports an error on them, those errors give the cause. If not, another source generator may write them, and Oahu's generator does not see them: declare them in source, in a referenced assembly, or in that generator's post-initialization output.")]
+    [InlineData(new[] { "A", "B", "C", "D" }, " The contract uses A, B, C and 1 other type, which could not be read")]
+    [InlineData(new[] { "A", "B", "C", "D", "E" }, " The contract uses A, B, C and 2 other types, which could not be read")]
     public void A_reading_with_no_model_that_names_a_type_it_could_not_find_is_that_contracts_error_and_names_it(string[] unfound, string named)
     {
         var run = RunWith(
@@ -1044,7 +1044,7 @@ public sealed class NoExporterTests
         Assert.Contains("CS0246", run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Select(diagnostic => diagnostic.Id));
         Assert.Empty(run.Files);
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains($" The contract uses {type}, which could not be found", text, StringComparison.Ordinal);
+        Assert.Contains($" The contract uses {type}, which could not be read", text, StringComparison.Ordinal);
     }
 
     // Its names still clash with another contract's: that is its problem, and the generator quotes it.
