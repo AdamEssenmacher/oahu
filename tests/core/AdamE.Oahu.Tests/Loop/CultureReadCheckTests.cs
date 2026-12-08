@@ -485,10 +485,13 @@ public sealed class CultureReadCheckTests
         // times. Both threads pause between their turns, outside the gate, since a gate need not be fair: a thread
         // that takes it again at once can keep the other from it for most of a second. The reader stops once the takes
         // are done, and waits whenever it is far ahead of the last take that found reads, so that neither a taker that
-        // is not run for a while nor takes that find nothing leave it recording reads by the million. The takes go on
-        // until there have been a number of them, or until a time is up, as the next test's wait is, so that if the
-        // reads are never taken the reader is still stopped. Fewer are needed: a slow machine takes fewer in the time,
-        // and catches a lost read less often.
+        // is not run for a while nor takes that find nothing leave it recording reads by the million.
+        //
+        // The takes go on until there have been a number of them, or for a time, as the next test's wait does. A slow
+        // machine takes fewer in that time, and catches a lost read less often, so fewer are needed: the test needs a
+        // smaller number of takes that found reads, to show that it raced at all, and goes on past the time until it
+        // has them. That is bounded only by a guard against a hang, so that if the reads are never taken the reader is
+        // still stopped. The guard is not a speed the test needs: a run that passes has stopped long before it.
         const string test = "a test that takes its reads as they are made";
         const int takesWanted = 100_000;
         const int takesNeeded = 1_000;
@@ -506,7 +509,8 @@ public sealed class CultureReadCheckTests
             try
             {
                 var waited = Stopwatch.StartNew();
-                while (takes < takesWanted && waited.Elapsed < ReadWait)
+                while (takes < takesWanted &&
+                    (waited.Elapsed < ReadWait || (takes < takesNeeded && waited.Elapsed < TakesHangGuard)))
                 {
                     var some = CultureReads.Take(test);
                     if (some.Count > 0)
@@ -530,8 +534,9 @@ public sealed class CultureReadCheckTests
 
         Assert.True(
             takes >= takesNeeded,
-            $"Reads were taken {takes} time(s) while they were recorded, of at least {takesNeeded}, in " +
-            $"{ReadWait.TotalSeconds:F0} s: the reader recorded {recorded} read(s).");
+            $"Reads were taken {takes} time(s) while they were recorded, of at least {takesNeeded}, when the guard " +
+            $"against a hang ran out at {TakesHangGuard.TotalSeconds:F0} s: the reader recorded {recorded} read(s). " +
+            "The takes stalled: a run that passes reaches the number long before.");
         Assert.Equal(recorded, taken.Count);
     }
 
@@ -664,6 +669,10 @@ public sealed class CultureReadCheckTests
 
     // How long the race tests wait for the reads they take. A read is recorded at once.
     private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
+
+    // How long the take test goes on past ReadWait for the takes it needs: a guard against a hang, not a speed the
+    // test needs. A shared runner has made fewer than a hundred a second, and a run stops once it has them.
+    private static readonly TimeSpan TakesHangGuard = TimeSpan.FromSeconds(60);
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Until
     // it is told that a take has found reads, it records only a number of them, and then says it waits, and waits,
