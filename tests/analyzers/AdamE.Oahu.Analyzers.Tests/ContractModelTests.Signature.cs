@@ -70,8 +70,8 @@ public sealed partial class ContractModelTests
     // Every model the builder accepts is read back from its signature into itself, less what only the C# generator
     // reads: from each contract of the rules' tests, broken or not, and from the contract each of them keeps valid, in
     // source, over its types compiled as an assembly and as a reference assembly, and over them as a referenced
-    // project. So a rule the reader holds is one the builder holds too: a contract the builder writes and the reader
-    // refuses fails here, as would one that reads back as another.
+    // project. So the reader refuses nothing the builder writes: a contract the builder writes and the reader refuses
+    // fails here, as would one that reads back as another.
     [Fact]
     public void Every_model_the_builder_accepts_is_read_back_from_its_signature()
     {
@@ -236,52 +236,7 @@ public sealed partial class ContractModelTests
         { "keyed with two spaces after it", "= keyed record {", "= keyed  record {", 13, "At column 18, `keyed ` is before `record {` or `union {`. A row is a record or a union." },
         { "keyed in upper case", "= keyed record {", "= Keyed record {", 13, "At column 12, a type is `record {`, `union {` or `enum {`, and what it holds, with `keyed ` first if it is a row." },
         { "keyed after the kind", "= keyed record {", "= record keyed {", 13, "At column 12, a type is `record {`, `union {` or `enum {`, and what it holds, with `keyed ` first if it is a row." },
-        { "a list of a record that is no row", "= keyed record {", "= record {", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
-        { "a list of a union that is no row", "list Rows: Row", "list Rows: Pet", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
-        { "a list of an enum", "list Rows: Row", "list Rows: Mood", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
-        { "a list of a built-in value", "list Rows: Row", "list Rows: string", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
-        { "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>", 4, "Stream 2 is a list, and its value is not a row. A row is a record or a union whose line says `keyed`." },
-        { "unit as a state's value", "stream 0 state Person: Person", "stream 0 state Person: unit", 2, "At column 24, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "a nullable unit of an events stream", "stream 0 state Person: Person", "stream 0 events Person: unit?", 2, "At column 29, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "a list of unit as an events stream's value", "stream 0 state Person: Person", "stream 0 events Person: list<unit>", 2, "At column 30, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?", 13, "At column 50, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "unit as a method's value", "(query: Query)", "(query: unit)", 8, "At column 29, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "unit as a field", "{Text: string}", "{Text: unit}", 14, "At column 28, `unit` is only ever the whole type of an events stream, and is never nullable. A method with no value has nothing in its parentheses, and a value with no fields is a record with none." },
-        { "a list of nullable rows", "list Rows: Row", "list Rows: Row?", 4, "Stream 2 is a list, and its row is nullable. A row is never null: its type is written without `?`." },
         { "a ninth list", "Tags: list<string?>?", "Tags: list<list<list<list<list<list<list<list<list<string>>>>>>>>>", 13, "At column 85, a list is inside 8 others. A value's type has at most 8 lists, one inside another." },
-        { "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}", 15, "Types Query and Q_UERY have equal names, compared ignoring letter case and underscores. Native code names a type by its name alone." },
-        { "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}", 15, "Type S_creen has the contract's native name Screen, compared ignoring letter case and underscores. The contract's native model and its types are in one generated module." },
-        { "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person", 4, "Stream Rows has the name of stream R_OWS, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
-        { "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()", 6, "Method TITLE has the name of stream Title, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
-        { "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)", 8, "Method SAVE has the name of method Save, compared ignoring letter case and underscores. Native code calls and names each by its name alone." },
-        { "a union with no case", "union {Cat {Name: string}, Dog {}}", "union {}", 12, "At column 19, a union has at least one case." },
-        { "a case with its union's name", "Cat {Name: string}", "P_ET {Name: string}", 12, "At column 19, case P_ET has the name of its union Pet, compared ignoring letter case and underscores. Native code writes each in its own casing, and could not tell them apart." },
-        { "two cases whose names differ in case and underscores", "Dog {}", "C_AT {}", 12, "At column 39, case C_AT has the name of the case Cat, compared ignoring letter case and underscores. Native code writes each in its own casing, and could not tell them apart." },
-        { "an enum with no member", "enum {Calm, Busy}", "enum {}", 11, "At column 19, an enum has at least one member." },
-        { "two enum members whose names differ in case and underscores", "{Calm, Busy}", "{Calm, C_ALM}", 11, "At column 25, member C_ALM has the name of the member Calm, compared ignoring letter case and underscores. Native code writes each in its own casing." },
-        { "two fields whose names differ in case and underscores", "{Text: string}", "{Text: string, T_EXT: int}", 14, "At column 36, field T_EXT has the name of the field Text, compared ignoring letter case and underscores. Native code could not tell them apart." },
-        { "two fields of a case whose names differ in case", "Cat {Name: string}", "Cat {Name: string, name: int}", 12, "At column 38, field name has the name of the field Name, compared ignoring letter case and underscores. Native code could not tell them apart." },
-        { "a row with no key", "{Key: string, Tags", "{Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
-        { "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
-        { "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
-        { "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags", 13, "Row Row has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
-        { "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}", 13, "Case Row.B has no field `Key: string`, and Row is a row. A row's key is a field of the row, a string that is never null, on each case of a union that is one." },
-        { "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}", 13, "At column 25, case K_EY has the name of the field Key of its union Row, compared ignoring letter case and underscores. Native code writes each in its own casing, and could not tell them apart." },
-        { "a row with a field named Id", "Tags: list<string?>?", "I_D: string", 13, "Row Row has the field Row.I_D. A row has no field named Id, compared ignoring letter case and underscores: native code can identify a row by its key under the name id." },
-        { "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}", 13, "Row Row has the field Row.B.id. A row has no field named Id, compared ignoring letter case and underscores: native code can identify a row by its key under the name id." },
-        { "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}", 15, "Record Note holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}", 16, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}", 14, "Record Query holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}", 15, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}", 13, "Record Loop holds itself through record fields alone, with no list, nullable value or union on the way. No value of it could ever be built." },
-        { "a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}", 12, "Union Pet has no case that can be built: each holds, through fields that are not nullable and not lists, a value that cannot be built. No value of it could ever be sent." },
-        { "a union that holds a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Bad: Bad}}\ntype Bad = union {Again {Bad: Bad}}", 13, "Union Bad has no case that can be built: each holds, through fields that are not nullable and not lists, a value that cannot be built. No value of it could ever be sent." },
-        { "a union that holds itself only through a union that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Way: Way, Bad: Bad}}\ntype Way = union {Back {Pet: Pet}, End {}}\ntype Bad = union {Again {Bad: Bad}}", 14, "Union Bad has no case that can be built: each holds, through fields that are not nullable and not lists, a value that cannot be built. No value of it could ever be sent." },
-        { "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", 14, "At column 48, a list's item is Mark, a record that is no bytes on the wire. Every item of a list is at least one byte, so that a list's count is never more than its message's length." },
-        { "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}", 14, "At column 48, a list's item is Mark, a record that is no bytes on the wire. Every item of a list is at least one byte, so that a list's count is never more than its message's length." },
-        { "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}", 14, "At column 53, a list's item is Mark, a record that is no bytes on the wire. Every item of a list is at least one byte, so that a list's count is never more than its message's length." },
         { "a field with no type", "{Text: string}", "{Text}", 14, "At column 26, `: ` comes here." },
         { "a comma with nothing after it", "{Calm, Busy}", "{Calm, }", 11, "At column 25, a name comes here: a letter, then letters, digits and underscores." },
         { "a record that is not closed", "{Text: string}", "{Text: string", 14, "At column 34, `}` comes here." },
@@ -302,8 +257,79 @@ public sealed partial class ContractModelTests
         Assert.Equal(new SignatureProblem(line, message), problem);
     }
 
-    // What is a signature though it is near one that is not: each row changes the sample in one place, and the text is
-    // read, and writes back as it is.
+    // A text that breaks a rule of the contract model that is not the signature's grammar: each row names the rule,
+    // and changes the sample in one place. A row that takes a type's only use away gives it another, on the next line,
+    // so that the text is in the order its types are reached. The builder holds each such rule and the reader does not,
+    // so the reader reads the text, and it writes back as it is.
+    public static TheoryData<string, string, string, string> LeftToTheBuilder => new()
+    {
+        { ContractRules.StreamShape, "a list of nullable rows", "list Rows: Row", "list Rows: Row?" },
+        { ContractRules.MemberNames, "two streams whose names differ in case and underscores", "stream 0 state Person: Person", "stream 0 state R_OWS: Person" },
+        { ContractRules.MemberNames, "a method with a stream's name", "member 0 method Save()", "member 0 method TITLE()" },
+        { ContractRules.MemberNames, "two methods whose names differ in case", "method Find(query: Query)", "method SAVE(query: Query)" },
+        { ContractRules.NoValueOutsideEvents, "unit as an editable's value", "Title: string", "Title: unit" },
+        { ContractRules.NoValueOutsideEvents, "unit as a field", "{Text: string}", "{Text: unit}" },
+        { ContractRules.NoValueOutsideEvents, "a nullable unit", "{Text: string}", "{Text: unit?}" },
+        { ContractRules.NoValueOutsideEvents, "unit as a list's item", "Tags: list<string?>?", "Tags: list<unit>?" },
+        { ContractRules.NoValueOutsideEvents, "unit as a state's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 state Person: unit\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "a nullable unit of an events stream", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: unit?\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "a list of unit as an events stream's value", "stream 0 state Person: Person\nstream 1 editable Title: string", "stream 0 events Person: list<unit>\nstream 1 editable Title: Person" },
+        { ContractRules.NoValueOutsideEvents, "unit as a method's value", "member 0 method Save()", "member 0 method Save(value: unit)" },
+        { ContractRules.TypeNames, "two types whose names differ in case and underscores", "type Query = record {Text: string}", "type Query = record {Text: string, More: Q_UERY}\ntype Q_UERY = enum {A}" },
+        { ContractRules.TypeNames, "a type with the contract's native name", "type Query = record {Text: string}", "type Query = record {Text: string, More: S_creen}\ntype S_creen = enum {A}" },
+        { ContractRules.Unions, "a union with no case", "union {Cat {Name: string}, Dog {}}", "union {}" },
+        { ContractRules.Enums, "an enum with no member", "enum {Calm, Busy}", "enum {}" },
+        { ContractRules.Enums, "two enum members whose names differ in case and underscores", "{Calm, Busy}", "{Calm, C_ALM}" },
+        { ContractRules.FieldNames, "two fields whose names differ in case and underscores", "{Text: string}", "{Text: string, T_EXT: int}" },
+        { ContractRules.FieldNames, "two fields of a case whose names differ in case", "Cat {Name: string}", "Cat {Name: string, name: int}" },
+        { ContractRules.Buildable, "a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Name: string, Next: Pet}}" },
+        { ContractRules.Buildable, "a union that holds a union with no case that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Bad: Bad}}\ntype Bad = union {Again {Bad: Bad}}" },
+        { ContractRules.Buildable, "a union that holds itself only through a union that can be built", "union {Cat {Name: string}, Dog {}}", "union {Cat {Way: Way, Bad: Bad}}\ntype Way = union {Back {Pet: Pet}, End {}}\ntype Bad = union {Again {Bad: Bad}}" },
+        { ContractRules.Cycles, "a record that holds itself through records alone", "{Text: string}", "{Text: string, Next: Query}" },
+        { ContractRules.Cycles, "three records that hold each other in a ring", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Query}" },
+        { ContractRules.Cycles, "a record that holds a ring of records it is not in", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Next: Mark}\ntype Mark = record {Back: Note}" },
+        { ContractRules.Cycles, "a record that holds, two ways, a record that holds one holding itself", "{Text: string}", "{Text: string, Cee: Cee, Ex: Ex}\ntype Cee = record {Loop: Loop}\ntype Loop = record {Again: Loop}\ntype Ex = record {Cee: Cee}" },
+        { ContractRules.Cycles, "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}" },
+        { ContractRules.Cycles, "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}" },
+        { ContractRules.Cycles, "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}" },
+        { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}" },
+        { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}" },
+        { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}" },
+        { ContractRules.Rows, "a list of a record that is no row", "= keyed record {", "= record {" },
+        { ContractRules.Rows, "a list of a list of rows", "list Rows: Row", "list Rows: list<Row>" },
+        { ContractRules.Rows, "a row with no key", "{Key: string, Tags", "{Tags" },
+        { ContractRules.Rows, "a row whose key is nullable", "{Key: string, Tags", "{Key: string?, Tags" },
+        { ContractRules.Rows, "a case of a row with no key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Tags: int}}" },
+        { ContractRules.Rows, "a row with a field named Id", "Tags: list<string?>?", "I_D: string" },
+        { ContractRules.Rows, "a list of a union that is no row", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Pet\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a list of an enum", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: Mood\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a list of a built-in value", "stream 2 list Rows: Row\nstream 3 editable Note: string?", "stream 2 list Rows: string\nstream 3 editable Note: Row?" },
+        { ContractRules.Rows, "a row whose key is not a string", "{Key: string, Tags", "{Key: int, Tags" },
+        { ContractRules.Rows, "a row whose key is named in another case", "{Key: string, Tags", "{K_EY: string, Tags" },
+        { ContractRules.Rows, "a case of a row with a field named Id", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {A {Key: string}, B {Key: string, id: int}}" },
+        { ContractRules.CaseNames, "a case with its union's name", "Cat {Name: string}", "P_ET {Name: string}" },
+        { ContractRules.CaseNames, "two cases whose names differ in case and underscores", "Dog {}", "C_AT {}" },
+        { ContractRules.CaseNames, "a case of a row with the name of its key", "keyed record {Key: string, Tags: list<string?>?}", "keyed union {K_EY {Key: string}, Card {Key: string}}" },
+    };
+
+    [Theory]
+    [MemberData(nameof(LeftToTheBuilder))]
+    public void A_text_that_breaks_a_rule_the_builder_holds_is_read_and_writes_back(string rule, string what, string from, string to)
+    {
+        Assert.NotEmpty(rule);
+        Assert.NotEmpty(what);
+        Assert.Contains(from, Sample, StringComparison.Ordinal);
+        var index = Sample.IndexOf(from, StringComparison.Ordinal);
+        var text = Sample.Remove(index, from.Length).Insert(index, to);
+
+        var (model, problem) = ContractSignature.Parse(text);
+
+        Assert.Null(problem);
+        Assert.Equal(text, model!.Signature);
+    }
+
+    // What is a signature, near a text that breaks a rule the builder holds: each row changes the sample in one place,
+    // and the text is read, and writes back as it is.
     public static TheoryData<string, string, string> Signatures => new()
     {
         { "a record that holds itself through a nullable field", "{Text: string}", "{Text: string, Next: Query?}" },
@@ -326,7 +352,7 @@ public sealed partial class ContractModelTests
 
     [Theory]
     [MemberData(nameof(Signatures))]
-    public void What_is_near_a_refused_text_is_read_and_writes_back(string what, string from, string to)
+    public void What_is_near_a_text_that_breaks_a_rule_is_read_and_writes_back(string what, string from, string to)
     {
         Assert.NotEmpty(what);
         Assert.Contains(from, Sample, StringComparison.Ordinal);
@@ -339,117 +365,68 @@ public sealed partial class ContractModelTests
         Assert.Equal(text, model!.Signature);
     }
 
-    // A record that holds itself is the cause, and is taken as built when the unions are judged: a union that a case
-    // holding it would end is not one that can never be built. The reader refuses the record first, so this is seen
-    // over the model alone.
-    [Fact]
-    public void A_union_that_only_a_record_holding_itself_holds_back_is_not_one_that_can_never_be_built()
+    // The rules of the contract model that are also the signature's grammar, by ID, each with the row of NotSignatures
+    // that shows the reader refusing a text that breaks it, as not a signature. The reader holds no other rule.
+    private static readonly Dictionary<string, string> GrammarOfASignature = new()
     {
-        static ValueTypeModel Of(string name) => new(ValueKind.Named, false, Name: name);
-        static ImmutableArray<FieldModel> Field(string name) => ImmutableArray.Create(new FieldModel(name, Of(name)));
-        NamedTypeModel[] types =
-        [
-            new(NamedKind.Union, "Choice", ImmutableArray<FieldModel>.Empty,
-                ImmutableArray.Create(new CaseModel("Again", Field("Loop"), ""), new CaseModel("Back", Field("Choice"), "")),
-                ImmutableArray<string>.Empty, false, "", false),
-            new(NamedKind.Record, "Loop", Field("Loop"), ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty, false, "", false),
-        ];
-
-        Assert.Equal(["Loop"], ContractValueGraph.HoldingThemselves(types).Select(type => type.Name));
-        Assert.Empty(ContractValueGraph.NeverBuilt(types));
-        Assert.Equal(["Choice"], ContractValueGraph.NeverBuilt([types[0], types[1] with { Fields = Field("Choice") }]).Select(type => type.Name));
-    }
-
-    // The rules across types look at each field a bounded number of times, so a long chain of types costs in
-    // proportion to its length. A chain of records or unions ending in one that holds itself is the longest walk:
-    // looking for a way back from each type in turn allocates about a gigabyte at this length.
-    [Theory]
-    [InlineData("record {{Next: {0}}}", "Record")]
-    [InlineData("union {{C {{Next: {0}}}}}", "Union")]
-    public void A_long_chain_of_types_that_ends_in_one_holding_itself_is_refused_in_proportion_to_its_length(string body, string what)
-    {
-        const int Length = 2000;
-        var signature = "oahu 1 contract Chain\nstream 0 state Start: T0\n" + string.Join("\n", Enumerable.Range(0, Length)
-            .Select(at => $"type T{at} = " + string.Format(CultureInfo.InvariantCulture, body, $"T{Math.Min(at + 1, Length - 1)}")));
-
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var (model, problem) = ContractSignature.Parse(signature);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.Null(model);
-        Assert.Equal(2 + Length, problem!.Line);
-        Assert.StartsWith($"{what} T{Length - 1} ", problem.Message, StringComparison.Ordinal);
-        Assert.InRange(allocated, 0, 64L * 1024 * 1024);
-    }
-
-    // Each rule of the contract model, by its ID: the row of NotSignatures that shows the reader refusing a text that
-    // breaks it, or, for a rule no signature can break, what the rule is about that a signature does not write.
-    private static readonly Dictionary<string, (string? Refused, string? NotWritten)> RulesOfASignature = new()
-    {
-        [ContractRules.NoSetters] = (null, "a record's accessors"),
-        [ContractRules.NoDeclaredInit] = (null, "a record's init accessors"),
-        [ContractRules.ReadonlyRecordStructs] = (null, "whether a record is a struct, and readonly"),
-        [ContractRules.NotGeneric] = (null, "a contract's type parameters"),
-        [ContractRules.Accessible] = (null, "a contract's accessibility"),
-        [ContractRules.NoNestedTypes] = (null, "where a type is declared"),
-        [ContractRules.OneDeclaration] = (null, "a contract's declarations and the interfaces it extends"),
-        [ContractRules.StreamsAndMethodsOnly] = ("a line that is none of the three", null),
-        [ContractRules.StreamShape] = ("a list of nullable rows", null),
-        [ContractRules.NoDefaultImplementations] = (null, "a member's body"),
-        [ContractRules.AccessibleMembers] = (null, "a member's accessibility"),
-        [ContractRules.MethodReturns] = (null, "what a method returns"),
-        [ContractRules.OneValue] = ("a method with two parameters", null),
-        [ContractRules.Token] = (null, "a method's cancellation token"),
-        [ContractRules.NoParameterModifiers] = (null, "a parameter's modifiers"),
-        [ContractRules.NoOptionalParameters] = (null, "a parameter's default value"),
-        [ContractRules.NoGenericMethods] = (null, "a method's type parameters"),
-        [ContractRules.MemberNames] = ("a method with a stream's name", null),
-        [ContractRules.NotAValue] = ("a value that is no built-in", null),
-        [ContractRules.CaseAlone] = ("a case used as a type", null),
-        [ContractRules.NoValueOutsideEvents] = ("unit as a field", null),
-        [ContractRules.TypeNames] = ("a type with the contract's native name", null),
-        [ContractRules.NotGenericValues] = (null, "a type's type parameters, and the type it is declared in"),
-        [ContractRules.AccessibleValues] = (null, "a type's accessibility"),
-        [ContractRules.RecordState] = (null, "a record's body and the properties it declares"),
-        [ContractRules.CopyConstructors] = (null, "a record's copy constructor"),
-        [ContractRules.DerivedRecords] = (null, "what a record derives from, and what a case passes to its union"),
-        [ContractRules.OnePrimaryConstructor] = (null, "a record's constructors and its Deconstruct"),
-        [ContractRules.NoRequiredMembers] = (null, "a record's required members"),
-        [ContractRules.Unions] = ("a union with no case", null),
-        [ContractRules.CaseOrder] = (null, "the declarations a union's cases are in"),
-        [ContractRules.Enums] = ("an enum with no member", null),
-        [ContractRules.FieldNames] = ("two fields whose names differ in case and underscores", null),
-        [ContractRules.Buildable] = ("a union with no case that can be built", null),
-        [ContractRules.Cycles] = ("a record that holds itself through records alone", null),
-        [ContractRules.ListItems] = ("a list of a record that is no bytes", null),
-        [ContractRules.Rows] = ("a row with no key", null),
-        [ContractRules.NullableReferenceTypes] = (null, "whether a reference type is oblivious, with no nullable annotation"),
-        [ContractRules.AsciiNames] = ("a name that is not ASCII", null),
-        [ContractRules.NameStarts] = ("a name that starts with a digit", null),
-        [ContractRules.TypeNameCase] = ("a type named in lower case", null),
-        [ContractRules.CaseNames] = ("a case with its union's name", null),
-        [ContractRules.NativeNames] = (null, "the other contracts of an assembly"),
-        [ContractRules.ListDepth] = ("a ninth list", null),
+        [ContractRules.StreamsAndMethodsOnly] = "a line that is none of the three",
+        [ContractRules.OneValue] = "a method with two parameters",
+        [ContractRules.NotAValue] = "a value that is no built-in",
+        [ContractRules.CaseAlone] = "a case used as a type",
+        [ContractRules.AsciiNames] = "a name that is not ASCII",
+        [ContractRules.NameStarts] = "a name that starts with a digit",
+        [ContractRules.TypeNameCase] = "a type named in lower case",
+        [ContractRules.ListDepth] = "a ninth list",
     };
 
-    // Every rule of the contract model that a signature can break, the reader refuses too: a rule added later fails
-    // here until it is put in one or the other.
+    // The rules of the contract model that no signature can break, by ID, each with what it is about that a signature
+    // does not write.
+    private static readonly Dictionary<string, string> NotWrittenInASignature = new()
+    {
+        [ContractRules.NoSetters] = "a record's accessors",
+        [ContractRules.NoDeclaredInit] = "a record's init accessors",
+        [ContractRules.ReadonlyRecordStructs] = "whether a record is a struct, and readonly",
+        [ContractRules.NotGeneric] = "a contract's type parameters",
+        [ContractRules.Accessible] = "a contract's accessibility",
+        [ContractRules.NoNestedTypes] = "where a type is declared",
+        [ContractRules.OneDeclaration] = "a contract's declarations and the interfaces it extends",
+        [ContractRules.NoDefaultImplementations] = "a member's body",
+        [ContractRules.AccessibleMembers] = "a member's accessibility",
+        [ContractRules.MethodReturns] = "what a method returns",
+        [ContractRules.Token] = "a method's cancellation token",
+        [ContractRules.NoParameterModifiers] = "a parameter's modifiers",
+        [ContractRules.NoOptionalParameters] = "a parameter's default value",
+        [ContractRules.NoGenericMethods] = "a method's type parameters",
+        [ContractRules.NotGenericValues] = "a type's type parameters, and the type it is declared in",
+        [ContractRules.AccessibleValues] = "a type's accessibility",
+        [ContractRules.RecordState] = "a record's body and the properties it declares",
+        [ContractRules.CopyConstructors] = "a record's copy constructor",
+        [ContractRules.DerivedRecords] = "what a record derives from, and what a case passes to its union",
+        [ContractRules.OnePrimaryConstructor] = "a record's constructors and its Deconstruct",
+        [ContractRules.NoRequiredMembers] = "a record's required members",
+        [ContractRules.CaseOrder] = "the declarations a union's cases are in",
+        [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
+        [ContractRules.NativeNames] = "the other contracts of an assembly",
+    };
+
+    // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;
+    // LeftToTheBuilder, whose rows show such a text read as it is written; or the rules no signature can write. A rule
+    // added later fails here until it is put in one of them, so a rule the grammar should refuse is not left out of it
+    // unnoticed.
     [Fact]
-    public void Every_rule_of_the_model_is_one_the_reader_holds_or_one_no_signature_can_break()
+    public void Every_rule_of_the_model_is_grammar_left_to_the_builder_or_not_written_in_a_signature()
     {
         var rules = typeof(ContractRules).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
             .Order(StringComparer.Ordinal);
         var refused = NotSignatures.Select(row => row.Data.Item1).ToHashSet(StringComparer.Ordinal);
+        var left = LeftToTheBuilder.Select(row => row.Data.Item1).Distinct(StringComparer.Ordinal);
 
-        Assert.Equal(rules, RulesOfASignature.Keys.Order(StringComparer.Ordinal));
-        foreach (var (rule, (shown, notWritten)) in RulesOfASignature)
-        {
-            Assert.True(shown is null != notWritten is null, rule);
-            if (shown is not null)
-                Assert.True(refused.Contains(shown), $"{rule}: no row of NotSignatures is \"{shown}\".");
-        }
+        Assert.Equal(rules, GrammarOfASignature.Keys.Concat(left).Concat(NotWrittenInASignature.Keys).Order(StringComparer.Ordinal));
+        foreach (var (rule, shown) in GrammarOfASignature)
+            Assert.True(refused.Contains(shown), $"{rule}: no row of NotSignatures is \"{shown}\".");
+        Assert.All(NotWrittenInASignature, pair => Assert.NotEmpty(pair.Value));
     }
 
     // A type's name is told from a built-in value's word by its first letter alone. Every kind of value the model
@@ -473,8 +450,8 @@ public sealed partial class ContractModelTests
 
     // Every kind the model has is written and read back, found from the enums, so a kind added later with no word, or
     // with a word the reader does not know, fails here. A record and a union are each there as a row and as no row,
-    // and a keyed list's value is each row, never nullable, since only a row can be one. A row's field is its key.
-    // `unit` is the whole value of an events stream, the only place it may be.
+    // and a keyed list's value is each row, never nullable, as the builder has it. A row's field is its key. `unit` is
+    // the whole value of an events stream, the only place the builder allows it.
     [Fact]
     public void Every_kind_of_value_stream_and_type_is_read_back_as_it_was_written()
     {
