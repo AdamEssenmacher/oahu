@@ -486,15 +486,20 @@ public sealed class ExporterGeneratorTests
 
     // A positional property that another assembly marks obsolete as an error is the compiler's CS0619 in the file when
     // the exporter sends the record, as the contracts page says: it reads the property, and nothing reports it before.
-    // A record the exporter only takes is built by its constructor, and the property is not read.
+    // That is so for each value whose fields it reads: a record class, a record struct, a union's case, and a keyed
+    // list's row, whose key is a field. A record the exporter only takes is built by its constructor, and the property
+    // is not read.
     [Theory]
-    [InlineData("IOahuState<Lib.Label> Label { get; }", true)]
-    [InlineData("void Take(Lib.Label label);", false)]
-    public void A_positional_property_of_another_assembly_obsolete_as_an_error_is_CS0619_in_the_file_where_the_record_is_sent(string member, bool sent)
+    [InlineData("public sealed record Label([property: Obsolete(\"Gone\", true)] int Size, string Text);", "IOahuState<Lib.Label> Label { get; }", "Label.Size")]
+    [InlineData("public readonly record struct Label([property: Obsolete(\"Gone\", true)] int Size, string Text);", "IOahuState<Lib.Label> Label { get; }", "Label.Size")]
+    [InlineData("public abstract record Shape { public sealed record Circle([property: Obsolete(\"Gone\", true)] int Radius) : Shape; }", "IOahuState<Lib.Shape> Shape { get; }", "Shape.Circle.Radius")]
+    [InlineData("public sealed record Row([property: Obsolete(\"Gone\", true)] string Key, string Text) : AdamE.Oahu.IOahuKeyed;", "IOahuKeyedList<Lib.Row> Rows { get; }", "Row.Key")]
+    [InlineData("public sealed record Label([property: Obsolete(\"Gone\", true)] int Size, string Text);", "void Take(Lib.Label label);", null)]
+    public void A_positional_property_of_another_assembly_obsolete_as_an_error_is_CS0619_in_the_file_where_the_record_is_sent(
+        string value, string member, string? read)
     {
         using var image = new MemoryStream();
-        Assert.True(GeneratorCompilations.Compile(
-                "namespace Lib;\npublic sealed record Label([property: System.Obsolete(\"Use Text\", true)] int Size, string Text);")
+        Assert.True(GeneratorCompilations.Compile("using System;\nnamespace Lib;\n" + value)
             .WithAssemblyName("Lib").Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
 
         var run = Generated.Run(GeneratorCompilations.Create(
@@ -504,9 +509,9 @@ public sealed class ExporterGeneratorTests
         Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
         Assert.Empty(run.Diagnostics);
         var errors = run.InGenerated();
-        Assert.Equal(sent, errors.Count > 0);
+        Assert.Equal(read is not null, errors.Count > 0);
         Assert.All(errors, error => Assert.Equal(
-            ("CS0619", "'Label.Size' is obsolete: 'Use Text'"), (error.Id, error.GetMessage(CultureInfo.InvariantCulture))));
+            ("CS0619", $"'{read}' is obsolete: 'Gone'"), (error.Id, error.GetMessage(CultureInfo.InvariantCulture))));
     }
 
     // The text has numbers and names in it, and none is written or compared as the build machine's culture would: one
