@@ -348,7 +348,9 @@ public abstract class OahuExporter : IDisposable
     /// When a callback throws, the runtime builds an <see cref="AggregateException"/> of what they threw, and takes its
     /// message from its resources, which reads the thread's UI culture. If the UI culture throws then, what it threw is
     /// reported as the one failure in place of what the callbacks threw, which the runtime never gave out, and this
-    /// still throws nothing. When no callback throws, the UI culture is not read.
+    /// still throws nothing. If what the culture throws is itself an <see cref="AggregateException"/>, it cannot be told
+    /// from the runtime's: what it holds is reported as what the callbacks threw would be, each failure on its own and
+    /// no cancellation, and an empty one reports nothing. When no callback throws, the UI culture is not read.
     /// </para>
     /// <para>
     /// A <see cref="Task"/> method still running goes on, and its failure is still reported, unless it is a
@@ -409,7 +411,8 @@ public abstract class OahuExporter : IDisposable
             // the view model's code, or code it gave the token to, so what it threw is a failure as it was thrown, as
             // it is when a method throws: an aggregate a callback threw is one failure, reported whole, and that
             // includes the one a linked token source throws from its own cancel. A cancellation is expected here as it
-            // is there.
+            // is there. An aggregate that the UI culture throws as the cancel builds this wrapper comes out here too,
+            // and nothing tells it from the wrapper: what it holds is taken for what the callbacks threw.
             foreach (var failure in thrown.InnerExceptions)
             {
                 if (failure is not OperationCanceledException)

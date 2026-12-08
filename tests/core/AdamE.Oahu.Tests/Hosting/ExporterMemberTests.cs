@@ -1332,6 +1332,34 @@ public sealed class ExporterMemberTests
         Assert.Single(host.Failures.Failures);
     }
 
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("holding failures and a cancellation")]
+    public void An_aggregate_the_UI_culture_throws_is_taken_for_the_cancels_own_and_what_it_holds_is_reported(
+        string holding)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var token = TokenOfARunningMethod(screen);
+        token.Register(() => throw new InvalidOperationException("A callback broke."));
+        var first = new IOException("What the culture held first.");
+        var second = new FormatException("What the culture held second.");
+        Exception[] held = holding == "empty" ? [] : [first, new OperationCanceledException(), second];
+
+        // Made before: making an aggregate reads the UI culture, so one made as the culture's name is read would
+        // recurse, and the runtime ends the process for that.
+        var aggregate = new AggregateException(held);
+
+        // The culture throws an aggregate of its own as the cancel builds its wrapper. Nothing tells the two apart:
+        // both are an AggregateException out of the cancel.
+        Assert.Null(UnnamedCulture.Run(screen.Exporter.Dispose, () => aggregate));
+
+        // So what it holds is reported as what the callbacks threw would be: each failure, and no cancellation. An
+        // empty one holds nothing, and nothing is reported.
+        Assert.Equal(holding == "empty" ? [] : [first, second], host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void Callbacks_that_throw_nothing_leave_the_UI_culture_unread()
     {
