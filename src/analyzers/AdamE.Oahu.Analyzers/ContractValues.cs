@@ -163,9 +163,10 @@ internal sealed class ContractValues
 
     /// <summary>
     /// The type as generated C# names it: global:: or an extern alias written with @, then its namespaces, containing
-    /// types and name, keywords escaped. The qualifier is the first, global then each alias of the references in ordinal order, under
-    /// which the name binds to this type, as the compiler binds it in the generated file: in a namespace, or at file
-    /// scope for a contract in the global namespace. Null when none does, as when two assemblies that one qualifier
+    /// types and name, keywords escaped. The qualifier is the first under which the name binds to this type, as the
+    /// compiler binds it in the generated file, in a namespace or at file scope for a contract in the global namespace:
+    /// global::, then each other alias of the references in ordinal order, then @global:: last, an alias of the
+    /// references that list global among their aliases. Null when none does, as when two assemblies that one qualifier
     /// reaches declare the type's full name. The compilation is copied once for every name, the first time one is asked.
     /// </summary>
     internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope) =>

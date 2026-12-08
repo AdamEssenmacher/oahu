@@ -37,7 +37,8 @@ public sealed class ExternAliasTests
         """;
 
     // Every kind of value from the aliased assembly: a record, a union and its cases, an enum, a nested record and a
-    // keyed list's row, sent and taken. The alias is declared once, before the namespace.
+    // keyed list's row, sent and taken. The alias is declared once, inside the exporter's namespace and before its
+    // class, where a global using alias of the same name does not hide it.
     [Fact]
     public void Each_value_of_an_assembly_referenced_only_by_an_alias_is_named_from_the_alias()
     {
