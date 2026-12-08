@@ -1328,6 +1328,12 @@ public sealed class OahuTestLoopTests
     public void A_source_first_used_after_the_end_throws_to_its_caller_only_when_it_must_bind(string end)
     {
         var test = new OahuTestLoop();
+
+        // Bound before the end, by a change on the test's thread.
+        var boundState = new StateSource<int>(5);
+        var boundEditable = new EditableSource<int>(5);
+        boundState.Set(1);
+        boundEditable.Set(1);
         if (end == "Finish")
             test.Finish();
         else
@@ -1352,7 +1358,48 @@ public sealed class OahuTestLoopTests
         // A first subscription, and an edit, bind the source: they throw to their caller, and no fault is recorded.
         Assert.Throws<InvalidOperationException>(() => new StateSource<int>(5).Subscribe(new Observer<int>()));
         Assert.Throws<InvalidOperationException>(() => new EditableSource<int>(5).Edit(42));
+
+        // A source a change bound before the end needs no loop now: a first subscription replays to it, and an edit
+        // changes it.
+        var replayed = new Observer<int>();
+        boundState.Subscribe(replayed);
+        boundEditable.Edit(2);
+        Assert.Equal([1], replayed.Values);
+        Assert.Equal(2, boundEditable.Current);
         Assert.Null(test.Loop.GetFirstFault());
+    }
+
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_derived_state_releases_its_inputs_after_the_end_only_when_its_last_subscription_is_disposed(string end)
+    {
+        var test = new OahuTestLoop();
+        var broke = new InvalidOperationException("The app's input broke as it was released.");
+        var input = new CustomState(5);
+        var releases = 0;
+        input.Released = () =>
+        {
+            releases++;
+            throw broke;
+        };
+        var derived = OahuState.Derive<int, int>(input, value => value);
+        var first = derived.Subscribe(new Observer<int>());
+        var second = derived.Subscribe(new Observer<int>());
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+
+        // Another subscription still uses the derived state: nothing is released.
+        first.Dispose();
+        Assert.Equal(0, releases);
+        Assert.Null(test.Loop.GetFirstFault());
+
+        // The last one releases the input, whose throw is a fault that nothing throws.
+        Assert.Null(Record.Exception(second.Dispose));
+        Assert.Equal(1, releases);
+        Assert.Same(broke, test.Loop.GetFirstFault()?.InnerException);
     }
 
     [Fact]
