@@ -484,6 +484,28 @@ public sealed class ExporterGeneratorTests
         run.AssertCompilesClean();
     }
 
+    // A positional property that another assembly marks obsolete as an error is the compiler's CS0619 in the file, as
+    // the contracts page says: the exporter reads it, and nothing reports it before.
+    [Fact]
+    public void A_positional_property_of_another_assembly_obsolete_as_an_error_is_CS0619_in_the_file()
+    {
+        using var image = new MemoryStream();
+        Assert.True(GeneratorCompilations.Compile(
+                "namespace Lib;\npublic sealed record Label([property: System.Obsolete(\"Use Text\", true)] int Size, string Text);")
+            .WithAssemblyName("Lib").Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+
+        var run = Generated.Run(GeneratorCompilations.Create(
+                Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Lib.Label> Label { get; } void Take(Lib.Label label); }")
+            .AddReferences(MetadataReference.CreateFromImage(image.ToArray())));
+
+        Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
+        Assert.Empty(run.Diagnostics);
+        var errors = run.InGenerated();
+        Assert.NotEmpty(errors);
+        Assert.All(errors, error => Assert.Equal(
+            ("CS0619", "'Label.Size' is obsolete: 'Use Text'"), (error.Id, error.GetMessage(CultureInfo.InvariantCulture))));
+    }
+
     // The text has numbers and names in it, and none is written or compared as the build machine's culture would: one
     // that cases letters its own way, two that write numbers their own way, and one with another calendar.
     [Theory]
