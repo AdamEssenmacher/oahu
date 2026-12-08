@@ -137,11 +137,18 @@ internal sealed partial class ContractModelBuilder
     // and a type by its name, so a type named unit or @int would be written as the built-in value.
     private void CheckName(ISymbol symbol, string what, bool isType = false)
     {
-        // A name the compiler could not read, as of `void Save(int);`, is the compiler's to report.
+        // A name the compiler could not read, as of `void Save(int);`, is the compiler's to report where it checks it.
+        // Anywhere else, as in a referenced project that does not compile, it is a name that does not start with a
+        // letter.
         var name = symbol.Name;
         if (name.Length == 0)
         {
-            _unknown = true;
+            if (!LeaveToCompiler(symbol))
+            {
+                Problem(ContractRules.NameStarts, symbol,
+                    $"{what} has no name. A name in a contract starts with a letter.");
+            }
+
             return;
         }
 
@@ -173,8 +180,8 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A case's name is not its union's, not a field of its union's, and not another case's, compared ignoring letter case
-    // and underscores: native code writes them all in its own casing. Exactly equal, they are the compiler's: a member
-    // does not have its type's name, and a property and a nested type do not share one.
+    // and underscores: native code writes them all in its own casing. Exactly equal, the compiler refuses them too, and
+    // they are reported beside its error.
     private void CheckCaseNames(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
         var positional = _values.PositionalParameters(union, _cancellationToken);
@@ -183,22 +190,14 @@ internal sealed partial class ContractModelBuilder
         foreach (var @case in cases)
         {
             var key = ContractNames.Key(@case.Name);
-            if (@case.Name == union.Name)
-            {
-                _unknown = true;
-            }
-            else if (key == ContractNames.Key(union.Name))
+            if (key == ContractNames.Key(union.Name))
             {
                 Problem(ContractRules.CaseNames, @case,
                     $"Case {union.Name}.{@case.Name} has its union's name, compared ignoring letter case and underscores. " +
                     "Native code writes both in its own casing: rename the case.");
             }
 
-            if (positional.Any(field => field.Name == @case.Name))
-            {
-                _unknown = true;
-            }
-            else if (fields.Contains(key))
+            if (fields.Contains(key))
             {
                 Problem(ContractRules.CaseNames, @case,
                     $"Case {union.Name}.{@case.Name} has the name of a field of {union.Name}, compared ignoring letter case " +

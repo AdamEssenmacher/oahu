@@ -37,19 +37,21 @@ public sealed class OneProblemPerCauseTests
             ["CS1001"], None, null),
     ];
 
-    // A name declared twice is the compiler's, and no name rule compares the two. Names equal only when letter case and
-    // underscores are ignored compile, and so do methods of one name with other parameters: the rules report those.
+    // A name declared twice is the compiler's error, and the name rule reports it too, beside the error: the analyzer
+    // does not repeat the compiler's comparison of declarations, and leaves it nothing it is not sure the compiler
+    // reports. Names equal only when letter case and underscores are ignored compile, and so do methods of one name with
+    // other parameters: the rules report those alike.
     private static readonly Row[] DeclaredTwice =
     [
         new("two streams of one name",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<int> Count { get; }\n    IOahuState<int> Count { get; }\n}", null,
-            ["CS0102"], None, null),
+            ["CS0102"], ["OAHU018 Count"], null),
         new("a stream and a method of one name",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<int> Count { get; }\n    void Count();\n}", null,
-            ["CS0102"], None, null),
+            ["CS0102"], ["OAHU018 Count"], null),
         new("two methods of one name and one signature",
             "[OahuContract] public interface IScreen\n{\n    void Save(int value);\n    void Save(int other);\n}", null,
-            ["CS0111"], None, null),
+            ["CS0111"], ["OAHU018 Save"], null),
         new("two methods of one name and other signatures",
             "[OahuContract] public interface IScreen\n{\n    void Save();\n    void Save(int value);\n}", null,
             None, ["OAHU018 Save"], null),
@@ -59,7 +61,7 @@ public sealed class OneProblemPerCauseTests
         new("two fields of one name",
             "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
             "public sealed record R(int Count, int Count);",
-            ["CS0100", "CS0102"], None, null),
+            ["CS0100", "CS0102"], ["OAHU033 Count"], null),
         new("two fields whose names differ in case",
             "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
             "public sealed record R(int Count, int count);",
@@ -67,7 +69,7 @@ public sealed class OneProblemPerCauseTests
         new("two enum members of one name",
             "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
             "public enum Level { Low, Low }",
-            ["CS0102"], None, null),
+            ["CS0102"], ["OAHU032 Low"], null),
         new("two enum members whose names differ in case",
             "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
             "public enum Level { Low, LOW }",
@@ -75,11 +77,11 @@ public sealed class OneProblemPerCauseTests
         new("a case with its union's name",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape\n{\n    public sealed record Shape : global::Shape;\n    public sealed record Square(double Side) : global::Shape;\n}",
-            ["CS0542"], None, null),
+            ["CS0542"], ["OAHU042 Shape"], null),
         new("a case with the name of its union's field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle)\n{\n    public sealed record Circle(int Size) : Shape(Size);\n}",
-            ["CS0102"], None, null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
         new("a case whose name differs in case from its union's field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle)\n{\n    public sealed record CIRCLE(int Circle) : Shape(Circle);\n}",
@@ -230,34 +232,34 @@ public sealed class OneProblemPerCauseTests
     ];
 
     // What the first review of the rule found, each where a suppression reached past what depends on the refused
-    // input, or fell short of it.
+    // input, or fell short of it. A name declared twice is now reported beside the compiler's error, as above.
     private static readonly Row[] Narrowed =
     [
         new("an enum member declared twice, whose number another member has",
             "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
             "public enum Level { Low = 0, Low = 1, High = 1 }",
-            ["CS0102"], ["OAHU032 High"], null),
+            ["CS0102"], ["OAHU032 Low", "OAHU032 High"], null),
         new("an enum member declared twice, with the number of a member before it",
             "[OahuContract] public interface IScreen { IOahuState<Level> Level { get; } }",
             "public enum Level { Low = 0, High = 1, Low = 1 }",
-            ["CS0102"], ["OAHU032 Low"], null),
+            ["CS0102"], ["OAHU032 Low", "OAHU032 Low"], null),
         new("a case with the name of its union's field, beside a field it does not take",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int N) : Shape(N, 0);\n}",
-            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle"], null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
         new("generic methods of one signature, their type parameters named apart",
             "[OahuContract] public interface IScreen\n{\n    void Save<T>(T item);\n    void Save<U>(U item);\n    void Load<T>(OahuList<T> items);\n    void Load<U>(OahuList<U> items);\n    void Keep<T>(T[] items);\n    void Keep<U>(U[] items);\n    void Pick<T>(Outer<T>.Inner item);\n    void Pick<U>(Outer<U>.Inner item);\n}",
             "public static class Outer<T> { public sealed class Inner { } }",
             ["CS0111"],
-            ["OAHU017 Save", "OAHU017 Save", "OAHU017 Load", "OAHU017 Load", "OAHU017 Keep", "OAHU019 items", "OAHU017 Keep", "OAHU019 items", "OAHU017 Pick", "OAHU019 item", "OAHU017 Pick", "OAHU019 item"],
+            ["OAHU017 Save", "OAHU017 Save", "OAHU018 Save", "OAHU017 Load", "OAHU017 Load", "OAHU018 Load", "OAHU017 Keep", "OAHU019 items", "OAHU017 Keep", "OAHU018 Keep", "OAHU019 items", "OAHU017 Pick", "OAHU019 item", "OAHU017 Pick", "OAHU018 Pick", "OAHU019 item"],
             null),
         new("methods of one signature through dynamic and object, and through tuples named apart",
             "[OahuContract] public interface IScreen\n{\n    void Save(dynamic item);\n    void Save(object item);\n    void Pair((int A, int B) item);\n    void Pair((int C, int D) item);\n}", null,
-            ["CS0111", "CS1980"], ["OAHU019 item", "OAHU019 item", "OAHU019 item", "OAHU019 item"], null),
+            ["CS0111", "CS1980"], ["OAHU019 item", "OAHU018 Save", "OAHU019 item", "OAHU019 item", "OAHU018 Pair", "OAHU019 item"], null),
         new("a case with the name of its union's field, passing the union's other field",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int Circle, int Size)\n{\n    public sealed record Circle(int Size) : Shape(0, Size);\n}",
-            ["CS0102"], None, null),
+            ["CS0102"], ["OAHU027 Circle", "OAHU027 Circle", "OAHU042 Circle"], null),
         new("a type with its contract's native name, and one of that name another contract uses",
             "[OahuContract] public interface IView { IOahuState<A.View> V { get; } }\n[OahuContract] public interface IOther { IOahuState<B.View> W { get; } }",
             "namespace A { public sealed record View(int N); }\nnamespace B { public sealed record View(int N); }",
@@ -324,7 +326,7 @@ public sealed class OneProblemPerCauseTests
             None, ["OAHU015 Save", "OAHU018 Save"], null),
         new("generic methods of one signature through pointers, their type parameters named apart",
             "[OahuContract] public unsafe interface IScreen\n{\n    void Save<T>(T* item) where T : unmanaged;\n    void Save<U>(U* item) where U : unmanaged;\n}", null,
-            ["CS0111", "CS0227"], ["OAHU017 Save", "OAHU019 item", "OAHU017 Save", "OAHU019 item"], null),
+            ["CS0111", "CS0227"], ["OAHU017 Save", "OAHU019 item", "OAHU017 Save", "OAHU018 Save", "OAHU019 item"], null),
         new("a misspelled token with a name a value may not have",
             "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(int value, CancelationToken _token); }", null,
             ["CS0246"], None, null),
@@ -361,6 +363,23 @@ public sealed class OneProblemPerCauseTests
     public static TheoryData<string> OverAnUnreferencedAssembly => new(Unreferenced.Select(row => row.What));
 
     public static TheoryData<string> OverAnUnreferencedProject => new(Unreferenced.Select(row => row.What));
+
+    public static TheoryData<string> OverAProjectThatDoesNotCompile => new(Rows.Where(row => row.Types is not null).Select(row => row.What));
+
+    // What a project that does not compile declares, as an editor shows it through a project reference: the compiler
+    // reports nothing of it in the contract's compilation, so the analyzer does, at the use.
+    private static readonly (string What, string Contract, string Types, string[] Diagnostics)[] NotCompiled =
+    [
+        ("a case with its union's name", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape { public sealed record Shape(int N) : global::Shape; public sealed record Square(double Side) : global::Shape; }",
+            ["OAHU042 Value"]),
+        ("two enum members of one name", "[OahuContract] public interface IScreen { IOahuState<Mode> Value { get; } }",
+            "public enum Mode { A, A }", ["OAHU032 Value"]),
+        ("a field with no name", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int );", ["OAHU040 Value"]),
+    ];
+
+    public static TheoryData<string> DeclaredInAProjectThatDoesNotCompile => new(NotCompiled.Select(row => row.What));
 
     [Theory]
     [MemberData(nameof(InSource))]
@@ -414,6 +433,57 @@ public sealed class OneProblemPerCauseTests
         await OneProblemAtItsUse(what, types => Project("Holder", types, detail));
     }
 
+    // Every row's types, in a project of their own that keeps whatever errors they have: a contract with no model has a
+    // diagnostic to say why, though the compiler checks none of the types here.
+    [Theory]
+    [MemberData(nameof(OverAProjectThatDoesNotCompile))]
+    public async Task Each_cause_in_a_project_that_does_not_compile_leaves_no_contract_without_a_diagnostic(string what)
+    {
+        var row = Rows.Single(each => each.What == what);
+        var compilation = Compile(Head + row.Contract, Project("Values", row.Types!, allowErrors: true));
+        var errors = Errors(compilation);
+        NoModelWithoutADiagnostic(compilation, errors, await Diagnostics(compilation));
+    }
+
+    [Theory]
+    [MemberData(nameof(DeclaredInAProjectThatDoesNotCompile))]
+    public async Task What_the_compiler_refuses_in_a_project_that_does_not_compile_is_reported_at_its_use(string what)
+    {
+        var (_, contract, types, expected) = NotCompiled.Single(row => row.What == what);
+        var compilation = Compile(Head + contract, Project("Values", types, allowErrors: true));
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
+
+        Assert.Empty(errors);
+        Assert.Equal(expected, diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
+    // A file linked into a project and into the contract's, each binding its types to an assembly of its own: the
+    // project's record is in a syntax tree the contract's compilation has, but the compiler checks only its own copy.
+    [Fact]
+    public async Task A_type_through_a_file_linked_into_a_referenced_project_is_one_problem_at_its_use()
+    {
+        var linked = CSharpSyntaxTree.ParseText(Head + "namespace Lib { public sealed record Holder(Detail Item); }",
+            ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken);
+        var detail = Library("DetailOne", "public sealed record Detail(int N);");
+        var library = CSharpCompilation.Create("Lib", [linked], [.. ValueDeclarationTests.References, detail],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var contract = CSharpSyntaxTree.ParseText(
+            "extern alias lib;\n" + Head + "[OahuContract] public interface IScreen { IOahuState<lib::Lib.Holder> Value { get; } }",
+            ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken);
+        var compilation = CSharpCompilation.Create("Contracts", [contract, linked],
+            [.. ValueDeclarationTests.References, Library("DetailTwo", "public sealed record Detail(int N);"),
+                library.ToMetadataReference(aliases: ["lib"])],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var errors = Errors(compilation);
+        var diagnostics = await Diagnostics(compilation);
+
+        Assert.Empty(errors);
+        Assert.Equal(["OAHU045 Value"], diagnostics);
+        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+    }
+
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder)
     {
         var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
@@ -427,23 +497,6 @@ public sealed class OneProblemPerCauseTests
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains("Detail is declared in the assembly Detail, which the compilation does not reference", message, StringComparison.Ordinal);
-    }
-
-    // A case that cannot take its union's field of its own name is asked only for the others, by name.
-    [Fact]
-    public async Task A_case_with_the_name_of_its_unions_field_is_told_only_of_the_other_fields()
-    {
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
-            "public abstract record Shape(int Circle, int Size) { public sealed record Circle(int N) : Shape(N, 0); }");
-        var messages = (await compilation.WithAnalyzers([new ContractAnalyzer()])
-            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture));
-
-        Assert.Equal(
-            [
-                "Case Shape.Circle does not pass each of its own parameters to Shape's of the same name, unchanged: (Size).",
-                "Case Shape.Circle has no parameter Size of type int. A case takes each of its union's parameters, with its name and type.",
-            ],
-            messages.Order(StringComparer.Ordinal));
     }
 
     // A contract with no model has a diagnostic to say why, the compiler's or the analyzer's.
@@ -471,12 +524,17 @@ public sealed class OneProblemPerCauseTests
     }
 
     // A project's compilation, as an editor gives a project reference, of the types, built against the references given.
-    private static MetadataReference Project(string name, string types, params MetadataReference[] more)
+    private static MetadataReference Project(string name, string types, params MetadataReference[] more) =>
+        Project(name, types, allowErrors: false, more);
+
+    private static MetadataReference Project(string name, string types, bool allowErrors, params MetadataReference[] more)
     {
         var project = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
             cancellationToken: TestContext.Current.CancellationToken)], [.. ValueDeclarationTests.References, .. more],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        Assert.Empty(project.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        if (!allowErrors)
+            Assert.Empty(project.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
         return project.ToMetadataReference();
     }
 

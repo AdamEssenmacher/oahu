@@ -52,11 +52,15 @@ internal sealed class ContractValues
         SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
 
     /// <summary>
-    /// Whether a symbol is written in the source of the compilation being read, where the compiler reports what is
-    /// wrong in it: one of its locations is in one of the compilation's syntax trees. A symbol of a referenced project
-    /// has source too, in that project's compilation, and the compiler reports nothing of it here.
+    /// Whether the compiler of the compilation being read checks a symbol, and so reports what is wrong in it: the
+    /// symbol is the compilation's own, declared in one of its syntax trees, as <c>ModelProblem.Place</c> asks. A symbol
+    /// of a referenced project has source too, in that project's compilation, and a file linked into both projects is
+    /// in both compilations' trees; the compiler reports neither here.
     /// </summary>
-    internal bool InSource(ISymbol symbol) =>
+    /// <param name="symbol">What is wrong, or what reaches it.</param>
+    /// <returns>Whether the compiler reports what is wrong in the symbol.</returns>
+    internal bool CompilerChecks(ISymbol symbol) =>
+        SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly) &&
         symbol.Locations.Any(location => location.SourceTree is { } tree && _compilation.ContainsSyntaxTree(tree));
 
     /// <summary>

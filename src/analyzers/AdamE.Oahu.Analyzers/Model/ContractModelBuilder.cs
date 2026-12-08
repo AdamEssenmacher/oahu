@@ -171,17 +171,19 @@ internal sealed partial class ContractModelBuilder
     //   union is refused before its fields are read. A union's generic case is refused, once, whether reached through
     //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
     //   the rows and the case checks. The graph takes it as a case with no fields, which ends its union (Parts).
-    // - IsUnknown is true of an error type and of a type parameter. An error type written in the compilation's own
-    //   source is the compiler's, and one read from a referenced assembly or project is OAHU045, at each use (Unknown).
-    //   A type parameter is refused by OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is
+    // - What the compiler certainly reports is left to it in three places only, each through LeaveToCompiler, which asks
+    //   ModelProblem.Place's question: is the symbol in the compilation's own assembly and in one of its syntax trees?
+    //   There, an error type, an empty name and a token's empty name are the compiler's. Anywhere else, as in a
+    //   referenced project that does not compile or a file linked into one, each is the analyzer's, reported at the use.
+    // - IsUnknown is true of an error type and of a type parameter. An error type the compiler checks is its own, and
+    //   any other is OAHU045, at each use (Unknown). A type parameter is refused by OAHU017, OAHU004 or OAHU023, where the generic method, contract, value or case is
     //   declared. Nothing else reads either: not a value's rules, OAHU008, OAHU012, OAHU013's count, a parameter's name,
     //   which a token does not have, OAHU037's key, OAHU038 or OAHU027's types, at any depth (SameType). A stream of an
     //   unknown type still keeps the rules of every member (CheckMember).
-    // - A name the compiler refuses is not compared: an empty one (CheckName, and a token's in ReadMethod), and one
-    //   declared twice, of which only that comparison is skipped. An enum member's number is still compared, and a case
-    //   with its union's field's name is still asked for the union's other fields. Two methods are declared twice only
-    //   where the compiler certainly takes them for one (SameSignature): of one name, type parameter count, calling
-    //   convention and parameter types, compared as it compares them.
+    // - An empty name is not compared (CheckName, and a token's in ReadMethod). A name declared twice is compared, and
+    //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
+    //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
+    //   which this does not repeat, and the same names are reported where the compiler does not see them.
     // - CheckName reports the first rule a name breaks, and no other.
     // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
     //   to hold nothing: OAHU038 reports the type that has none.
@@ -531,10 +533,11 @@ internal sealed partial class ContractModelBuilder
         var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
         foreach (var token in tokens)
         {
-            // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report. No rule of names
-            // reads a token's name, which native code never sees, so this is the one that withholds the model.
+            // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is
+            // always the compilation's own. No rule of names reads a token's name, which native code never sees, so this
+            // is the one that withholds the model.
             if (token.Name.Length == 0)
-                _unknown = true;
+                LeaveToCompiler(token);
 
             string? why = null;
             if (tokens.Length > 1)
@@ -612,70 +615,21 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // No two streams or methods have equal names, compared ignoring letter case and underscores. Two that the compiler
-    // refuses, as two declarations of one member, are the compiler's: a stream and a member of its exact name, or two
-    // methods of one name and one signature. Methods of one name and other signatures compile, and are overloads.
+    // No two streams or methods have equal names, compared ignoring letter case and underscores. Two the compiler
+    // refuses as one member declared twice are reported too, beside its error: overloads, which compile, are reported
+    // all the same, and telling them from a duplicate is the compiler's comparison, which this does not repeat.
     private void CheckMemberNames(List<ISymbol> named)
     {
         foreach (var group in named.GroupBy(member => ContractNames.Key(member.Name), StringComparer.Ordinal))
         {
             var first = group.First();
-            var before = new List<ISymbol> { first };
             foreach (var other in group.Skip(1))
             {
-                var twice = before.Any(earlier => earlier.Name == other.Name && !(earlier is IMethodSymbol one &&
-                    other is IMethodSymbol two && !SameSignature(one, two)));
-                before.Add(other);
-                if (twice)
-                {
-                    _unknown = true;
-                    continue;
-                }
-
                 Problem(ContractRules.MemberNames, other,
                     $"{Describe(other)} {other.Name} has the name of {Describe(first)} {first.Name}, compared ignoring letter " +
                     "case and underscores. Native code calls and names each by its name alone: give each its own name.");
             }
         }
-    }
-
-    // Whether the compiler takes two methods of one name for one: the same number of type parameters, and parameters of
-    // the same types, each by value or each by reference.
-    private static bool SameSignature(IMethodSymbol one, IMethodSymbol two) =>
-        one.TypeParameters.Length == two.TypeParameters.Length && one.IsVararg == two.IsVararg &&
-        one.Parameters.Length == two.Parameters.Length &&
-        one.Parameters.Zip(two.Parameters, (first, second) => (first.RefKind == RefKind.None) == (second.RefKind == RefKind.None) &&
-            SameInSignature(first.Type, second.Type)).All(same => same);
-
-    // Whether two types are one in a signature, as the compiler compares them: a method's type parameter by its
-    // position, as in Save<T>(T) and Save<U>(U), inside arrays, pointers and constructed types too; with no regard to
-    // nullability or to the names of a tuple's elements; and dynamic as object. What this does not compare as the
-    // compiler does, as a function pointer's signature, is taken for two methods, which are reported beside the
-    // compiler's error: the compiler is left a duplicate only where it certainly reports one.
-    private static bool SameInSignature(ITypeSymbol one, ITypeSymbol two)
-    {
-        if (one is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } first &&
-            two is ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } second)
-            return first.Ordinal == second.Ordinal;
-
-        if (one.TypeKind == TypeKind.Dynamic || two.TypeKind == TypeKind.Dynamic)
-            return (one.TypeKind == TypeKind.Dynamic || one.SpecialType == SpecialType.System_Object) &&
-                (two.TypeKind == TypeKind.Dynamic || two.SpecialType == SpecialType.System_Object);
-
-        return (one, two) switch
-        {
-            (IArrayTypeSymbol oneArray, IArrayTypeSymbol twoArray) =>
-                oneArray.Rank == twoArray.Rank && SameInSignature(oneArray.ElementType, twoArray.ElementType),
-            (IPointerTypeSymbol onePointer, IPointerTypeSymbol twoPointer) =>
-                SameInSignature(onePointer.PointedAtType, twoPointer.PointedAtType),
-            (INamedTypeSymbol { IsGenericType: true } oneNamed, INamedTypeSymbol { IsGenericType: true } twoNamed) =>
-                SymbolEqualityComparer.Default.Equals(oneNamed.OriginalDefinition, twoNamed.OriginalDefinition) &&
-                oneNamed.TypeArguments.Zip(twoNamed.TypeArguments, SameInSignature).All(same => same) &&
-                (oneNamed.ContainingType is null || twoNamed.ContainingType is null
-                    ? oneNamed.ContainingType is null && twoNamed.ContainingType is null
-                    : SameInSignature(oneNamed.ContainingType, twoNamed.ContainingType)),
-            _ => SymbolEqualityComparer.Default.Equals(one, two),
-        };
     }
 
     private static string Describe(ISymbol member) => member is IPropertySymbol ? "Stream" : "Method";
@@ -805,7 +759,7 @@ internal sealed partial class ContractModelBuilder
         if (!IsUnknown(type))
             return false;
 
-        if (type.TypeKind == TypeKind.Error && !_values.InSource(where))
+        if (type.TypeKind == TypeKind.Error && !LeaveToCompiler(where))
         {
             var assembly = type.ContainingAssembly is { } declaring ? $"the assembly {declaring.Name}" : "an assembly";
             Problem(ContractRules.ReferencedTypes, where,
@@ -813,6 +767,18 @@ internal sealed partial class ContractModelBuilder
                 "the compilation does not reference, so what it is cannot be read. Reference that assembly from the " +
                 "contract's project: the type may be a value once it can be read.");
         }
+
+        _unknown = true;
+        return true;
+    }
+
+    // Leaves what is wrong with a symbol to the compiler, which reports it, where the compiler checks the symbol: the
+    // contract then has no model, and the compiler's error says why. Every check that defers to the compiler asks here,
+    // and one that is told no reports the problem itself.
+    private bool LeaveToCompiler(ISymbol symbol)
+    {
+        if (!_values.CompilerChecks(symbol))
+            return false;
 
         _unknown = true;
         return true;

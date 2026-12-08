@@ -97,11 +97,10 @@ internal sealed partial class ContractModelBuilder
                 "position on the wire.");
         }
 
-        // Each member is compared with the first one before it of each number and of each name. A member of a name
-        // already declared is the compiler's, and only its name is not compared: its number is its own.
+        // Each member is compared with the first one before it of each number and of each name. A name declared twice
+        // is reported beside the compiler's error.
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
-        var declared = new HashSet<string>(StringComparer.Ordinal);
         foreach (var member in members)
         {
             var key = ContractNames.Key(member.Name);
@@ -112,11 +111,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (!declared.Add(member.Name))
-            {
-                _unknown = true;
-            }
-            else if (names.TryGetValue(key, out var sameName))
+            if (names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -384,19 +379,12 @@ internal sealed partial class ContractModelBuilder
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
-        // A parameter of a name already declared is the compiler's.
+        // A parameter of a name already declared is reported beside the compiler's error.
         foreach (var group in positional.GroupBy(parameter => ContractNames.Key(parameter.Name)))
         {
             var first = group.First();
-            var declared = new HashSet<string>(StringComparer.Ordinal) { first.Name };
             foreach (var other in group.Skip(1))
             {
-                if (!declared.Add(other.Name))
-                {
-                    _unknown = true;
-                    continue;
-                }
-
                 Problem(ContractRules.FieldNames, other,
                     $"Field {record.Name}.{other.Name} has the name of {first.Name}, compared ignoring letter case and " +
                     "underscores. Native code could not tell them apart.");
@@ -539,10 +527,7 @@ internal sealed partial class ContractModelBuilder
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
-        // A case with the exact name of its union's field is the compiler's to report, and withholds the model where
-        // CheckCaseNames reads its name. It can take no parameter of its own name: that one parameter is not asked of it,
-        // and the others are.
-        foreach (var parameter in unionPositional.Where(parameter => parameter.Name != @case.Name))
+        foreach (var parameter in unionPositional)
         {
             if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
             {
@@ -587,7 +572,7 @@ internal sealed partial class ContractModelBuilder
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
             var passes = passed is not null && passed.Length == names.Length &&
                 new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
-                passed.All(each => each.To == @case.Name ||
+                passed.All(each =>
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&
                     each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
@@ -595,7 +580,7 @@ internal sealed partial class ContractModelBuilder
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
-                    $"name, unchanged: ({string.Join(", ", names.Where(name => name != @case.Name))}).");
+                    $"name, unchanged: ({string.Join(", ", names)}).");
             }
         }
     }
