@@ -484,10 +484,11 @@ public sealed class CultureReadCheckTests
         // are kept and adding to it, just as the take removes what is kept: a moment, so the reads are taken many
         // times. Both threads pause between their turns, outside the gate, since a gate need not be fair: a thread
         // that takes it again at once can keep the other from it for most of a second. The reader stops once the takes
-        // are done, and waits whenever it is far ahead of the last take, so that a taker that is not run for a while
-        // does not leave it recording reads by the million. The takes go on until there have been a number of them, or
-        // until a time is up, as the next test's wait is, so that if the reads are never taken the reader is still
-        // stopped. Fewer are needed: a slow machine takes fewer in the time, and catches a lost read less often.
+        // are done, and waits whenever it is far ahead of the last take that found reads, so that neither a taker that
+        // is not run for a while nor takes that find nothing leave it recording reads by the million. The takes go on
+        // until there have been a number of them, or until a time is up, as the next test's wait is, so that if the
+        // reads are never taken the reader is still stopped. Fewer are needed: a slow machine takes fewer in the time,
+        // and catches a lost read less often.
         const string test = "a test that takes its reads as they are made";
         const int takesWanted = 100_000;
         const int takesNeeded = 1_000;
@@ -508,9 +509,8 @@ public sealed class CultureReadCheckTests
                 while (takes < takesWanted && waited.Elapsed < ReadWait)
                 {
                     var some = CultureReads.Take(test);
-                    Volatile.Write(ref taking.Value, taking.Value + 1);
                     if (some.Count > 0)
-                        takes++;
+                        Volatile.Write(ref taking.Value, ++takes);
                     taken.UnionWith(some);
                     Thread.SpinWait(PauseBetweenTurns);
                 }
@@ -642,8 +642,8 @@ public sealed class CultureReadCheckTests
     private const int PauseBetweenTurns = 20;
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
-    // them. Once it has recorded a number of reads since it last saw a take, it waits for the next. Returns how many it
-    // recorded.
+    // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
+    // Returns how many it recorded.
     private static int RecordsReadsAheadOfTakes(string test, ManualResetEventSlim stop, StrongBox<int> taking)
     {
         const int readsAhead = 1_000;
