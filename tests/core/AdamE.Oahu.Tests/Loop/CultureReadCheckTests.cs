@@ -569,6 +569,7 @@ public sealed class CultureReadCheckTests
             // first read is bounded, so that if no read is ever taken the reader is still stopped, and the test fails
             // here rather than runs until the runner is killed.
             var firstReadTaken = false;
+            var recordedAgain = false;
             var unwatched = false;
             IReadOnlyList<string> late;
             try
@@ -584,14 +585,20 @@ public sealed class CultureReadCheckTests
                     Thread.Yield();
                 }
 
+                // The wait for the reader's next read has a bound of its own, and the test fails if it runs out: an
+                // end that came before the reader recorded again would not race a read.
                 firstReadTaken = taken.Count > 0;
                 if (firstReadTaken)
                 {
                     var recordedAtTheTake = Volatile.Read(ref recording.Value);
                     firstTaken.Set();
+                    var waitedForTheNext = Stopwatch.StartNew();
                     var spin = new SpinWait();
-                    while (Volatile.Read(ref recording.Value) == recordedAtTheTake && waited.Elapsed < ReadWait)
+                    while (!(recordedAgain = Volatile.Read(ref recording.Value) != recordedAtTheTake) &&
+                        waitedForTheNext.Elapsed < ReadWait)
+                    {
                         spin.SpinOnce();
+                    }
                 }
 
                 taken.UnionWith(CultureReads.Unwatch(test));
@@ -613,6 +620,10 @@ public sealed class CultureReadCheckTests
                 firstReadTaken,
                 $"The first read was never taken: at end {end + 1} of {ends}, the reader recorded {recorded} " +
                 $"read(s) and none was taken, in at most {ReadWait.TotalSeconds:F0} s.");
+            Assert.True(
+                recordedAgain,
+                $"The reader recorded no read after the first take: at end {end + 1} of {ends}, in " +
+                $"{ReadWait.TotalSeconds:F0} s, so the test ended without racing a read.");
             Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
             taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
