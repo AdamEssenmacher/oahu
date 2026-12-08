@@ -190,4 +190,4 @@ What is listed here is reported where the type's own project has a contract that
 
 ## Diagnostics
 
-The analyzer reports each problem as an error with its rule's ID, where the problem is placed. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open.
+The analyzer reports each problem as an error with its rule's ID, where the problem is placed. A problem of a record, union or enum in the compilation is reported from that type, once however many contracts use it, so an editor shows it while the type's own file is open. The analyzer also reports `OAHU046`, which is no rule of the model: a contract with no problem gets no exporter when another source generator writes a type it uses, which Oahu's generator does not see, as [the contracts page](contracts.md) says.

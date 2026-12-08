@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -118,13 +119,15 @@ public sealed class ContractAnalyzerTests
     }
 
     // Each rule of the model has a diagnostic, which the analyzer looks up by the problem's rule: a rule added to the
-    // model fails here until the analyzer has its diagnostic, and not in an editor, where the analyzer would throw.
+    // model fails here until the analyzer has its diagnostic, and not in an editor, where the analyzer would throw. The
+    // analyzer has one more, OAHU046, of the generator's mark, which no rule of the model reads.
     [Fact]
     public void Every_rule_has_a_diagnostic_with_its_own_ID()
     {
         var rules = typeof(ContractRules).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
+            .Append(Unread.Id)
             .Order(StringComparer.Ordinal);
         var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
 

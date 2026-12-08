@@ -39,6 +39,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step whose output is each contract's model: equal models run nothing after it.</summary>
     internal const string ContractsStep = "Contracts";
 
+    /// <summary>The step whose output is each contract whose cause the generator leaves to the compiler's errors.</summary>
+    internal const string UnreadStep = "Unread";
+
     // The attribute that makes an interface a contract, as metadata names it.
     private const string Attribute = "AdamE.Oahu.OahuContractAttribute";
 
@@ -107,6 +110,15 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
             }
         });
+
+        // A contract with no exporter and no error, whose cause the generator leaves to the compiler's errors, is marked
+        // with a file of its own, so that the analyzer can say when the compiler gives none (Unread).
+        var unread = readings.Combine(clashing)
+            .Where(static pair => pair.Left.Model is null && NoExporter.For(pair.Left, pair.Right) is null)
+            .Select(static (pair, _) => (pair.Left.Contract, pair.Left.NativeName))
+            .WithTrackingName(UnreadStep);
+        context.RegisterSourceOutput(unread, static (output, contract) =>
+            output.AddSource(Unread.HintName(contract.NativeName), Unread.Text(contract.Contract, contract.NativeName)));
 
         // The error for each contract with no exporter, as text. A contract with its exporter gives none, so the
         // output below has nothing to run for it.

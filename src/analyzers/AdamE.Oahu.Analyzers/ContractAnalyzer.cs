@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -197,6 +198,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         NativeNamesRule,
         ListDepthRule,
         ReferencedTypesRule,
+        Unread.Rule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -255,10 +257,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var contracts = values.Contracts(cancellationToken).ToArray();
 
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
+        var modelled = new List<INamedTypeSymbol>();
         foreach (var contract in contracts)
         {
-            var (_, problems, types, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
+            if (model is not null)
+                modelled.Add(contract);
             foreach (var problem in problems)
                 Add(contract, problem);
         }
@@ -269,6 +274,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         // contracts of an app's assemblies.
         foreach (var (contract, problem) in ContractModelBuilder.NativeNameClashes(read))
             Add(contract, problem);
+
+        // A contract the generator marked, having found something unknown in it and left the cause to the compiler's
+        // errors, that this compilation reads with no problem: another generator writes what it could not find. One
+        // with a problem has no model, and one the generator did not run for has no mark. A clash of names that only
+        // this compilation sees, with the other generator's type, is a cause of its own, reported beside this one.
+        var unread = modelled.Count > 0 ? Unread.Marks(compilation) : null;
+        foreach (var contract in modelled)
+        {
+            if (unread!.Contains(Unread.HintName(ContractModelBuilder.NativeName(contract.Name))))
+                Add(contract, new ModelProblem(Unread.Id, contract, Unread.Message(contract), []));
+        }
 
         return owned;
 

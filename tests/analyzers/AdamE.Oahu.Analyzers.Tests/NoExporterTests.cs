@@ -154,34 +154,22 @@ public sealed class NoExporterTests
                 ? steps.SelectMany(step => step.Outputs).Select(output => output.Value).OfType<ContractReading>().ToArray()
                 : [];
 
-            // A run that writes nothing and reports nothing tracks no step, so its readings are not seen. Then each of
-            // its contracts is one whose cause the compiler's errors give: no model, no problem, and something unknown.
-            if (readings.Length == 0 && contracts.Count > 0)
-            {
-                Assert.Empty(run.Files);
-                Assert.Empty(run.Diagnostics);
-                var read = ContractValues.Create(run.Input)!;
-                foreach (var contract in contracts)
-                {
-                    var (model, problems, _, unknown) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
-                    Assert.True(model is null && problems.IsEmpty && unknown, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
-                    left++;
-                }
-
-                continue;
-            }
-
             Assert.Equal(contracts.Count, readings.Length);
 
             // One error for each contract with no exporter, and none for a contract with one, or for one whose cause
-            // the compiler's errors give and whose names clash with no other contract's.
+            // the compiler's errors give and whose names clash with no other contract's, which has the generator's mark
+            // instead: no model, no problem, and something unknown.
             Assert.All(run.Diagnostics, diagnostic => Assert.Equal(NoExporter.Id, diagnostic.Id));
             var clashingNames = Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).SingleOrDefault();
-            var compilers = readings.Count(reading => reading.Refused is { Count: 0, Failure: null } && Clash.Of(reading.Name, clashingNames) == 0);
-            left += compilers;
-            Assert.True(contracts.Count - run.Files.Count - compilers == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
+            var compilers = readings.Where(reading => reading.Refused is { Count: 0, Failure: null } && Clash.Of(reading.Name, clashingNames) == 0).ToArray();
+            var exporters = run.Files.Where(file => !file.HintName.EndsWith(".unread.g.cs", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(
+                compilers.Select(reading => Unread.HintName(reading.NativeName)).Order(StringComparer.Ordinal),
+                run.Files.Except(exporters).Select(file => file.HintName).Order(StringComparer.Ordinal));
+            left += compilers.Length;
+            Assert.True(contracts.Count - exporters.Length - compilers.Length == run.Diagnostics.Count, $"{Generated.Lines(run.Diagnostics)}\nThe source:\n{held}");
             errors += run.Diagnostics.Count;
-            withExporter += run.Files.Count;
+            withExporter += exporters.Length;
 
             // A contract's name is the same from its model as from its symbol: the clash's message names both kinds.
             Assert.Equal(
@@ -973,7 +961,8 @@ public sealed class NoExporterTests
     }
 
     // A reading with no model and no problem that reaches something unknown has the compiler's errors to give the
-    // cause, and the generator adds none of its own, as a generator does of what the compiler cannot read.
+    // cause, and the generator adds none of its own, as a generator does of what the compiler cannot read. It marks
+    // the contract, for the analyzer to tell when the compiler gives no error, as OtherGeneratorTests shows.
     [Fact]
     public void A_reading_with_no_model_and_no_problem_that_reaches_something_unknown_is_left_to_the_compiler()
     {
@@ -983,7 +972,7 @@ public sealed class NoExporterTests
                 ExporterEmitter.Emit),
             GoodAndBad);
 
-        Assert.Equal(["GoodExporter.g.cs"], run.Files.Select(file => file.HintName));
+        Assert.Equal(["BadExporter.unread.g.cs", "GoodExporter.g.cs"], run.Files.Select(file => file.HintName).Order(StringComparer.Ordinal));
         Assert.Empty(run.Diagnostics);
     }
 
@@ -996,7 +985,7 @@ public sealed class NoExporterTests
         var run = Generated.Run(Usings + "namespace A;\n[OahuContract] public interface IScreen { " + members + " }");
 
         Assert.NotEmpty(run.Input.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
-        Assert.Empty(run.Files);
+        Assert.Equal(["ScreenExporter.unread.g.cs"], run.Files.Select(file => file.HintName));
         Assert.Empty(run.Diagnostics);
     }
 
