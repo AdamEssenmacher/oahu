@@ -319,22 +319,54 @@ public sealed partial class ContractModelTests
         [ContractRules.ListDepth] = "a ninth list",
     };
 
-    // Each rule of the grammar is refused, and each rule a row of LeftToTheBuilder breaks is a rule of the model and is
-    // not the grammar's: a rule moved from one to the other without its rows fails here.
+    // The rules of the contract model that no signature can break, by ID, each with what it is about that a signature
+    // does not write.
+    private static readonly Dictionary<string, string> NotWrittenInASignature = new()
+    {
+        [ContractRules.NoSetters] = "a record's accessors",
+        [ContractRules.NoDeclaredInit] = "a record's init accessors",
+        [ContractRules.ReadonlyRecordStructs] = "whether a record is a struct, and readonly",
+        [ContractRules.NotGeneric] = "a contract's type parameters",
+        [ContractRules.Accessible] = "a contract's accessibility",
+        [ContractRules.NoNestedTypes] = "where a type is declared",
+        [ContractRules.OneDeclaration] = "a contract's declarations and the interfaces it extends",
+        [ContractRules.NoDefaultImplementations] = "a member's body",
+        [ContractRules.AccessibleMembers] = "a member's accessibility",
+        [ContractRules.MethodReturns] = "what a method returns",
+        [ContractRules.Token] = "a method's cancellation token",
+        [ContractRules.NoParameterModifiers] = "a parameter's modifiers",
+        [ContractRules.NoOptionalParameters] = "a parameter's default value",
+        [ContractRules.NoGenericMethods] = "a method's type parameters",
+        [ContractRules.NotGenericValues] = "a type's type parameters, and the type it is declared in",
+        [ContractRules.AccessibleValues] = "a type's accessibility",
+        [ContractRules.RecordState] = "a record's body and the properties it declares",
+        [ContractRules.CopyConstructors] = "a record's copy constructor",
+        [ContractRules.DerivedRecords] = "what a record derives from, and what a case passes to its union",
+        [ContractRules.OnePrimaryConstructor] = "a record's constructors and its Deconstruct",
+        [ContractRules.NoRequiredMembers] = "a record's required members",
+        [ContractRules.CaseOrder] = "the declarations a union's cases are in",
+        [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
+        [ContractRules.NativeNames] = "the other contracts of an assembly",
+    };
+
+    // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;
+    // LeftToTheBuilder, whose rows show such a text read as it is written; or the rules no signature can write. A rule
+    // added later fails here until it is put in one of them, so a rule the grammar should refuse is not left out of it
+    // unnoticed.
     [Fact]
-    public void Each_rule_that_is_grammar_is_refused_and_no_rule_left_to_the_builder_is_grammar()
+    public void Every_rule_of_the_model_is_grammar_left_to_the_builder_or_not_written_in_a_signature()
     {
         var rules = typeof(ContractRules).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
-            .ToHashSet(StringComparer.Ordinal);
+            .Order(StringComparer.Ordinal);
         var refused = NotSignatures.Select(row => row.Data.Item1).ToHashSet(StringComparer.Ordinal);
-        var left = LeftToTheBuilder.Select(row => row.Data.Item1).ToHashSet(StringComparer.Ordinal);
+        var left = LeftToTheBuilder.Select(row => row.Data.Item1).Distinct(StringComparer.Ordinal);
 
+        Assert.Equal(rules, GrammarOfASignature.Keys.Concat(left).Concat(NotWrittenInASignature.Keys).Order(StringComparer.Ordinal));
         foreach (var (rule, shown) in GrammarOfASignature)
             Assert.True(refused.Contains(shown), $"{rule}: no row of NotSignatures is \"{shown}\".");
-        Assert.Subset(rules, left);
-        Assert.Empty(left.Intersect(GrammarOfASignature.Keys));
+        Assert.All(NotWrittenInASignature, pair => Assert.NotEmpty(pair.Value));
     }
 
     // A type's name is told from a built-in value's word by its first letter alone. Every kind of value the model
