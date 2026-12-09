@@ -595,15 +595,13 @@ public sealed class OahuTestLoopTests
                 throw first;
         }));
 
-        // A later observer of the same delivery has a worker fault too.
-        source.Subscribe(new Observer<int>(value =>
-        {
-            if (value == 1)
-                workerFault = OnOtherThread(() => source.Set(2));
-        }));
         test.RunPosted();
         var context = ContextOf(test);
         source.Set(1);
+
+        // The host already queued this work behind the delivery turn. It raises a second fault
+        // after the first observer ends delivery and before the test host surfaces the first fault.
+        context.Post(_ => workerFault = OnOtherThread(() => source.Set(2)), null);
 
         // When the run should leave the end of the app for Finish, ordinary queued work aborts the run first.
         if (finish)
