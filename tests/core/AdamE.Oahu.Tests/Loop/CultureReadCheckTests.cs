@@ -492,10 +492,13 @@ public sealed class CultureReadCheckTests
         // smaller number of takes that found reads, to show that it raced at all, and goes on past the time until it
         // has them. That is bounded only by a guard against a hang, so that if the reads are never taken the reader is
         // still stopped. The guard is not a speed the test needs: a run that passes has stopped long before it.
+        //
+        // The reads are numbered, and each take's are marked off by number and then let go, so that what the test
+        // holds stays small however many reads a slow taker leaves the reader to record.
         const string test = "a test that takes its reads as they are made";
-        const int takesWanted = 100_000;
+        const int takesWanted = 300_000;
         const int takesNeeded = 1_000;
-        var taken = new HashSet<string>(StringComparer.Ordinal);
+        var taken = new NumberedReads();
         var takes = 0;
         var recorded = 0;
         var before = CultureInfo.CurrentCulture;
@@ -515,7 +518,7 @@ public sealed class CultureReadCheckTests
                     var some = CultureReads.Take(test);
                     if (some.Count > 0)
                         Volatile.Write(ref taking.Value, ++takes);
-                    taken.UnionWith(some);
+                    taken.MarkOff(some);
                     Thread.SpinWait(PauseBetweenTakes);
                 }
             }
@@ -528,7 +531,7 @@ public sealed class CultureReadCheckTests
         }
         finally
         {
-            taken.UnionWith(CultureReads.Unwatch(test));
+            taken.MarkOff(CultureReads.Unwatch(test));
             CultureInfo.CurrentCulture = before;
         }
 
@@ -537,6 +540,7 @@ public sealed class CultureReadCheckTests
             $"Reads were taken {takes} time(s) while they were recorded, of at least {takesNeeded}, when the guard " +
             $"against a hang ran out at {TakesHangGuard.TotalSeconds:F0} s: the reader recorded {recorded} read(s). " +
             "The takes stalled: a run that passes reaches the number long before.");
+        Assert.Empty(taken.Unnumbered);
         Assert.Equal(recorded, taken.Count);
     }
 
@@ -733,6 +737,41 @@ public sealed class CultureReadCheckTests
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
     // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
     // Returns how many it recorded.
+    // The reads the take test has taken, read 0, read 1 and so on, marked off by number: a bit for each, where a set of
+    // the reads themselves would hold every one of them until the test ends. Count is the number of different reads
+    // marked off. A read that is not numbered is kept, to fail the test.
+    private sealed class NumberedReads
+    {
+        private const string Prefix = "read ";
+        private readonly List<string> _unnumbered = [];
+        private System.Collections.BitArray _marked = new(1 << 16);
+
+        public int Count { get; private set; }
+
+        public IReadOnlyList<string> Unnumbered => _unnumbered;
+
+        public void MarkOff(IReadOnlyList<string> reads)
+        {
+            foreach (var read in reads)
+            {
+                if (!read.StartsWith(Prefix, StringComparison.Ordinal) ||
+                    !int.TryParse(read.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+                {
+                    _unnumbered.Add(read);
+                    continue;
+                }
+
+                if (number >= _marked.Length)
+                    _marked.Length = Math.Max(number + 1, _marked.Length * 2);
+                if (!_marked[number])
+                {
+                    _marked[number] = true;
+                    Count++;
+                }
+            }
+        }
+    }
+
     private static int RecordsReadsAheadOfTakes(string test, ManualResetEventSlim stop, StrongBox<int> taking)
     {
         const int readsAhead = 1_000;
