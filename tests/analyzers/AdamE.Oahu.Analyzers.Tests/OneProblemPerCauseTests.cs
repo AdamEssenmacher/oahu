@@ -1373,6 +1373,31 @@ public sealed class OneProblemPerCauseTests
             .Select(diagnostic => $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")];
     }
 
+    // Roslyn may give the type a record's property has and the one its Deconstruct gives as two symbols that are not
+    // equal, when the first analyses in a process that bind an omitted type argument run at once. Every analysis reports
+    // the omitted type argument all the same: the record's fields are read by the type as it is written, and none says
+    // that the record cannot be read. The race is in the process's first such analyses, so this test catches it only
+    // where it binds the first omitted type argument of its process: as it does alone, and in most full runs.
+    [Collection(nameof(Alone))]
+    public sealed class Racing
+    {
+        private const int Analyses = 400;
+
+        [Fact]
+        public async Task A_type_argument_a_referenced_project_omits_is_OAHU045_in_every_analysis()
+        {
+            var outcomes = new System.Collections.Concurrent.ConcurrentBag<string>();
+            await Parallel.ForAsync(0, Analyses, TestContext.Current.CancellationToken, async (_, _) =>
+            {
+                var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+                    Project("Values", "public sealed record Holder(OahuList<> Items);", allowErrors: true));
+                outcomes.Add(string.Join(", ", await Diagnostics(compilation)));
+            });
+
+            Assert.Equal(["OAHU045 value"], outcomes.Distinct().Order(StringComparer.Ordinal));
+        }
+    }
+
     /// <summary>A cause, and what it gives.</summary>
     /// <param name="What">The cause, which names the row.</param>
     /// <param name="Contract">The contracts, in source.</param>
@@ -1382,3 +1407,7 @@ public sealed class OneProblemPerCauseTests
     /// <param name="Compiled">The analyzer's diagnostics with the types in a reference assembly, or null when they do not compile on their own.</param>
     private sealed record Row(string What, string Contract, string? Types, string[] Errors, string[] Source, string[]? Compiled);
 }
+
+/// <summary>Tests that run with no other test beside them.</summary>
+[CollectionDefinition(nameof(Alone), DisableParallelization = true)]
+public sealed class Alone;

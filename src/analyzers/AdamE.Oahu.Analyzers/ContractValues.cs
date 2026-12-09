@@ -419,7 +419,11 @@ internal sealed class ContractValues
 
         return false;
 
-        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type);
+        // A type with a part that cannot be found is not always one symbol: Roslyn may bind it once for each member of a
+        // record that it binds at once on different threads, and those are not equal. So such a type is compared as it
+        // is written; the rules that read it report the part that cannot be found.
+        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type) ||
+            Model.ContractModelBuilder.UnfoundIn(field.Type).Any() && type.ToDisplayString() == field.Type.ToDisplayString();
 
         bool Accessible(ISymbol member) => !named || _compilation.IsSymbolAccessibleWithin(member, _compilation.Assembly);
     }

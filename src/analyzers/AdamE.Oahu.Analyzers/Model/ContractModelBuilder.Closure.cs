@@ -96,7 +96,7 @@ internal sealed partial class ContractModelBuilder
     // pointer's signature, as a type argument, or in a type it is nested in. Of a type that cannot be found, nothing more
     // is read: what it is said to be nested in is only where it was looked for, and its type arguments are named once
     // it is found. A type parameter is none: OAHU004, OAHU017 or OAHU023 refuses what declares it.
-    private static IEnumerable<ITypeSymbol> UnfoundIn(ITypeSymbol type) => type switch
+    internal static IEnumerable<ITypeSymbol> UnfoundIn(ITypeSymbol type) => type switch
     {
         IArrayTypeSymbol array => UnfoundIn(array.ElementType),
         IPointerTypeSymbol pointer => UnfoundIn(pointer.PointedAtType),
