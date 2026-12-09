@@ -633,7 +633,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Equal(row.Errors, errors);
         Assert.Equal(row.Source, diagnostics);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
 
         // Each row is a cause of a contract's, which has no model. A clash across contracts is no contract's own
         // problem, so another contract of the row may have one.
@@ -653,7 +653,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(errors);
         Assert.Equal(row.Compiled!, diagnostics);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
     }
 
     [Theory]
@@ -777,7 +777,7 @@ public sealed class OneProblemPerCauseTests
         var row = Rows.Single(each => each.What == what);
         var compilation = Compile(Head + row.Contract, Project("Values", row.Types!, allowErrors: true));
         var errors = Errors(compilation);
-        NoModelWithoutADiagnostic(compilation, errors, await Diagnostics(compilation));
+        await NoModelWithoutADiagnostic(compilation);
     }
 
     [Theory]
@@ -791,7 +791,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(errors);
         Assert.Equal(expected, diagnostics);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
     }
 
     // A file linked into a project and into the contract's, each binding its types to an assembly of its own: the
@@ -816,7 +816,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(errors);
         Assert.Equal(["OAHU045 Value"], diagnostics);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
     }
 
     // An assembly the compilation references, in a version that does not declare the type a referenced assembly was
@@ -896,7 +896,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Equal(["OAHU045 Shape"], diagnostics);
         Assert.StartsWith(wording, Assert.Single(analyzed).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
     }
 
     // A type behind an extern alias that nothing defines, in a referenced project: the compiler puts it in an assembly of
@@ -1008,25 +1008,40 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(errors);
         Assert.Equal(expected, diagnostics);
-        NoModelWithoutADiagnostic(compilation, errors, diagnostics);
+        await NoModelWithoutADiagnostic(compilation);
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains($", which {user} uses here, cannot be read: the compiler looked for it in the assembly Detail.", message, StringComparison.Ordinal);
     }
 
-    // A contract with no model has a diagnostic of its own to say why: a problem of its own, which the analyzer reports,
-    // or something the reading leaves to the compiler, which the compiler certainly reports.
-    private static void NoModelWithoutADiagnostic(Compilation compilation, string[] errors, string[] diagnostics)
+    // A contract with no model has a diagnostic of its own to say why: each of its problems, as the analyzer reports it,
+    // or, with none, the compiler's error in the declaration of something the reading leaves to the compiler. Another
+    // contract's diagnostic, or an error elsewhere, does not stand for it.
+    private static async Task NoModelWithoutADiagnostic(Compilation compilation)
     {
+        var analyzed = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        var errors = compilation.GetDiagnostics(TestContext.Current.CancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         var values = ContractValues.Create(compilation)!;
         foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
         {
-            var (model, problems, _, unknown, _) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
-            if (model is null)
+            var (model, problems, _, left, _) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+            if (model is not null)
+                continue;
+
+            foreach (var problem in problems)
             {
-                Assert.True(problems.Length > 0 ? diagnostics.Length > 0 : unknown && errors.Length > 0,
-                    $"{contract.Name} has no model, and nothing of its own says why.");
+                var (_, location, message) = problem.Shown(contract, compilation);
+                Assert.True(analyzed.Any(diagnostic => diagnostic.Id == problem.Rule && diagnostic.Location == location &&
+                        diagnostic.GetMessage(CultureInfo.InvariantCulture) == message),
+                    $"{contract.Name} has no model, and the analyzer does not report its problem {problem.Rule}: {message}");
             }
+
+            Assert.True(problems.Length > 0 || left.Any(symbol => symbol.DeclaringSyntaxReferences.Any(declared =>
+                    errors.Any(error => error.Location.SourceTree == declared.SyntaxTree &&
+                        error.Location.SourceSpan.Start <= declared.Span.End && declared.Span.Start <= error.Location.SourceSpan.End))),
+                $"{contract.Name} has no model, and nothing of its own says why.");
         }
     }
 

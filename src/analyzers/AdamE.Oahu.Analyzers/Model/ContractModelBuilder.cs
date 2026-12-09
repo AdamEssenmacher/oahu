@@ -106,9 +106,9 @@ internal sealed partial class ContractModelBuilder
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
-    // Whether the contract leaves something to the compiler, as LeaveToCompiler says. Then there is no model, though
-    // there may be no problem: the compiler reports why.
-    private bool _unknown;
+    // What the contract leaves to the compiler, as LeaveToCompiler says. Then there is no model, though there may be no
+    // problem: the compiler reports why, in the declaration of each of these.
+    private readonly List<ISymbol> _left = [];
 
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
@@ -139,12 +139,12 @@ internal sealed partial class ContractModelBuilder
     /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
     /// declares beside its native model, each with the contract's own stream or parameter through which it is first
     /// reached. What compares the contracts of a compilation with each other asks for these: a contract whose rules met
-    /// a type that cannot be found uses none, as what they read of it is not known. Unknown tells whether the contract has
-    /// no model for what the compiler reports: with no problem, the compiler's errors give the cause, and nothing of the
-    /// analyzer's does. Unfound names the types the rules met that cannot be found and that the compiler reports, each
-    /// once, in the order they were met.
+    /// a type that cannot be found uses none, as what they read of it is not known. Left gives what the contract has no
+    /// model for that the compiler reports, each a symbol in whose declaration the compiler reports it: with no problem,
+    /// the compiler's errors there give the cause, and nothing of the analyzer's does. Unfound names the types the rules
+    /// met that cannot be found and that the compiler reports, each once, in the order they were met.
     /// </summary>
-    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, bool Unknown, ImmutableArray<string> Unfound) BuildWithTypes(
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) BuildWithTypes(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
@@ -159,15 +159,15 @@ internal sealed partial class ContractModelBuilder
         var model = builder.Read(contract);
         if (builder._unfound.Count > 0)
         {
-            var (problems, names) = builder.Unknown(values);
-            return (null, problems, ImmutableArray<TypeUse>.Empty, true, names);
+            var (problems, names, writers) = builder.Unknown(values);
+            return (null, problems, ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
         }
 
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
-        return builder._problems.Count == 0 && !builder._unknown
-            ? (model, ImmutableArray<ModelProblem>.Empty, types, false, ImmutableArray<string>.Empty)
-            : (null, Once(builder._problems), types, builder._unknown, ImmutableArray<string>.Empty);
+        return builder._problems.Count == 0 && builder._left.Count == 0
+            ? (model, ImmutableArray<ModelProblem>.Empty, types, ImmutableArray<ISymbol>.Empty, ImmutableArray<string>.Empty)
+            : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
@@ -783,7 +783,7 @@ internal sealed partial class ContractModelBuilder
         if (!_values.Declares(symbol))
             return false;
 
-        _unknown = true;
+        _left.Add(symbol);
         return true;
     }
 

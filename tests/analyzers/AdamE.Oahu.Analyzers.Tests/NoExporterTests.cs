@@ -181,8 +181,8 @@ public sealed class NoExporterTests
                 var read = ContractValues.Create(run.Input)!;
                 foreach (var contract in contracts)
                 {
-                    var (model, problems, _, unknown, unfound) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
-                    Assert.True(model is null && problems.IsEmpty && unknown && unfound.IsEmpty, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
+                    var (model, problems, _, leftToCompiler, unfound) = ContractModelBuilder.BuildWithTypes(contract, read, TestContext.Current.CancellationToken);
+                    Assert.True(model is null && problems.IsEmpty && !leftToCompiler.IsEmpty && unfound.IsEmpty, $"{contract.Name} has no error and no exporter.\nThe source:\n{held}");
                     left++;
                 }
 
@@ -993,7 +993,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], false, []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1012,7 +1012,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true, []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], []) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 
@@ -1031,7 +1031,7 @@ public sealed class NoExporterTests
     {
         var run = RunWith(
             new ExporterGenerator(
-                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], true, [.. unfound]) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
+                (contract, values, cancellation) => contract.Name == "IBad" ? (null, [], [], [contract], [.. unfound]) : ContractModelBuilder.BuildWithTypes(contract, values, cancellation),
                 ExporterEmitter.Emit),
             GoodAndBad);
 

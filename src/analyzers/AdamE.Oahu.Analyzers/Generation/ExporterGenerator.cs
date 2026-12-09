@@ -66,10 +66,10 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Reads a contract's model, its problems, the types it uses and whether it reaches something unknown, as
+    /// Reads a contract's model, its problems, the types it uses and what it leaves to the compiler, as
     /// <see cref="ContractModelBuilder.BuildWithTypes"/> does.
     /// </summary>
-    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types, bool Unknown, ImmutableArray<string> Unfound) Builder(
+    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) Builder(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation);
 
     /// <inheritdoc />
@@ -144,13 +144,13 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract))
                 return null;
 
-            var (model, problems, types, unknown, unfound) = _build(contract, values, cancellation);
+            var (model, problems, types, left, unfound) = _build(contract, values, cancellation);
             return new ContractReading(
                 MetadataName(contract),
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
                 types.Select(static use => new UsedType(ContractNames.Key(use.Type.Name), Identity(use.Type))).ToImmutableArray(),
                 model,
-                model is null ? NoExporter.Read(contract, problems, unknown, unfound, compilation, cancellation) : null);
+                model is null ? NoExporter.Read(contract, problems, !left.IsEmpty, unfound, compilation, cancellation) : null);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {

@@ -54,12 +54,12 @@ public sealed partial class UnfoundTypeTests
         var values = ContractValues.Create(compilation)!;
         var contract = Assert.Single(values.Contracts(TestContext.Current.CancellationToken));
 
-        var (model, problems, types, unknown, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+        var (model, problems, types, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
 
         Assert.Null(model);
         Assert.Empty(problems);
         Assert.Empty(types);
-        Assert.True(unknown);
+        Assert.NotEmpty(left);
         Assert.NotEmpty(names);
     }
 

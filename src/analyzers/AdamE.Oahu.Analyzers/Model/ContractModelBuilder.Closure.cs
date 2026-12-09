@@ -28,11 +28,13 @@ internal sealed partial class ContractModelBuilder
     // compilation's assembly, which was compiled on its own, as a field of a record there whose type is in an assembly
     // the compilation does not reference: the compiler reports nothing of it here, so it is OAHU045, once for each such
     // type, at the contract's first use of it, naming what writes it: the assembly, or a linked module, which the
-    // compilation's assembly would not name. Gives those problems, and the names of the types the compiler reports.
-    private (ImmutableArray<ModelProblem> Problems, ImmutableArray<string> Unfound) Unknown(ContractValues values)
+    // compilation's assembly would not name. Gives those problems, the names of the types the compiler reports, and
+    // the declarations that write them, where the compiler reports them.
+    private (ImmutableArray<ModelProblem> Problems, ImmutableArray<string> Unfound, ImmutableArray<ISymbol> Writers) Unknown(ContractValues values)
     {
         var problems = ImmutableArray.CreateBuilder<ModelProblem>();
         var names = new List<string>();
+        var writers = ImmutableArray.CreateBuilder<ISymbol>();
         var given = new HashSet<(string, string?)>();
         foreach (var (type, where, writer) in _unfound)
         {
@@ -40,6 +42,7 @@ internal sealed partial class ContractModelBuilder
             var declaring = type.ContainingAssembly;
             if (values.Compiles(writer))
             {
+                writers.Add(writer);
                 if (!names.Contains(shown))
                     names.Add(shown);
                 continue;
@@ -68,7 +71,7 @@ internal sealed partial class ContractModelBuilder
                 Uses(where)));
         }
 
-        return (problems.ToImmutable(), names.ToImmutableArray());
+        return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());
     }
 
     // The types that cannot be found that a type is or has inside it: as an array's or a pointer's element, in a function
