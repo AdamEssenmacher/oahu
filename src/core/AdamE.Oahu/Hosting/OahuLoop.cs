@@ -681,7 +681,12 @@ public sealed class OahuLoop : IDisposable
     /// Releases core state after the delivery and all its settlement callbacks, or when that delivery is dropped.
     /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
     /// </summary>
-    internal void AfterDelivery(Action release) => (_afterDelivery ??= []).Add(release);
+    internal void AfterDelivery(Action release)
+    {
+        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        (_afterDelivery ??= []).Add(release);
+    }
 
     private void FinishDelivery(bool dropped)
     {

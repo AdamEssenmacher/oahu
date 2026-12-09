@@ -58,6 +58,28 @@ public sealed class ScreenCreationTests
     }
 
     [Fact]
+    public void A_parent_retrying_a_rejected_child_is_told_when_it_can_retry()
+    {
+        using var host = new LoopHarness();
+        using var parent = new Exporter(1);
+        using var child = new Exporter(2);
+        var wrong = new TestScreenProvider(() => 1, _ => throw new NotSupportedException());
+        var handle = new object();
+        var correct = new TestScreenProvider(() => 2, _ => handle);
+        var provider = new TestScreenProvider(() => 1, _ =>
+        {
+            Assert.Throws<InvalidOperationException>(() => child.CreateScreen(wrong));
+            var retry = Assert.Throws<InvalidOperationException>(() => child.CreateScreen(correct));
+            Assert.Contains("retry after the enclosing delivery finishes", retry.Message, StringComparison.OrdinalIgnoreCase);
+            return new object();
+        });
+
+        parent.CreateScreen(provider);
+
+        Assert.Same(handle, child.CreateScreen(correct));
+    }
+
+    [Fact]
     public void An_unreadable_hash_leaves_the_exporter_available()
     {
         using var host = new LoopHarness();

@@ -146,7 +146,8 @@ public abstract class OahuExporter : IDisposable
     /// <exception cref="ObjectDisposedException">The exporter has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The hashes differ, the loop has ended, this exporter already has a sink or is in use for a screen,
-    /// a native call reached it while the provider's hash was being read, or the provider returned a null handle.
+    /// a provider's contract check still guards it, a native call reached it during the hash read, or the provider
+    /// returned a null handle.
     /// </exception>
     public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
     {
@@ -157,8 +158,10 @@ public abstract class OahuExporter : IDisposable
         try
         {
             CheckScreenLifetime();
-            if (_screenCreation != ScreenCreation.Available)
+            if (_screenCreation == ScreenCreation.Claimed)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
+            if (_screenCreation != ScreenCreation.Available)
+                throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
             if (_sink is not null)
                 throw new InvalidOperationException("This exporter already has a screen's sink.");
 
