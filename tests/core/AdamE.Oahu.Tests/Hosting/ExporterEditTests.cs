@@ -260,6 +260,38 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
     }
 
+    // A worker faults the loop during an edit the screen makes while it receives a message, after an earlier edit in the
+    // same turn registered the exporter's checks. The run goes on, as a run on a loop that is only faulted does, but the
+    // edit adds no check: the editable it edited, which nothing else holds, can be collected before the run ends.
+    [Fact]
+    public void An_edit_during_a_run_a_worker_faults_keeps_nothing_of_its_editable_until_the_run_ends()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.FreshEdited =
+            () => OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        bool? keptInTheRun = null;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (stream != Title || new OahuReader(bytes).ReadString() != "Draft")
+                return;
+
+            screen.Exporter.Run(EditCustom, IntBytes(5));
+            var fresh = EditFresh5(screen);
+            Assert.True(host.Loop.IsFaulted);
+            Assert.True(host.Loop.IsTurnRunning);
+            keptInTheRun = IsAliveAfterCollecting(fresh);
+        };
+
+        screen.ViewModel.Title.Set("Draft");
+        host.Dispatcher.RunPosted();
+
+        Assert.False(keptInTheRun);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
+    }
+
     [Theory]
     [InlineData(EditTitle)]
     [InlineData(EditTouchies)]
@@ -1203,6 +1235,14 @@ public sealed class ExporterEditTests
         return new WeakReference(screen.Exporter);
     }
 
+    // Edits the stream that makes a new editable each time it is read, and returns that editable, held by nothing.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference EditFresh5(Screen screen)
+    {
+        screen.Exporter.Run(EditFresh, IntBytes(5));
+        return screen.ViewModel.LastFresh!;
+    }
+
     private static bool IsAliveAfterCollecting(WeakReference reference)
     {
         GC.Collect();
@@ -1383,9 +1423,13 @@ public sealed class ExporterEditTests
                         FreshEdited?.Invoke();
                     },
                 };
+                LastFresh = new WeakReference(made);
                 return made;
             }
         }
+
+        /// <summary>The editable <see cref="Fresh"/> made last, which nothing holds once it is made.</summary>
+        public WeakReference? LastFresh { get; private set; }
 
         public int FreshMade { get; private set; }
 
