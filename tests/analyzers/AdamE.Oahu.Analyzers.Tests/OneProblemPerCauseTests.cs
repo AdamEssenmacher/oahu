@@ -39,11 +39,11 @@ public sealed class OneProblemPerCauseTests
         // What a declaration derives from or implements, and a union's own fields, which no field of a case reads.
         new("a union whose only type that derives from it is a class",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
-            "public abstract record Shape\n{\n    public sealed class End : Shape { }\n}", ["CS8865"], None, null),
+            "public abstract record Shape\n{\n    public sealed class End : Shape { }\n}", ["CS8865"], ["OAHU030 End"], null),
         new("a union whose only case that ends it is a class",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape\n{\n    public sealed record Next(Shape Child) : Shape;\n    public sealed class End : Shape { }\n}",
-            ["CS8865"], None, null),
+            ["CS8865"], ["OAHU030 End"], null),
         new("a keyed list's row implementing only an interface that does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
             "public sealed record Tag(string Key) : IMissing;", ["CS0246", "CS0311"], None, null),

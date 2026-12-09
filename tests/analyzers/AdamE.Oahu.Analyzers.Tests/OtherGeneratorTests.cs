@@ -178,6 +178,32 @@ public sealed class OtherGeneratorTests
                 Activator.CreateInstance(assembly.GetType("App.Shape+Helper", throwOnError: true)!, 7))!));
     }
 
+    // A nested class that derives from the union as Oahu's generator sees it is no case, and the union gets no exporter.
+    // Another generator may make the class derive from another type, and then the build has no error: the generator's
+    // OAHU900 says why, quoting OAHU030, so that the exporter is never withheld in silence. With no case, the analyzer,
+    // which sees the build, says the union has none.
+    [Theory]
+    [InlineData("public sealed record End(int N) : Shape;\n    ", "")]
+    [InlineData("", "OAHU030")]
+    public async Task A_nested_class_another_generator_makes_derive_from_another_type_is_said_to_leave_no_exporter(string @case, string analyzer)
+    {
+        var contract = "global using RootAlias = App.Shape;\n" + Usings + "namespace App;\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\n" +
+            "public abstract record Shape\n{\n    " + @case + "public sealed class Helper : RootAlias { }\n}";
+        var input = GeneratorCompilations.Create(contract);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes("namespace App;\npublic class RootAlias { }").AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
+        driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+
+        Assert.Empty(driver.GetRunResult().Results[0].GeneratedSources);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        Assert.Equal(analyzer.Length == 0 ? [] : [analyzer],
+            (await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(error => error.Id));
+        Assert.Contains(" Problem: OAHU030 on class App.Shape.Helper at ",
+            Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // The bytes the exporter's codec writes for a value of the type named, built from the arguments, read through the
     // compiled output as an app runs it.
     private static byte[] Written(Compilation output, string exporter, string writer, string type, params object[] arguments) =>

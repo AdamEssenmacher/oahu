@@ -142,13 +142,13 @@ internal sealed partial class ContractModelBuilder
 
         // A union whose only cases are generic has cases, each refused as generic. Only the cases that are read are
         // checked. Any other nested type that derives from the union is no record, so no case: its author meant a case,
-        // which is not known. It is the compiler's CS8865 where the contract's project declares it. Anywhere else, as in
-        // a referenced project that does not compile, the compiler reports nothing here, and a value of it would reach
-        // generated code that knows no case of it, so it is reported at the use, whatever other cases the union has.
-        // Either way the union is not known to have no case, and the graph takes the type for a case that ends the
-        // union, as it does a generic case.
+        // which is not known, and a value of it would reach generated code that knows no case of it. It is reported
+        // wherever it is, whatever other cases the union has: beside the compiler's CS8865 where the contract's project
+        // declares it, as another generator may make its base another type, and the generator then has only this to
+        // say why it writes no exporter. The union is not known to have no case, and the graph takes the type for a
+        // case that ends the union, as it does a generic case.
         var meant = ContractValues.MeantCases(union).ToArray();
-        foreach (var nested in meant.Where(nested => !LeaveToCompiler(nested)))
+        foreach (var nested in meant)
         {
             Problem(ContractRules.Unions, nested,
                 $"{nested.ToDisplayString()} derives from the union {union.Name} but is not a record, so it is no case. A " +
