@@ -685,8 +685,9 @@ public sealed class CultureReadCheckTests
     // How long the race tests wait for the reads they take. A read is recorded at once.
     private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
 
-    // How long the take test goes on past ReadWait for the takes it needs: a guard against a hang, not a speed the
-    // test needs. A shared runner has made fewer than a hundred a second, and a run stops once it has them.
+    // How long the take test may go on for the takes it needs, measured, as ReadWait is, from the start of the takes,
+    // so it ends 50 s past ReadWait: a guard against a hang, not a speed the test needs. A shared runner has made fewer
+    // than a hundred a second, and a run stops once it has them.
     private static readonly TimeSpan TakesHangGuard = TimeSpan.FromSeconds(60);
 
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Until
