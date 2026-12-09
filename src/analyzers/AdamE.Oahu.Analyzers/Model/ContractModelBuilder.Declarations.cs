@@ -390,14 +390,20 @@ internal sealed partial class ContractModelBuilder
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
         // itself is reported as that. The compiler may weigh any accessible constructor for that call, as one with an
         // optional parameter or params, so what each of those takes is read, whatever its arity. One the call could not
-        // bind is read too: which ones it could is the compiler's question, and it is not asked here.
+        // bind is read too: which ones it could is the compiler's question, and it is not asked here. The one exception
+        // is an exporter the generator writes, which the generator's compilation does not have yet and the analyzer's
+        // does: no value converts to an exporter, so a parameter of one, or of a type built from one, takes nothing the
+        // generated call passes, and decides nothing of which constructor it binds.
         if (!record.IsAbstract)
         {
             foreach (var constructor in record.InstanceConstructors.Where(constructor =>
                 _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
                 foreach (var input in constructor.Parameters)
-                    Meet(input.Type, input);
+                {
+                    foreach (var unfound in UnfoundIn(input.Type).Where(unfound => !IsExporter(unfound, input)))
+                        _unfound.Add(new Unfound(unfound, input, input));
+                }
             }
         }
 
@@ -735,4 +741,13 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
+
+    // Whether a type that cannot be found, written in the compilation's source, is the exporter the generator writes
+    // for one of the compilation's contracts: its name, in the contract's namespace, or written with none.
+    private bool IsExporter(ITypeSymbol type, ISymbol writer) =>
+        type is INamedTypeSymbol { TypeKind: TypeKind.Error, Arity: 0 } unfound && _values.Compiles(writer) &&
+        _values.Contracts(_cancellationToken).Any(contract =>
+            unfound.Name == Generation.NoExporter.Exporter(NativeName(contract.Name)) &&
+            (unfound.ContainingNamespace is null or { IsGlobalNamespace: true } ||
+                SymbolEqualityComparer.Default.Equals(unfound.ContainingNamespace, contract.ContainingNamespace)));
 }

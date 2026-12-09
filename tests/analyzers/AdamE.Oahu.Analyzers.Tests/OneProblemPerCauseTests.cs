@@ -726,6 +726,74 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
     }
 
+    // A record's constructor may take the exporter the generator writes for the contract, which the generator's
+    // compilation does not have yet. No value converts to an exporter, so such a constructor decides nothing of the
+    // generated call, at any arity: the generator writes the exporter, and the build has no error.
+    [Theory]
+    [InlineData("", "public Holder(ScreenExporter exporter, int n) : this(n) { }", "CS0246")]
+    [InlineData("", "public Holder(ScreenExporter exporter) : this(0) { }", "CS0246")]
+    [InlineData("", "public Holder(ScreenExporter[] exporters, long n) : this((int)n) { }", "CS0246")]
+    [InlineData("", "public Holder(ScreenExporter? exporter, string n) : this(0) { }", "CS0246")]
+    [InlineData("namespace App;\n", "public Holder(App.ScreenExporter exporter, int n) : this(n) { }", "CS0234")]
+    [InlineData("namespace App;\n", "public Holder(ScreenExporter exporter, int n) : this(n) { }", "CS0246")]
+    public async Task A_constructor_that_takes_the_exporter_the_generator_writes_leaves_an_exporter_that_compiles(string space, string overload, string error)
+    {
+        var compilation = Compile(Head + space + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
+            "public sealed record Holder(int N)\n{\n    " + overload + "\n}");
+
+        Assert.Equal([error], Errors(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Empty(Errors(run.Output));
+        Assert.Empty(await Diagnostics(run.Output));
+    }
+
+    // With another problem, the contract gets no exporter, and the constructor that takes it has the compiler's error,
+    // beside the problem, which the analyzer and the generator's error both give.
+    [Fact]
+    public async Task A_constructor_that_takes_the_exporter_beside_another_problem_has_the_compilers_error_and_the_problem()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen\n{\n    IOahuState<Holder> Value { get; }\n" +
+            "    IOahuState<float> Rate { get; }\n}\npublic sealed record Holder(int N)\n{\n" +
+            "    public Holder(ScreenExporter exporter, int n) : this(n) { }\n}");
+        var run = Generated.Run(compilation);
+
+        Assert.Empty(run.Files);
+        Assert.Contains(" The contract has 1 problem. Problem: OAHU019 on property IScreen.Rate at ",
+            Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(["CS0246"], Errors(run.Output));
+        Assert.Equal(["OAHU019 Rate"], await Diagnostics(run.Output));
+    }
+
+    // A type whose name only looks like an exporter's is a type that cannot be found: in source, the compiler's, and
+    // the generator's error names it, as for the contract's exporter's name in another namespace; in a referenced
+    // project, where the contract's exporter is not, OAHU045.
+    [Theory]
+    [InlineData("", "OtherExporter", "OtherExporter", "CS0246")]
+    [InlineData("namespace Other { public static class Marker { } }\nnamespace App {\n", "Other.ScreenExporter", "Other.ScreenExporter", "CS0234")]
+    public async Task A_constructor_that_takes_a_type_named_like_an_exporter_the_generator_does_not_write_is_a_type_that_cannot_be_found(
+        string space, string type, string shown, string error)
+    {
+        var compilation = Compile(Head + space + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
+            "public sealed record Holder(int N)\n{\n    public Holder(" + type + " exporter, int n) : this(n) { }\n}" +
+            (space.Length == 0 ? "" : "\n}"));
+        var run = Generated.Run(compilation);
+
+        Assert.Empty(run.Files);
+        Assert.Contains($" The contract uses {shown}, which could not be read ",
+            Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal([error], Errors(run.Output));
+        Assert.Empty(await Diagnostics(run.Output));
+
+        var referenced = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            Project("Holder", "public sealed record Holder(int N)\n{\n    public Holder(ScreenExporter exporter, int n) : this(n) { }\n}",
+                allowErrors: true));
+        Assert.Empty(Errors(referenced));
+        Assert.Equal(["OAHU045 Value"], await Diagnostics(referenced));
+        Assert.Empty(Generated.Run(referenced).Files);
+    }
+
     // Through a reference assembly, which has no private member, and through a project's compilation, which has them all.
     [Theory]
     [MemberData(nameof(NotReadThroughAReference))]
