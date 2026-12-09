@@ -219,9 +219,11 @@ internal sealed class ContractValues
             // An exporter's class hides a type or namespace of its full name, and so a type in it, in the generated
             // files, and a class here hides it as well. Every contract has its exporter here, one with a problem too:
             // whether a contract has one depends on the names read here, and this way the analyzer and the generator
-            // read them alike. The analyzer's compilation has the generated exporters already, and a class here merges
-            // with one, which the compiler reports in the probe's files alone.
-            var exporters = string.Concat(contracts.Select(contract =>
+            // read them alike. Where the project already declares the full name, there is none here: the analyzer's
+            // compilation has the generated exporter, and the name binds to it as to a class here; and a type or
+            // namespace of the project's own is the compiler's error in the generated file, which a class here, of
+            // another kind than a struct, a record or a namespace, would turn into two symbols of one name.
+            var exporters = string.Concat(contracts.Where(contract => !Declared(contract)).Select(contract =>
                 ContractModelBuilder.Namespace(contract) is { Length: > 0 } space
                     ? $"namespace {space} {{ class {Exporter(contract)} {{ }} }}\n"
                     : $"class {Exporter(contract)} {{ }}\n"));
@@ -276,6 +278,13 @@ internal sealed class ContractValues
 
         private static string Exporter(INamedTypeSymbol contract) =>
             NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name));
+
+        // Whether the project declares a namespace, or a type the generated file would see, with the full name of the
+        // contract's exporter. A contract's namespace is its assembly's, and holds the project's own members alone. A
+        // generic type's name has its arity, and a file-local type is seen in its own file alone.
+        private static bool Declared(INamedTypeSymbol contract) =>
+            contract.ContainingNamespace.GetMembers(Exporter(contract))
+                .Any(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false });
 
         // The assembly's type of the given one's namespaces, containing types and metadata name, which one assembly
         // declares once at most. The metadata name carries the arity, and a file-local type's is its own, though its

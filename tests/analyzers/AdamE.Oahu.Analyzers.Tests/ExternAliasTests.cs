@@ -653,6 +653,7 @@ public sealed class ExternAliasTests
             Assert.Empty(run.Files);
             Assert.DoesNotContain(run.Output.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS0426");
             Assert.Equal([ContractRules.QualifiedNames], analyzed.Select(diagnostic => diagnostic.Id));
+
             return;
         }
 
@@ -689,11 +690,14 @@ public sealed class ExternAliasTests
     }
 
     // An exporter is in its contract's namespace, a nested contract's too, and hides a name there alone. An interface
-    // that is no contract has no exporter, and hides nothing.
+    // that is no contract has no exporter, and hides nothing. A generic type or a file-local type of the project's with
+    // the exporter's name is not what the generated file sees by that name, and leaves the exporter to hide it.
     [Theory]
     [InlineData("namespace Other { [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "global::App.OtherExporter.Point")]
     [InlineData("namespace App { public interface IOther { } }", "global::App.OtherExporter.Point")]
     [InlineData("namespace App { public static class Outer { [OahuContract] public interface IOther { IOahuState<int> A { get; } } } }", "@Models::App.OtherExporter.Point")]
+    [InlineData("namespace App { public class OtherExporter<T> { } [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "@Models::App.OtherExporter.Point")]
+    [InlineData("namespace App { file class OtherExporter { } [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "@Models::App.OtherExporter.Point")]
     public void An_exporter_hides_a_name_in_its_contract_s_namespace_alone(string other, string named)
     {
         var compilation = Compilation(
