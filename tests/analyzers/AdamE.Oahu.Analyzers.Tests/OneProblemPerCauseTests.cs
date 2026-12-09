@@ -594,7 +594,8 @@ public sealed class OneProblemPerCauseTests
 
     // A linked module's union whose own fields hold the type is left out: the reading takes a record of the
     // compilation's assembly for one its source declares, so it finds none of the union's fields and reports the union
-    // before it meets the type. That gap of linked modules is not this rule's.
+    // before it meets the type. Linked modules are not supported, as the contract model's page says under Diagnostics,
+    // so that reading stays as it is.
     public static TheoryData<string> OverALinkedModule => new(Unreferenced.Select(row => row.What).Except(
     [
         "a union's own field, in a union with no case",
