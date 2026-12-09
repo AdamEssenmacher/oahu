@@ -48,7 +48,7 @@ A loop belongs to one thread, and a thread has at most one loop. In an app, the 
 
 Creating a second loop on a thread whose loop is not disposed throws. Disposing a loop frees its thread for another one, so a test can create a fresh loop and discard it.
 
-A loop is disposed on the thread that created it. Disposing drops the work still queued, and a turn that is running stops after the entry it is running. A dispose on another thread throws an `InvalidOperationException` and changes nothing: the loop is still its thread's loop, which can go on using it and dispose it.
+A loop is disposed on the thread that created it. Disposing drops the work still queued, and a turn that is running stops after the entry it is running. A dispose on another thread throws an `InvalidOperationException` and changes nothing: the loop is still its thread's loop, which can go on using it and dispose it. Disposing a loop that is already disposed does nothing, on any thread.
 
 What a loop holds belongs to its thread, and only that thread can drop it: its queue, posted work that waits for a run to end, what waits for a delivery to reach the screen, and what Oahu's own sources hold for the loop. A dispose drops it all there, and lets the loop go as the thread's loop, so that the thread keeps nothing of it: not its dispatcher and not its sinks. Nothing is added to a loop once its thread finds it ended: what the loop is given then, from a delivery to what waits for one to reach the screen, is dropped as it is given.
 

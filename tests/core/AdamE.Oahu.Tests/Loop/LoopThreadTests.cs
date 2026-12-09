@@ -147,9 +147,15 @@ public sealed class LoopThreadTests
 
         host.Dispose();
         Assert.Null(OahuLoop.ForCurrentThread);
-        Assert.IsType<InvalidOperationException>(OtherThread.Catch(host.Loop.Dispose));
+
+        // Once the loop is disposed, disposing it again does nothing, on any thread: there is nothing left to change.
+        Assert.Null(OtherThread.Catch(host.Loop.Dispose));
+        Assert.Null(OahuLoop.ForCurrentThread);
         using var next = new LoopHarness();
+        Assert.Null(OtherThread.Catch(host.Loop.Dispose));
+        host.Loop.Dispose();
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+        Assert.True(next.Loop.TakesWork);
         Assert.Empty(host.Sink.Faults);
     }
 }

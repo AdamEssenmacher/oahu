@@ -410,14 +410,19 @@ public sealed class OahuLoop : IDisposable
     /// a screen, its exporter does when it is disposed.
     /// </para>
     /// <para>
-    /// Disposing a loop again does nothing.
+    /// Disposing a loop again does nothing, on any thread.
     /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// The caller is not on the loop's thread. Nothing is disposed, and the loop is as it was.
+    /// The caller is not on the loop's thread, and the loop is not disposed. Nothing is disposed, and the loop is as it
+    /// was.
     /// </exception>
     public void Dispose()
     {
+        // A loop already disposed has nothing left to change, so disposing it again returns wherever it is called.
+        if (Is(Disposed))
+            return;
+
         // Before anything changes: on another thread the loop is left as it was, for its own thread to use and dispose.
         if (!_dispatcher.IsOnThread)
         {

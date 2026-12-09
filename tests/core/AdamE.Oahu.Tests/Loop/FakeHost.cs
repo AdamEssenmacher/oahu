@@ -316,7 +316,8 @@ internal sealed class CountingEntry : IOahuLoopEntry
 
 /// <summary>
 /// A loop made on a thread of its own, which first runs what the test gives it there, and is disposed on that thread
-/// when this is: only the thread that made a loop disposes it.
+/// when this is: only the thread that made a loop disposes it. What that thread throws, as it makes the loop, runs what
+/// it was given, or disposes the loop, is thrown on the test's thread, never left to end the test process.
 /// </summary>
 internal sealed class LoopElsewhere : IDisposable
 {
@@ -325,24 +326,44 @@ internal sealed class LoopElsewhere : IDisposable
     private readonly Thread _thread;
     private LoopHarness? _harness;
     private ExceptionDispatchInfo? _thrown;
+    private ExceptionDispatchInfo? _thrownAtTheEnd;
 
     public LoopElsewhere(Action first)
+        : this(static () => new LoopHarness(), first)
+    {
+    }
+
+    /// <summary>Makes the loop with <paramref name="create"/>, for a test of this class to fail there.</summary>
+    internal LoopElsewhere(Func<LoopHarness> create, Action first)
     {
         _thread = new Thread(() =>
         {
-            _harness = new LoopHarness();
             try
             {
+                _harness = create();
                 first();
             }
             catch (Exception exception)
             {
                 _thrown = ExceptionDispatchInfo.Capture(exception);
             }
+            finally
+            {
+                _ready.Set();
+            }
 
-            _ready.Set();
+            if (_harness is null)
+                return;
+
             _done.Wait();
-            _harness.Dispose();
+            try
+            {
+                _harness.Dispose();
+            }
+            catch (Exception exception)
+            {
+                _thrownAtTheEnd = ExceptionDispatchInfo.Capture(exception);
+            }
         })
         {
             // So that a test that never disposes this, such as a cancelled one, does not keep the process alive.
@@ -352,7 +373,9 @@ internal sealed class LoopElsewhere : IDisposable
         _ready.Wait();
         if (_thrown is { } thrown)
         {
-            Dispose();
+            // The loop is ended on its thread first, and what the test gave it is what fails the test.
+            _done.Set();
+            _thread.Join();
             thrown.Throw();
         }
     }
@@ -363,6 +386,9 @@ internal sealed class LoopElsewhere : IDisposable
     {
         _done.Set();
         _thread.Join();
+        var thrown = _thrownAtTheEnd;
+        _thrownAtTheEnd = null;
+        thrown?.Throw();
     }
 }
 

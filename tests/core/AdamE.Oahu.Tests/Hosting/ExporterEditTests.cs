@@ -182,11 +182,14 @@ public sealed class ExporterEditTests
     }
 
     // An edit made inside an outer native call, as one exporter's call into another's is, that ends the loop: the edit
-    // disposes it, which lets it go as the thread's loop, or faults it. The loop takes no check, so it does not keep the
-    // exporter while the outer call is still in progress.
+    // disposes it, which lets it go as the thread's loop, or faults it, or a worker stops or faults it during a second
+    // edit, after the first registered the exporter's check. The loop takes no check, and the loop's thread drops the
+    // one it has when the edit returns, so the loop does not keep the exporter while the outer call is in progress.
     [Theory]
     [InlineData("the edit disposes the loop")]
     [InlineData("the edit faults the loop")]
+    [InlineData("a worker stops the loop during a second edit")]
+    [InlineData("a worker faults the loop during a second edit")]
     public void An_edit_inside_an_outer_native_call_that_ends_the_loop_keeps_nothing_of_the_exporter(string ends)
     {
         using var host = new LoopHarness();
@@ -199,7 +202,7 @@ public sealed class ExporterEditTests
         Assert.False(kept);
         Assert.Equal("The edit failed.", Assert.Single(host.Failures.Failures).Message);
         Assert.Equal(0, host.Dispatcher.PostedCount);
-        Assert.Equal(ends == "the edit faults the loop" ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
+        Assert.Equal(ends.Contains("faults", StringComparison.Ordinal) ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
     }
 
     [Fact]
@@ -1174,17 +1177,27 @@ public sealed class ExporterEditTests
         Never,
     }
 
-    /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
     // Not inlined, so that nothing on the test's stack refers to the screen once it returns.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static WeakReference EditThatEnds(LoopHarness host, string ends)
     {
         var screen = new Screen();
         screen.ViewModel.Custom.Delivers = Delivery.Never;
+        if (ends.EndsWith("a second edit", StringComparison.Ordinal))
+        {
+            // The first edit registers the exporter's check while the loop still takes work.
+            screen.Exporter.Run(EditCustom, IntBytes(4));
+            Assert.True(host.Loop.TakesWork);
+        }
+
         screen.ViewModel.Custom.ThrowsAfter = new InvalidOperationException("The edit failed.");
-        screen.ViewModel.Custom.Edited = ends == "the edit faults the loop"
-            ? () => host.Loop.RaiseFault(new InvalidOperationException("A fault."))
-            : host.Loop.Dispose;
+        screen.ViewModel.Custom.Edited = ends switch
+        {
+            "the edit disposes the loop" => host.Loop.Dispose,
+            "the edit faults the loop" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
+            "a worker stops the loop during a second edit" => host.StopOnAWorker,
+            _ => () => OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault."))),
+        };
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
         return new WeakReference(screen.Exporter);
@@ -1198,6 +1211,7 @@ public sealed class ExporterEditTests
         return reference.IsAlive;
     }
 
+    /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
     private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
     {
         private readonly List<IObserver<T>> _observers = [];

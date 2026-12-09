@@ -54,9 +54,10 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>How long a run may last. Ten seconds unless set.</summary>
     /// <remarks>
-    /// The deadline is checked between pieces of work and while waiting. One delivery turn is one piece. If another
-    /// thread has disposed the test loop by the time of the check, the run throws an <see cref="ObjectDisposedException"/>.
-    /// Otherwise, at the deadline it throws the loop's first fault if one was recorded, or a <see cref="TimeoutException"/>.
+    /// The deadline is checked between pieces of work and while waiting. One delivery turn is one piece. At the deadline
+    /// the run throws an <see cref="OahuFaultException"/> for the loop's first fault if one was recorded, or a
+    /// <see cref="TimeoutException"/> otherwise. Either ends the test loop and disposes its loop on the test loop's
+    /// thread.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">The value is zero or negative.</exception>
     public TimeSpan RunTimeout
