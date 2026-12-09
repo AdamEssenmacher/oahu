@@ -32,7 +32,7 @@ namespace AdamE.Oahu;
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
 /// returns, as one batch: a <see cref="ListOp{T}.Clear"/>, then an <see cref="ListOp{T}.Insert"/> of each row of
 /// <see cref="Items"/>, in order, at indexes 0, 1, 2 and on. The batch for an empty list is one
-/// <see cref="ListOp{T}.Clear"/>. If the running turn has used all 1,000,000 observer deliveries or exceeded its
+/// <see cref="ListOp{T}.Clear"/>. If the loop has faulted during the running turn, or that turn has used all 1,000,000 observer deliveries or exceeded its
 /// keyed-list operation limit, <see cref="KeyedListSource{T}"/> returns a subscription and skips that replay
 /// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>

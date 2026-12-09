@@ -8,6 +8,41 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class DeliveryTurnTests
 {
+    [Fact]
+    public void A_worker_fault_after_reserving_a_batch_skips_notification_and_replay_until_the_turn_ends()
+    {
+        using var host = new LoopHarness();
+        var rows = new KeyedListSource<Row>();
+        var state = new StateSource<int>(7);
+        var batch = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var rowReplay = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var stateReplay = new RecordingObserver<int>();
+        rows.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<Row>>>()).Dispose();
+        state.Subscribe(new RecordingObserver<int>()).Dispose();
+        var reserved = false;
+
+        host.Loop.Post(() =>
+        {
+            // Keyed-list replay and queued delivery both build a batch between these two calls.
+            reserved = host.Loop.TryBeginObserverDelivery();
+            OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Worker fault")));
+            host.Loop.NotifyObserver<IReadOnlyList<ListOp<Row>>>(batch, [new ListOp<Row>.Clear()]);
+            rows.Subscribe(rowReplay).Dispose();
+            state.Subscribe(stateReplay).Dispose();
+        });
+        host.Dispatcher.RunPosted();
+
+        Assert.True(reserved);
+        Assert.Empty(batch.Values);
+        Assert.Empty(rowReplay.Values);
+        Assert.Empty(stateReplay.Values);
+        rows.Subscribe(rowReplay).Dispose();
+        state.Subscribe(stateReplay).Dispose();
+        Assert.IsType<ListOp<Row>.Clear>(Assert.Single(Assert.Single(rowReplay.Values)));
+        Assert.Equal([7], stateReplay.Values);
+        Assert.Single(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]

@@ -1353,6 +1353,28 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_worker_fault_during_the_derived_read_skips_the_observers_comparison()
+    {
+        using var host = new LoopHarness();
+        var source = new HandWrittenState<int>(0);
+        var fault = new InvalidOperationException("Worker fault");
+        var graph = OahuState.Derive(source, value =>
+        {
+            if (value == 1)
+                OtherThread.Run(() => host.Loop.RaiseFault(fault));
+            return new Touchy(value, Throws: true);
+        });
+        var observer = new RecordingObserver<Touchy>();
+        using var subscription = graph.Subscribe(observer);
+
+        source.SetAndDeliver(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, Assert.Single(observer.Values).Number);
+    }
+
+    [Fact]
     public void A_queued_derived_delivery_is_dropped_after_an_earlier_entry_faults()
     {
         using var host = new LoopHarness();

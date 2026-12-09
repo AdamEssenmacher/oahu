@@ -18,7 +18,7 @@ namespace AdamE.Oahu;
 /// <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
-/// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the running turn has used all its
+/// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the loop has faulted during the running turn, or the turn has used all its
 /// observer deliveries or exceeded its keyed-list operation limit. The replay is one batch with a
 /// <see cref="ListOp{T}.Clear"/> followed by a <see cref="ListOp{T}.Insert"/> for each row.
 /// After that, an observer receives every operation applied since its
@@ -329,7 +329,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// </summary>
     /// <remarks>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a batch has bound it
-    /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has
+    /// already. The call replays one clear followed by an insert for each current row before it returns. If the loop has faulted during this turn, or has
     /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
     /// returns the subscription without invoking the observer or scheduling a later replay. A new subscription
     /// after the turn replays the current rows.
@@ -391,7 +391,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     void IOahuLoopEntry.Drop()
     {
         _queued = false;
-        // A later entry can be dropped from inside the current callback. Its remaining observers still get their batch.
+        // A later entry can be dropped from inside the current callback. Run owns the active batch until it finishes or observes a fault.
         if (!_delivering)
             ClearPending();
     }

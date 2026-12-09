@@ -15,7 +15,7 @@ namespace AdamE.Oahu;
 /// <see cref="Current"/> keeps the value it had.
 /// </para>
 /// <para>
-/// <b>Delivery.</b> <see cref="Subscribe"/> replays the current value immediately unless the running turn has
+/// <b>Delivery.</b> <see cref="Subscribe"/> replays the current value immediately unless the loop has faulted during the running turn, or the turn has
 /// used all its observer deliveries or exceeded its keyed-list operation limit. After that an observer receives a
 /// value only in a delivery turn, and only when it differs from the last value it received. The source delivers
 /// the value current when its delivery starts.
@@ -53,7 +53,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>A source follows its loop.</b> Once its loop has stopped, faulted or been disposed, <see cref="Set"/> still
 /// changes <see cref="Current"/>, and the loop runs no further delivery turn. A new subscription outside a turn still
-/// replays the current value. A delivery already running can continue until the turn exceeds a delivery limit.
+/// replays the current value. A turn already running stops delivering to observers when the loop faults.
 /// On another thread, a set, a subscribe or disposing a subscription is still a fault. A source bound to a disposed
 /// loop stays bound to it, even when its thread has a new loop.
 /// </para>
@@ -216,7 +216,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// <para>
     /// The first subscribe on a thread that has a loop binds the source to that loop, unless a change has bound it
     /// already. The observer never receives <see cref="IObserver{T}.OnCompleted"/> or
-    /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has
+    /// <see cref="IObserver{T}.OnError"/>. The call replays the current value before it returns. If the loop has faulted during this turn, or has
     /// used all 1,000,000 observer deliveries or exceeded its keyed-list operation limit in this turn, the call
     /// returns the subscription without invoking the observer or scheduling a later replay. If this source is
     /// already delivering, the new observer is excluded from that delivery's remaining callbacks.

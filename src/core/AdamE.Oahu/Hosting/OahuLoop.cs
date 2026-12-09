@@ -342,6 +342,10 @@ public sealed class OahuLoop : IDisposable
     // deliveries follow the turn's usual rules. Nothing an observer throws goes out through this.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
+        // A worker can fault the loop while the caller builds a keyed-list batch after reserving delivery.
+        if (_turnRunning && ObserverDeliveryStopped)
+            return;
+
         // A replay callback reached by posted work, or inside a native call, spends the same allowance as the drain
         // that follows it.
         var previous = _countKeyedListOperations;
@@ -550,7 +554,7 @@ public sealed class OahuLoop : IDisposable
     /// empty and does nothing.
     /// </summary>
     /// <remarks>
-    /// Inside a running turn it does nothing: the running turn goes on until the queue is empty. On a loop that is
+    /// Inside a running turn it does nothing: the running turn continues until its queue is empty or the loop ends. On a loop that is
     /// disposed, stopped or faulted it runs nothing. It never runs posted work.
     /// </remarks>
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>

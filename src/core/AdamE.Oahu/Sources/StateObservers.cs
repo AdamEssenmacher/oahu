@@ -67,13 +67,12 @@ internal sealed class StateObservers<T>(
         {
             for (var i = 0; i < count; i++)
             {
+                // Computing the value or delivering it to an earlier observer can fault this turn.
+                if (loop.IsTurnRunning && loop.ObserverDeliveryStopped)
+                    return;
                 var subscription = _subscriptions[i];
                 if (subscription.Observer is not null)
-                {
                     DeliverIfDifferent(loop, subscription, value);
-                    if (loop.ObserverDeliveryStopped)
-                        return;
-                }
             }
         }
         finally
@@ -87,9 +86,7 @@ internal sealed class StateObservers<T>(
         }
     }
 
-    // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
-    // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
-    // one.
+    // A throwing comparison faults the loop before this value reaches the observer.
     private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, T value)
     {
         try
