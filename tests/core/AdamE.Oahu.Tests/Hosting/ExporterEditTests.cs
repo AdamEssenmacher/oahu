@@ -138,6 +138,52 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_rejected_hash_read_keeps_the_exporter_guarded_until_its_queued_observers_finish(bool getterThrows)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var stale = new RecordingSink();
+        var changed = new StateSource<bool>(false);
+        var observer = new RecordingObserver<bool>(then: value =>
+        {
+            if (value)
+            {
+                screen.Exporter.Connect(stale);
+                screen.Exporter.Subscribe(Title);
+            }
+        });
+        using var subscription = changed.Subscribe(observer);
+        var unreadable = new FormatException();
+        var rejected = new TestScreenProvider(() =>
+        {
+            changed.Set(true);
+            return getterThrows ? throw unreadable : screen.Exporter.ContractHash ^ (1UL << 63);
+        }, _ => throw new NotSupportedException());
+
+        var error = Record.Exception(() => screen.Exporter.CreateScreen(rejected));
+
+        if (getterThrows)
+            Assert.Same(unreadable, error);
+        else
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal([false, true], observer.Values);
+        Assert.Empty(stale.Messages);
+
+        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            return screen.Sink;
+        });
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Empty(stale.Messages);
+        AssertNothingWentWrong(host);
+    }
+
+    [Theory]
     [InlineData("refused", "Plan")]
     [InlineData("landing back on the value held", "Plan  ")]
     public void An_edit_that_settles_on_the_value_held_sends_nothing(string what, string proposed)

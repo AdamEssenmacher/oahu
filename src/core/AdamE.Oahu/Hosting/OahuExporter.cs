@@ -131,7 +131,8 @@ public abstract class OahuExporter : IDisposable
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
     /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
-    /// The host can retry after this refusal. Once creation begins, the host owns cleanup even if creation throws.
+    /// A failed hash check keeps the exporter guarded through its delivery turn. Once the host catches the error,
+    /// it can retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks its edits before returning.
     /// </remarks>
     /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
@@ -153,53 +154,57 @@ public abstract class OahuExporter : IDisposable
         ArgumentNullException.ThrowIfNull(provider);
 
         var outermost = _loop.EnterNativeCall();
+        var releaseAfterExit = false;
         try
         {
-            CheckScreenAvailable();
+            CheckScreenLifetime();
             if (_screenCreation != ScreenCreation.Available)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
+            if (_sink is not null)
+                throw new InvalidOperationException("This exporter already has a screen's sink.");
 
             _screenCreation = ScreenCreation.ReadingHash;
-            try
+            releaseAfterExit = true;
+            var providerHash = provider.ContractHash;
+            if (providerHash != ContractHash)
             {
-                var providerHash = provider.ContractHash;
-                if (providerHash != ContractHash)
-                {
-                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
-                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
-                }
-
-                if (_screenCreation == ScreenCreation.CalledDuringHashRead)
-                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
-
-                // Reading the provider's hash can run host code, including a close.
-                CheckScreenAvailable();
+                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                    $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
             }
-            catch
-            {
-                // Creation has not started, so the host can try another provider.
-                _screenCreation = ScreenCreation.Available;
-                throw;
-            }
+
+            if (_screenCreation == ScreenCreation.CalledDuringHashRead)
+                throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+
+            // Reading the provider's hash can run host code, including a close.
+            CheckScreenLifetime();
 
             // Once handed the exporter, even a provider that throws can have installed a sink or retained a port.
             _screenCreation = ScreenCreation.Claimed;
+            releaseAfterExit = false;
             return provider.CreateScreen(this)
                 ?? throw new InvalidOperationException("The screen provider returned a null handle.");
         }
         finally
         {
-            _loop.ExitNativeCall(outermost);
+            try
+            {
+                _loop.ExitNativeCall(outermost);
+            }
+            finally
+            {
+                // The drain can call observers. Keep the failed attempt guarded until they have returned.
+                // Only the call that started the hash read can release it for the host to retry.
+                if (releaseAfterExit)
+                    _screenCreation = ScreenCreation.Available;
+            }
         }
     }
 
-    private void CheckScreenAvailable()
+    private void CheckScreenLifetime()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (!_loop.TakesWork)
             throw new InvalidOperationException("A screen cannot be created after the exporter's loop has ended.");
-        if (_sink is not null)
-            throw new InvalidOperationException("This exporter already has a screen's sink.");
     }
 
     /// <summary>Gives the exporter its screen's sink. Called once, before any stream is subscribed.</summary>

@@ -25,6 +25,24 @@ public sealed class ScreenCreationTests
     }
 
     [Fact]
+    public void A_second_creation_reports_the_claimed_screen_after_its_provider_attaches_a_sink()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var first = new TestScreenProvider(() => 1, actual =>
+        {
+            var sink = new Sink();
+            actual.Connect(sink);
+            return sink;
+        });
+        exporter.CreateScreen(first);
+
+        var error = Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
+
+        Assert.Equal("This exporter is already in use for a screen.", error.Message);
+    }
+
+    [Fact]
     public void A_low_bit_mismatch_names_both_hashes_in_vector_format_under_any_culture()
     {
         using var host = new LoopHarness();
@@ -127,7 +145,8 @@ public sealed class ScreenCreationTests
         using var unconnected = new Exporter(1);
         connected.Connect(new Sink());
 
-        Assert.Throws<InvalidOperationException>(() => connected.CreateScreen(UnusedProvider));
+        var error = Assert.Throws<InvalidOperationException>(() => connected.CreateScreen(UnusedProvider));
+        Assert.Equal("This exporter already has a screen's sink.", error.Message);
         host.Loop.Dispose();
         Assert.Throws<InvalidOperationException>(() => unconnected.CreateScreen(UnusedProvider));
     }
