@@ -46,8 +46,9 @@ namespace AdamE.Oahu;
 /// retain the thread rules of their own getters.
 /// </para>
 /// <para>
-/// A <see cref="StateSource{T}"/> binds on its first subscription or change on a thread with a loop. Before binding,
-/// it accepts a change on a thread with no loop. After binding, changing it on another thread is a fault.
+/// Once a state's source binds to a loop, changing its value on another thread is a fault. This rule applies
+/// to custom implementations too. <see cref="StateSource{T}"/> binds on its first subscription or change on a
+/// thread with a loop. Before binding, it accepts a change on a thread with no loop.
 /// </para>
 /// <para>
 /// An exception thrown by an observer is a fault. <see cref="StateSource{T}"/> gives the details for Oahu's own state.
