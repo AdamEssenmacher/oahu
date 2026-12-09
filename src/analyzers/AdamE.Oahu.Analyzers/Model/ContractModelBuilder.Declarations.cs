@@ -390,17 +390,14 @@ internal sealed partial class ContractModelBuilder
 
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. The compiler may weigh any accessible constructor for that call, as one with an
-        // optional parameter or params, so what each of those takes is read, whatever its arity. One the call could not
-        // bind is read too: which ones it could is the compiler's question, and it is not asked here. A constructor the
-        // project declares is not read: a type its parameter names that cannot be found is the compiler's error there,
-        // and the call binds as if the constructor were not there; one another generator writes, or the exporter this
-        // one writes, is found in the compilation the call is built in. A constructor of a referenced assembly or
-        // project can take a type of an assembly the project does not reference, which the compiler reports at the
-        // generated call alone.
+        // itself is reported as that. What a referenced record's other constructors take is not read: which of them
+        // the exporter needs is a question of its own. A constructor the project declares is not read either: a type its
+        // parameter names that cannot be found is the compiler's error there. A module linked into the contract's
+        // assembly is the assembly's but was compiled on its own, and its record shows no fields here, so what its
+        // constructors take is read: a type one of them names that cannot be found is then the reason given.
         if (!record.IsAbstract)
         {
-            foreach (var constructor in record.InstanceConstructors.Where(constructor =>
+            foreach (var constructor in record.InstanceConstructors.Where(constructor => _values.Declares(constructor) &&
                 !_values.Compiles(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
                 foreach (var input in constructor.Parameters)

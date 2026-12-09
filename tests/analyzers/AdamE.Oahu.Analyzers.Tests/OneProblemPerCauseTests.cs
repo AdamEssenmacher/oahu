@@ -580,9 +580,26 @@ public sealed class OneProblemPerCauseTests
 
     public static TheoryData<string> OverCompiledTypes => new(Rows.Where(row => row.Compiled is not null).Select(row => row.What));
 
-    public static TheoryData<string> OverAnUnreferencedAssembly => new(Unreferenced.Select(row => row.What));
+    public static TheoryData<string> OverAnUnreferencedAssembly =>
+        new(Unreferenced.Select(row => row.What).Where(what => !ReferencedConstructors.Any(row => row.What == what)));
 
-    public static TheoryData<string> OverAnUnreferencedProject => new(Unreferenced.Select(row => row.What));
+    public static TheoryData<string> OverAnUnreferencedProject =>
+        new(Unreferenced.Select(row => row.What).Where(what => !ReferencedConstructors.Any(row => row.What == what)));
+
+    // What a referenced record's constructors take is not read, beyond its fields: which constructors the exporter
+    // needs is a question of its own. The exporter is the one written without that reading. Where the call that builds
+    // the record could bind a constructor that takes Detail, as one with an optional parameter, the compiler reports
+    // that call in the exporter, CS0012, as it did before the reading. One of the same arity whose parameter's type
+    // cannot be found leaves the call to the other.
+    private static readonly (string What, string[] Output)[] ReferencedConstructors =
+    [
+        ("a constructor's parameter", []),
+        ("a constructor's parameter, beside one that is optional", ["CS0012"]),
+        ("a parameter of a constructor of another arity, which the call that builds the record does not bind", []),
+    ];
+
+    public static TheoryData<string, bool> OverReferencedConstructors =>
+        new(ReferencedConstructors.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
 
     // A linked module's union whose own fields hold the type is left out: the reading takes a record of the
     // compilation's assembly for one its source declares, so it finds none of the union's fields and reports the union
@@ -864,18 +881,38 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
-    // A constructor of a referenced project is read: one that takes a type the project cannot find, though its name is
-    // the contract's exporter's, is OAHU045, and the contract gets no exporter.
+    [Theory]
+    [MemberData(nameof(OverReferencedConstructors))]
+    public async Task A_constructor_of_a_referenced_record_is_not_read_and_the_exporter_is_as_before(string what, bool compiled)
+    {
+        var (_, contract, types, _) = Unreferenced.Single(row => row.What == what);
+        var holder = compiled
+            ? Library("Holder", types, Library("Detail", DetailTypes))
+            : Project("Holder", types, Project("Detail", DetailTypes));
+        var compilation = Compile(Head + contract, holder);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Equal(ReferencedConstructors.Single(row => row.What == what).Output, Errors(run.Output));
+    }
+
+    // A constructor of a referenced project that takes a type the project cannot find, though its name is the contract's
+    // exporter's, is not read: the call that builds the record does not bind it, and the exporter compiles.
     [Fact]
-    public async Task A_constructor_of_a_referenced_project_that_takes_a_type_it_cannot_find_is_OAHU045()
+    public async Task A_constructor_of_a_referenced_project_that_takes_a_type_it_cannot_find_leaves_the_exporter()
     {
         var referenced = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             Project("Holder", "public sealed record Holder(int N)\n{\n    public Holder(ScreenExporter exporter, int n) : this(n) { }\n}",
                 allowErrors: true));
 
         Assert.Empty(Errors(referenced));
-        Assert.Equal(["OAHU045 Value"], await Diagnostics(referenced));
-        Assert.Empty(Generated.Run(referenced).Files);
+        Assert.Empty(await Diagnostics(referenced));
+        var run = Generated.Run(referenced);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Empty(Errors(run.Output));
     }
 
     // Through a reference assembly, which has no private member, and through a project's compilation, which has them all.
