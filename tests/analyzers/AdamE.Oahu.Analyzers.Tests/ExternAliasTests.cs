@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -35,6 +36,12 @@ public sealed class ExternAliasTests
 
         public sealed record Row(string Key, string Text) : AdamE.Oahu.IOahuKeyed;
         """;
+
+    private const string TypeOfExporterName = "namespace App;\npublic class ScreenExporter { public sealed record Point(int X, int Y); }";
+
+    private const string NamespaceOfExporterName = "namespace App.ScreenExporter;\npublic sealed record Point(int X, int Y);";
+
+    private const string TypeOfOtherExporterName = "namespace App;\npublic class OtherExporter { public sealed record Point(int X, int Y); }";
 
     // Every kind of value from the aliased assembly: a record, a union and its cases, an enum, a nested record and a
     // keyed list's row, sent and taken. The alias is declared once, inside the exporter's namespace and before its
@@ -74,6 +81,7 @@ public sealed class ExternAliasTests
 
         var text = Assert.Single(run.Files).Text;
         Assert.Equal(1, Count(text, "extern alias @Models;"));
+        Assert.Contains("    extern alias @Models;\n\n    /// <summary>", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.True(text.IndexOf("namespace App", StringComparison.Ordinal) < text.IndexOf("extern alias @Models;", StringComparison.Ordinal));
         Assert.True(text.IndexOf("extern alias @Models;", StringComparison.Ordinal) < text.IndexOf("class ScreenExporter", StringComparison.Ordinal));
         Assert.DoesNotContain("global::Lib.", text, StringComparison.Ordinal);
@@ -272,7 +280,7 @@ public sealed class ExternAliasTests
         var point = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
             .Single(assembly => assembly.Name == "First").GetTypeByMetadataName("Lib.Point")!;
 
-        Assert.Equal("@zeta::Lib.Point", ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
+        Assert.Equal("@zeta::Lib.Point", ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false, TestContext.Current.CancellationToken));
     }
 
     // A global using alias named like an extern alias does not hide the extern alias the file declares in its namespace.
@@ -433,14 +441,17 @@ public sealed class ExternAliasTests
         Assert.DoesNotContain(problems, problem => problem.Rule == ContractRules.QualifiedNames);
     }
 
-    // A compilation with no source of its own binds a name with the default parse options.
+    // A compilation with no source of its own binds a name with the default parse options. It has no type to read for
+    // contracts, and a cancelled build of the probe is still stopped, and leaves nothing.
     [Fact]
     public void A_compilation_with_no_source_binds_a_name()
     {
         var compilation = GeneratorCompilations.Create([]).AddReferences(Library("Lib", Values, "Models"));
         var values = ContractValues.Create(compilation)!;
+        var point = Assert.Single(compilation.GetTypesByMetadataName("Lib.Point"));
 
-        Assert.Equal("@Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false));
+        Assert.ThrowsAny<OperationCanceledException>(() => values.QualifiedName(point, atFileScope: false, new CancellationToken(canceled: true)));
+        Assert.Equal("@Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false, TestContext.Current.CancellationToken));
     }
 
     // A library built against an earlier build of the project's own assembly: the compiler binds the library's
@@ -478,7 +489,7 @@ public sealed class ExternAliasTests
         var point = (INamedTypeSymbol)line.GetMembers("A").OfType<IPropertySymbol>().Single().Type;
 
         Assert.Equal("Missing", point.ContainingAssembly.Name);
-        Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false));
+        Assert.Null(ContractValues.Create(compilation)!.QualifiedName(point, atFileScope: false, TestContext.Current.CancellationToken));
     }
 
     // Two assemblies referenced by one alias, each with a value the contract uses: the probe declares the alias once,
@@ -517,8 +528,8 @@ public sealed class ExternAliasTests
             .Single(assembly => assembly.Name == "Lib").GetTypeByMetadataName("Lib.Point")!;
         var values = ContractValues.Create(compilation)!;
 
-        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: false));
-        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: true));
+        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: false, TestContext.Current.CancellationToken));
+        Assert.Equal("@" + alias + "::Lib.Point", values.QualifiedName(point, atFileScope: true, TestContext.Current.CancellationToken));
     }
 
     // A file-local type of one file with the name in source of a type the contract uses, from another file, in either
@@ -579,7 +590,7 @@ public sealed class ExternAliasTests
             .Single(assembly => assembly.Name == "First");
         var values = ContractValues.Create(compilation)!;
 
-        Assert.Equal(named, values.QualifiedName(first.GetTypeByMetadataName("Lib.Point")!, atFileScope: false) ?? "");
+        Assert.Equal(named, values.QualifiedName(first.GetTypeByMetadataName("Lib.Point")!, atFileScope: false, TestContext.Current.CancellationToken) ?? "");
     }
 
     // A type Lib of one assembly beside the namespace Lib of another: global::Lib reaches both, which the compiler
@@ -613,6 +624,211 @@ public sealed class ExternAliasTests
         Assert.Empty(problems);
         Assert.Equal(named, model!.Types.Single(type => type.Name == "Point").QualifiedName);
         Generated.Run(compilation).AssertCompilesClean();
+    }
+
+    // An exporter's class hides a type or namespace of its full name in the generated files, and so the types in it:
+    // there global::App.ScreenExporter.Point is the exporter's, which has no Point. A library's type there is named from
+    // another alias of its reference, @global last, and with none it has no name: a problem, not a file that fails. A
+    // library's namespace of that name is hidden as well, as the compiler takes the project's class over it (CS0437).
+    [Theory]
+    [InlineData(TypeOfExporterName, "global,Models", "@Models::App.ScreenExporter.Point")]
+    [InlineData(TypeOfExporterName, "global", "@global::App.ScreenExporter.Point")]
+    [InlineData(TypeOfExporterName, "", "")]
+    [InlineData(NamespaceOfExporterName, "global,Models", "@Models::App.ScreenExporter.Point")]
+    [InlineData(NamespaceOfExporterName, "", "")]
+    public async Task A_type_in_an_exporter_s_name_is_named_from_another_alias(string library, string aliases, string named)
+    {
+        var alias = named.Length == 0 ? "" : named.Substring(0, named.IndexOf("::", StringComparison.Ordinal));
+        var compilation = Compilation(
+            (alias.Length == 0 ? "" : $"extern alias {alias};\n") +
+            $"USINGS\nnamespace App;\n[OahuContract] public interface IScreen {{ IOahuState<{(alias.Length == 0 ? "" : alias + "::App.")}ScreenExporter.Point> At {{ get; }} }}",
+            [Library("Lib", library, Split(aliases))]);
+
+        var (model, problems, _) = Build(compilation);
+        var run = Generated.Run(compilation);
+        var analyzed = await run.Output.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        if (named.Length == 0)
+        {
+            Assert.Null(model);
+            Assert.Equal([(ContractRules.QualifiedNames, "App.ScreenExporter.Point")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+            Assert.Contains("a generated exporter's included", problems[0].Message, StringComparison.Ordinal);
+            Assert.Empty(run.Files);
+            Assert.DoesNotContain(run.Output.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS0426");
+            Assert.Equal([ContractRules.QualifiedNames], analyzed.Select(diagnostic => diagnostic.Id));
+
+            // The project that follows the message: the reference has the alias, and the contract's source names the
+            // type from it. The exporter is generated, and both compile.
+            const string edit = "extern alias Models; and Models::App.ScreenExporter.Point";
+            Assert.Contains(edit, problems[0].Message, StringComparison.Ordinal);
+            var guided = Compilation(
+                "extern alias Models;\nUSINGS\nnamespace App;\n[OahuContract] public interface IScreen { IOahuState<Models::App.ScreenExporter.Point> At { get; } }",
+                [Library("Lib", library, "global", "Models")]);
+            var (guidedRun, guidedModel) = Generate(guided);
+            Assert.Equal("@Models::App.ScreenExporter.Point", Assert.Single(guidedModel.Types).QualifiedName);
+            guidedRun.AssertCompilesClean();
+            return;
+        }
+
+        Assert.Empty(problems);
+        Assert.Equal(named, Assert.Single(model!.Types).QualifiedName);
+        Assert.Equal([alias], model.ExternAliases);
+        run.AssertCompilesClean();
+
+        // The analyzer reads the compilation with the exporter the generator wrote, and names the type alike.
+        Assert.Empty(analyzed);
+    }
+
+    // Every contract has its exporter's class in the probe, one with a problem too: whether it has an exporter depends
+    // on the names the probe gives, and so the analyzer and the generator name a type alike.
+    [Theory]
+    [InlineData("IOahuState<int> A { get; }")]
+    [InlineData("void Pick<T>();")]
+    public void Another_contract_s_exporter_hides_a_type_of_its_name(string otherMember)
+    {
+        var compilation = Compilation(
+            $$"""
+            extern alias Models;
+            USINGS
+            namespace App;
+            [OahuContract] public interface IScreen { IOahuState<Models::App.OtherExporter.Point> At { get; } }
+            [OahuContract] public interface IOther { {{otherMember}} }
+            """,
+            [Library("Lib", TypeOfOtherExporterName, "global", "Models")]);
+
+        var (run, model) = Generate(compilation);
+
+        Assert.Equal("@Models::App.OtherExporter.Point", Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // An exporter is in its contract's namespace, a nested contract's too, and hides a name there alone. An interface
+    // that is no contract has no exporter, and hides nothing. A generic type or a file-local type of the project's with
+    // the exporter's name is not what the generated file sees by that name, and leaves the exporter to hide it.
+    [Theory]
+    [InlineData("namespace Other { [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "global::App.OtherExporter.Point")]
+    [InlineData("namespace App { public interface IOther { } }", "global::App.OtherExporter.Point")]
+    [InlineData("namespace App { public static class Outer { [OahuContract] public interface IOther { IOahuState<int> A { get; } } } }", "@Models::App.OtherExporter.Point")]
+    [InlineData("namespace App { public class OtherExporter<T> { } [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "@Models::App.OtherExporter.Point")]
+    [InlineData("namespace App { file class OtherExporter { } [OahuContract] public interface IOther { IOahuState<int> A { get; } } }", "@Models::App.OtherExporter.Point")]
+    public void An_exporter_hides_a_name_in_its_contract_s_namespace_alone(string other, string named)
+    {
+        var compilation = Compilation(
+            """
+            extern alias Models;
+            USINGS
+            namespace App { [OahuContract] public interface IScreen { IOahuState<Models::App.OtherExporter.Point> At { get; } } }
+            """,
+            [Library("Lib", TypeOfOtherExporterName, "global", "Models")],
+            Usings + other);
+
+        var (run, model) = Generate(compilation);
+
+        Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // A contract in the global namespace has its exporter there, and hides a name there. A value that has an exporter's
+    // full name itself is hidden as one in an exporter is.
+    [Theory]
+    [InlineData("public class ScreenExporter { public sealed record Point(int X, int Y); }", "", "@Models::ScreenExporter.Point")]
+    [InlineData("namespace App;\npublic sealed record ScreenExporter(int X);", "App", "@Models::App.ScreenExporter")]
+    public void A_value_of_an_exporter_s_full_name_is_named_from_another_alias(string library, string space, string named)
+    {
+        var used = named.Replace("@Models::", "Models::", StringComparison.Ordinal);
+        var compilation = Compilation(
+            $"extern alias Models;\nUSINGS\n{(space.Length == 0 ? "" : $"namespace {space};\n")}" +
+            $"[OahuContract] public interface IScreen {{ IOahuState<{used}> At {{ get; }} }}",
+            [Library("Lib", library, "global", "Models")]);
+
+        var (run, model) = Generate(compilation, space.Length == 0 ? "IScreen" : "App.IScreen");
+
+        Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
+        run.AssertCompilesClean();
+    }
+
+    // A type has a name for each scope a contract's file declares the aliases in, and one contract's does not answer for
+    // another's: in the namespace the alias binds, and at file scope a global using alias of its name hides it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_type_is_named_for_the_scope_of_each_contract_that_uses_it(bool namespacedFirst)
+    {
+        var lib = Image("Lib", Values);
+        var compilation = Compilation(
+            """
+            USINGS
+            [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
+            namespace App { [OahuContract] public interface IOther { IOahuState<Hold.Holder> Held { get; } } }
+            """,
+            [Reference(lib, "Models"), Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(lib)])],
+            "global using Models = System.String;");
+        var values = ContractValues.Create(compilation)!;
+
+        string[] order = namespacedFirst ? ["App.IOther", "IScreen"] : ["IScreen", "App.IOther"];
+        var built = order.ToDictionary(name => name, name => ContractModelBuilder.BuildWithTypes(
+            compilation.GetTypeByMetadataName(name)!, values, TestContext.Current.CancellationToken));
+
+        Assert.Equal("@Models::Lib.Point", built["App.IOther"].Model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        Assert.Null(built["IScreen"].Model);
+        Assert.Equal([(ContractRules.QualifiedNames, "Lib.Point")], built["IScreen"].Problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+    }
+
+    // A contract whose name the project gives a namespace as well as a type, which the compiler reports, has no name
+    // generated C# can use, and the rule is broken on the contract itself. No alias reaches the project's own source, so
+    // the remedy is to rename one of the two; renamed, the exporter is generated and compiles. A value of the project's
+    // could have no name only where the contract's own source could not name it either.
+    [Fact]
+    public void A_contract_no_qualifier_names_is_a_problem_to_rename()
+    {
+        const string source = "namespace App { public class Outer { [OahuContract] public interface IScreen { IOahuState<int> A { get; } } } }";
+        const string contract = "App.Outer+IScreen";
+        var compilation = GeneratorCompilations.Create([ExporterGeneratorTests.Usings + source, "namespace App.Outer { public class Other { } }"]);
+
+        var (model, problems, _) = Build(compilation, contract);
+
+        Assert.Null(model);
+        var problem = Assert.Single(problems);
+        Assert.Equal((ContractRules.QualifiedNames, "App.Outer.IScreen"), (problem.Rule, problem.Symbol.ToDisplayString()));
+        Assert.Contains("rename the one or the other", problem.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("extern alias Models", problem.Message, StringComparison.Ordinal);
+
+        var renamed = GeneratorCompilations.Create([ExporterGeneratorTests.Usings + source, "namespace App.Elsewhere { public class Other { } }"]);
+        Generate(renamed, contract).Run.AssertCompilesClean();
+    }
+
+    // The probe reads every contract of the project, which a cancelled reading stops; the next reading makes it anew,
+    // with every exporter.
+    [Fact]
+    public void A_cancelled_probe_is_made_again()
+    {
+        var compilation = Compilation(
+            "extern alias Models;\nUSINGS\nnamespace App;\n[OahuContract] public interface IScreen { IOahuState<Models::App.ScreenExporter.Point> At { get; } }",
+            [Library("Lib", TypeOfExporterName, "global", "Models")]);
+        var point = compilation.References.Select(compilation.GetAssemblyOrModuleSymbol).OfType<IAssemblySymbol>()
+            .Single(assembly => assembly.Name == "Lib").GetTypeByMetadataName("App.ScreenExporter+Point")!;
+        var values = ContractValues.Create(compilation)!;
+
+        Assert.ThrowsAny<OperationCanceledException>(() => values.QualifiedName(point, atFileScope: false, new CancellationToken(canceled: true)));
+        Assert.Equal("@Models::App.ScreenExporter.Point", values.QualifiedName(point, atFileScope: false, TestContext.Current.CancellationToken));
+    }
+
+    // Each type's attributes are bound to tell a contract, so a cancellation while the contracts are read stops the
+    // reading at the next type, and not only before the first.
+    [Fact]
+    public void A_cancellation_between_contracts_stops_the_reading()
+    {
+        var compilation = GeneratorCompilations.Create(
+            ExporterGeneratorTests.Usings + "namespace App;\n" +
+            "[OahuContract] public interface IFirst { IOahuState<int> A { get; } }\n" +
+            "[OahuContract] public interface ISecond { IOahuState<int> B { get; } }");
+        var values = ContractValues.Create(compilation)!;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var contracts = values.Contracts(cancellation.Token).GetEnumerator();
+
+        Assert.True(contracts.MoveNext());
+        cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => contracts.MoveNext());
     }
 
     private static string[] Split(string aliases) => aliases.Length == 0 ? [] : aliases.Split(',');
