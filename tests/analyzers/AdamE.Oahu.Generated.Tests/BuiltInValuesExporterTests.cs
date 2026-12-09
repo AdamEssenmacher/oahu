@@ -107,8 +107,7 @@ public sealed class BuiltInValuesExporterTests
         screen.Loop.Finish();
     }
 
-    // The base checks, when the call ends, that the value last sent on the editable's stream is the one it holds. So
-    // this passes only if the edit names its own editable's stream.
+    // Each edit must target the same editable object that was forwarded on its stream.
     [Fact]
     public void An_edit_settles_on_its_own_editables_stream()
     {
