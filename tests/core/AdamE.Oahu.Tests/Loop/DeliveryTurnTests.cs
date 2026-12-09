@@ -44,6 +44,35 @@ public sealed class DeliveryTurnTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_release_waits_for_every_settlement_or_drop_handler_in_its_delivery(bool dispose)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var outermost = host.Loop.EnterNativeCall();
+        host.Loop.AfterDelivery(() => log.Add("released"));
+        host.Loop.WhenDelivered(() =>
+        {
+            log.Add("first");
+            host.Loop.AfterDelivery(() => log.Add("next release"));
+        }, () => log.Add("first dropped"));
+        host.Loop.WhenDelivered(() => log.Add("second"), () => log.Add("second dropped"));
+
+        if (dispose)
+            host.Loop.Dispose();
+        host.Loop.ExitNativeCall(outermost);
+
+        string[] expected = dispose ? ["first dropped", "second dropped", "released"] : ["first", "second", "released"];
+        Assert.Equal(expected, log);
+        host.Dispatcher.RunPosted();
+        if (dispose)
+            Assert.Equal(expected, log);
+        else
+            Assert.Equal(["first", "second", "released", "next release"], log);
+    }
+
+    [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]
     public void An_action_given_while_the_last_phase_of_a_delivery_runs_waits_for_the_end_of_the_turn_then_posted(string exit)
@@ -117,6 +146,27 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunPosted();
         Assert.Equal(["work that waited", "later work"], log);
         Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_fault_in_a_settlement_drops_the_remaining_settlements_before_releasing_the_claim()
+    {
+        using var host = new LoopHarness();
+        var fault = new InvalidOperationException("Settlement fault");
+        var log = new List<string>();
+        var outermost = host.Loop.EnterNativeCall();
+        host.Loop.AfterDelivery(() => log.Add("released"));
+        host.Loop.WhenDelivered(() =>
+        {
+            log.Add("first");
+            host.Loop.RaiseFault(fault);
+        }, () => log.Add("first dropped"));
+        host.Loop.WhenDelivered(() => log.Add("second"), () => log.Add("second dropped"));
+
+        host.Loop.ExitNativeCall(outermost);
+
+        Assert.Equal(["first", "second dropped", "released"], log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
     [Fact]

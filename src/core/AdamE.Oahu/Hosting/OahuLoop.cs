@@ -189,6 +189,11 @@ public sealed class OahuLoop : IDisposable
     // when it drops it, as WhenDelivered says. The loop's thread only.
     private List<(Action Run, Action Dropped)>? _whenDelivered;
 
+    // Core cleanup that must follow every settlement callback for this delivery.
+    private List<Action>? _afterDelivery;
+
+    private bool HasDeliveryActions => _whenDelivered is not null || _afterDelivery is not null;
+
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
@@ -568,12 +573,12 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the start of a native call: one the native side makes into an exporter, or a message an exporter hands
+    /// Marks the start of screen creation, a call from the native side into an exporter, or a message handed
     /// to the native side. The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
     /// </summary>
     /// <returns>
-    /// Whether no other native call is in progress, in either direction. Only a call the native side makes passes
-    /// this on to <see cref="ExitNativeCall"/>. Inside a run it changes nothing: a drain does nothing there.
+    /// Whether no other native call is in progress, in either direction. Screen creation and calls from the native
+    /// side pass this to <see cref="ExitNativeCall"/>. A drain during a run leaves delivery to the running turn.
     /// </returns>
     internal bool EnterNativeCall()
     {
@@ -590,11 +595,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the end of a native call. For an outermost call the native side made, runs a delivery turn first, so
-    /// that what the call changed has reached the native side when it returns.
+    /// Ends a native call. When screen creation or a call from the native side is outermost, it runs a delivery
+    /// turn first, so the screen has received the changes when the call returns.
     /// </summary>
     /// <remarks>
-    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// When an outermost call drains outside a run, the actions given to
     /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
     /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
     /// ran inside the call. A turn is posted too, if entries are still queued.
@@ -613,7 +618,7 @@ public sealed class OahuLoop : IDisposable
             {
                 // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop
                 // posts when the message's call ends, and the actions wait for that turn's end.
-                if (drain && !_turnRunning && _whenDelivered is not null)
+                if (drain && !_turnRunning && HasDeliveryActions)
                 {
                     // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn.
                     // They throw nothing, as WhenDelivered requires. Should one throw all the same, as for want of
@@ -622,7 +627,7 @@ public sealed class OahuLoop : IDisposable
                     _turnRunning = true;
                     try
                     {
-                        RunWhenDelivered();
+                        FinishDelivery(dropped: false);
                     }
                     finally
                     {
@@ -674,20 +679,48 @@ public sealed class OahuLoop : IDisposable
         (_whenDelivered ??= []).Add((action, dropped));
     }
 
-    // Runs the actions given to WhenDelivered. The caller has a run in progress.
-    private void RunWhenDelivered()
+    /// <summary>
+    /// Releases core state after the delivery and all its settlement callbacks, or when that delivery is dropped.
+    /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
+    /// </summary>
+    internal void AfterDelivery(Action release)
     {
-        Debug.Assert(_turnRunning, "The actions run before the delivery has ended.");
-        if (_whenDelivered is not { } actions)
+        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        (_afterDelivery ??= []).Add(release);
+    }
+
+    private void FinishDelivery(bool dropped)
+    {
+        if (!HasDeliveryActions)
             return;
 
+        Debug.Assert(dropped || _turnRunning, "Settlement callbacks run inside delivery.");
+        var settlements = _whenDelivered;
+        var releases = _afterDelivery;
+        // Anything registered while these run belongs to the next delivery.
         _whenDelivered = null;
-        foreach (var (run, dropped) in actions)
+        _afterDelivery = null;
+        try
         {
-            if (IsFaulted)
-                dropped();
-            else
-                run();
+            if (settlements is not null)
+            {
+                foreach (var (run, drop) in settlements)
+                {
+                    if (dropped || IsFaulted)
+                        drop();
+                    else
+                        run();
+                }
+            }
+        }
+        finally
+        {
+            if (releases is not null)
+            {
+                foreach (var release in releases)
+                    release();
+            }
         }
     }
 
@@ -700,7 +733,7 @@ public sealed class OahuLoop : IDisposable
         if (DropWorkIfEnded())
             return;
 
-        if (_queue.Count > 0 || _whenDelivered is not null)
+        if (_queue.Count > 0 || HasDeliveryActions)
             PostTurn();
         PostWaiting();
     }
@@ -956,13 +989,7 @@ public sealed class OahuLoop : IDisposable
         _waiting.Clear();
         DropEntries();
 
-        // Release editables held for a delivery that can no longer run.
-        if (_whenDelivered is { } waiting)
-        {
-            _whenDelivered = null;
-            foreach (var (_, dropped) in waiting)
-                dropped();
-        }
+        FinishDelivery(dropped: true);
 
         if (_dropOnEnd is { } drops)
         {
@@ -1228,7 +1255,7 @@ public sealed class OahuLoop : IDisposable
             try
             {
                 if (_nativeCalls == 0)
-                    RunWhenDelivered();
+                    FinishDelivery(dropped: false);
             }
             finally
             {
