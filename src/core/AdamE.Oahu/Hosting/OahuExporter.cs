@@ -17,8 +17,8 @@ namespace AdamE.Oahu.Hosting;
 /// </para>
 /// <para>
 /// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
-/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/> and
-/// <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
+/// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
+/// <see cref="Run"/>, <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
 /// <see cref="ContractName"/> and <see cref="ContractHash"/> never change, and may be read on any thread.
 /// </para>
 /// <para>
@@ -31,8 +31,8 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
 /// an editable's <see cref="IOahuState{T}.Current"/> and its value's comparison as an edit's settlement is checked.
-/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="Connect"/>,
-/// <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
+/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="CreateScreen{TScreen}"/>,
+/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
 /// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
 /// a message, and from a method once its argument has been read.
 /// </para>
@@ -65,6 +65,7 @@ public abstract class OahuExporter : IDisposable
     private IOahuSink? _sink;
     private Subscription? _opening;
     private bool _disposed;
+    private ScreenCreation _screenCreation;
 
     // Where the call from the native side is, and the member it runs, so that a method is called from CallMember, and
     // once. The state moves on before the argument is read and the method runs, and a call the native side makes from
@@ -124,6 +125,88 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;
+
+    /// <summary>Checks the screen provider's contract and asks it to create this exporter's screen.</summary>
+    /// <remarks>
+    /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
+    /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
+    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// A failed hash check keeps the exporter guarded until the enclosing delivery and edit settlement finish.
+    /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
+    /// Outermost creation drains the changes made by the screen and checks its edits before returning.
+    /// </remarks>
+    /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
+    /// <param name="provider">The host's adapter for the native screen provider.</param>
+    /// <returns>The handle the provider created.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="provider"/> is null.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The call is off the loop thread, or came from value code or the dispatcher's posting callback.
+    /// The loop also reports the fault.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The exporter has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The hashes differ, the loop has ended, this exporter already has a sink or is in use for a screen,
+    /// a provider's contract check still guards it, a native call reached it during the hash read, or the provider
+    /// returned a null handle.
+    /// </exception>
+    public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
+    {
+        _loop.CheckExporterCall(OffThreadMessage);
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var outermost = _loop.EnterNativeCall();
+        try
+        {
+            CheckScreenLifetime();
+            if (_screenCreation == ScreenCreation.Claimed)
+                throw new InvalidOperationException("This exporter is already in use for a screen.");
+            if (_screenCreation != ScreenCreation.Available)
+                throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
+            if (_sink is not null)
+                throw new InvalidOperationException("This exporter already has a screen's sink.");
+
+            _screenCreation = ScreenCreation.ReadingHash;
+            try
+            {
+                var providerHash = provider.ContractHash;
+                if (providerHash != ContractHash)
+                {
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
+                }
+
+                if (_screenCreation == ScreenCreation.CalledDuringHashRead)
+                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+
+                // Reading the provider's hash can run host code, including a close.
+                CheckScreenLifetime();
+            }
+            catch
+            {
+                // A nested call leaves its deliveries to the enclosing call or turn.
+                _loop.AfterDelivery(ReleaseScreenClaim);
+                throw;
+            }
+
+            // Once handed the exporter, even a provider that throws can have installed a sink or retained a port.
+            _screenCreation = ScreenCreation.Claimed;
+            return provider.CreateScreen(this)
+                ?? throw new InvalidOperationException("The screen provider returned a null handle.");
+        }
+        finally
+        {
+            _loop.ExitNativeCall(outermost);
+        }
+    }
+
+    private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
+
+    private void CheckScreenLifetime()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_loop.TakesWork)
+            throw new InvalidOperationException("A screen cannot be created after the exporter's loop has ended.");
+    }
 
     /// <summary>Gives the exporter its screen's sink. Called once, before any stream is subscribed.</summary>
     /// <remarks>A second call, a null sink and a call after <see cref="Dispose()"/> are faults.</remarks>
@@ -1096,6 +1179,15 @@ public abstract class OahuExporter : IDisposable
             return false;
         }
 
+        // The managed creation call reports premature use after the getter returns. No exception crosses
+        // the native callback, and a mismatch leaves the loop and the exporter available for a retry.
+        if (_screenCreation is ScreenCreation.ReadingHash or ScreenCreation.CalledDuringHashRead)
+        {
+            _screenCreation = ScreenCreation.CalledDuringHashRead;
+            outermost = false;
+            return false;
+        }
+
         outermost = _loop.EnterNativeCall();
         return true;
     }
@@ -1162,6 +1254,14 @@ public abstract class OahuExporter : IDisposable
         public void Ended() => loop.Post(Report);
 
         private void Report() => ReportOutcome(loop, task, closing);
+    }
+
+    private enum ScreenCreation
+    {
+        Available,
+        ReadingHash,
+        CalledDuringHashRead,
+        Claimed,
     }
 
     // Where a call from the native side is, for the methods CallMember calls.
