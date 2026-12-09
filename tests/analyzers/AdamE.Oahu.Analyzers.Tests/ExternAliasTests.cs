@@ -654,6 +654,16 @@ public sealed class ExternAliasTests
             Assert.DoesNotContain(run.Output.GetDiagnostics(TestContext.Current.CancellationToken), diagnostic => diagnostic.Id == "CS0426");
             Assert.Equal([ContractRules.QualifiedNames], analyzed.Select(diagnostic => diagnostic.Id));
 
+            // The project that follows the message: the reference has the alias, and the contract's source names the
+            // type from it. The exporter is generated, and both compile.
+            const string edit = "extern alias Models; and Models::App.ScreenExporter.Point";
+            Assert.Contains(edit, problems[0].Message, StringComparison.Ordinal);
+            var guided = Compilation(
+                "extern alias Models;\nUSINGS\nnamespace App;\n[OahuContract] public interface IScreen { IOahuState<Models::App.ScreenExporter.Point> At { get; } }",
+                [Library("Lib", library, "global", "Models")]);
+            var (guidedRun, guidedModel) = Generate(guided);
+            Assert.Equal("@Models::App.ScreenExporter.Point", Assert.Single(guidedModel.Types).QualifiedName);
+            guidedRun.AssertCompilesClean();
             return;
         }
 
