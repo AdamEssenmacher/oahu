@@ -762,19 +762,20 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
-        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        // editable until the loop next delivers. An edit that ended the loop needs no such test: a loop that has ended
+        // takes no check, and tells the exporter at once, below.
         if (_disposed)
             return;
 
-        var settling = _settling;
-        if (settling is null)
+        if (_settling is null)
         {
-            _settling = settling = [];
+            _settling = [];
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
+            if (_settling is null)
+                return;
         }
 
-        settling[stream] = () => CheckSettled(stream, editable);
+        _settling[stream] = () => CheckSettled(stream, editable);
     }
 
     // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never

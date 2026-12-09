@@ -75,7 +75,7 @@ public sealed class LoopConcurrencyTests
     }
 
     [Fact]
-    public void Faults_and_disposal_from_other_threads_during_turns_report_each_fault_once_and_lose_none()
+    public void Faults_and_a_dispose_from_other_threads_during_turns_report_each_fault_once_lose_none_and_dispose_nothing()
     {
         for (var iteration = 0; iteration < 300; iteration++)
             RunStressIteration(iteration);
@@ -121,8 +121,6 @@ public sealed class LoopConcurrencyTests
         var loop = CreateLoop(dispatcher, sink, failFasts);
 
         var faultRaised = 0;
-        var disposed = 0;
-        var ranAfterDisposal = 0;
         var violations = new ConcurrentQueue<string>();
         var own = Enumerable.Range(0, 8).Select(index => new InvalidOperationException($"Fault {index}.")).ToArray();
         var shared = new InvalidOperationException("Shared.");
@@ -150,10 +148,20 @@ public sealed class LoopConcurrencyTests
                     }
                 }
 
+                // Only the loop's thread disposes it: here the dispose throws, and the loop is as it was.
                 if (id == (iteration & 3))
                 {
-                    loop.Dispose();
-                    Volatile.Write(ref disposed, 1);
+                    try
+                    {
+                        loop.Dispose();
+                        violations.Enqueue("A dispose off the loop's thread did not throw.");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+
+                    if (loop.IsDisposedOrStopped)
+                        violations.Enqueue("A dispose off the loop's thread disposed the loop.");
                 }
             });
             thread.Start();
@@ -169,8 +177,6 @@ public sealed class LoopConcurrencyTests
             {
                 if (queuedAfterFault)
                     violations.Enqueue($"Entry {name}, queued after a fault, ran.");
-                if (Volatile.Read(ref disposed) == 1 && Interlocked.Increment(ref ranAfterDisposal) > 1)
-                    violations.Enqueue($"Entry {name} ran after the loop was disposed, and not as the entry running then.");
             }));
             if ((index & 7) == 0)
                 loop.Drain();

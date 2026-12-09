@@ -633,7 +633,7 @@ public sealed class DeliveryTurnTests
             host.Loop.Enqueue(pending);
             if (dispose)
             {
-                OtherThread.Run(host.Loop.Dispose);
+                host.Loop.Dispose();
                 return;
             }
 

@@ -635,15 +635,14 @@ public sealed class DerivedStateTests
         var subscription = derived.Subscribe(new RecordingObserver<int>());
         Assert.Equal(1, input.Observers);
 
-        OtherThread.Run(host.Dispose);
+        host.Dispose();
         if (bindBeforeReplacement)
             new StateSource<int>(0).Set(1);
 
         using var next = new LoopHarness();
 
-        // The old loop's dispatcher has only the drop the worker's Dispose posted.
         Assert.Equal(0, next.Dispatcher.PostedCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal(1, input.Observers);
         Assert.Empty(releaseThreads);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
@@ -654,10 +653,6 @@ public sealed class DerivedStateTests
         Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
         Assert.Equal(0, input.Observers);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
-
-        // The old loop's drop, run once a replacement loop has the thread, leaves the replacement alone.
-        host.Dispatcher.RunNext();
-        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
         Assert.Equal(0, next.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(next.Sink.Faults);
@@ -667,14 +662,14 @@ public sealed class DerivedStateTests
     public enum LoopEnding
     {
         OwnerDisposes,
-        WorkerDisposes,
+        WorkerStops,
         DispatcherRefuses,
         Faults,
     }
 
     [Theory]
     [InlineData(LoopEnding.OwnerDisposes)]
-    [InlineData(LoopEnding.WorkerDisposes)]
+    [InlineData(LoopEnding.WorkerStops)]
     [InlineData(LoopEnding.DispatcherRefuses)]
     [InlineData(LoopEnding.Faults)]
     public void A_loop_that_ends_releases_no_watch_and_the_last_observer_leaving_still_does(LoopEnding end)
@@ -694,8 +689,8 @@ public sealed class DerivedStateTests
             case LoopEnding.OwnerDisposes:
                 host.Dispose();
                 break;
-            case LoopEnding.WorkerDisposes:
-                OtherThread.Run(host.Dispose);
+            case LoopEnding.WorkerStops:
+                host.StopOnAWorker();
                 break;
             case LoopEnding.DispatcherRefuses:
                 host.Dispatcher.Mode = PostMode.Refuses;
@@ -902,14 +897,13 @@ public sealed class DerivedStateTests
         var doubled = OahuState.Derive(input, value => value * 2);
         var observer = new RecordingObserver<int>();
         using var subscription = doubled.Subscribe(observer);
-        OtherThread.Run(host.Dispose);
+        host.Dispose();
         Assert.Equal(1, input.Observers);
 
         OtherThread.Run(() => input.SetAndDeliver(2));
 
-        // Only the drop the worker's Dispose posted.
         Assert.Empty(host.Sink.Faults);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal([2], observer.Values);
         Assert.Equal(4, doubled.Current);
         Assert.Equal(1, input.Observers);
@@ -922,7 +916,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_bound_source_change_inside_custom_delivery_after_worker_disposal_drops_the_queued_work()
+    public void A_bound_source_change_inside_custom_delivery_after_a_worker_stopped_the_loop_drops_the_queued_work()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -939,7 +933,7 @@ public sealed class DerivedStateTests
         using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
 
         source.Set(1);
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
         input.SetAndDeliver(2, snapshot: false);
@@ -948,8 +942,8 @@ public sealed class DerivedStateTests
         Assert.Equal([0], observer.Values);
         Assert.Equal(2, input.Observers);
 
-        // The turn the change posted, and the drop the worker's Dispose posted.
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        // The turn the change posted.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         host.Dispatcher.RunPosted();
         Assert.Equal(2, input.Observers);
         Assert.Equal([0], observer.Values);
@@ -957,7 +951,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
+    public void A_custom_input_delivery_drops_queued_work_after_the_loop_is_stopped_on_another_thread()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
@@ -966,17 +960,17 @@ public sealed class DerivedStateTests
         using var subscription = doubled.Subscribe(observer);
 
         input.SetAndDeliver(2);
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
-        // The turn the change posted, and the drop the worker's Dispose posted.
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        // The turn the change posted.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
 
         input.SetAndDeliver(3, snapshot: false);
 
         Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal([2], observer.Values);
         Assert.Equal(6, doubled.Current);
@@ -2464,9 +2458,9 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_release_goes_on_after_a_worker_disposes_the_loop_and_leaves_other_watches_alone()
+    public void A_release_goes_on_after_a_worker_stops_the_loop_and_leaves_other_watches_alone()
     {
-        // The first input ends the loop from another thread during disposal. Releasing the second still detaches
+        // The first input stops the loop from another thread during disposal. Releasing the second still detaches
         // its own watch, and the watches of a state that still has an observer are left alone.
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
@@ -2478,7 +2472,7 @@ public sealed class DerivedStateTests
         using var subscription = outer.Subscribe(new RecordingObserver<int>());
         using var kept = elsewhere.Subscribe(new RecordingObserver<int>());
 
-        ending.Disposing = () => OtherThread.Run(host.Dispose);
+        ending.Disposing = host.StopOnAWorker;
         subscription.Dispose();
 
         Assert.Equal(0, source.WatcherCount);

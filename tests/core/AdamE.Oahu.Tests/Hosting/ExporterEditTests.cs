@@ -181,6 +181,27 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
     }
 
+    // An edit made inside an outer native call, as one exporter's call into another's is, that ends the loop: the edit
+    // disposes it, which lets it go as the thread's loop, or faults it. The loop takes no check, so it does not keep the
+    // exporter while the outer call is still in progress.
+    [Theory]
+    [InlineData("the edit disposes the loop")]
+    [InlineData("the edit faults the loop")]
+    public void An_edit_inside_an_outer_native_call_that_ends_the_loop_keeps_nothing_of_the_exporter(string ends)
+    {
+        using var host = new LoopHarness();
+        host.Loop.EnterNativeCall();
+
+        var exporter = EditThatEnds(host, ends);
+        var kept = IsAliveAfterCollecting(exporter);
+        host.Loop.ExitNativeCall(drain: false);
+
+        Assert.False(kept);
+        Assert.Equal("The edit failed.", Assert.Single(host.Failures.Failures).Message);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(ends == "the edit faults the loop" ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
+    }
+
     [Fact]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
     {
@@ -317,10 +338,10 @@ public sealed class ExporterEditTests
         "a stream the edit unsubscribes",
         "an exporter the edit disposes",
         "a loop the edit disposes",
-        "a loop a worker disposes during the edit",
+        "a loop a worker stops during the edit",
         "a loop the edit faults",
         "a loop the editable's Current disposes as it is checked",
-        "a loop a worker disposes as it is checked",
+        "a loop a worker stops as it is checked",
         "a loop the editable's Current faults as it is checked",
     ];
 
@@ -339,7 +360,7 @@ public sealed class ExporterEditTests
             "a stream the edit unsubscribes" => () => screen.Exporter.Unsubscribe(Custom),
             "an exporter the edit disposes" => screen.Exporter.Dispose,
             "a loop the edit disposes" => host.Loop.Dispose,
-            "a loop a worker disposes during the edit" => () => OtherThread.Run(host.Loop.Dispose),
+            "a loop a worker stops during the edit" => host.StopOnAWorker,
             "a loop the edit faults" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
             _ => () => checking = true,
         };
@@ -358,8 +379,8 @@ public sealed class ExporterEditTests
                 case "a loop the editable's Current disposes as it is checked":
                     host.Loop.Dispose();
                     break;
-                case "a loop a worker disposes as it is checked":
-                    OtherThread.Run(host.Loop.Dispose);
+                case "a loop a worker stops as it is checked":
+                    host.StopOnAWorker();
                     break;
                 case "a loop the editable's Current faults as it is checked":
                     host.Loop.RaiseFault(new InvalidOperationException("A fault."));
@@ -634,7 +655,7 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
-    [InlineData("another thread disposes the loop")]
+    [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
     public void A_loop_that_ends_during_the_check_of_one_editable_has_the_next_editable_read_nothing(string ends)
@@ -674,7 +695,7 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
-    [InlineData("another thread disposes the loop")]
+    [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
     public void A_loop_that_ends_as_an_editables_current_is_read_has_that_value_compared_with_nothing(string ends)
@@ -742,8 +763,8 @@ public sealed class ExporterEditTests
     {
         switch (ends)
         {
-            case "another thread disposes the loop":
-                OtherThread.Run(host.Loop.Dispose);
+            case "another thread stops the loop":
+                host.StopOnAWorker();
                 break;
             case "the loop's thread disposes the loop":
                 host.Loop.Dispose();
@@ -1154,6 +1175,29 @@ public sealed class ExporterEditTests
     }
 
     /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
+    // Not inlined, so that nothing on the test's stack refers to the screen once it returns.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference EditThatEnds(LoopHarness host, string ends)
+    {
+        var screen = new Screen();
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.Custom.ThrowsAfter = new InvalidOperationException("The edit failed.");
+        screen.ViewModel.Custom.Edited = ends == "the edit faults the loop"
+            ? () => host.Loop.RaiseFault(new InvalidOperationException("A fault."))
+            : host.Loop.Dispose;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+        return new WeakReference(screen.Exporter);
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
+    }
+
     private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
     {
         private readonly List<IObserver<T>> _observers = [];

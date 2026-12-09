@@ -1,4 +1,5 @@
 using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Loop;
@@ -124,15 +125,31 @@ public sealed class LoopThreadTests
         Assert.Null(OahuLoop.ForCurrentThread);
     }
 
+    // Only the thread that created a loop disposes it. A dispose on another thread throws before it changes anything:
+    // the loop still takes work, delivers and is the thread's loop, and its thread disposes it as before.
     [Fact]
-    public void A_loop_disposed_off_its_thread_is_no_longer_the_threads_loop()
+    public void A_dispose_on_another_thread_throws_and_leaves_the_loop_as_it_was()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
 
-        OtherThread.Run(host.Loop.Dispose);
+        var thrown = OtherThread.Catch(host.Loop.Dispose);
 
-        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.IsType<InvalidOperationException>(thrown);
+        Assert.True(host.Loop.TakesWork);
+        Assert.Same(host.Loop, OahuLoop.ForCurrentThread);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        source.Set(1);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0, 1], observer.Values);
+
         host.Dispose();
         Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.IsType<InvalidOperationException>(OtherThread.Catch(host.Loop.Dispose));
+        using var next = new LoopHarness();
+        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
+        Assert.Empty(host.Sink.Faults);
     }
 }

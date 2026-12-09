@@ -276,6 +276,18 @@ internal sealed class LoopHarness : IDisposable
     }
 
     public void Dispose() => Loop.Dispose();
+
+    /// <summary>
+    /// Stops the loop from another thread, as a worker's post that the dispatcher refuses does. Only the loop's own
+    /// thread can dispose it, so this is how another thread ends it. The dispatcher queues again afterwards.
+    /// </summary>
+    public void StopOnAWorker()
+    {
+        var mode = Dispatcher.Mode;
+        Dispatcher.Mode = PostMode.Refuses;
+        OtherThread.Run(() => Loop.Post(static () => { }));
+        Dispatcher.Mode = mode;
+    }
 }
 
 /// <summary>
@@ -300,6 +312,58 @@ internal sealed class CountingEntry : IOahuLoopEntry
     public int Runs { get; private set; }
 
     public void Run() => Runs++;
+}
+
+/// <summary>
+/// A loop made on a thread of its own, which first runs what the test gives it there, and is disposed on that thread
+/// when this is: only the thread that made a loop disposes it.
+/// </summary>
+internal sealed class LoopElsewhere : IDisposable
+{
+    private readonly ManualResetEventSlim _ready = new();
+    private readonly ManualResetEventSlim _done = new();
+    private readonly Thread _thread;
+    private LoopHarness? _harness;
+    private ExceptionDispatchInfo? _thrown;
+
+    public LoopElsewhere(Action first)
+    {
+        _thread = new Thread(() =>
+        {
+            _harness = new LoopHarness();
+            try
+            {
+                first();
+            }
+            catch (Exception exception)
+            {
+                _thrown = ExceptionDispatchInfo.Capture(exception);
+            }
+
+            _ready.Set();
+            _done.Wait();
+            _harness.Dispose();
+        })
+        {
+            // So that a test that never disposes this, such as a cancelled one, does not keep the process alive.
+            IsBackground = true,
+        };
+        _thread.Start();
+        _ready.Wait();
+        if (_thrown is { } thrown)
+        {
+            Dispose();
+            thrown.Throw();
+        }
+    }
+
+    public LoopHarness Harness => _harness!;
+
+    public void Dispose()
+    {
+        _done.Set();
+        _thread.Join();
+    }
 }
 
 internal static class OtherThread
