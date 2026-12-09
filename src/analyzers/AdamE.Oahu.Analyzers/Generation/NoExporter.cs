@@ -246,10 +246,10 @@ internal static class NoExporter
                 text.Append(" The other ").Append(more.ToString(CultureInfo.InvariantCulture)).Append(" are quoted here when these are fixed: build again.");
         }
 
-        // The generator cannot tell a type nothing declares from one another source generator writes: it sees only
-        // its own input, and a type it cannot find carries nothing but the name it is written with. So both causes are
-        // given, and the compiler's error says which where there is one, as for a type it found ambiguous or
-        // inaccessible.
+        // The generator cannot tell a type nothing declares from one another source generator writes, or one named
+        // through a using directive or alias another generator writes: it sees only its own input, and a type it cannot
+        // find carries nothing but the name it is written with. So each cause is given, and the compiler's error says
+        // which where there is one, as for a type it found ambiguous or inaccessible.
         if (unfound.Count > 0)
         {
             var one = unfound.Count == 1;
@@ -263,11 +263,14 @@ internal static class NoExporter
                 .Append(one ? "it, that error gives" : "them, those errors give")
                 .Append(" the cause. If not, another source generator may write ")
                 .Append(one ? "it" : "them")
-                .Append(", and Oahu's generator does not see ")
+                .Append(", or a using directive or alias ")
+                .Append(one ? "it is" : "they are")
+                .Append(" named through, and Oahu's generator does not see what another writes: declare ")
                 .Append(one ? "it" : "them")
-                .Append(": declare ")
-                .Append(one ? "it" : "them")
-                .Append(" in source, in a referenced assembly, or in that generator's post-initialization output.");
+                .Append(" in source, in a referenced assembly, or in that generator's post-initialization output; or, for a ")
+                .Append("using directive or alias, write ")
+                .Append(one ? "its full name" : "their full names")
+                .Append(" or put the directive in source.");
         }
 
         if (failure is not null)

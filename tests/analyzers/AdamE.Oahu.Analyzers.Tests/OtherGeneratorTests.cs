@@ -30,8 +30,10 @@ public sealed class OtherGeneratorTests
     /// <summary>What the generator's error says of a type it could not find, after the opening that names the exporter.</summary>
     internal const string Unfound =
         " The contract uses Detail, which could not be read while the source generators ran. If the compiler reports an " +
-        "error on it, that error gives the cause. If not, another source generator may write it, and Oahu's generator does " +
-        "not see it: declare it in source, in a referenced assembly, or in that generator's post-initialization output.";
+        "error on it, that error gives the cause. If not, another source generator may write it, or a using directive or " +
+        "alias it is named through, and Oahu's generator does not see what another writes: declare it in source, in a " +
+        "referenced assembly, or in that generator's post-initialization output; or, for a using directive or alias, write " +
+        "its full name or put the directive in source.";
 
     [Fact]
     public async Task A_type_another_generator_writes_is_OAHU900_on_the_contract_naming_the_type()
@@ -48,6 +50,30 @@ public sealed class OtherGeneratorTests
             "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
             "cause of each compiler error that names it, such as CS0246." + Unfound,
             error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // Another generator may write only the using directive a type in source is named through: the generator cannot find
+    // the type either, the error says so, and naming the type in full gives the contract its exporter.
+    [Theory]
+    [InlineData("Detail", false)]
+    [InlineData("ModelTypes.Detail", true)]
+    public async Task A_using_directive_another_generator_writes_is_OAHU900_and_the_full_name_gets_the_exporter(string named, bool exported)
+    {
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<" + named + "> Value { get; } }";
+        var run = await Run([contract, "namespace ModelTypes;\npublic sealed record Detail(int N);"], new Writes("global using ModelTypes;"));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        if (exported)
+        {
+            Assert.Equal(["Detail.g.cs", "ScreenExporter.g.cs"], run.Files);
+            Assert.Empty(run.Generator);
+        }
+        else
+        {
+            Assert.Equal(["Detail.g.cs"], run.Files);
+            Assert.EndsWith(Unfound, Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
     }
 
     // Every generator sees what another writes at its initialization.
