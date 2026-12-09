@@ -50,6 +50,25 @@ internal sealed partial class ContractModelBuilder
         // cases can; and the records that hold themselves, taken as built.
         var built = Closure(parts, cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
 
+        // A nested record whose base cannot be found is a part only so that the union is not said to never end while it
+        // is there: generated code knows no case of it, and never builds or sends one. So a union that only such a record
+        // lets be built rests on its base, as a union with no case does, and has no exporter until it can be read. A case
+        // that is known and ends the union is enough on its own.
+        var maybe = new HashSet<INamedTypeSymbol>(
+            parts.Keys.Where(type => type.IsAbstract).SelectMany(ContractValues.MaybeCases), SymbolEqualityComparer.Default);
+        if (maybe.Count > 0)
+        {
+            var known = Closure(
+                parts.Select(pair => new KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>(
+                    pair.Key, pair.Value.Where(part => !maybe.Contains(part.Owner)).ToImmutableArray())),
+                cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
+            foreach (var union in parts.Keys.Where(type => type.IsAbstract && built.Contains(type) && !known.Contains(type)))
+            {
+                foreach (var nested in ContractValues.MaybeCases(union))
+                    MeetDeclaration(nested.BaseType!, nested);
+            }
+        }
+
         // A way back through a type that can be built is broken there: that type has a case that ends it. So a union
         // that cannot be built is a cause, and not only a type that holds one, when it is on a cycle of the types that
         // cannot be built.

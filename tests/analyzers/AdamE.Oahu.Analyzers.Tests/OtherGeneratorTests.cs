@@ -119,6 +119,68 @@ public sealed class OtherGeneratorTests
                 Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A union's nested record whose base another generator writes may be a case: an alias of the union, as here. The
+    // generator cannot know it, and writes no case for it. So it may keep the union from being said to never end, but
+    // never lets an exporter be written without it: with no known case that ends the union, the union rests on that
+    // base, and the generator names it. A known case that ends the union is enough on its own, and the alias in source
+    // is the union, whose exporter writes each case.
+    [Theory]
+    [InlineData("public sealed record End(int N) : RootAlias(N);", true, false)]
+    [InlineData("public sealed record End(int N) : Shape(N);", true, true)]
+    [InlineData("public sealed record End(int N) : RootAlias(N);", false, true)]
+    public async Task A_union_whose_only_case_that_ends_it_derives_from_a_base_another_generator_writes_rests_on_that_base(
+        string end, bool generated, bool exported)
+    {
+        const string Alias = "global using RootAlias = App.Shape;";
+        var contract = (generated ? "" : Alias + "\n") + Usings + "namespace App;\n" +
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\n" +
+            "public abstract record Shape(int N)\n{\n    public sealed record Loop(int N, Shape Inner) : Shape(N);\n    " + end + "\n}";
+        var input = GeneratorCompilations.Create(contract);
+        IIncrementalGenerator[] others = generated ? [new Writes(Alias)] : [];
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), .. others.Select(other => other.AsSourceGenerator())],
+            parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
+        driver = driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+        var oahu = driver.GetRunResult().Results[0];
+
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        if (!exported)
+        {
+            Assert.Empty(oahu.GeneratedSources);
+            Assert.Contains(" The contract uses RootAlias, which could not be read ",
+                Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            return;
+        }
+
+        Assert.Empty(diagnostics);
+        Assert.Equal([0x01, 0x02], Written(output, "App.ScreenExporter", "WriteShape", "App.Shape+End", 1));
+    }
+
+    // The bytes the exporter's codec writes for a value of the type named, built from the arguments, read through the
+    // compiled output as an app runs it.
+    private static byte[] Written(Compilation output, string exporter, string writer, string type, params object[] arguments)
+    {
+        using var image = new MemoryStream();
+        var emitted = output.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        var context = new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true);
+        try
+        {
+            image.Position = 0;
+            var assembly = context.LoadFromStream(image);
+            var codec = assembly.GetType(exporter, throwOnError: true)!
+                .GetNestedType("Codec", System.Reflection.BindingFlags.NonPublic)!;
+            var bytes = new AdamE.Oahu.Wire.OahuWriter();
+            codec.GetMethod(writer)!.Invoke(null, [bytes, Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!, arguments)]);
+            return bytes.WrittenSpan.ToArray();
+        }
+        finally
+        {
+            context.Unload();
+        }
+    }
+
     // Every generator sees what another writes at its initialization.
     [Fact]
     public async Task A_type_another_generator_writes_at_its_initialization_gets_the_exporter()

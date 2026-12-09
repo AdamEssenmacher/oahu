@@ -750,9 +750,9 @@ public sealed class OneProblemPerCauseTests
 
     // A union's nested record whose base cannot be found is no case: no compilation that builds has it derive from the
     // union. Its author may have meant one, so the union is not said to have no case or to never end; with a case, the
-    // union is read from its cases and gets its exporter, beside the compiler's error, which the exporter adds none to.
+    // union is read from its cases and gets its exporter, beside the compiler's error, which the exporter adds none to,
+    // when one of them ends the union.
     [Theory]
-    [InlineData("Loop(int N, Shape Inner) : Shape(N)", "Square(int N) : Shap(N)", "CS0246,CS1729")]
     [InlineData("Round(int N) : Shape(N)", "Square(int N) : Shap(N)", "CS0246,CS1729")]
     [InlineData("Round(int N) : Shape(N)", "round(int N) : Shap(N)", "CS0246,CS1729")]
     [InlineData("End(int N) : Shape(N)", "Circle(int N) : Ap.Shape(N)", "CS0246,CS1729")]
@@ -773,15 +773,17 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
     }
 
-    // With no case, the union rests on that base, as on any type that cannot be found: the compiler's error, and the
-    // generator's, which names it, and not that the union has no case. A base looked for in another assembly than the
-    // union's cannot be the union, and the union has no case.
+    // With no case, or none known that ends the union, the union rests on that base, as on any type that cannot be
+    // found: the compiler's error, and the generator's, which names it, and not that the union has no case or never
+    // ends. A base looked for in another assembly than the union's cannot be the union, and the union has no case.
     [Theory]
     [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "System.Shap")]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "Ap.Shape")]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "App.Shape<int>")]
     [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "Shap")]
-    public async Task A_union_with_no_case_beside_a_nested_record_whose_base_cannot_be_found_rests_on_that_base(
+    [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
+        "CS0246,CS1729", "Shap")]
+    public async Task A_union_with_no_case_that_ends_it_beside_a_nested_record_whose_base_cannot_be_found_rests_on_that_base(
         string types, string errors, string shown)
     {
         var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" + types);
