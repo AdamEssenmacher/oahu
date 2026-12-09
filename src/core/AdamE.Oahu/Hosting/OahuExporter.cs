@@ -65,7 +65,7 @@ public abstract class OahuExporter : IDisposable
     private IOahuSink? _sink;
     private Subscription? _opening;
     private bool _disposed;
-    private bool _screenClaimed;
+    private ScreenCreation _screenCreation;
 
     // Where the call from the native side is, and the member it runs, so that a method is called from CallMember, and
     // once. The state moves on before the argument is read and the method runs, and a call the native side makes from
@@ -130,7 +130,9 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
-    /// Once creation begins, this exporter belongs to that screen even if creation throws. The host owns cleanup.
+    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// The host can retry after this refusal. Once creation begins, the host owns cleanup even if creation throws.
+    /// Outermost creation drains the changes made by the screen and checks its edits before returning.
     /// </remarks>
     /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
     /// <param name="provider">The host's adapter for the native screen provider.</param>
@@ -143,21 +145,21 @@ public abstract class OahuExporter : IDisposable
     /// <exception cref="ObjectDisposedException">The exporter has been disposed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The hashes differ, the loop has ended, this exporter already has a sink or is in use for a screen,
-    /// or the provider returned a null handle.
+    /// a native call reached it while the provider's hash was being read, or the provider returned a null handle.
     /// </exception>
     public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
         ArgumentNullException.ThrowIfNull(provider);
 
-        _loop.EnterNativeCall();
+        var outermost = _loop.EnterNativeCall();
         try
         {
             CheckScreenAvailable();
-            if (_screenClaimed)
+            if (_screenCreation != ScreenCreation.Available)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
 
-            _screenClaimed = true;
+            _screenCreation = ScreenCreation.ReadingHash;
             try
             {
                 var providerHash = provider.ContractHash;
@@ -167,23 +169,27 @@ public abstract class OahuExporter : IDisposable
                         $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
                 }
 
+                if (_screenCreation == ScreenCreation.CalledDuringHashRead)
+                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+
                 // Reading the provider's hash can run host code, including a close.
                 CheckScreenAvailable();
             }
             catch
             {
                 // Creation has not started, so the host can try another provider.
-                _screenClaimed = false;
+                _screenCreation = ScreenCreation.Available;
                 throw;
             }
 
             // Once handed the exporter, even a provider that throws can have installed a sink or retained a port.
+            _screenCreation = ScreenCreation.Claimed;
             return provider.CreateScreen(this)
                 ?? throw new InvalidOperationException("The screen provider returned a null handle.");
         }
         finally
         {
-            _loop.ExitNativeCall(drain: false);
+            _loop.ExitNativeCall(outermost);
         }
     }
 
@@ -1167,6 +1173,15 @@ public abstract class OahuExporter : IDisposable
             return false;
         }
 
+        // The managed creation call reports premature use after the getter returns. No exception crosses
+        // the native callback, and a mismatch leaves the loop and the exporter available for a retry.
+        if (_screenCreation is ScreenCreation.ReadingHash or ScreenCreation.CalledDuringHashRead)
+        {
+            _screenCreation = ScreenCreation.CalledDuringHashRead;
+            outermost = false;
+            return false;
+        }
+
         outermost = _loop.EnterNativeCall();
         return true;
     }
@@ -1233,6 +1248,14 @@ public abstract class OahuExporter : IDisposable
         public void Ended() => loop.Post(Report);
 
         private void Report() => ReportOutcome(loop, task, closing);
+    }
+
+    private enum ScreenCreation
+    {
+        Available,
+        ReadingHash,
+        CalledDuringHashRead,
+        Claimed,
     }
 
     // Where a call from the native side is, for the methods CallMember calls.

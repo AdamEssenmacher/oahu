@@ -54,6 +54,89 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
+    [Fact]
+    public void Edits_made_while_creating_a_screen_reach_its_sink_before_creation_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var provider = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            exporter.Run(EditTitle, StringBytes("Plan"));
+            Assert.Equal([""], screen.Sink.Strings(Title));
+            return screen.Sink;
+        });
+
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(provider));
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void An_edit_made_in_nested_screen_creation_is_checked_when_outermost_creation_returns()
+    {
+        using var host = new LoopHarness();
+        var outer = new Screen(connect: false);
+        var inner = new Screen(connect: false);
+        inner.ViewModel.Custom.Delivers = Delivery.Never;
+        var innerProvider = new TestScreenProvider(() => inner.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(inner.Sink);
+            exporter.Subscribe(Custom);
+            exporter.Run(EditCustom, IntBytes(5));
+            return inner.Sink;
+        });
+        var outerProvider = new TestScreenProvider(() => outer.Exporter.ContractHash, _ =>
+        {
+            inner.Exporter.CreateScreen(innerProvider);
+            Assert.Empty(host.Sink.Faults);
+            return outer.Sink;
+        });
+
+        outer.Exporter.CreateScreen(outerProvider);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_provider_hash_read_cannot_attach_a_sink_or_call_a_member_and_the_host_can_retry(bool matches)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var premature = new RecordingSink();
+        var provider = new TestScreenProvider(() =>
+        {
+            screen.Exporter.Connect(premature);
+            screen.Exporter.Subscribe(Title);
+            screen.Exporter.Run(EditTitle, StringBytes("Premature"));
+            return matches ? screen.Exporter.ContractHash : 0;
+        }, _ => throw new NotSupportedException());
+
+        var error = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(provider));
+
+        Assert.Empty(premature.Messages);
+        Assert.Equal("", screen.ViewModel.Title.Current);
+        if (matches)
+            Assert.Contains("while the screen provider's contract hash was being read", error.Message, StringComparison.Ordinal);
+        else
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000.", error.Message);
+
+        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            return screen.Sink;
+        });
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Empty(premature.Messages);
+        AssertNothingWentWrong(host);
+    }
+
     [Theory]
     [InlineData("refused", "Plan")]
     [InlineData("landing back on the value held", "Plan  ")]

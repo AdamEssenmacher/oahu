@@ -566,12 +566,12 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the start of a native call: one the native side makes into an exporter, or a message an exporter hands
+    /// Marks the start of screen creation, a call from the native side into an exporter, or a message handed
     /// to the native side. The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
     /// </summary>
     /// <returns>
-    /// Whether no other native call is in progress, in either direction. Only a call the native side makes passes
-    /// this on to <see cref="ExitNativeCall"/>. Inside a run it changes nothing: a drain does nothing there.
+    /// Whether no other native call is in progress, in either direction. Screen creation and calls from the native
+    /// side pass this to <see cref="ExitNativeCall"/>. A drain during a run leaves delivery to the running turn.
     /// </returns>
     internal bool EnterNativeCall()
     {
@@ -588,11 +588,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the end of a native call. For an outermost call the native side made, runs a delivery turn first, so
-    /// that what the call changed has reached the native side when it returns.
+    /// Ends a native call. When screen creation or a call from the native side is outermost, it runs a delivery
+    /// turn first, so the screen has received the changes when the call returns.
     /// </summary>
     /// <remarks>
-    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// When an outermost call drains outside a run, the actions given to
     /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
     /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
     /// ran inside the call. A turn is posted too, if entries are still queued.

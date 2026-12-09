@@ -14,7 +14,7 @@ public sealed class ScreenCreationTests
         using var host = new LoopHarness();
         using var exporter = new Exporter(hash);
         var handle = new object();
-        var provider = new Provider(() => hash, actual =>
+        var provider = new TestScreenProvider(() => hash, actual =>
         {
             Assert.Same(exporter, actual);
             return handle;
@@ -29,7 +29,7 @@ public sealed class ScreenCreationTests
     {
         using var host = new LoopHarness();
         using var exporter = new Exporter(1);
-        var provider = new Provider(() => 0, _ => throw new NotSupportedException());
+        var provider = new TestScreenProvider(() => 0, _ => throw new NotSupportedException());
 
         var thrown = UnreadableCulture.Run(() => exporter.CreateScreen(provider));
 
@@ -45,11 +45,11 @@ public sealed class ScreenCreationTests
         using var host = new LoopHarness();
         using var exporter = new Exporter(1);
         var error = new FormatException();
-        var unreadable = new Provider(() => throw error, _ => throw new NotSupportedException());
+        var unreadable = new TestScreenProvider(() => throw error, _ => throw new NotSupportedException());
         var handle = new object();
 
         Assert.Same(error, Assert.Throws<FormatException>(() => exporter.CreateScreen(unreadable)));
-        Assert.Same(handle, exporter.CreateScreen(new Provider(() => 1, _ => handle)));
+        Assert.Same(handle, exporter.CreateScreen(new TestScreenProvider(() => 1, _ => handle)));
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class ScreenCreationTests
         using var host = new LoopHarness();
         using var exporter = new Exporter(1);
         var ran = false;
-        var provider = new Provider(() =>
+        var provider = new TestScreenProvider(() =>
         {
             Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
             host.Loop.Post(() => ran = true);
@@ -85,7 +85,7 @@ public sealed class ScreenCreationTests
         using var host = new LoopHarness();
         using var exporter = new Exporter(1);
         var error = new FormatException();
-        var provider = new Provider(() => 1, _ => throws ? throw error : null!);
+        var provider = new TestScreenProvider(() => 1, _ => throws ? throw error : null!);
 
         if (throws)
             Assert.Same(error, Assert.Throws<FormatException>(() => exporter.CreateScreen(provider)));
@@ -105,7 +105,7 @@ public sealed class ScreenCreationTests
         var provider = UnusedProvider;
         if (disposeDuringRead)
         {
-            provider = new Provider(() =>
+            provider = new TestScreenProvider(() =>
             {
                 exporter.Dispose();
                 return 1;
@@ -153,13 +153,7 @@ public sealed class ScreenCreationTests
         Assert.Throws<ArgumentNullException>("provider", () => exporter.CreateScreen<object>(null!));
     }
 
-    private static Provider UnusedProvider => new(() => throw new NotSupportedException(), _ => throw new NotSupportedException());
-
-    private sealed class Provider(Func<ulong> readHash, Func<OahuExporter, object> create) : IOahuScreenProvider<object>
-    {
-        public ulong ContractHash => readHash();
-        object IOahuScreenProvider<object>.CreateScreen(OahuExporter exporter) => create(exporter);
-    }
+    private static TestScreenProvider UnusedProvider => new(() => throw new NotSupportedException(), _ => throw new NotSupportedException());
 
     private sealed class Exporter(ulong hash) : OahuExporter("Counter", hash)
     {
@@ -171,4 +165,10 @@ public sealed class ScreenCreationTests
     {
         public void Receive(int stream, ReadOnlySpan<byte> message) { }
     }
+}
+
+internal sealed class TestScreenProvider(Func<ulong> readHash, Func<OahuExporter, object> create) : IOahuScreenProvider<object>
+{
+    public ulong ContractHash => readHash();
+    object IOahuScreenProvider<object>.CreateScreen(OahuExporter exporter) => create(exporter);
 }
