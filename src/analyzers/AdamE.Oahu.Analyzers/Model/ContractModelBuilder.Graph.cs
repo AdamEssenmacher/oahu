@@ -62,7 +62,8 @@ internal sealed partial class ContractModelBuilder
                 parts.Select(pair => new KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>(
                     pair.Key, pair.Value.Where(part => !maybe.Contains(part.Owner)).ToImmutableArray())),
                 cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
-            foreach (var union in parts.Keys.Where(type => type.IsAbstract && built.Contains(type) && !known.Contains(type)))
+            // Such a record is a part that needs nothing, so its union is always built: what decides is the known parts.
+            foreach (var union in parts.Keys.Where(type => type.IsAbstract && !known.Contains(type)))
             {
                 foreach (var nested in ContractValues.MaybeCases(union))
                     MeetDeclaration(nested.BaseType!, nested);
