@@ -1569,6 +1569,13 @@ public sealed class OahuTestLoopTests
         Assert.Equal(42, editable.Current);
         Assert.Equal([new Row("a")], list.Items);
 
+        // What a source checks of a change, it checks as on any thread with no loop: a value's Equals that throws,
+        // and a batch with a key twice, throw to the caller and change nothing.
+        var compared = new StateSource<EqualsThrows>(new EqualsThrows());
+        Assert.Throws<FormatException>(() => compared.Set(new EqualsThrows()));
+        Assert.Throws<ArgumentException>(() => list.Reconcile([new Row("b"), new Row("b")]));
+        Assert.Equal([new Row("a")], list.Items);
+
         // A first subscription, and an edit, bind the source: they throw to their caller, and no fault is recorded.
         Assert.Throws<InvalidOperationException>(() => new StateSource<int>(5).Subscribe(new Observer<int>()));
         Assert.Throws<InvalidOperationException>(() => new EditableSource<int>(5).Edit(42));
@@ -1834,6 +1841,14 @@ public sealed class OahuTestLoopTests
     }
 
     private sealed record Row(string Key) : IOahuKeyed;
+
+    // A value whose Equals throws, as a value's code can.
+    private sealed class EqualsThrows
+    {
+        public override bool Equals(object? obj) => throw new FormatException("Equals threw.");
+
+        public override int GetHashCode() => 0;
+    }
 
     /// <summary>An observer that records each value, then does what the test gives it.</summary>
     private sealed class Observer<T>(Action<T>? then = null) : IObserver<T>
