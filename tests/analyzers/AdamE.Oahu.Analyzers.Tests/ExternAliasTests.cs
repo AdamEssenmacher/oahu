@@ -813,6 +813,24 @@ public sealed class ExternAliasTests
         Assert.Equal("@Models::App.ScreenExporter.Point", values.QualifiedName(point, atFileScope: false, TestContext.Current.CancellationToken));
     }
 
+    // Each type's attributes are bound to tell a contract, so a cancellation while the contracts are read stops the
+    // reading at the next type, and not only before the first.
+    [Fact]
+    public void A_cancellation_between_contracts_stops_the_reading()
+    {
+        var compilation = GeneratorCompilations.Create(
+            ExporterGeneratorTests.Usings + "namespace App;\n" +
+            "[OahuContract] public interface IFirst { IOahuState<int> A { get; } }\n" +
+            "[OahuContract] public interface ISecond { IOahuState<int> B { get; } }");
+        var values = ContractValues.Create(compilation)!;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using var contracts = values.Contracts(cancellation.Token).GetEnumerator();
+
+        Assert.True(contracts.MoveNext());
+        cancellation.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => contracts.MoveNext());
+    }
+
     private static string[] Split(string aliases) => aliases.Length == 0 ? [] : aliases.Split(',');
 
     private static MetadataReference Library(string name, string source, params string[] aliases) => Reference(Image(name, source), aliases);
