@@ -433,15 +433,6 @@ internal sealed class ContractValues
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
-    // A union's nested records whose base cannot be found, looked for where the union is declared, or through a
-    // namespace that spans assemblies, which has none of its own: what their author may have meant for cases. None is a
-    // case: no compilation that builds has it derive from the union, as the base is misspelled, which is the
-    // compiler's error, or another generator writes it, which is not the union. One looked for in another assembly
-    // than the union's cannot have meant the union.
-    internal static IEnumerable<INamedTypeSymbol> MaybeCases(INamedTypeSymbol record) =>
-        record.GetTypeMembers().Where(nested => nested.IsRecord && nested.BaseType is { TypeKind: TypeKind.Error } missing &&
-            (missing.ContainingAssembly is null || SymbolEqualityComparer.Default.Equals(missing.ContainingAssembly, record.ContainingAssembly)));
-
     // The types declared directly inside a union that derive from it and are no record, so no case: what their author
     // meant for cases. C# refuses each, CS8865, where it is declared.
     internal static IEnumerable<INamedTypeSymbol> MeantCases(INamedTypeSymbol record) =>

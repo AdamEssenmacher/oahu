@@ -50,26 +50,6 @@ internal sealed partial class ContractModelBuilder
         // cases can; and the records that hold themselves, taken as built.
         var built = Closure(parts, cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
 
-        // A nested record whose base cannot be found is a part only so that the union is not said to never end while it
-        // is there: generated code knows no case of it, and never builds or sends one. So a union that only such a record
-        // lets be built rests on its base, as a union with no case does, and has no exporter until it can be read. A case
-        // that is known and ends the union is enough on its own.
-        var maybe = new HashSet<INamedTypeSymbol>(
-            parts.Keys.Where(type => type.IsAbstract).SelectMany(ContractValues.MaybeCases), SymbolEqualityComparer.Default);
-        if (maybe.Count > 0)
-        {
-            var known = Closure(
-                parts.Select(pair => new KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>(
-                    pair.Key, pair.Value.Where(part => !maybe.Contains(part.Owner)).ToImmutableArray())),
-                cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
-            // Such a record is a part that needs nothing, so its union is always built: what decides is the known parts.
-            foreach (var union in parts.Keys.Where(type => type.IsAbstract && !known.Contains(type)))
-            {
-                foreach (var nested in ContractValues.MaybeCases(union))
-                    MeetDeclaration(nested.BaseType!, nested);
-            }
-        }
-
         // A way back through a type that can be built is broken there: that type has a case that ends it. So a union
         // that cannot be built is a cause, and not only a type that holds one, when it is on a cycle of the types that
         // cannot be built.
@@ -129,13 +109,12 @@ internal sealed partial class ContractModelBuilder
 
     // A record's fields, as one part, or a union's cases' fields, a part for each case. A generic case is refused and
     // its fields are not read: it is a part with none, a case that ends its union, so that nothing is said of what it
-    // would hold. So is a nested type deriving from the union that is no record, which its author meant for a case, and
-    // a nested record whose base cannot be found, which its author may have. A union is not reported as one that cannot
-    // be built while a case that is not known might build it.
+    // would hold. So is a nested type deriving from the union that is no record, which its author meant for a case. A
+    // union is not reported as one that cannot be built while a case that is not known might build it.
     private ImmutableArray<Part> Parts(INamedTypeSymbol type)
     {
         var owners = type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type };
-        var meant = type.IsAbstract ? ContractValues.MeantCases(type).Concat(ContractValues.MaybeCases(type)) : [];
+        var meant = type.IsAbstract ? ContractValues.MeantCases(type) : [];
         return owners.Select(owner => new Part(owner, owner.IsGenericType
                 ? ImmutableArray<Holding>.Empty
                 : _values.PositionalParameters(owner, _cancellationToken)

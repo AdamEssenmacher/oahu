@@ -94,13 +94,13 @@ public sealed class OtherGeneratorTests
     }
 
     // A union's nested record whose base another generator writes is no case: that base is not the union. Beside a case,
-    // the union gets its exporter; with none, the generator cannot tell the base from the union, and names it, and the
-    // analyzer, which sees it, says the union has no case. A generated base that derives from the union is not the union
-    // either: generated code that knows the union's cases is written, and the analyzer reports the nested record, as it
-    // does where nothing is generated.
+    // the union gets its exporter; with none, the union has no case, which the generator quotes and the analyzer, which
+    // sees the base, says too. A generated base that derives from the union is not the union either: generated code that
+    // knows the union's cases is written, and the analyzer reports the nested record, as it does where nothing is
+    // generated.
     [Theory]
     [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N);", true, "", "")]
-    [InlineData("", "public abstract record GeneratedBase<T>(int N);", false, "GeneratedBase<int>", "OAHU030")]
+    [InlineData("", "public abstract record GeneratedBase<T>(int N);", false, "Problem: OAHU030 on record App.Shape ", "OAHU030")]
     [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N) : Shape(N);", true, "", "OAHU030")]
     public async Task A_union_s_nested_record_whose_base_another_generator_writes_is_no_case(
         string @case, string generated, bool exported, string named, string analyzer)
@@ -115,20 +115,18 @@ public sealed class OtherGeneratorTests
         if (named.Length == 0)
             Assert.Empty(run.Generator);
         else
-            Assert.Contains($" The contract uses {named}, which could not be read ",
-                Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains(named, Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A union's nested record whose base another generator writes may be a case: an alias of the union, as here. The
-    // generator cannot know it, and writes no case for it. So it may keep the union from being said to never end, but
-    // never lets an exporter be written without it: with no known case that ends the union, the union rests on that
-    // base, and the generator names it. A known case that ends the union is enough on its own, and the alias in source
-    // is the union, whose exporter writes each case.
+    // generator cannot know it, and writes no case for it: the union's known cases never end it, and the generator says
+    // so, though the analyzer, which sees the alias, does not. A known case that ends the union is enough on its own, and
+    // the alias in source is the union, whose exporter writes each case.
     [Theory]
     [InlineData("public sealed record End(int N) : RootAlias(N);", true, false)]
     [InlineData("public sealed record End(int N) : Shape(N);", true, true)]
     [InlineData("public sealed record End(int N) : RootAlias(N);", false, true)]
-    public async Task A_union_whose_only_case_that_ends_it_derives_from_a_base_another_generator_writes_rests_on_that_base(
+    public async Task A_union_whose_only_case_that_ends_it_derives_from_an_alias_another_generator_writes_gets_no_exporter(
         string end, bool generated, bool exported)
     {
         const string Alias = "global using RootAlias = App.Shape;";
@@ -148,7 +146,7 @@ public sealed class OtherGeneratorTests
         if (!exported)
         {
             Assert.Empty(oahu.GeneratedSources);
-            Assert.Contains(" The contract uses RootAlias, which could not be read ",
+            Assert.Contains("Problem: OAHU034 on record App.Shape ",
                 Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
             return;
         }
@@ -157,9 +155,36 @@ public sealed class OtherGeneratorTests
         Assert.Equal([0x01, 0x02], Written(output, "App.ScreenExporter", "WriteShape", "App.Shape+End", 1));
     }
 
+    // A record a case holds is no case, whatever its base: when another generator writes an interface it implements,
+    // the union is read from its cases, and gets an exporter that writes the record as any other.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_record_a_case_holds_implementing_an_interface_another_generator_writes_leaves_the_exporter(bool loop)
+    {
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\n" +
+            "public abstract record Shape\n{\n    " + (loop ? "public sealed record Loop(Shape Inner) : Shape;\n    " : "") +
+            "public sealed record End(Helper Item) : Shape;\n    public sealed record Helper(int N) : IMarker;\n}";
+        var input = GeneratorCompilations.Create(contract);
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            [new ExporterGenerator().AsSourceGenerator(), new Writes("namespace App;\npublic interface IMarker { }").AsSourceGenerator()],
+            parseOptions: (CSharpParseOptions)input.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(input, out var output, out var diagnostics, TestContext.Current.CancellationToken);
+
+        Assert.Empty(diagnostics);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(error => error.Severity == DiagnosticSeverity.Error));
+        Assert.Equal([loop ? (byte)0x01 : (byte)0x00, 0x0E], Written(output, "App.ScreenExporter", "WriteShape",
+            assembly => Activator.CreateInstance(assembly.GetType("App.Shape+End", throwOnError: true)!,
+                Activator.CreateInstance(assembly.GetType("App.Shape+Helper", throwOnError: true)!, 7))!));
+    }
+
     // The bytes the exporter's codec writes for a value of the type named, built from the arguments, read through the
     // compiled output as an app runs it.
-    private static byte[] Written(Compilation output, string exporter, string writer, string type, params object[] arguments)
+    private static byte[] Written(Compilation output, string exporter, string writer, string type, params object[] arguments) =>
+        Written(output, exporter, writer, assembly => Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!, arguments)!);
+
+    // The bytes the exporter's codec writes for the value built in the compiled output, read through it as an app runs it.
+    private static byte[] Written(Compilation output, string exporter, string writer, Func<System.Reflection.Assembly, object> value)
     {
         using var image = new MemoryStream();
         var emitted = output.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
@@ -172,7 +197,7 @@ public sealed class OtherGeneratorTests
             var codec = assembly.GetType(exporter, throwOnError: true)!
                 .GetNestedType("Codec", System.Reflection.BindingFlags.NonPublic)!;
             var bytes = new AdamE.Oahu.Wire.OahuWriter();
-            codec.GetMethod(writer)!.Invoke(null, [bytes, Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!, arguments)]);
+            codec.GetMethod(writer)!.Invoke(null, [bytes, value(assembly)]);
             return bytes.WrittenSpan.ToArray();
         }
         finally

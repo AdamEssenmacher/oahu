@@ -34,7 +34,6 @@ public sealed partial class UnfoundTypeTests
         ("an interface an implemented interface extends", "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }\npublic interface ITag : IMissing { }\npublic sealed record Row(string Key) : ITag;"),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(Missing Label) { public sealed record Circle(string Label) : Shape(Label); }"),
         ("a case's field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(Missing Center) : Shape; }"),
-        ("what a union's nested record derives from", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(int N) { public sealed record Square(int N) : Shap(N); }"),
         ("a row's key", "[OahuContract] public interface IScreen { IOahuKeyedList<Shape> Rows { get; } }\npublic abstract record Shape(Missing Key) : IOahuKeyed { string IOahuKeyed.Key => \"\"; public sealed record Circle(Missing Key) : Shape(Key); }"),
     ];
 

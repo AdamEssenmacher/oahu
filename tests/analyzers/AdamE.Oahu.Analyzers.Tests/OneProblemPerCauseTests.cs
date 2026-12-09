@@ -425,10 +425,6 @@ public sealed class OneProblemPerCauseTests
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int[] X)\n{\n    public sealed record One(Missing[] X) : Shape(X);\n}",
             ["CS0246", "CS1503", "CS8866"], None, null),
-        new("a union whose only nested record derives from a type that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N)\n{\n    public sealed record Square(int N) : Shap(N);\n}",
-            ["CS0246", "CS1729"], None, null),
     ];
 
     // A rule that asks only which declaration a type is reads no further. A known declaration with a type argument that
@@ -748,10 +744,9 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
     }
 
-    // A union's nested record whose base cannot be found is no case: no compilation that builds has it derive from the
-    // union. Its author may have meant one, so the union is not said to have no case or to never end; with a case, the
-    // union is read from its cases and gets its exporter, beside the compiler's error, which the exporter adds none to,
-    // when one of them ends the union.
+    // A union's nested record whose base cannot be found is no case, and what it derives from is not read: with a case
+    // that ends it, the union is read from its cases and gets its exporter, beside the compiler's error, which the
+    // exporter adds none to.
     [Theory]
     [InlineData("Round(int N) : Shape(N)", "Square(int N) : Shap(N)", "CS0246,CS1729")]
     [InlineData("Round(int N) : Shape(N)", "round(int N) : Shap(N)", "CS0246,CS1729")]
@@ -773,27 +768,23 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
     }
 
-    // With no case, or none known that ends the union, the union rests on that base, as on any type that cannot be
-    // found: the compiler's error, and the generator's, which names it, and not that the union has no case or never
-    // ends. A base looked for in another assembly than the union's cannot be the union, and the union has no case.
+    // With no case, or none that ends the union, the union is reported for that beside the compiler's error, as it is
+    // where nothing else is wrong: a nested record whose base cannot be found is not taken for a case.
     [Theory]
-    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "System.Shap")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "Ap.Shape")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "App.Shape<int>")]
-    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "Shap")]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "OAHU030 Shape")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "OAHU030 Shape")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "OAHU030 Shape")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "OAHU030 Shape")]
     [InlineData("public abstract record Shape(int N) { public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record Square(int N) : Shap(N); }",
-        "CS0246,CS1729", "Shap")]
-    public async Task A_union_with_no_case_that_ends_it_beside_a_nested_record_whose_base_cannot_be_found_rests_on_that_base(
-        string types, string errors, string shown)
+        "CS0246,CS1729", "OAHU034 Shape")]
+    public async Task A_union_with_no_case_that_ends_it_beside_a_nested_record_whose_base_cannot_be_found_is_reported_for_that(
+        string types, string errors, string diagnostic)
     {
         var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" + types);
 
         Assert.Equal(errors.Split(','), Errors(compilation));
-        Assert.Empty(await Diagnostics(compilation));
-        var run = Generated.Run(compilation);
-        Assert.Empty(run.Files);
-        Assert.Contains($" The contract uses {shown}, which could not be read ",
-            Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal([diagnostic], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // A referenced union's nested record that derives from a record of an assembly the project does not reference cannot
