@@ -708,6 +708,30 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Analyzer);
     }
 
+    // An exporter that reads a record, for a member that takes one, constructs it with the fields the generator read:
+    // with a field another generator writes, the compiler reports the constructor in the exporter, beside OAHU047.
+    [Fact]
+    public async Task An_exporter_that_reads_a_record_with_a_field_it_did_not_see_does_not_compile()
+    {
+        var run = await Run([Contract("void Apply(Shape value);"), Declared], new Writes(Fields));
+
+        Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Contains("CS7036", run.Compiler);
+    }
+
+    // A keyed list takes only rows: a record that is a row only through a part of an interface another generator writes
+    // is no row to Oahu's generator, which refuses the list and writes no exporter. The analyzer sees the row.
+    [Fact]
+    public async Task A_keyed_list_of_a_row_through_another_generator_s_part_has_no_exporter()
+    {
+        var run = await Run([Contract("IOahuKeyedList<Shape> Rows { get; }"), Row], new Writes(RowPart));
+
+        Assert.Equal("", run.Exporter);
+        Assert.Equal(["OAHU900"], run.Generator);
+        Assert.Contains("Problem: OAHU037 ", Assert.Single(run.GeneratorMessages), StringComparison.Ordinal);
+        Assert.Empty(run.Analyzer);
+    }
+
     // Cases another generator writes at its initialization or before the compilation are seen: the union is read with
     // them, and gets its exporter.
     [Theory]
@@ -923,6 +947,7 @@ public sealed class OtherGeneratorPartTests
             [.. files.Select(tree => Path.GetFileName(tree.FilePath)).Order(StringComparer.Ordinal)],
             exporter?.GetText(TestContext.Current.CancellationToken).ToString() ?? "",
             [.. generator.Select(diagnostic => diagnostic.Id)],
+            [.. generator.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))],
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id)],
             await Analyze(output));
     }
@@ -947,6 +972,7 @@ public sealed class OtherGeneratorPartTests
         IReadOnlyList<string> Files,
         string Exporter,
         IReadOnlyList<string> Generator,
+        IReadOnlyList<string> GeneratorMessages,
         IReadOnlyList<string> Compiler,
         IReadOnlyList<Diagnostic> Analyzer);
 
