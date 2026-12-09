@@ -266,7 +266,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
         watch = null;
-        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop);
+        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true);
         if (loop is null)
         {
             // Never thrown from here, so given this call's stack trace by hand: it names the source that refused.
@@ -294,7 +294,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
     {
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
             ?? throw new InvalidOperationException(noLoopMessage);
         loop.CheckThread(offThreadMessage);
         return loop;
@@ -328,7 +328,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
                 return null;
             }
 
-            SourceLoop.PublishBinding(ref _loop, here);
+            SourceLoop.PublishBinding(ref _loop, here, affectsDerivedReads: true);
             boundHere = true;
             return here;
         }

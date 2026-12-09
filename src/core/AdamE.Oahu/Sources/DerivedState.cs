@@ -378,7 +378,7 @@ internal sealed class DerivedState<T>
     private OahuLoop BindAndCheckThread()
     {
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
         if (_switching)

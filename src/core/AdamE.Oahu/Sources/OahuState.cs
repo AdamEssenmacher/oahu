@@ -76,6 +76,8 @@ namespace AdamE.Oahu;
 /// be. A read of <see cref="IOahuState{T}.Current"/> does not bind a state. Before anything in the graph binds,
 /// one thread at a time may set it up and hand it to another thread. Once the state or a built-in input is bound,
 /// reading it off the owning thread throws <see cref="InvalidOperationException"/> before evaluation.
+/// A graph with built-in inputs bound on different threads has no common owner. Reading it throws
+/// <see cref="InvalidOperationException"/> on either thread.
 /// A source follows its loop, so once a source's
 /// loop has stopped, faulted or been disposed, a change of that source still changes what
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.

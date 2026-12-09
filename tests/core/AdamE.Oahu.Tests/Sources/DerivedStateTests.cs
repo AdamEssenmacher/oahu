@@ -2589,6 +2589,58 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void A_failing_outer_read_keeps_the_result_stored_by_a_nested_read()
+    {
+        using var host = new LoopHarness();
+        var input = new StateSource<int>(0);
+        var computations = 0;
+        Action? computing = null;
+        var graph = OahuState.Derive(input, value =>
+        {
+            computations++;
+            computing?.Invoke();
+            return value;
+        });
+        Assert.Equal(0, graph.Current);
+
+        var failure = new InvalidOperationException("Outer computation failed.");
+        input.Set(1);
+        computing = () =>
+        {
+            computing = null;
+            input.Set(2);
+            Assert.Equal(2, graph.Current);
+            throw failure;
+        };
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => graph.Current));
+        Assert.Equal(2, graph.Current);
+        Assert.Equal(3, computations);
+    }
+
+    [Fact]
+    public void Neither_owner_can_read_a_graph_over_inputs_bound_on_different_threads()
+    {
+        using var first = new LoopHarness();
+        var left = new StateSource<int>(1);
+        var right = new StateSource<int>(2);
+        using var leftSubscription = left.Subscribe(new RecordingObserver<int>());
+        var graph = OahuState.Derive(left, right, (a, b) => a + b);
+        Assert.Equal(3, graph.Current);
+
+        OtherThread.Run(() =>
+        {
+            using var second = new LoopHarness();
+            using var rightSubscription = right.Subscribe(new RecordingObserver<int>());
+            Assert.Throws<InvalidOperationException>(() => graph.Current);
+            Assert.Empty(second.Sink.Faults);
+        });
+
+        Assert.Throws<InvalidOperationException>(() => graph.Current);
+        Assert.Empty(first.Sink.Faults);
+    }
+
+    [Fact]
     public void First_replay_keeps_the_newer_value_when_equality_reenters_the_graph()
     {
         using var host = new LoopHarness();

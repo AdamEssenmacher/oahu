@@ -11,7 +11,7 @@ internal static class SourceLoop
     [ThreadStatic] private static long t_readToken;
 
     // A token identifies one physical thread and one generation of bindings. An unobserved shared
-    // graph can reuse successful checks until another source binds, without allocating a visited set.
+    // graph can reuse successful checks until another state binds, without allocating a visited set.
     internal static long ReadToken
     {
         get
@@ -27,18 +27,19 @@ internal static class SourceLoop
         }
     }
 
-    // A cached ownership check expires when an input anywhere first binds, including a source bound by Set.
-    internal static void PublishBinding(ref OahuLoop? field, OahuLoop owner)
+    // Only a built-in state can become a newly bound input of a derived graph.
+    internal static void PublishBinding(ref OahuLoop? field, OahuLoop owner, bool affectsDerivedReads)
     {
         Volatile.Write(ref field, owner);
-        Interlocked.Increment(ref s_bindings);
+        if (affectsDerivedReads)
+            Interlocked.Increment(ref s_bindings);
     }
 
     // Under the source's binding lock, gate, which the source takes only while it is unbound: returns the loop the
     // source is bound to, binding it to the calling thread's loop if it is not bound yet, or null when it is unbound
     // and this thread has no loop. The first binding wins, so a source never binds to a second loop; a loser's thread
     // check then fails.
-    internal static OahuLoop? Bind(object gate, ref OahuLoop? loop)
+    internal static OahuLoop? Bind(object gate, ref OahuLoop? loop, bool affectsDerivedReads)
     {
         lock (gate)
         {
@@ -48,7 +49,7 @@ internal static class SourceLoop
 
             bound = OahuLoop.ForCurrentThread;
             if (bound is not null)
-                PublishBinding(ref loop, bound);
+                PublishBinding(ref loop, bound, affectsDerivedReads);
             return bound;
         }
     }
