@@ -214,6 +214,29 @@ public sealed class ExampleExporterTests
         Assert.Empty(screen.Sink.Of(FileName));
     }
 
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_subscribe_through_the_exporter_after_the_end_to_a_stream_that_is_not_Oahus_replays_with_no_fault(
+        string end)
+    {
+        using var screen = new Screen();
+        var custom = new CustomEditable("b.zip");
+        screen.ViewModel.FileNameInstead = custom;
+        if (end == "Finish")
+            screen.Loop.Finish();
+        else
+            screen.Loop.Dispose();
+
+        // The exporter subscribes through the stream's own Subscribe. This one needs no loop, so it subscribes and
+        // replays as it does anywhere, and nothing is a fault.
+        Assert.Null(Record.Exception(() => screen.Exporter.Subscribe(FileName)));
+
+        Assert.Null(screen.Loop.Loop.GetFirstFault());
+        Assert.Equal(1, custom.Subscribed);
+        Assert.Single(screen.Sink.Of(FileName));
+    }
+
     // The view model, its generated exporter and a sink, on a test loop.
     private sealed class Screen : IDisposable
     {
@@ -236,6 +259,30 @@ public sealed class ExampleExporterTests
         public void Dispose() => Loop.Dispose();
     }
 
+    // An editable that is not Oahu's own, which needs no loop: it replays its value at once to each observer.
+    private sealed class CustomEditable(string current) : IOahuEditable<string>
+    {
+        public string Current { get; private set; } = current;
+
+        public int Subscribed { get; private set; }
+
+        public void Edit(string value) => Current = value;
+
+        public IDisposable Subscribe(IObserver<string> observer)
+        {
+            Subscribed++;
+            observer.OnNext(Current);
+            return new Unsubscribed();
+        }
+
+        private sealed class Unsubscribed : IDisposable
+        {
+            public void Dispose()
+            {
+            }
+        }
+    }
+
     private sealed class DownloadViewModel : IDownloadViewModel
     {
         public List<string> Calls { get; } = [];
@@ -250,7 +297,9 @@ public sealed class ExampleExporterTests
 
         public IOahuState<DownloadStatus> Status => StatusSource;
 
-        public IOahuEditable<string> FileName => FileNameSource;
+        public IOahuEditable<string>? FileNameInstead { get; set; }
+
+        public IOahuEditable<string> FileName => FileNameInstead ?? FileNameSource;
 
         public IOahuEvents<string> Messages => MessagesSource;
 
