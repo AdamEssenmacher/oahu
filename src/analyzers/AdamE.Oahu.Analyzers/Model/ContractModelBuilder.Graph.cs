@@ -109,12 +109,13 @@ internal sealed partial class ContractModelBuilder
 
     // A record's fields, as one part, or a union's cases' fields, a part for each case. A generic case is refused and
     // its fields are not read: it is a part with none, a case that ends its union, so that nothing is said of what it
-    // would hold. So is a nested type deriving from the union that is no record, which its author meant for a case. A
-    // union is not reported as one that cannot be built while a case that is not known might build it.
+    // would hold. So is a nested type deriving from the union that is no record, which its author meant for a case, and
+    // a nested record whose base cannot be found, which its author may have. A union is not reported as one that cannot
+    // be built while a case that is not known might build it.
     private ImmutableArray<Part> Parts(INamedTypeSymbol type)
     {
         var owners = type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type };
-        var meant = type.IsAbstract ? ContractValues.MeantCases(type) : [];
+        var meant = type.IsAbstract ? ContractValues.MeantCases(type).Concat(ContractValues.MaybeCases(type)) : [];
         return owners.Select(owner => new Part(owner, owner.IsGenericType
                 ? ImmutableArray<Holding>.Empty
                 : _values.PositionalParameters(owner, _cancellationToken)

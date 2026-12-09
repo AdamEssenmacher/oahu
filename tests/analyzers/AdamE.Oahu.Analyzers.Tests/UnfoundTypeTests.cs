@@ -37,14 +37,15 @@ public sealed partial class UnfoundTypeTests
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(Missing Label) { public sealed record Circle(string Label) : Shape(Label); }"),
         ("a case's field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(Missing Center) : Shape; }"),
         ("an interface a case implements", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(int N) : Shape, IMissing; }"),
-        ("what a union's nested record derives from", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed record Square(int N) : Shap(N); }"),
+        ("what a union's nested record derives from", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(int N) { public sealed record Square(int N) : Shap(N); }"),
         ("a row's key", "[OahuContract] public interface IScreen { IOahuKeyedList<Shape> Rows { get; } }\npublic abstract record Shape(Missing Key) : IOahuKeyed { string IOahuKeyed.Key => \"\"; public sealed record Circle(Missing Key) : Shape(Key); }"),
     ];
 
     // A type that cannot be found where no rule reads in the project's own source: a constructor the project declares,
-    // whose types are the compiler's.
+    // whose types are the compiler's, and what a union's nested record derives from, beside a case.
     private static readonly (string Position, string Source)[] Compilers =
     [
+        ("what a union's nested record derives from, beside a case", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed record Square(int N) : Shap(N); }"),
         ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(Missing m) : this(0) { } }"),
         ("a constructor's parameter's type argument", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(OahuList<Missing> m) : this(0) { } }"),
     ];
@@ -72,10 +73,11 @@ public sealed partial class UnfoundTypeTests
     }
 
     // A type that cannot be found in a constructor the project declares is the compiler's error there, and the call
-    // generated code makes binds as if the constructor were not there: the contract has its model, and nothing is noted.
+    // generated code makes binds as if the constructor were not there; a union's nested record whose base cannot be found
+    // is no case, beside one that is. Either way the contract has its model, and nothing is noted.
     [Theory]
     [MemberData(nameof(EachCompilers))]
-    public void A_type_that_cannot_be_found_in_a_constructor_the_project_declares_leaves_the_model(string position)
+    public void A_type_that_cannot_be_found_where_no_rule_reads_in_the_projects_source_leaves_the_model(string position)
     {
         var source = Compilers.Single(each => each.Position == position).Source;
         var compilation = GeneratorCompilations.Create(ExporterGeneratorTests.Usings + source);

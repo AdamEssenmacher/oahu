@@ -140,9 +140,11 @@ internal sealed partial class ContractModelBuilder
 
         CheckRecord(union, union: null);
 
-        // A nested record is a case when it derives from the union. One whose base cannot be found may be one. Another
-        // nested type is no case, whatever it derives from.
-        foreach (var nested in ContractValues.CaseCandidates(union))
+        // A nested record is a case when it derives from the union; another nested type is no case, whatever it
+        // derives from. One whose base cannot be found is none either, but its author may have meant one: what depends
+        // on the whole set of cases is not said while it is there, as for a generic case. A union with cases is read from
+        // them, and gets its exporter. One with none rests on that base, as on any type that cannot be found.
+        foreach (var nested in ContractValues.UnionCases(union).Any() ? [] : ContractValues.MaybeCases(union))
         {
             if (nested.BaseType is { } nestedBase)
                 MeetDeclaration(nestedBase, nested);

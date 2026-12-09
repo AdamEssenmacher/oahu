@@ -93,6 +93,32 @@ public sealed class OtherGeneratorTests
         Assert.Empty(run.Analyzer);
     }
 
+    // A union's nested record whose base another generator writes is no case: that base is not the union. Beside a case,
+    // the union gets its exporter; with none, the generator cannot tell the base from the union, and names it, and the
+    // analyzer, which sees it, says the union has no case. A generated base that derives from the union is not the union
+    // either: generated code that knows the union's cases is written, and the analyzer reports the nested record, as it
+    // does where nothing is generated.
+    [Theory]
+    [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N);", true, "", "")]
+    [InlineData("", "public abstract record GeneratedBase<T>(int N);", false, "GeneratedBase<int>", "OAHU030")]
+    [InlineData("public sealed record End(int N) : Shape(N);", "public abstract record GeneratedBase<T>(int N) : Shape(N);", true, "", "OAHU030")]
+    public async Task A_union_s_nested_record_whose_base_another_generator_writes_is_no_case(
+        string @case, string generated, bool exported, string named, string analyzer)
+    {
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+            "public abstract record Shape(int N)\n{\n    " + @case + "\n    public sealed record Helper(int N) : GeneratedBase<int>(N);\n}";
+        var run = await Run([contract], new Writes("namespace App;\n" + generated));
+
+        Assert.Equal(exported ? ["Detail.g.cs", "ScreenExporter.g.cs"] : ["Detail.g.cs"], run.Files);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(analyzer.Length == 0 ? [] : [analyzer], run.Analyzer.Select(error => error.Id));
+        if (named.Length == 0)
+            Assert.Empty(run.Generator);
+        else
+            Assert.Contains($" The contract uses {named}, which could not be read ",
+                Assert.Single(run.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // Every generator sees what another writes at its initialization.
     [Fact]
     public async Task A_type_another_generator_writes_at_its_initialization_gets_the_exporter()

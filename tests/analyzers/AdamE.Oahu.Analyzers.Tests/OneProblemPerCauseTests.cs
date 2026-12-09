@@ -444,18 +444,6 @@ public sealed class OneProblemPerCauseTests
             "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
             "public abstract record Shape(int N)\n{\n    public sealed record Square(int N) : Shap(N);\n}",
             ["CS0246", "CS1729"], None, null),
-        new("a union whose only case holds it, beside a nested record that derives from a type that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N)\n{\n    public sealed record Loop(int N, Shape Inner) : Shape(N);\n    public sealed record Square(int N) : Shap(N);\n}",
-            ["CS0246", "CS1729"], None, null),
-        new("a union with a case, beside a nested record that derives from a type that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N)\n{\n    public sealed record Round(int N) : Shape(N);\n    public sealed record Square(int N) : Shap(N);\n}",
-            ["CS0246", "CS1729"], None, null),
-        new("a union with a case, beside a nested record of the case's name that derives from a type that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }",
-            "public abstract record Shape(int N)\n{\n    public sealed record Round(int N) : Shape(N);\n    public sealed record round(int N) : Shap(N);\n}",
-            ["CS0246", "CS1729"], None, null),
     ];
 
     // A rule that asks only which declaration a type is reads no further. A known declaration with a type argument that
@@ -724,6 +712,52 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Contains(" The contract has 1 problem. Problem: OAHU045 on property IScreen.Value at ", text, StringComparison.Ordinal);
         Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
+    }
+
+    // A union's nested record whose base cannot be found is no case: no compilation that builds has it derive from the
+    // union. Its author may have meant one, so the union is not said to have no case or to never end; with a case, the
+    // union is read from its cases and gets its exporter, beside the compiler's error, which the exporter adds none to.
+    [Theory]
+    [InlineData("Loop(int N, Shape Inner) : Shape(N)", "Square(int N) : Shap(N)", "CS0246,CS1729")]
+    [InlineData("Round(int N) : Shape(N)", "Square(int N) : Shap(N)", "CS0246,CS1729")]
+    [InlineData("Round(int N) : Shape(N)", "round(int N) : Shap(N)", "CS0246,CS1729")]
+    [InlineData("End(int N) : Shape(N)", "Circle(int N) : Ap.Shape(N)", "CS0246,CS1729")]
+    [InlineData("End(int N) : Shape(N)", "Circle(int N) : Shape<int>(N)", "CS0308")]
+    [InlineData("End(int N) : Shape(N)", "Circle(int N) : System.Shap(N)", "CS0234,CS1729")]
+    public async Task A_union_with_a_case_beside_a_nested_record_whose_base_cannot_be_found_gets_its_exporter(
+        string @case, string nested, string errors)
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+            "public abstract record Shape(int N)\n{\n    public sealed record " + @case + ";\n    public sealed record " + nested + ";\n}");
+
+        Assert.Equal(errors.Split(','), Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Diagnostics);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Equal(errors.Split(','), Errors(run.Output));
+        Assert.Empty(await Diagnostics(run.Output));
+    }
+
+    // With no case, the union rests on that base, as on any type that cannot be found: the compiler's error, and the
+    // generator's, which names it, and not that the union has no case. A base looked for in another assembly than the
+    // union's cannot be the union, and the union has no case.
+    [Theory]
+    [InlineData("public abstract record Shape { public sealed record Circle(int R) : System.Shap; }", "CS0234", "System.Shap")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Ap.Shape(N); }", "CS0246,CS1729", "Ap.Shape")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shape<int>(N); }", "CS0308", "App.Shape<int>")]
+    [InlineData("public abstract record Shape(int N) { public sealed record Circle(int N) : Shap(N); }", "CS0246,CS1729", "Shap")]
+    public async Task A_union_with_no_case_beside_a_nested_record_whose_base_cannot_be_found_rests_on_that_base(
+        string types, string errors, string shown)
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" + types);
+
+        Assert.Equal(errors.Split(','), Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Contains($" The contract uses {shown}, which could not be read ",
+            Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A constructor the project declares is not read: a type its parameter names that cannot be found is the compiler's

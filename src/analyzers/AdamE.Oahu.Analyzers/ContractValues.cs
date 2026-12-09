@@ -429,18 +429,18 @@ internal sealed class ContractValues
         record.GetMembers("Deconstruct").OfType<IMethodSymbol>()
             .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
-    // The types declared directly inside a union that may be its cases: its records. Only a record derives from a
-    // record, so no other type is one, whatever it derives from. A record whose base cannot be found may derive from the
-    // union, as one whose base is misspelled does, but not one whose base is expected in another assembly than the
-    // union's: the type that cannot be found keeps the assembly it was looked for in.
-    internal static IEnumerable<INamedTypeSymbol> CaseCandidates(INamedTypeSymbol record) =>
-        record.GetTypeMembers().Where(nested => nested.IsRecord &&
-            (nested.BaseType is not { TypeKind: TypeKind.Error } missing ||
-                SymbolEqualityComparer.Default.Equals(missing.ContainingAssembly, record.ContainingAssembly)));
-
-    // A union's cases: the candidates that derive from it.
+    // A union's cases: its nested records that derive from it.
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
-        CaseCandidates(record).Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+        record.GetTypeMembers().Where(nested => nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+
+    // A union's nested records whose base cannot be found, looked for where the union is declared, or through a
+    // namespace that spans assemblies, which has none of its own: what their author may have meant for cases. None is a
+    // case: no compilation that builds has it derive from the union, as the base is misspelled, which is the
+    // compiler's error, or another generator writes it, which is not the union. One looked for in another assembly
+    // than the union's cannot have meant the union.
+    internal static IEnumerable<INamedTypeSymbol> MaybeCases(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => nested.IsRecord && nested.BaseType is { TypeKind: TypeKind.Error } missing &&
+            (missing.ContainingAssembly is null || SymbolEqualityComparer.Default.Equals(missing.ContainingAssembly, record.ContainingAssembly)));
 
     // The types declared directly inside a union that derive from it and are no record, so no case: what their author
     // meant for cases. C# refuses each, CS8865, where it is declared.
