@@ -343,8 +343,8 @@ public sealed class OahuLoop : IDisposable
         return false;
     }
 
-    // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop, and subsequent
-    // deliveries follow the turn's usual rules. Nothing an observer throws goes out through this.
+    // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop here. During a run,
+    // that fault stops the remaining deliveries, including a callback reserved before the fault.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
         // A worker can fault the loop while the caller builds a keyed-list batch after reserving delivery.
