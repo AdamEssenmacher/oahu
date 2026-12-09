@@ -698,12 +698,11 @@ public sealed class OneProblemPerCauseTests
             each => Assert.NotNull(ContractModelBuilder.Build(each, values, TestContext.Current.CancellationToken).Model));
     }
 
-    // The generator's error promises the exporter for fixing the problems only where they are every cause: here the
-    // contract also uses a type the compiler cannot find, and another it cannot read until a reference is added.
+    // The generator's error quotes the type the analyzer cannot read and names the one the compiler cannot find.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void The_generators_error_promises_no_exporter_beside_a_type_that_cannot_be_read(bool compiled)
+    public void The_generators_error_quotes_a_type_that_cannot_be_read_beside_one_the_compiler_cannot_find(bool compiled)
     {
         var detail = compiled ? Library("Detail", DetailTypes) : Project("Detail", DetailTypes);
         const string Types = "public sealed record Holder(Detail Item);";
@@ -714,7 +713,6 @@ public sealed class OneProblemPerCauseTests
         var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
 
         Assert.Contains(" The contract has 1 problem. Problem: OAHU045 on property IScreen.Value at ", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("gets its exporter", text, StringComparison.Ordinal);
         Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
     }
 

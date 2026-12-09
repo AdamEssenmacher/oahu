@@ -349,7 +349,7 @@ public sealed class ExporterGeneratorTests
 
         Assert.Empty(run.Files);
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(" The contract has 2 problems, and gets its exporter when they are fixed. ", text, StringComparison.Ordinal);
+        Assert.Contains(" The contract has 2 problems. ", text, StringComparison.Ordinal);
         Assert.Contains(
             " Problem 1 of 2: OAHU028 on constructor App.Reading.Reading(long) at Source0.cs(17,12): Reading has the " +
             "constructor App.Reading.Reading(long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",

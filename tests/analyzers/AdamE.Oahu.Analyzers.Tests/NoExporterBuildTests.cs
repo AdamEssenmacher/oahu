@@ -189,8 +189,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         Assert.Equal((6, 18), (error.Line, error.Column));
         Assert.StartsWith(
             "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
-            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its " +
-            "exporter when it is fixed. " + Quoted,
+            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem. " + Quoted,
             error.Message);
         var place = error.Message[error.Message.IndexOf(Quoted, StringComparison.Ordinal)..][Quoted.Length..];
         Assert.Matches(@"^.*Contract\.cs\(8,9\): Method Count returns int\. ", place);

@@ -72,18 +72,16 @@ internal static class NoExporter
             problems.IsEmpty && !unknown
                 ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator."
                 : null,
-            unfound,
-            unknown);
+            unfound);
     }
 
     /// <summary>What a reading keeps of a contract whose reading failed: its names, and the failure.</summary>
     internal static Refused Unread(INamedTypeSymbol contract, Exception failure) =>
-        Of(contract, default, 0, Defect("read the contract", failure), default, unknown: false);
+        Of(contract, default, 0, Defect("read the contract", failure), default);
 
     private static Refused Of(
-        INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure, EquatableArray<string> unfound,
-        bool unknown) =>
-        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure, unfound, unknown);
+        INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure, EquatableArray<string> unfound) =>
+        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure, unfound);
 
     /// <summary>
     /// The error for a contract whose exporter the emitter failed to write. The output that writes files has no
@@ -96,7 +94,7 @@ internal static class NoExporter
             ? model.QualifiedName.Substring(Global.Length)
             : model.QualifiedName;
         return Diagnostic.Create(
-            Rule, Location.None, Message(contract, Exporter(model.NativeName), [], 0, [], unknown: false, Defect("wrote the exporter", failure)));
+            Rule, Location.None, Message(contract, Exporter(model.NativeName), [], 0, [], Defect("wrote the exporter", failure)));
     }
 
     /// <summary>
@@ -120,8 +118,7 @@ internal static class NoExporter
             reading.Refused?.Problems ?? default,
             (reading.Refused?.Count ?? 0) + clashes,
             reading.Refused?.Failure,
-            reading.Refused?.Unfound ?? default,
-            reading.Refused?.Unknown ?? false);
+            reading.Refused?.Unfound ?? default);
     }
 
     /// <summary>
@@ -177,7 +174,6 @@ internal static class NoExporter
                     quoted.Take(Quoted).ToArray(),
                     refusal.Count,
                     refusal.Unfound,
-                    refusal.Unknown,
                     refusal.Failure is null ? failures : refusal.Failure + " " + failures));
         }
     }
@@ -205,18 +201,17 @@ internal static class NoExporter
         return Diagnostic.Create(
             Rule,
             location ?? Location.None,
-            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Unfound, refusal.Unknown, refusal.Failure));
+            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Unfound, refusal.Failure));
     }
 
     /// <summary>
     /// The error's text. It is one line: a build log ends a message at a line's end. The types the contract uses that
     /// could not be found are named after its problems, and a failure of the generator's own, when there is one, is
-    /// said last. Fixing the problems gives the contract its exporter only where they are all its causes: not where the
-    /// reading left something unknown, a type it could not read or what it left to the compiler. The error promises it
-    /// only then.
+    /// said last. It does not say that fixing the problems gives the contract its exporter: a rule reads nothing of what
+    /// another refuses, so whether a fix is enough shows only on the next build.
     /// </summary>
     internal static string Message(
-        string contract, string exporter, IReadOnlyList<string> quoted, int count, IReadOnlyList<string> unfound, bool unknown,
+        string contract, string exporter, IReadOnlyList<string> quoted, int count, IReadOnlyList<string> unfound,
         string? failure = null)
     {
         var text = new StringBuilder();
@@ -227,9 +222,9 @@ internal static class NoExporter
         {
             var all = count.ToString(CultureInfo.InvariantCulture);
             if (count == 1)
-                text.Append(unknown ? " The contract has 1 problem." : " The contract has 1 problem, and gets its exporter when it is fixed.");
+                text.Append(" The contract has 1 problem.");
             else
-                text.Append(" The contract has ").Append(all).Append(unknown ? " problems." : " problems, and gets its exporter when they are fixed.");
+                text.Append(" The contract has ").Append(all).Append(" problems.");
 
             for (var index = 0; index < quoted.Count; index++)
             {
@@ -381,18 +376,13 @@ internal static class NoExporter
 /// <param name="Count">How many problems the contract has.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
-/// <param name="Unknown">
-/// Whether the reading left something unknown: a type it could not read, or what it left to the compiler, whose errors
-/// are causes as well.
-/// </param>
 internal sealed record Refused(
     string Contract,
     string NativeName,
     EquatableArray<string> Problems,
     int Count,
     string? Failure,
-    EquatableArray<string> Unfound = default,
-    bool Unknown = false);
+    EquatableArray<string> Unfound = default);
 
 /// <summary>
 /// The error for one contract with no exporter: what its text is made of, and how to find the contract in the
@@ -407,10 +397,6 @@ internal sealed record Refused(
 /// <param name="Count">How many problems the contract has, its clashes among them.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
 /// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
-/// <param name="Unknown">
-/// Whether the reading left something unknown: a type it could not read, or what it left to the compiler, whose errors
-/// are causes as well.
-/// </param>
 internal sealed record Refusal(
     string Contract,
     string Exporter,
@@ -419,5 +405,4 @@ internal sealed record Refusal(
     EquatableArray<string> Problems,
     int Count,
     string? Failure,
-    EquatableArray<string> Unfound = default,
-    bool Unknown = false);
+    EquatableArray<string> Unfound = default);

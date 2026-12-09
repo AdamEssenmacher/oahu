@@ -36,22 +36,27 @@ public sealed class NoExporterTests
 
         Assert.Equal("OAHU012", reported.Id);
         Assert.Equal(
-            Head + "The contract has 1 problem, and gets its exporter when it is fixed. Problem: " +
+            Head + "The contract has 1 problem. Problem: " +
             "OAHU012 on method A.IScreen.Count() at Source0.cs(8,9): " + reported.GetMessage(CultureInfo.InvariantCulture),
             error.GetMessage(CultureInfo.InvariantCulture));
         Assert.DoesNotContain('\n', error.GetMessage(CultureInfo.InvariantCulture));
     }
 
-    // What the reading leaves to the compiler, a parameter with no name here, is a cause the problems do not count, so
-    // fixing them does not give the contract its exporter, and the error does not say it does.
-    [Fact]
-    public void The_error_promises_no_exporter_where_the_reading_leaves_something_to_the_compiler()
+    // A rule reads nothing of what another refuses, so fixing the problems may bring out another, and only the next
+    // build shows whether the contract gets its exporter. The error does not say it will: not beside what the reading
+    // leaves to the compiler, a parameter with no name; and not for a refused generic case, whose field's type the next
+    // build refuses.
+    [Theory]
+    [InlineData("    int Count();\n    void Save(int);\n", "OAHU012 on method A.IScreen.Count() at ")]
+    [InlineData("    IOahuState<Shape> Shape { get; }\n}\npublic abstract record Shape\n{\n    public sealed record End<T>(decimal Cost) : Shape;\n",
+        "OAHU023 on record A.Shape.End<T> at ")]
+    public void The_error_does_not_say_that_fixing_the_problems_gives_the_exporter(string members, string problem)
     {
-        const string source = Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n    int Count();\n    void Save(int);\n}";
+        var source = Usings + "namespace A;\n[OahuContract] public interface IScreen\n{\n" + members + "}";
         var text = Assert.Single(Generated.Run(source).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
 
-        Assert.StartsWith(Head + "The contract has 1 problem. Problem: OAHU012 on method A.IScreen.Count() at ", text);
-        Assert.DoesNotContain("gets its exporter", text);
+        Assert.StartsWith(Head + "The contract has 1 problem. Problem: " + problem, text);
+        Assert.DoesNotContain("exporter when", text);
     }
 
     [Theory]
@@ -108,12 +113,12 @@ public sealed class NoExporterTests
     // ---- How many problems are quoted.
 
     [Theory]
-    [InlineData(1, "The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU012 on method A.IScreen.M1()", null)]
-    [InlineData(2, "The contract has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU012 on method A.IScreen.M1()", null)]
-    [InlineData(3, "The contract has 3 problems, and gets its exporter when they are fixed. Problem 1 of 3: OAHU012 on method A.IScreen.M1()", null)]
-    [InlineData(4, "The contract has 4 problems, and gets its exporter when they are fixed. Problem 1 of 4: OAHU012 on method A.IScreen.M1()", " The other 1 is quoted here when these are fixed: build again.")]
-    [InlineData(5, "The contract has 5 problems, and gets its exporter when they are fixed. Problem 1 of 5: OAHU012 on method A.IScreen.M1()", " The other 2 are quoted here when these are fixed: build again.")]
-    [InlineData(40, "The contract has 40 problems, and gets its exporter when they are fixed. Problem 1 of 40: OAHU012 on method A.IScreen.M1()", " The other 37 are quoted here when these are fixed: build again.")]
+    [InlineData(1, "The contract has 1 problem. Problem: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(2, "The contract has 2 problems. Problem 1 of 2: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(3, "The contract has 3 problems. Problem 1 of 3: OAHU012 on method A.IScreen.M1()", null)]
+    [InlineData(4, "The contract has 4 problems. Problem 1 of 4: OAHU012 on method A.IScreen.M1()", " The other 1 is quoted here when these are fixed: build again.")]
+    [InlineData(5, "The contract has 5 problems. Problem 1 of 5: OAHU012 on method A.IScreen.M1()", " The other 2 are quoted here when these are fixed: build again.")]
+    [InlineData(40, "The contract has 40 problems. Problem 1 of 40: OAHU012 on method A.IScreen.M1()", " The other 37 are quoted here when these are fixed: build again.")]
     public void The_error_quotes_three_problems_at_most_and_says_how_many_more_there_are(int problems, string starts, string? ends)
     {
         var text = Assert.Single(Generated.Run(Broken(problems)).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
@@ -239,9 +244,7 @@ public sealed class NoExporterTests
                         diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
                             $"No exporter is generated for contract {reading.Contract},", StringComparison.Ordinal))
                     .GetMessage(CultureInfo.InvariantCulture);
-                // The exporter is promised for fixing them only where they are every cause.
-                var known = reading.Refused is null or { Unknown: false };
-                Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}{(known ? ", and gets its exporter when " : ". Problem")}", text);
+                Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}. Problem", text);
                 foreach (var (clash, index) in group.Take(NoExporter.Quoted).Select((clash, index) => (clash.Problem, index)))
                 {
                     var analyzers = Assert.Single(
@@ -415,11 +418,11 @@ public sealed class NoExporterTests
         Assert.Equal(["Source0.cs", "Source1.cs", "Source2.cs"], errors.Select(error => error.Location.SourceTree!.FilePath));
         var texts = errors.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).ToArray();
         Assert.Contains("contract A.IScreen, so the type ScreenExporter does not exist", texts[0]);
-        Assert.Contains("has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so do B.IS_creen and 1 other contract, compared", texts[0]);
+        Assert.Contains("has 1 problem. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): Contract A.IScreen has the native name Screen, and so do B.IS_creen and 1 other contract, compared", texts[0]);
         Assert.Contains("contract B.IS_creen, so the type S_creenExporter does not exist", texts[1]);
         Assert.Contains("OAHU043 on interface B.IS_creen at Source1.cs(6,33): Contract B.IS_creen has the native name S_creen, and so do A.IScreen and 1 other contract, compared", texts[1]);
         Assert.Contains("contract C.Screen, so the type ScreenExporter does not exist", texts[2]);
-        Assert.Contains("has 2 problems, and gets its exporter when they are fixed. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so do A.IScreen and 1 other contract, compared", texts[2]);
+        Assert.Contains("has 2 problems. Problem 1 of 2: OAHU043 on interface C.Screen at Source2.cs(6,33): Contract C.Screen has the native name Screen, and so do A.IScreen and 1 other contract, compared", texts[2]);
         Assert.Contains(" Problem 2 of 2: OAHU012 on method C.Screen.Broken() at Source2.cs(6,46): ", texts[2]);
     }
 
@@ -458,7 +461,7 @@ public sealed class NoExporterTests
         Assert.Equal("Source1.cs", error.Location.SourceTree.FilePath);
         var text = error.GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(
-            " The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on property B.IShape.At at Source1.cs(6,60): " +
+            " The contract has 1 problem. Problem: OAHU043 on property B.IShape.At at Source1.cs(6,60): " +
             "Contract B.IShape uses the type B.POINT, whose name is the native name of contract A.IPoint, compared",
             text);
         var analyzers = Assert.Single(await Analyzed(run.Input));
@@ -549,9 +552,9 @@ public sealed class NoExporterTests
         var errors = run.Diagnostics.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(2, errors.Length);
         Assert.StartsWith("No exporter is generated for contract IOther,", errors[0], StringComparison.Ordinal);
-        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on property IOther.W at ", errors[0]);
+        Assert.Contains(" The contract has 1 problem. Problem: OAHU043 on property IOther.W at ", errors[0]);
         Assert.StartsWith("No exporter is generated for contract IView,", errors[1], StringComparison.Ordinal);
-        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU022 on property IView.V at ", errors[1]);
+        Assert.Contains(" The contract has 1 problem. Problem: OAHU022 on property IView.V at ", errors[1]);
         Assert.All(errors, error => Assert.DoesNotContain("defect", error, StringComparison.Ordinal));
     }
 
@@ -571,10 +574,10 @@ public sealed class NoExporterTests
             Outputs<EquatableArray<Clash>>(run, ExporterGenerator.ClashingStep).Single());
         var errors = run.Diagnostics.OrderBy(error => error.Location.SourceTree!.FilePath, StringComparer.Ordinal).ToArray();
         Assert.Equal(2, errors.Length);
-        Assert.Contains(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: OAHU043 on interface A.IScreen at ", errors[0].GetMessage(CultureInfo.InvariantCulture));
+        Assert.Contains(" The contract has 1 problem. Problem: OAHU043 on interface A.IScreen at ", errors[0].GetMessage(CultureInfo.InvariantCulture));
         var text = errors[1].GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(
-            " The contract has 3 problems, and gets its exporter when they are fixed. Problem 1 of 3: OAHU043 on interface B.IScreen at Source1.cs(6,33): " +
+            " The contract has 3 problems. Problem 1 of 3: OAHU043 on interface B.IScreen at Source1.cs(6,33): " +
             "Contract B.IScreen has the native name Screen, and so does A.IScreen, compared",
             text);
         Assert.Contains(
@@ -1114,8 +1117,8 @@ public sealed class NoExporterTests
         Assert.Equal(name, error.Location.SourceSpan);
         Assert.Equal(
             "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
-            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its exporter " +
-            "when it is fixed. Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash,
+            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem. " +
+            "Problem: OAHU043 on interface A.IScreen at Source0.cs(6,33): " + UnquotedClash,
             error.GetMessage(CultureInfo.InvariantCulture));
 
         // Without the compilation's values, the error is on the contract's name all the same, and quotes no clash.
@@ -1143,7 +1146,7 @@ public sealed class NoExporterTests
             () => values,
             TestContext.Current.CancellationToken));
         Assert.Equal(Location.None, error.Location);
-        Assert.EndsWith(" The contract has 1 problem, and gets its exporter when it is fixed. Problem: First.", error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.EndsWith(" The contract has 1 problem. Problem: First.", error.GetMessage(CultureInfo.InvariantCulture));
     }
 
     private const string UnquotedClash =
@@ -1167,8 +1170,8 @@ public sealed class NoExporterTests
         var text = error.GetMessage(CultureInfo.InvariantCulture);
         Assert.StartsWith(
             "No exporter is generated for contract A.IScreen, so the type ScreenExporter does not exist, and that is the " +
-            "cause of each compiler error that names it, such as CS0246. The contract has 3 problems, and gets its exporter " +
-            "when they are fixed. Problem 1 of 3: OAHU043 on interface A.IScreen: " + UnquotedClash + " Problem 2 of 3: ",
+            "cause of each compiler error that names it, such as CS0246. The contract has 3 problems. " +
+            "Problem 1 of 3: OAHU043 on interface A.IScreen: " + UnquotedClash + " Problem 2 of 3: ",
             text);
         Assert.EndsWith(
             " Problem 2 of 3: First. Problem 3 of 3: Second. The reading failed. The generator failed while it placed this " +
