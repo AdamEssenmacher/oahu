@@ -266,7 +266,7 @@ internal sealed partial class ContractModelBuilder
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
         CheckTypeNames();
         CheckAcrossTypes();
-        var qualifiedName = QualifiedName(contract, _values);
+        var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types, qualifiedName));
@@ -773,13 +773,13 @@ internal sealed partial class ContractModelBuilder
             _types[type] = new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, ImmutableArray<CaseModel>.Empty,
                 type.GetMembers().OfType<IFieldSymbol>().Where(field => field.HasConstantValue).Select(field => field.Name)
                     .ToImmutableArray(),
-                IsKeyed: false, QualifiedName(type, _values), IsValueType: true);
+                IsKeyed: false, QualifiedName(type), IsValueType: true);
             return type.Name;
         }
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, _contract));
+        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, QualifiedName(type)));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -807,8 +807,9 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
-    // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, INamedTypeSymbol contract)
+    // order, and a union's are those of each of its cases, in order. Its name is the type's in generated C#, and a
+    // case is named from it, where it is a member, so a case has a name when its union has.
+    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, string name)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -816,10 +817,6 @@ internal sealed partial class ContractModelBuilder
 
         private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
         private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();
-
-        // The type's name in generated C#. A case is named from its union's name, where it is a member, so a case has
-        // a name when its union has.
-        private readonly string _name = QualifiedName(type, values, contract);
 
         // The fields of the holder being read, and how many of them have been handed out. Default between holders.
         private ImmutableArray<IParameterSymbol> _parameters;
@@ -846,7 +843,7 @@ internal sealed partial class ContractModelBuilder
                 var holder = _holders[_read.Count];
                 // A case's name starts with an upper-case letter, so it is no keyword. Of a record's read, the model
                 // keeps only the fields.
-                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), _name + "." + holder.Name));
+                _read.Add(new CaseModel(holder.Name, _fields.ToImmutable(), name + "." + holder.Name));
                 _fields.Clear();
                 _parameters = default;
             }
@@ -857,9 +854,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, _name, type.IsValueType)
+                keyed, name, type.IsValueType)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, _name, type.IsValueType);
+                keyed, name, type.IsValueType);
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
@@ -868,10 +865,8 @@ internal sealed partial class ContractModelBuilder
 
     // A type as generated C# writes it, as ContractValues.QualifiedName finds it for the scope the contract's file
     // declares extern aliases in; empty when nothing names it, which CheckQualifiedNames reports.
-    private static string QualifiedName(INamedTypeSymbol type, ContractValues values, INamedTypeSymbol contract) =>
-        values.QualifiedName(type, atFileScope: contract.ContainingNamespace.IsGlobalNamespace) ?? "";
-
-    private string QualifiedName(INamedTypeSymbol type, ContractValues values) => QualifiedName(type, values, _contract);
+    private string QualifiedName(INamedTypeSymbol type) =>
+        _values.QualifiedName(type, atFileScope: _contract.ContainingNamespace.IsGlobalNamespace, _cancellationToken) ?? "";
 
     // Each type the model names has a name in the generated file. A case is named from its union's name, so a case
     // has one when its union has: Reading builds it so, and binds no case of its own.
@@ -886,7 +881,7 @@ internal sealed partial class ContractModelBuilder
             Problem(ContractRules.QualifiedNames, type,
                 $"{type.ToDisplayString()} has no name the generated exporter can use: under neither global:: nor an extern " +
                 "alias of the project's references does its name bind to it alone. Give the reference to its assembly an alias " +
-                "that reaches no other type or namespace of that name, or of a name it is in" +
+                "that reaches no other type or namespace of that name, or of a name it is in, a generated exporter's included" +
                 (contract.ContainingNamespace.IsGlobalNamespace ? ", and no global using alias has, or declare the contract in a namespace." : "."));
         }
     }
@@ -901,7 +896,7 @@ internal sealed partial class ContractModelBuilder
             .Where(alias => alias.Length > 0 && alias != "global").Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal)];
 
     // The namespace a type is in as generated C# writes it after "namespace", a keyword escaped; empty for the global one.
-    private static string Namespace(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } space
+    internal static string Namespace(INamedTypeSymbol type) => type.ContainingNamespace is { IsGlobalNamespace: false } space
         ? space.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat.WithGlobalNamespaceStyle(SymbolDisplayGlobalNamespaceStyle.Omitted))
         : "";
 

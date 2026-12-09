@@ -175,7 +175,7 @@ internal enum NamedKind
 /// The type as generated C# writes it: a qualifier and <c>::</c>, its namespaces and the types it is nested in, and its
 /// name, with a name that is a C# keyword escaped, such as <c>global::App.Board.@event</c>. A type in the global
 /// namespace is its qualifier, <c>::</c> and its name. The qualifier is the first under which the name binds to this
-/// type: <c>global</c>, then each other extern alias of the compilation's references in ordinal order, then
+/// type, with every contract's exporter declared: <c>global</c>, then each other extern alias of the compilation's references in ordinal order, then
 /// <c>@global</c> last, an alias of the references that list <c>global</c> among their aliases. An alias is written
 /// with <c>@</c>, such as <c>@Models::Library.Point</c> for an assembly referenced only by that alias.
 /// </param>
