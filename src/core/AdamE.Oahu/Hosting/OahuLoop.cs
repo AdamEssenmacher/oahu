@@ -442,9 +442,9 @@ public sealed class OahuLoop : IDisposable
     /// a screen, its exporter does when it is disposed.
     /// </para>
     /// <para>
-    /// Disposing a loop again does nothing and posts nothing, except that the first call on the loop's thread, after
-    /// one on another thread, drops there what that one could not touch. A call on the loop's own thread drops at
-    /// once and posts nothing.
+    /// A call on the loop's own thread drops at once and posts nothing. After a call on another thread, the posted drop
+    /// drops on the loop's thread, or, before it runs, that thread's next lookup of its loop, creation of a loop or
+    /// call to this method. Disposing a loop again does nothing else and posts nothing.
     /// </para>
     /// </remarks>
     public void Dispose()
@@ -663,6 +663,11 @@ public sealed class OahuLoop : IDisposable
     /// <paramref name="dropped"/> is Oahu's own code, runs none of the app's, and does not throw. An action that
     /// runs looks for itself whether the loop still takes work.
     /// </para>
+    /// <para>
+    /// A loop that has ended adds nothing, as it queues no entry: it calls <paramref name="dropped"/> at once, before
+    /// this returns, in place of keeping the action. Otherwise a thread that had let the loop go would keep the action,
+    /// and what it belongs to, until the native call it is inside ended.
+    /// </para>
     /// </remarks>
     /// <param name="action">What runs once the delivery has reached the screen.</param>
     /// <param name="dropped">What the loop calls in its place when it ends first.</param>
@@ -670,6 +675,13 @@ public sealed class OahuLoop : IDisposable
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
         Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        if (!TakesWork)
+        {
+            dropped();
+            DropWork();
+            return;
+        }
+
         (_whenDelivered ??= []).Add((action, dropped));
     }
 
@@ -1048,7 +1060,9 @@ public sealed class OahuLoop : IDisposable
     // The drop a worker's Dispose posts. It drops what the loop holds wherever the loop's thread is: inside a run, value
     // code or a native call, since dropping delivers nothing. It also clears the thread's registration there, as a
     // Dispose on the loop's thread does, so that the thread keeps nothing of the loop and has no loop, as after that
-    // Dispose. A registration that is another loop's is left alone. A dispatcher that runs it where it runs no posted
+    // Dispose. A registration that is another loop's, or none, is left alone, and nothing is dropped then: the thread
+    // let this loop go at a lookup, a creation or a Dispose, which dropped what it held, and nothing is added to a loop
+    // that has ended. A dispatcher that runs it where it runs no posted
     // work breaks the same rule as for other posted work, and it is the same fault: off the loop's thread, where it
     // drops nothing, and inside the dispatcher's TryPost on the loop's thread, where the fault's report drops it all.
     private void RunPostedDrop()
@@ -1069,8 +1083,6 @@ public sealed class OahuLoop : IDisposable
 
         if (ReferenceEquals(t_current, this))
             Unregister();
-        else
-            DropWork();
     }
 
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the

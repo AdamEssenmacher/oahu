@@ -181,6 +181,27 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
     }
 
+    // An edit made inside an outer native call, as one exporter's call into another's is, on a loop that has ended
+    // during the edit: a worker disposed it and the thread ran the drop it posted, which let the loop go, or the edit
+    // faulted it. The loop takes no check, so it does not keep the exporter while the outer call is still in progress.
+    [Theory]
+    [InlineData("a worker disposes and the drop runs")]
+    [InlineData("the edit faults")]
+    public void An_edit_inside_an_outer_native_call_that_ends_the_loop_keeps_nothing_of_the_exporter(string ends)
+    {
+        using var host = new LoopHarness();
+        host.Loop.EnterNativeCall();
+
+        var exporter = EditThatEnds(host, ends);
+        var kept = IsAliveAfterCollecting(exporter);
+        host.Loop.ExitNativeCall(drain: false);
+
+        Assert.False(kept);
+        Assert.Equal("The edit failed.", Assert.Single(host.Failures.Failures).Message);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(ends == "the edit faults" ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
+    }
+
     [Fact]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
     {
@@ -1154,6 +1175,33 @@ public sealed class ExporterEditTests
     }
 
     /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
+    // Not inlined, so that nothing on the test's stack refers to the screen once it returns.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference EditThatEnds(LoopHarness host, string ends)
+    {
+        var screen = new Screen();
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.Custom.ThrowsAfter = new InvalidOperationException("The edit failed.");
+        screen.ViewModel.Custom.Edited = ends == "the edit faults"
+            ? () => host.Loop.RaiseFault(new InvalidOperationException("A fault."))
+            : () =>
+            {
+                OtherThread.Run(host.Loop.Dispose);
+                host.Dispatcher.RunNext();
+            };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+        return new WeakReference(screen.Exporter);
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
+    }
+
     private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
     {
         private readonly List<IObserver<T>> _observers = [];

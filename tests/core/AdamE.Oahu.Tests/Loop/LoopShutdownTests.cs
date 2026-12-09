@@ -228,33 +228,40 @@ public sealed class LoopShutdownTests
         Assert.Empty(second.Sink.Faults);
     }
 
-    // A drop that finds the thread has let go of the loop still drops what the loop was given since. Inside a native
-    // call, as when the native side edits a value, a lookup lets the loop go after a worker disposed it, and the loop is
-    // then given an action for the end of the delivery, as an exporter gives it for an edit's settlement, without a
-    // check that the loop has ended. A nested run loop inside the same call reaches the drop: it drops the action there,
-    // and does not leave it for the end of the call.
-    [Fact]
-    public void A_drop_that_finds_the_thread_let_go_of_the_loop_drops_what_the_loop_was_given_since()
+    // Nothing is added to a loop that has ended, so the thread holds nothing of a loop it has let go. Inside a native
+    // call, as when the native side edits a value, a loop a worker disposed is given an action for the end of the
+    // delivery, as an exporter gives it for an edit's settlement: it drops the action at once, whether the thread has
+    // let the loop go by then or not, and drops what else the loop holds, as a thread that finds its loop ended does.
+    // The drop the worker posted, and the end of the call, find nothing.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_action_for_the_end_of_a_delivery_given_to_a_loop_that_has_ended_is_dropped_at_once(bool letGo)
     {
         var host = new LoopHarness();
+        var holding = new EventSource<int>(hold: 1);
+        holding.Publish(1);
         var dropped = 0;
         host.Loop.EnterNativeCall();
         OtherThread.Run(host.Dispose);
-        var lookedUp = OahuLoop.ForCurrentThread;
-        var registeredAfterLookup = Registered();
-        host.Loop.WhenDelivered(() => _log.Add("ran"), () => dropped++);
-        var droppedBeforeTheDrop = dropped;
+        if (letGo)
+            Assert.Null(OahuLoop.ForCurrentThread);
+        var registeredBefore = Registered();
+        var heldBefore = holding.HeldCount;
 
+        host.Loop.WhenDelivered(() => _log.Add("ran"), () => dropped++);
+        var droppedAtOnce = dropped;
+        var heldAfter = holding.HeldCount;
         host.Dispatcher.RunNext();
-        var droppedByTheDrop = dropped;
         host.Loop.ExitNativeCall(drain: false);
 
-        Assert.Null(lookedUp);
-        Assert.Null(registeredAfterLookup);
-        Assert.Equal(0, droppedBeforeTheDrop);
-        Assert.Equal(1, droppedByTheDrop);
+        Assert.Equal(letGo ? null : host.Loop, registeredBefore);
+        Assert.Equal(letGo ? 0 : 1, heldBefore);
+        Assert.Equal(0, heldAfter);
+        Assert.Equal(1, droppedAtOnce);
         Assert.Equal(1, dropped);
         Assert.Empty(_log);
+        Assert.Null(Registered());
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
