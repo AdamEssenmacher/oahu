@@ -197,7 +197,7 @@ public sealed class OtherGeneratorPartTests
                 {
                     var seen = read[type.QualifiedName];
                     Assert.Equal((type.Parts, type.Interfaces), (seen.Parts, seen.Interfaces));
-                    Assert.Null(PartsRead.Unseen(seen, type with { Parts = seen.Parts + 1 }, rowThroughGrown: true));
+                    Assert.Null(PartsRead.Unseen(seen, type with { Parts = seen.Parts + 1 }, ownGrown: true, rowThroughGrown: true));
                     compared++;
                 }
             }
@@ -632,10 +632,10 @@ public sealed class OtherGeneratorPartTests
     }
 
     // A record nested in a type that is not partial has its parts in that type's one declaration, which no generator
-    // writes: its own declarations are not counted, so a part added there in an edit is not reported. The partial
+    // writes: its own declarations are counted, but not compared, so a part added there in an edit is not reported. The partial
     // interfaces it implements are, and one nested in a partial type is too.
     [Fact]
-    public async Task A_record_in_a_type_that_is_not_partial_counts_no_declarations_of_its_own()
+    public async Task A_record_in_a_type_that_is_not_partial_compares_no_declarations_of_its_own()
     {
         var before = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), "namespace App;\npublic class Outer { public sealed partial record Shape; }"]);
         var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
@@ -646,20 +646,27 @@ public sealed class OtherGeneratorPartTests
                 (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Empty(before.Compiler);
-        Assert.DoesNotContain($"string {PartsRead.Constant} ", before.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"1 global::App.Outer.Shape type Shape = record {}\"", before.Exporter, StringComparison.Ordinal);
         Assert.Empty(after.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         Assert.Empty(await Analyze(after));
 
         // Every type it is nested in, not only the nearest.
-        var deeper = await Run(
-            [Contract("IOahuState<Outer.Middle.Shape> Value { get; }"), "namespace App;\npublic class Outer { public partial class Middle { public sealed partial record Shape; } }"]);
+        const string Deeper = "namespace App;\npublic class Outer { public partial class Middle { public sealed partial record Shape; } }";
+        var deeper = await Run([Contract("IOahuState<Outer.Middle.Shape> Value { get; }"), Deeper]);
+        var nested = deeper.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var grown = deeper.Output.ReplaceSyntaxTree(
+            nested,
+            CSharpSyntaxTree.ParseText(
+                "namespace App;\npublic class Outer { public partial class Middle { public sealed partial record Shape; public sealed partial record Shape(int Count); } }",
+                (CSharpParseOptions)nested.Options, nested.FilePath, cancellationToken: TestContext.Current.CancellationToken));
         Assert.Empty(deeper.Compiler);
-        Assert.DoesNotContain($"string {PartsRead.Constant} ", deeper.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"1 global::App.Outer.Middle.Shape type Shape = record {}\"", deeper.Exporter, StringComparison.Ordinal);
+        Assert.Empty(await Analyze(grown));
 
         var row = await Run(
             [Contract("IOahuState<Outer.Shape> Value { get; }"), "namespace App;\npublic partial interface IRow { }\npublic class Outer { public sealed partial record Shape(string Key) : IRow; }"],
             new Writes(RowPart));
-        Assert.Contains("\"0+App.IRow=1 global::App.Outer.Shape type Shape = record {Key: string}\"", row.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"1+App.IRow=1 global::App.Outer.Shape type Shape = record {Key: string}\"", row.Exporter, StringComparison.Ordinal);
         Assert.Equal([ContractRules.UnseenParts], row.Analyzer.Select(diagnostic => diagnostic.Id));
 
         var partial = await Run(
@@ -699,6 +706,52 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("", run.Exporter);
         Assert.Equal(["OAHU900"], run.Generator);
         Assert.Empty(run.Analyzer);
+    }
+
+    // Cases another generator writes at its initialization or before the compilation are seen: the union is read with
+    // them, and gets its exporter.
+    [Theory]
+    [InlineData(Output.Initialization)]
+    [InlineData(Output.PreCompilation)]
+    public async Task A_union_whose_cases_another_generator_writes_where_every_generator_sees_them_is_read(Output output)
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic abstract partial record Shape;"],
+            new Writes("namespace App;\npublic abstract partial record Shape { public sealed record Circle(int R) : Shape; }", output));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains("value.R", run.Exporter, StringComparison.Ordinal);
+    }
+
+    // A record nested in a type that is not partial keeps its own count, which is not compared while that type is not
+    // partial. An edit that makes it partial is compared with the declarations the record had, and a part another
+    // generator writes then is reported.
+    [Theory]
+    [InlineData("public sealed partial record Shape(string Key, int Count) : IMark;")]
+    [InlineData("public sealed partial record Shape(string Key) : IMark, AdamE.Oahu.IOahuKeyed;")]
+    public async Task A_record_s_count_in_a_type_made_partial_is_the_one_it_had(string edited)
+    {
+        const string Before = "namespace App;\npublic partial interface IMark { }\npublic class Outer { public sealed partial record Shape(string Key) : IMark; public sealed partial record Shape; }";
+        var before = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), Before]);
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var options = (CSharpParseOptions)source.Options;
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                $"namespace App;\npublic partial interface IMark {{ }}\npublic partial class Outer {{ {edited} public sealed partial record Shape; }}",
+                options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Compiler);
+        Assert.Contains("\"2+App.IMark=1 global::App.Outer.Shape type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
+        Assert.Empty(after.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(after));
+
+        var added = after.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+            "namespace App;\npublic partial class Outer { public sealed partial record Shape { public int Twice => 2; } }",
+            options, "Added.g.cs", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal([ContractRules.UnseenParts], (await Analyze(added)).Select(diagnostic => diagnostic.Id));
     }
 
     // A record of a referenced project has its declarations in that project's compilation, where no generator of this
@@ -851,8 +904,8 @@ public sealed class OtherGeneratorPartTests
         var read = PartsRead.Read("1 global::App.Shape type Shape = union {Circle {R: int}}")!["global::App.Shape"];
         var now = ContractSignature.ParseLine("type Shape = union {Circle {R: int}, Square {S: int}}")! with { Parts = 2 };
 
-        Assert.Null(PartsRead.Unseen(read, now, rowThroughGrown: false));
-        Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, rowThroughGrown: false));
+        Assert.Null(PartsRead.Unseen(read, now, ownGrown: true, rowThroughGrown: false));
+        Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, ownGrown: true, rowThroughGrown: false));
     }
 
     private static async Task<Ran> Run(string[] sources, Writes? other = null, params MetadataReference[] references)

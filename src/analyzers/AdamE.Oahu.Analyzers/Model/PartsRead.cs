@@ -116,19 +116,18 @@ internal static class PartsRead
     /// <summary>
     /// What a type has, as the project is built, that the generator did not read of it, in words: whether it is a row,
     /// and the fields of a record. Null when nothing it did not read is in declarations it did not see, or when it has
-    /// nothing it did not read. A record's fields are in its own declarations, so they are compared only when it has more
-    /// than the generator read. Whether it is a row comes from its own declarations and from its interfaces, so that is
-    /// compared when it has more, or when <paramref name="rowThroughGrown"/> says that one of the partial interfaces
+    /// nothing it did not read. A record's fields are in its own declarations, so they are compared only when
+    /// <paramref name="ownGrown"/> says it has more than the generator read, where another generator can write one.
+    /// Whether it is a row comes from its own declarations and from its interfaces, so that is compared then, or when <paramref name="rowThroughGrown"/> says that one of the partial interfaces
     /// <see cref="Grown"/> gives makes it a row. A declaration the generator did not see is one another generator wrote.
     /// An exporter written before an edit the generator has not run on yet, as an editor may keep until the file is
     /// saved, read as many, and is not reported. A union's cases are not compared: a case another part declares or adds
     /// to breaks the rule on a union's cases, which reads every part, and then the contract has no model to compare.
     /// </summary>
-    internal static string? Unseen(NamedTypeModel read, NamedTypeModel now, bool rowThroughGrown)
+    internal static string? Unseen(NamedTypeModel read, NamedTypeModel now, bool ownGrown, bool rowThroughGrown)
     {
-        var own = InOwnParts(read, now);
-        var row = now.IsKeyed && !read.IsKeyed && (own || rowThroughGrown) ? "IOahuKeyed, which makes it a row" : null;
-        var fields = own ? now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList() : [];
+        var row = now.IsKeyed && !read.IsKeyed && (ownGrown || rowThroughGrown) ? "IOahuKeyed, which makes it a row" : null;
+        var fields = ownGrown ? now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList() : [];
         var named = fields.Count == 0 ? null : $"its {(fields.Count == 1 ? "field" : "fields")} {List(fields)}";
         return (row, named) switch
         {

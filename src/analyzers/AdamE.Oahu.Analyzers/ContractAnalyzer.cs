@@ -345,12 +345,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                         each.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default))
                     .Select(each => each.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat))
                     .OrderBy(name => name, System.StringComparer.Ordinal)];
-            if (PartsRead.Unseen(seen, type, through.Count > 0) is not { } unseen)
+            // A type's own declarations are compared only where another generator can write one: a part added in an edit
+            // where none can is source.
+            var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
                 continue;
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
             var interfaces = PartsRead.List(through);
-            var own = PartsRead.InOwnParts(seen, type);
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 (own, through.Count) switch
                 {

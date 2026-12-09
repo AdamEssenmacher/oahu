@@ -329,7 +329,8 @@ internal sealed partial class ContractModelBuilder
     /// is partial. A type of a referenced project has syntax too, in that project's compilation, where no generator of
     /// this one writes. A file-local type's parts are all in one file, which no generator writes, and its metadata name
     /// has its file's path in it. A part of a type nested in one that is not partial is in that type's one declaration,
-    /// which no generator writes either. What the builder counts and what the analyzer names are the types this says.
+    /// which no generator writes either. The builder counts the interfaces this says, and the analyzer names them, and
+    /// compares a type's own declarations only where this says so.
     /// </summary>
     internal static bool CanHaveUnseenParts(INamedTypeSymbol type, ContractValues values, CancellationToken cancellationToken)
     {
@@ -804,7 +805,10 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        var parts = CanHaveUnseenParts(type, _values, _cancellationToken) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
+        // A partial type's own declarations are counted even where none can be unseen, as in a type that is not partial:
+        // the count is what an edit that makes that type partial is compared with. The analyzer compares it only where
+        // another generator can write a part.
+        var parts = _values.Declares(type) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
         var interfaces = type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .Where(each => CanHaveUnseenParts(each, _values, _cancellationToken) && IsPartial(each))
             .Select(each => new InterfaceParts(ExporterGenerator.MetadataName(each), each.DeclaringSyntaxReferences.Length))
