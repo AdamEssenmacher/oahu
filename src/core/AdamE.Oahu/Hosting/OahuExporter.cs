@@ -534,8 +534,8 @@ public abstract class OahuExporter : IDisposable
     /// A member that is an editable's edit goes through <see cref="CallEdit{T}"/>, which is given the editable and its
     /// number as a stream. It does not go through <c>Call</c> with a method that calls
     /// <see cref="IOahuEditable{T}.Edit"/>: that makes the edit too, and checks nothing. Only
-    /// <see cref="CallEdit{T}"/> checks that the editable is the object the stream forwards to the screen, and that
-    /// the edit settled before it returned.
+    /// <see cref="CallEdit{T}"/> checks that the editable is the object the stream forwards to the screen. It also
+    /// checks settlement when <c>AdamE.Oahu.VerifyEditSettlement</c> is enabled.
     /// </para>
     /// </remarks>
     /// <param name="member">The member's number in its contract.</param>
