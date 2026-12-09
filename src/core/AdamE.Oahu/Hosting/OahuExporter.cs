@@ -258,8 +258,9 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// An edit is run as a method is. Its argument is the value it proposes, read completely before
     /// <see cref="IOahuEditable{T}.Edit"/> is called, and bytes that are not that value are a fault that proposes
-    /// nothing. What <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as below. An edit has one outcome more:
-    /// with edit verification enabled, a settlement mismatch is a fault separate from any failure of the edit. <see cref="CallEdit{T}"/> says what is checked, and when.
+    /// nothing. What <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as below. With edit verification
+    /// enabled, a settlement mismatch is a fault separate from any failure of the edit. See
+    /// <see cref="CallEdit{T}"/> for the checks and their timing.
     /// </para>
     /// <para>
     /// Whatever the method changes before it returns to this call reaches the screen before an outermost call
