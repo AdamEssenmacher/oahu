@@ -269,7 +269,7 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types, qualifiedName));
+            Namespace(contract), IsPublic(contract), ExternAliases(types));
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -889,9 +889,10 @@ internal sealed partial class ContractModelBuilder
     private static bool InFileLocalType(INamedTypeSymbol type) =>
         type.IsFileLocal || type.ContainingType is { } outer && InFileLocalType(outer);
 
-    // The extern aliases the qualified names start with, each once, in ordinal order.
-    private static ImmutableArray<string> ExternAliases(ImmutableArray<NamedTypeModel> types, string qualifiedName) =>
-        [.. types.SelectMany(type => type.Cases.Select(@case => @case.QualifiedName).Prepend(type.QualifiedName)).Prepend(qualifiedName)
+    // The extern aliases the types' qualified names start with, each once, in ordinal order. A case's name starts with
+    // its union's, and the contract's own with global::, as no extern alias reaches the project's source, or it is empty.
+    private static ImmutableArray<string> ExternAliases(ImmutableArray<NamedTypeModel> types) =>
+        [.. types.Select(type => type.QualifiedName)
             .Select(name => name.Substring(0, Math.Max(name.IndexOf("::", StringComparison.Ordinal), 0)))
             .Where(alias => alias.Length > 0 && alias != "global").Distinct(StringComparer.Ordinal).OrderBy(alias => alias, StringComparer.Ordinal)];
 
