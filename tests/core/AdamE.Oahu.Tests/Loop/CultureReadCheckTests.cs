@@ -553,7 +553,8 @@ public sealed class CultureReadCheckTests
         // - waiting, set by the reader: it has recorded its number of reads, and each of those records has returned.
         //   A take that begins after the taker sees it must find them, so one that then finds nothing fails the test,
         //   at the first assertion.
-        // - firstTaken, set by the taker: a take has found reads. The reader records again from then on.
+        // - firstTaken, set by the taker: a take has found reads. The reader records again from then on, and pauses
+        //   outside the gate between its records, as the take test's reader does, so that the end gets the gate.
         // - recordedSinceTheTake, set by the reader: a record that it began after it saw firstTaken has returned, so it
         //   is recording again. A record begun before firstTaken does not count, even one that returns after it. The
         //   test ends only once this is set, or fails at the second assertion, so each end races a read.
@@ -584,6 +585,7 @@ public sealed class CultureReadCheckTests
             // first read is bounded, so that if no read is ever taken the reader is still stopped, and the test fails
             // here rather than runs until the runner is killed.
             var firstReadTaken = false;
+            var nothingLeftToTake = false;
             var recordedAgain = false;
             var unwatched = false;
             IReadOnlyList<string> late;
@@ -595,7 +597,10 @@ public sealed class CultureReadCheckTests
                     var readerWaits = waiting.IsSet;
                     taken.UnionWith(CultureReads.Take(test));
                     if (readerWaits && taken.Count == 0)
+                    {
+                        nothingLeftToTake = true;
                         break;
+                    }
 
                     Thread.Yield();
                 }
@@ -625,8 +630,11 @@ public sealed class CultureReadCheckTests
 
             Assert.True(
                 firstReadTaken,
-                $"The first read was never taken: at end {end + 1} of {ends}, the reader recorded {recorded} " +
-                $"read(s) and none was taken, in at most {ReadWait.TotalSeconds:F0} s.");
+                nothingLeftToTake
+                    ? $"The first read was never taken: at end {end + 1} of {ends}, the reader had recorded its " +
+                        "reads and was waiting, and a take begun after that found none: the reads were lost."
+                    : $"The first read was never taken: at end {end + 1} of {ends}, the reader recorded {recorded} " +
+                        $"read(s) and none was taken, in {ReadWait.TotalSeconds:F0} s.");
             Assert.True(
                 recordedAgain,
                 $"The reader recorded no read after the first take: at end {end + 1} of {ends}, in " +
@@ -677,7 +685,7 @@ public sealed class CultureReadCheckTests
     // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Until
     // it is told that a take has found reads, it records only a number of them, and then says it waits, and waits,
     // outside the gate, to be told that or to stop. Once a record that it began after it was told has returned, it
-    // says so. Returns how many it recorded.
+    // says so, and from then on it pauses outside the gate between its records. Returns how many it recorded.
     private static int RecordsReadsUntil(
         string test,
         ManualResetEventSlim stop,
@@ -702,8 +710,12 @@ public sealed class CultureReadCheckTests
 
             var afterTheTake = taken.IsSet;
             CultureReads.Record($"read {read++}", test);
-            if (afterTheTake && !recordedSinceTheTake.IsSet)
-                recordedSinceTheTake.Set();
+            if (afterTheTake)
+            {
+                if (!recordedSinceTheTake.IsSet)
+                    recordedSinceTheTake.Set();
+                Thread.SpinWait(PauseBetweenReads);
+            }
         }
 
         for (var last = read + more; read < last; read++)
