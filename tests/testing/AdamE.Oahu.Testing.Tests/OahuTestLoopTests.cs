@@ -1085,8 +1085,10 @@ public sealed class OahuTestLoopTests
         Monitor.Enter(gate);
         try
         {
-            // Once the other thread has begun its dispose and waits, it waits for the lock, which is the first wait on
-            // its way: in its end, since this thread has not ended the test loop yet.
+            // Once the other thread has begun its dispose and waits, it waits for the lock: from the flag to the lock,
+            // its dispose checks the thread and reads whether the test loop has ended, and its end's first step takes
+            // the lock, with no other lock or wait on the way. It is in its end, since this thread has not ended the
+            // test loop yet.
             other.Start();
             Assert.True(SpinWait.SpinUntil(
                 () => Volatile.Read(ref disposing) && (other.ThreadState & ThreadState.WaitSleepJoin) != 0,
@@ -1132,7 +1134,9 @@ public sealed class OahuTestLoopTests
 
         // The other thread holds the test loop's queue lock, and once Finish has begun on the test's thread and waits
         // for that lock, ends the test loop: its close comes after whatever Finish did before the lock, and before
-        // what Finish does under it. The lock is the one Monitor, so the other thread's Dispose takes it again.
+        // what Finish does under it. Finish checks the thread and whether a run is under way, then takes the lock,
+        // with no other lock or wait on the way, so the test's thread waiting there waits for the lock. The lock is
+        // the one Monitor, so the other thread's Dispose takes it again.
         var other = new Thread(() =>
         {
             Monitor.Enter(gate);
@@ -1521,7 +1525,9 @@ public sealed class OahuTestLoopTests
     }
 
     // A dispose inside running work throws whatever another thread's end has done by then. While that end is under way,
-    // it waits for the test loop's queue lock, which the running work holds.
+    // it waits for the test loop's queue lock, which the running work holds: from the flag to the lock, the other
+    // thread's dispose checks the thread and reads whether the test loop has ended, and its end's first step takes the
+    // lock, with no other lock or wait on the way.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
