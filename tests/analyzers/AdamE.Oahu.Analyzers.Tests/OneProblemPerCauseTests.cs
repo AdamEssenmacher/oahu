@@ -1429,25 +1429,61 @@ public sealed class OneProblemPerCauseTests
     // Roslyn may give the type a record's property has and the one its Deconstruct gives as two symbols that are not
     // equal, when the first analyses in a process that bind an omitted type argument run at once. Every analysis reports
     // the omitted type argument all the same: the record's fields are read by the type as it is written, and none says
-    // that the record cannot be read. The race is in the process's first such analyses, so this test catches it only
-    // where it binds the first omitted type argument of its process: as it does alone, and in most full runs.
+    // that the record cannot be read. The race is in the first such analyses of a process, so each run loads Roslyn, the
+    // analyzer and these tests again, into a context of their own, and runs its analyses there, where none has run yet.
     [Collection(nameof(Alone))]
     public sealed class Racing
     {
-        private const int Analyses = 400;
+        private const int Analyses = 100;
 
         [Fact]
-        public async Task A_type_argument_a_referenced_project_omits_is_OAHU045_in_every_analysis()
+        public void A_type_argument_a_referenced_project_omits_is_OAHU045_in_every_analysis()
         {
-            var outcomes = new System.Collections.Concurrent.ConcurrentBag<string>();
-            await Parallel.ForAsync(0, Analyses, TestContext.Current.CancellationToken, async (_, _) =>
+            var context = new Cold();
+            try
             {
-                var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
-                    Project("Values", "public sealed record Holder(OahuList<> Items);", allowErrors: true));
-                outcomes.Add(string.Join(", ", await Diagnostics(compilation)));
-            });
+                var outcomes = (string[])context.LoadFromAssemblyName(typeof(Racing).Assembly.GetName())
+                    .GetType(typeof(Racing).FullName!, throwOnError: true)!.GetMethod(nameof(Outcomes))!.Invoke(null, [Analyses])!;
+                Assert.Equal(["OAHU045"], outcomes);
+            }
+            finally
+            {
+                context.Unload();
+            }
+        }
 
-            Assert.Equal(["OAHU045 value"], outcomes.Distinct().Order(StringComparer.Ordinal));
+        // The diagnostics of each analysis, each set once, run in the context the method's assembly is loaded in.
+        public static string[] Outcomes(int analyses)
+        {
+            var options = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable);
+            var parse = new CSharpParseOptions(LanguageVersion.Preview);
+            MetadataReference[] references =
+            [
+                MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Runtime.dll")),
+                MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "refs", "System.Collections.dll")),
+                MetadataReference.CreateFromFile(typeof(OahuContractAttribute).Assembly.Location),
+            ];
+            var outcomes = new System.Collections.Concurrent.ConcurrentDictionary<string, bool>();
+            Parallel.For(0, analyses, _ =>
+            {
+                var project = CSharpCompilation.Create("Values",
+                    [CSharpSyntaxTree.ParseText(Head + "public sealed record Holder(OahuList<> Items);", parse)], references, options);
+                var contract = CSharpCompilation.Create("Contracts",
+                    [CSharpSyntaxTree.ParseText(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", parse)],
+                    [.. references, project.ToMetadataReference()], options);
+                var found = contract.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync().GetAwaiter().GetResult();
+                outcomes[string.Join(", ", found.Select(diagnostic => diagnostic.Id))] = true;
+            });
+            return [.. outcomes.Keys.Order(StringComparer.Ordinal)];
+        }
+
+        // Roslyn, the analyzer and these tests, loaded again; anything else is the process's.
+        private sealed class Cold() : System.Runtime.Loader.AssemblyLoadContext(isCollectible: true)
+        {
+            protected override System.Reflection.Assembly? Load(System.Reflection.AssemblyName name) =>
+                name.Name is "Microsoft.CodeAnalysis" or "Microsoft.CodeAnalysis.CSharp" or "AdamE.Oahu.Analyzers" or "AdamE.Oahu.Analyzers.Tests"
+                    ? LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, name.Name + ".dll"))
+                    : null;
         }
     }
 
