@@ -177,22 +177,22 @@ public sealed class OtherGeneratorPartTests
         foreach (var held in TestSources.All)
         {
             var compilation = GeneratorCompilations.Create(held);
-            if (Models(compilation) is not { } models || !models.Any(model => model.Types.Any(type => type.Parts > 0)))
+            if (Models(compilation) is not { } models || !models.Any(model => model.Types.Any(PartsRead.Read)))
                 continue;
 
             var run = Generated.Run(compilation);
             Assert.All(await Analyze(run.Output), diagnostic => Assert.NotEqual(ContractRules.UnseenParts, diagnostic.Id));
-            foreach (var model in Models(run.Output)!.Where(model => model.Types.Any(type => type.Parts > 0)))
+            foreach (var model in Models(run.Output)!.Where(model => model.Types.Any(PartsRead.Read)))
             {
                 var text = run.Files.Single(file => file.HintName == ExporterEmitter.HintName(model)).Text;
                 var start = text.IndexOf($"{PartsRead.Constant} = \"", StringComparison.Ordinal) + PartsRead.Constant.Length + 4;
                 var read = PartsRead.Read(text[start..text.IndexOf("\";", start, StringComparison.Ordinal)].Replace("\\n", "\n", StringComparison.Ordinal));
                 Assert.NotNull(read);
-                foreach (var type in model.Types.Where(type => type.Parts > 0))
+                foreach (var type in model.Types.Where(PartsRead.Read))
                 {
-                    var (parts, seen) = read[type.Name];
-                    Assert.Equal(type.Parts, parts);
-                    Assert.Null(PartsRead.Unseen(parts, seen, type with { Parts = parts + 1 }));
+                    var seen = read[type.Name];
+                    Assert.Equal((type.Parts, type.InterfaceParts), (seen.Parts, seen.InterfaceParts));
+                    Assert.Null(PartsRead.Unseen(seen, type with { Parts = seen.Parts + 1, InterfaceParts = seen.InterfaceParts + 1 }));
                     compared++;
                 }
             }
@@ -269,6 +269,11 @@ public sealed class OtherGeneratorPartTests
     [InlineData("private const string OahuRead = \"1 Shape = record {}\";", false)]
     [InlineData("private const string OahuRead = \"1 type Shape = record {} \";", false)]
     [InlineData("private const string OahuRead = \"0 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+1 type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"1+0 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1+x type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1+1+1 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"+1 type Shape = record {}\";", false)]
     [InlineData("private const string OahuRead = \"x type Shape = record {}\";", false)]
     [InlineData("private const string OahuRead = \"1 type Shape = record {}\\n1 type Shape = record {}\";", false)]
     [InlineData("private static readonly string OahuRead = \"1 type Shape = record {}\";", false)]
@@ -281,6 +286,136 @@ public sealed class OtherGeneratorPartTests
         var analyzed = await Analyze(compilation);
 
         Assert.Equal(reported ? [ContractRules.UnseenParts] : [], analyzed.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A record that implements a partial interface is a row when a part of that interface lists IOahuKeyed, and the
+    // part another generator writes is not seen: the exporter is written for a record that is no row, with that
+    // contract hash. With the part in source, the record is a row, and the hash is another.
+    private const string Row = "namespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key) : IRow;";
+
+    private const string RowPart = "namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }";
+
+    [Fact]
+    public async Task A_record_that_is_a_row_through_another_generator_s_part_of_an_interface_is_OAHU047()
+    {
+        var run = await Run([Contract(), Row], new Writes(RowPart));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("0xd8aa24237752a29aUL", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"0+1 type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
+        Assert.Equal(
+            "Record Shape is a row through IRow, which has a part another source generator writes. No generator sees what " +
+            "another writes, so Oahu's generator read Shape without it, and its exporter was written without IOahuKeyed, " +
+            "which makes it a row. Declare that part in source, or have that generator write it in its post-initialization " +
+            "output, which every generator sees.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+
+        var inSource = await Run([Contract(), Row, RowPart]);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Contains("0x1a6199051e6788b9UL", inSource.Exporter, StringComparison.Ordinal);
+    }
+
+    // Each partial interface through which the record is a row is named, as the analyzer cannot tell which one has the
+    // part it did not see.
+    [Fact]
+    public async Task Every_partial_interface_a_row_is_one_through_is_named()
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic partial interface IRow { }\npublic partial interface IOther : IRow { }\npublic sealed record Shape(string Key) : IOther;"],
+            new Writes(RowPart));
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through IOther, IRow, one of which has a part another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Only a partial interface that makes the record a row is named: not one through which it is a row that has no
+    // other part, nor a partial one that does not make it a row.
+    [Fact]
+    public async Task Only_a_partial_interface_that_makes_it_a_row_is_named()
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic partial interface IRow { }\npublic interface IOther : IRow { }\npublic partial interface IPlain { }\npublic sealed record Shape(string Key) : IOther, IPlain;"],
+            new Writes(RowPart));
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through IRow, which has a part another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Every generator sees what another writes at its initialization, so the record is read as the row it is.
+    [Fact]
+    public async Task An_interface_part_another_generator_writes_at_its_initialization_is_read()
+    {
+        var run = await Run([Contract(), Row], new Writes(RowPart, initialization: true));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains("0x1a6199051e6788b9UL", run.Exporter, StringComparison.Ordinal);
+    }
+
+    // An exporter written before an edit has as many declarations of the interface as the source: an edit that makes
+    // the record a row through the interface, or that adds a field to a record that is no partial one, is not
+    // reported, until the generators run again.
+    [Theory]
+    [InlineData("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }\npublic sealed record Shape(string Key) : IRow;")]
+    [InlineData("namespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key, int Count) : IRow;")]
+    public async Task An_exporter_written_before_an_edit_of_an_interface_is_not_reported(string edited)
+    {
+        var before = await Run([Contract(), Row]);
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(edited, (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Analyzer);
+        Assert.Empty(await Analyze(after));
+    }
+
+    // A part of an interface that another generator writes and that makes nothing a row says nothing of a record's
+    // fields: a field added in source before the generators run again, beside it, is not reported.
+    [Fact]
+    public async Task An_interface_part_that_adds_no_row_says_nothing_of_fields()
+    {
+        var before = await Run([Contract(), Row], new Writes("namespace App;\npublic partial interface IRow { }"));
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                "namespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key, int Count) : IRow;",
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Analyzer);
+        Assert.Empty(await Analyze(after));
+    }
+
+    // A record that implements only interfaces no declaration of which is partial carries nothing: no part of them
+    // can be written elsewhere.
+    [Fact]
+    public async Task A_record_of_an_interface_that_is_not_partial_carries_nothing()
+    {
+        var run = await Run([Contract(), "namespace App;\npublic interface IRow { }\npublic sealed record Shape(string Key) : IRow;"]);
+
+        Assert.DoesNotContain($"string {PartsRead.Constant} ", run.Exporter, StringComparison.Ordinal);
+    }
+
+    // A part of the record's own that another generator writes is named as the record's, whatever else is.
+    [Fact]
+    public async Task A_part_of_the_record_s_own_is_named_as_the_record_s()
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic partial interface IRow { }\npublic sealed partial record Shape(string Key) : IRow;"],
+            new Writes(RowPart + "\npublic sealed partial record Shape { public int Twice => 2; }"));
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith("Record Shape has a part another source generator writes. ", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A contract with a problem has no model and no exporter, and its problem is what is reported.
@@ -327,11 +462,11 @@ public sealed class OtherGeneratorPartTests
     [Fact]
     public void A_union_s_cases_are_not_compared()
     {
-        var read = PartsRead.Read("1 type Shape = union {Circle {R: int}}")!;
+        var read = PartsRead.Read("1 type Shape = union {Circle {R: int}}")!["Shape"];
         var now = ContractSignature.ParseLine("type Shape = union {Circle {R: int}, Square {S: int}}")! with { Parts = 2 };
 
-        Assert.Null(PartsRead.Unseen(read["Shape"].Parts, read["Shape"].Type, now));
-        Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(1, read["Shape"].Type, now with { IsKeyed = true }));
+        Assert.Null(PartsRead.Unseen(read, now));
+        Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }));
     }
 
     private static async Task<Ran> Run(string[] sources, Writes? other = null)

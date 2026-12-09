@@ -190,6 +190,11 @@ internal enum NamedKind
 /// generator read of each partial type, and the analyzer compares that with the type as the project is built, as
 /// <see cref="PartsRead"/> says.
 /// </param>
+/// <param name="InterfaceParts">
+/// How many declarations the partial interfaces the record or union implements have, all together, those it implements
+/// through other interfaces included. A part of one that another source generator writes can make the type a row, as
+/// a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not see.
+/// </param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
@@ -199,7 +204,8 @@ internal sealed record NamedTypeModel(
     bool IsKeyed,
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] bool IsValueType,
-    [property: CSharpOnly] int Parts = 0);
+    [property: CSharpOnly] int Parts = 0,
+    [property: CSharpOnly] int InterfaceParts = 0);
 
 /// <summary>A field of a record or of a union's case: one of its positional parameters.</summary>
 internal sealed record FieldModel(string Name, ValueTypeModel Type);

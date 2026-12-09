@@ -19,37 +19,52 @@ internal static class PartsRead
     internal const string Constant = "OahuRead";
 
     /// <summary>
-    /// The text: a line for each partial type, in the order the contract reaches them, of how many declarations it had,
-    /// a space, and its line of the signature. Null when the contract uses no partial type.
+    /// The text: a line for each type that has a partial declaration or reaches a partial interface, in the order the
+    /// contract reaches them, of how many declarations it had, a space, and its line of the signature. When it reaches
+    /// a partial interface, its count is followed by <c>+</c> and how many declarations those interfaces had. Null
+    /// when the contract uses no such type.
     /// </summary>
     internal static string? Of(ContractModel model)
     {
-        var lines = model.Types.Where(type => type.Parts > 0)
-            .Select(type => $"{type.Parts.ToString(CultureInfo.InvariantCulture)} {ContractSignature.Line(type)}")
+        var lines = model.Types.Where(Read)
+            .Select(type => $"{Count(type.Parts)}{(type.InterfaceParts > 0 ? "+" + Count(type.InterfaceParts) : "")} {ContractSignature.Line(type)}")
             .ToList();
         return lines.Count == 0 ? null : string.Join("\n", lines);
+
+        static string Count(int count) => count.ToString(CultureInfo.InvariantCulture);
     }
 
+    /// <summary>Whether the exporter carries what the generator read of the type.</summary>
+    internal static bool Read(NamedTypeModel type) => type.Parts > 0 || type.InterfaceParts > 0;
+
     /// <summary>
-    /// The types the text gives, by name, with how many declarations each had. Null when the text is not one that
+    /// The types the text gives, by name, each with the counts it had. Null when the text is not one that
     /// <see cref="Of"/> writes: then it is not the generator's, and nothing is compared with it.
     /// </summary>
-    internal static Dictionary<string, (int Parts, NamedTypeModel Type)>? Read(string text)
+    internal static Dictionary<string, NamedTypeModel>? Read(string text)
     {
-        var read = new Dictionary<string, (int Parts, NamedTypeModel Type)>(StringComparer.Ordinal);
+        var read = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
         foreach (var line in text.Split('\n'))
         {
             var space = line.IndexOf(' ');
-            if (space < 1 ||
-                !int.TryParse(line.Substring(0, space), NumberStyles.None, CultureInfo.InvariantCulture, out var parts) ||
-                parts < 1 ||
+            var counts = space < 1 ? [] : line.Substring(0, space).Split('+');
+            if (counts.Length is not (1 or 2) ||
+                !int.TryParse(counts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var parts) ||
                 ContractSignature.ParseLine(line.Substring(space + 1)) is not { } type ||
                 read.ContainsKey(type.Name))
             {
                 return null;
             }
 
-            read.Add(type.Name, (parts, type));
+            var interfaces = 0;
+            if (counts.Length == 2 && (!int.TryParse(counts[1], NumberStyles.None, CultureInfo.InvariantCulture, out interfaces) || interfaces < 1))
+                return null;
+
+            var model = type with { Parts = parts, InterfaceParts = interfaces };
+            if (!Read(model))
+                return null;
+
+            read.Add(type.Name, model);
         }
 
         return read;
@@ -57,25 +72,29 @@ internal static class PartsRead
 
     /// <summary>
     /// What a type has, as the project is built, that the generator did not read of it, in words: whether it is a row,
-    /// and the fields of a record. Null when the type has no more declarations than the generator read, or nothing it
-    /// did not read. A type has more declarations when a part was written that the generator did not see. An exporter
-    /// written before an edit the generator has not run on yet, as an editor may keep until the file is saved, read as
-    /// many, and is not reported. A union's cases are not compared: a case another part declares or adds to breaks
-    /// the rule on a union's cases, which reads every part, and then the contract has no model to compare.
+    /// and the fields of a record. Null when nothing it did not read is in declarations it did not see, or when it has
+    /// nothing it did not read. A record's fields are in its own declarations, so they are compared when it has more
+    /// than the generator read. Whether it is a row comes from its own declarations and from the interfaces it
+    /// implements, so that is compared when it or the partial interfaces it reaches have more. A declaration the
+    /// generator did not see is one another generator wrote. An exporter written before an edit the generator has
+    /// not run on yet, as an editor may keep until the file is saved, read as many, and is not reported. A union's cases
+    /// are not compared: a case another part declares or adds to breaks the rule on a union's cases, which reads every
+    /// part, and then the contract has no model to compare.
     /// </summary>
-    internal static string? Unseen(int partsRead, NamedTypeModel read, NamedTypeModel now)
+    internal static string? Unseen(NamedTypeModel read, NamedTypeModel now)
     {
-        if (now.Parts <= partsRead)
-            return null;
-
+        var own = now.Parts > read.Parts;
         var unseen = new List<string>();
-        if (now.IsKeyed && !read.IsKeyed)
+        if (now.IsKeyed && !read.IsKeyed && (own || now.InterfaceParts > read.InterfaceParts))
             unseen.Add("IOahuKeyed, which makes it a row");
 
         var fields = now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList();
-        if (fields.Count > 0)
+        if (own && fields.Count > 0)
             unseen.Add($"its {(fields.Count == 1 ? "field" : "fields")} {string.Join(", ", fields)}");
 
         return unseen.Count == 0 ? null : string.Join(" and ", unseen);
     }
+
+    /// <summary>Whether what <see cref="Unseen"/> found is in the type's own declarations, and not only its interfaces'.</summary>
+    internal static bool InOwnParts(NamedTypeModel read, NamedTypeModel now) => now.Parts > read.Parts;
 }

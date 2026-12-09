@@ -179,7 +179,9 @@ public sealed partial class ContractModelTests
 
         public enum Mood { Calm, Busy }
 
-        public abstract partial record Pet
+        public partial interface IMarked { }
+
+        public abstract partial record Pet : IMarked
         {
             public sealed record Cat(string Name) : Pet;
             public sealed record Dog(string Name) : Pet;
@@ -795,7 +797,7 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.InterfaceParts", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
