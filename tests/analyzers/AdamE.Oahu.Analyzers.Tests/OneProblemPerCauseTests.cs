@@ -624,7 +624,10 @@ public sealed class OneProblemPerCauseTests
             "public abstract record Shape { public sealed class End : Shape { } }", ["OAHU030 Value"]),
         ("a union whose only case that ends it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape { public sealed record Next(Shape Child) : Shape; public sealed class End : Shape { } }",
-            ["OAHU034 Value"]),
+            ["OAHU030 Value"]),
+        ("a union with a case beside a class that derives from it", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape { public sealed record Good : Shape; public sealed class End(int N) : Shape { } }",
+            ["OAHU030 Value"]),
     ];
 
     public static TheoryData<string> DeclaredInAProjectThatDoesNotCompile => new(NotCompiled.Select(row => row.What));
@@ -799,6 +802,7 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(errors);
         Assert.Equal(expected, diagnostics);
         await NoModelWithoutADiagnostic(compilation);
+        Assert.Empty(Generated.Run(compilation).Files);
     }
 
     // A file linked into a project and into the contract's, each binding its types to an assembly of its own: the

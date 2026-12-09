@@ -400,6 +400,11 @@ internal sealed class ContractValues
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
         CaseCandidates(record).Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
+    // The types declared directly inside a union that derive from it and are no record, so no case: what their author
+    // meant for cases. C# refuses each, CS8865, where it is declared.
+    internal static IEnumerable<INamedTypeSymbol> MeantCases(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => !nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
     // struct that is not readonly, and nothing a parameter cannot give its property.
