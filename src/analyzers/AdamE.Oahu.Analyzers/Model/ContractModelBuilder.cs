@@ -878,6 +878,17 @@ internal sealed partial class ContractModelBuilder
         // and the rule of access reports it.
         foreach (var (type, name) in named.Where(each => each.Item2.Length == 0 && !InFileLocalType(each.Item1)))
         {
+            // The project's own type is under no extern alias, and under global:: its name is the project's before a
+            // reference's: what it binds to alongside it is the project's as well, which the compiler reports.
+            if (_values.Declares(type))
+            {
+                Problem(ContractRules.QualifiedNames, type,
+                    $"{type.ToDisplayString()} has no name the generated exporter can use: under global:: its name binds to " +
+                    "another type or namespace the project declares with its full name, or with a name it is in, as well. No " +
+                    "extern alias reaches the project's own source: rename the one or the other.");
+                continue;
+            }
+
             Problem(ContractRules.QualifiedNames, type,
                 $"{type.ToDisplayString()} has no name the generated exporter can use: under neither global:: nor an extern " +
                 "alias of the project's references does its name bind to it alone. Give the reference to its assembly an alias " +

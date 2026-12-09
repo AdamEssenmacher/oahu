@@ -441,13 +441,16 @@ public sealed class ExternAliasTests
         Assert.DoesNotContain(problems, problem => problem.Rule == ContractRules.QualifiedNames);
     }
 
-    // A compilation with no source of its own binds a name with the default parse options.
+    // A compilation with no source of its own binds a name with the default parse options. It has no type to read for
+    // contracts, and a cancelled build of the probe is still stopped, and leaves nothing.
     [Fact]
     public void A_compilation_with_no_source_binds_a_name()
     {
         var compilation = GeneratorCompilations.Create([]).AddReferences(Library("Lib", Values, "Models"));
         var values = ContractValues.Create(compilation)!;
+        var point = Assert.Single(compilation.GetTypesByMetadataName("Lib.Point"));
 
+        Assert.ThrowsAny<OperationCanceledException>(() => values.QualifiedName(point, atFileScope: false, new CancellationToken(canceled: true)));
         Assert.Equal("@Models::Lib.Point", values.QualifiedName(Assert.Single(compilation.GetTypesByMetadataName("Lib.Point")), atFileScope: false, TestContext.Current.CancellationToken));
     }
 
@@ -772,20 +775,26 @@ public sealed class ExternAliasTests
     }
 
     // A contract whose name the project gives a namespace as well as a type, which the compiler reports, has no name
-    // generated C# can use, and the rule is broken on the contract itself.
+    // generated C# can use, and the rule is broken on the contract itself. No alias reaches the project's own source, so
+    // the remedy is to rename one of the two; renamed, the exporter is generated and compiles. A value of the project's
+    // could have no name only where the contract's own source could not name it either.
     [Fact]
-    public void A_contract_no_qualifier_names_is_a_problem()
+    public void A_contract_no_qualifier_names_is_a_problem_to_rename()
     {
-        var compilation = GeneratorCompilations.Create(
-        [
-            ExporterGeneratorTests.Usings + "namespace App { public class Outer { [OahuContract] public interface IScreen { IOahuState<int> A { get; } } } }",
-            "namespace App.Outer { public class Other { } }",
-        ]);
+        const string source = "namespace App { public class Outer { [OahuContract] public interface IScreen { IOahuState<int> A { get; } } } }";
+        const string contract = "App.Outer+IScreen";
+        var compilation = GeneratorCompilations.Create([ExporterGeneratorTests.Usings + source, "namespace App.Outer { public class Other { } }"]);
 
-        var (model, problems, _) = Build(compilation, "App.Outer+IScreen");
+        var (model, problems, _) = Build(compilation, contract);
 
         Assert.Null(model);
-        Assert.Equal([(ContractRules.QualifiedNames, "App.Outer.IScreen")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+        var problem = Assert.Single(problems);
+        Assert.Equal((ContractRules.QualifiedNames, "App.Outer.IScreen"), (problem.Rule, problem.Symbol.ToDisplayString()));
+        Assert.Contains("rename the one or the other", problem.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("extern alias Models", problem.Message, StringComparison.Ordinal);
+
+        var renamed = GeneratorCompilations.Create([ExporterGeneratorTests.Usings + source, "namespace App.Elsewhere { public class Other { } }"]);
+        Generate(renamed, contract).Run.AssertCompilesClean();
     }
 
     // The probe reads every contract of the project, which a cancelled reading stops; the next reading makes it anew,
