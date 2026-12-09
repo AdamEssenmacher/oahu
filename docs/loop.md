@@ -268,7 +268,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 
    So code still runs at once on the test's thread after the end, and raises faults there by the rules that own them:
 
-   - A subscribe to a source bound before the end replays, by [the replay rule](#sources-and-their-loop), and an observer that throws then is a fault, as that section says.
+   - A subscribe to a state, an editable or a keyed list bound before the end replays, by [the replay rule](#sources-and-their-loop), and so does one to a derived state, as [Derived state](#derived-state) says. An observer that throws then is a fault, as [Sources and their loop](#sources-and-their-loop) says. An event source replays nothing to a late subscriber, as [The event source](#the-event-source) says.
    - Disposing a subscription to a derived state releases its inputs when [Derived state](#derived-state) says it does, and an input whose subscription throws as it is disposed is a fault, as that section says.
    - A call through an exporter calls the view model's code as before the end. A subscribe calls the stream's own `Subscribe`, so what that does depends on the stream: a source of Oahu's that is not bound yet throws, as [Sources and their loop](#sources-and-their-loop) says of a thread with no loop, and a stream that is not Oahu's subscribes as it does anywhere. What a subscribe through an exporter raises, a sink or a codec that throws or a stream's `Subscribe` that throws, is a fault, as before the end, since an exporter's call throws no fault to its caller, as [the architecture](architecture.md#other-operations) says.
 

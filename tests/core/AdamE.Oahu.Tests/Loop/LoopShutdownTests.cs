@@ -228,6 +228,37 @@ public sealed class LoopShutdownTests
         Assert.Empty(second.Sink.Faults);
     }
 
+    // A drop that finds the thread has let go of the loop still drops what the loop was given since. Inside a native
+    // call, as when the native side edits a value, a lookup lets the loop go after a worker disposed it, and the loop is
+    // then given an action for the end of the delivery, as an exporter gives it for an edit's settlement, without a
+    // check that the loop has ended. A nested run loop inside the same call reaches the drop: it drops the action there,
+    // and does not leave it for the end of the call.
+    [Fact]
+    public void A_drop_that_finds_the_thread_let_go_of_the_loop_drops_what_the_loop_was_given_since()
+    {
+        var host = new LoopHarness();
+        var dropped = 0;
+        host.Loop.EnterNativeCall();
+        OtherThread.Run(host.Dispose);
+        var lookedUp = OahuLoop.ForCurrentThread;
+        var registeredAfterLookup = Registered();
+        host.Loop.WhenDelivered(() => _log.Add("ran"), () => dropped++);
+        var droppedBeforeTheDrop = dropped;
+
+        host.Dispatcher.RunNext();
+        var droppedByTheDrop = dropped;
+        host.Loop.ExitNativeCall(drain: false);
+
+        Assert.Null(lookedUp);
+        Assert.Null(registeredAfterLookup);
+        Assert.Equal(0, droppedBeforeTheDrop);
+        Assert.Equal(1, droppedByTheDrop);
+        Assert.Equal(1, dropped);
+        Assert.Empty(_log);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     // A worker whose post the dispatcher refuses stops the loop, and a stop posts no drop. A lookup of the thread's loop
     // finds it ended, returns it, and drops what it holds.
     [Fact]
