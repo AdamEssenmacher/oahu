@@ -190,10 +190,11 @@ internal enum NamedKind
 /// generator read of each partial type, and the analyzer compares that with the type as the project is built, as
 /// <see cref="PartsRead"/> says.
 /// </param>
-/// <param name="InterfaceParts">
-/// How many declarations the partial interfaces the record or union implements have, all together, those it implements
-/// through other interfaces included. A part of one that another source generator writes can make the type a row, as
-/// a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not see.
+/// <param name="Interfaces">
+/// The partial interfaces the record or union implements, those it implements through other interfaces included, each
+/// with how many declarations it has, in ordinal order of their names. A part of one that another source generator
+/// writes can make the type a row, as a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not
+/// see.
 /// </param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
@@ -205,7 +206,13 @@ internal sealed record NamedTypeModel(
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] bool IsValueType,
     [property: CSharpOnly] int Parts = 0,
-    [property: CSharpOnly] int InterfaceParts = 0);
+    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default);
+
+/// <summary>
+/// A partial interface a record or union implements, by its namespaces, the types it is nested in and its metadata
+/// name, such as <c>App.IRow</c> or <c>App.Board+IRow`1</c>, with how many declarations it has.
+/// </summary>
+internal sealed record InterfaceParts([property: CSharpOnly] string Name, [property: CSharpOnly] int Parts);
 
 /// <summary>A field of a record or of a union's case: one of its positional parameters.</summary>
 internal sealed record FieldModel(string Name, ValueTypeModel Type);
