@@ -21,18 +21,19 @@ internal static class PartsRead
 
     /// <summary>
     /// The text: a line for each type that has a partial declaration or reaches a partial interface, in the order the
-    /// contract reaches them. A line is how many declarations the type had; then, when it reaches a partial interface,
-    /// <c>+</c> and each such interface, in ordinal order, as its name, <c>=</c> and how many declarations it had,
-    /// separated by <c>,</c>; then a space and the type's line of the signature. Such as <c>2 type Shape = record
-    /// {Count: int}</c> or <c>0+App.IRow=1 type Shape = record {Key: string}</c>. Null when the contract uses no such
-    /// type.
+    /// contract reaches them. A line is how many declarations the type had, or 0 for its one declaration when none is
+    /// partial; then, when it reaches a partial interface, <c>+</c> and each such interface, in ordinal order, as its
+    /// name, <c>=</c> and how many declarations it had, separated by <c>,</c>; then a space and the type's qualified name
+    /// in C#, which identifies it; then a space and the type's line of the signature. Such as <c>2 global::App.Shape type
+    /// Shape = record {Count: int}</c> or <c>0+App.IRow=1 global::App.Shape type Shape = record {Key: string}</c>. Only
+    /// declarations of the compilation, and not file-local, are counted. Null when the contract uses no such type.
     /// </summary>
     internal static string? Of(ContractModel model)
     {
         var lines = model.Types.Where(Read)
             .Select(type => Count(type.Parts) +
                 (type.Interfaces.IsEmpty ? "" : "+" + string.Join(",", type.Interfaces.Select(each => $"{each.Name}={Count(each.Parts)}"))) +
-                " " + ContractSignature.Line(type))
+                " " + type.QualifiedName + " " + ContractSignature.Line(type))
             .ToList();
         return lines.Count == 0 ? null : string.Join("\n", lines);
 
@@ -43,7 +44,7 @@ internal static class PartsRead
     internal static bool Read(NamedTypeModel type) => type.Parts > 0 || !type.Interfaces.IsEmpty;
 
     /// <summary>
-    /// The types the text gives, by name, each with the counts it had. Null when the text is not one that
+    /// The types the text gives, by their qualified names in C#, each with the counts it had. Null when the text is not one that
     /// <see cref="Of"/> writes: then it is not the generator's, and nothing is compared with it.
     /// </summary>
     internal static Dictionary<string, NamedTypeModel>? Read(string text)
@@ -51,23 +52,29 @@ internal static class PartsRead
         var read = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
         foreach (var line in text.Split('\n'))
         {
+            // The counts, the type's qualified name and its line, separated by the first two spaces: a count, a name in
+            // either list and a qualified name in C# have none.
             var space = line.IndexOf(' ');
+            var named = space < 1 ? -1 : line.IndexOf(' ', space + 1);
+            if (named <= space + 1)
+                return null;
+
             // The count of the type's own is digits, so the first + ends it: a nested interface's name has one too.
-            var counts = space < 1 ? [] : line.Substring(0, space).Split(['+'], 2);
-            if (counts.Length == 0 ||
-                !Count(counts[0], out var parts) ||
+            var counts = line.Substring(0, space).Split(['+'], 2);
+            var identity = line.Substring(space + 1, named - space - 1);
+            if (!Count(counts[0], out var parts) ||
                 (counts.Length == 2 ? Interfaces(counts[1]) : []) is not { } interfaces ||
-                ContractSignature.ParseLine(line.Substring(space + 1)) is not { } type ||
-                read.ContainsKey(type.Name))
+                read.ContainsKey(identity) ||
+                ContractSignature.ParseLine(line.Substring(named + 1)) is not { } type)
             {
                 return null;
             }
 
-            var model = type with { Parts = parts, Interfaces = interfaces };
+            var model = type with { QualifiedName = identity, Parts = parts, Interfaces = interfaces };
             if (!Read(model))
                 return null;
 
-            read.Add(type.Name, model);
+            read.Add(identity, model);
         }
 
         return read;
@@ -134,6 +141,9 @@ internal static class PartsRead
         return unseen.Count == 0 ? null : string.Join(" and ", unseen);
     }
 
-    /// <summary>Whether the type has more declarations of its own than the generator read.</summary>
-    internal static bool InOwnParts(NamedTypeModel read, NamedTypeModel now) => now.Parts > read.Parts;
+    /// <summary>
+    /// Whether the type has more declarations of its own than the generator read. A count of 0 is the type's one
+    /// declaration, when none is partial: a type made partial with one declaration has no more.
+    /// </summary>
+    internal static bool InOwnParts(NamedTypeModel read, NamedTypeModel now) => now.Parts > Math.Max(read.Parts, 1);
 }

@@ -319,21 +319,28 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             yield break;
         }
 
+        // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
+        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+
         foreach (var type in model.Types)
         {
-            if (!read.TryGetValue(type.Name, out var seen))
+            // A type is the one the generator read when it has the same name in C#: another of the same name on the wire
+            // is a type the contract uses after an edit, which the generator has not read.
+            if (!read.TryGetValue(type.QualifiedName, out var seen))
                 continue;
 
             // The partial interfaces that have more declarations than the generator read and make the type a row, when
-            // the generator read no row: the parts another generator wrote of them can be what makes it one.
-            var use = types.First(each => each.Type.Name == type.Name);
+            // the generator read no row: the parts another generator wrote of them can be what makes it one. Each is
+            // named as the error list names a type, so two of one name are told apart.
+            var use = uses[type.Name];
             var grown = PartsRead.Grown(seen, type);
             List<string> through = keyed is null || seen.IsKeyed || grown.Count == 0
                 ? []
                 : [.. use.Type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
                     .Where(each => grown.Contains(ContractModelBuilder.InterfaceName(each)) &&
                         each.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default))
-                    .Select(each => each.Name).OrderBy(name => name, System.StringComparer.Ordinal)];
+                    .Select(each => each.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat))
+                    .OrderBy(name => name, System.StringComparer.Ordinal)];
             if (PartsRead.Unseen(seen, type, through.Count > 0) is not { } unseen)
                 continue;
 

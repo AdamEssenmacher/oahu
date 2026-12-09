@@ -323,6 +323,15 @@ internal sealed partial class ContractModelBuilder
     }
 
     /// <summary>
+    /// Whether another source generator can write a part of the type that Oahu's generator does not see: whether the
+    /// compilation being read declares it, and it is not file-local or in a file-local type. A type of a referenced
+    /// project has syntax too, in that project's compilation, where no generator of this one writes. A file-local type's
+    /// parts are all in one file, which no generator writes, and its metadata name has its file's path in it.
+    /// </summary>
+    private static bool CanHaveUnseenParts(INamedTypeSymbol type, ContractValues values) =>
+        values.Declares(type) && !InFileLocalType(type);
+
+    /// <summary>
     /// An interface's name in what the exporter carries: its namespaces, the types it is nested in and its metadata name,
     /// separated by <c>.</c> and <c>+</c>, such as <c>App.Board+IRow`1</c>. It has no space, <c>,</c> or <c>=</c>, which
     /// separate the names and counts, and is one interface's in the compilation.
@@ -789,9 +798,9 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        var parts = IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
+        var parts = CanHaveUnseenParts(type, _values) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
         var interfaces = type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
-            .Where(IsPartial).Select(each => new InterfaceParts(InterfaceName(each), each.DeclaringSyntaxReferences.Length))
+            .Where(each => CanHaveUnseenParts(each, _values) && IsPartial(each)).Select(each => new InterfaceParts(InterfaceName(each), each.DeclaringSyntaxReferences.Length))
             .OrderBy(each => each.Name, StringComparer.Ordinal).ToImmutableArray();
         _reading.Push(new Reading(type, kind, IsKeyed(type), parts, interfaces, _values, QualifiedName(type)));
         if (_reading.Count == 1)

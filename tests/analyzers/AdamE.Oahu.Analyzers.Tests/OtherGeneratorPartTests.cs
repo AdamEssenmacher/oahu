@@ -88,7 +88,7 @@ public sealed class OtherGeneratorPartTests
             new Writes(Fields));
 
         Assert.Empty(run.Compiler);
-        Assert.Contains("\"1 type Shape = record {}\\n1 type Other = record {N: int}\"", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"1 global::App.Shape type Shape = record {}\\n1 global::App.Other type Other = record {N: int}\"", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.StartsWith("Record Shape ", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -160,7 +160,7 @@ public sealed class OtherGeneratorPartTests
         var lines = text.Split('\n').ToList();
         var at = lines.FindIndex(line => line.Contains($"private const string {PartsRead.Constant} = ", StringComparison.Ordinal));
         Assert.True(at > 2, text);
-        Assert.Equal("\"1 type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}\";", lines[at][(lines[at].IndexOf('"', StringComparison.Ordinal))..]);
+        Assert.Equal("\"1 global::App.Screens.PartRow type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}\";", lines[at][(lines[at].IndexOf('"', StringComparison.Ordinal))..]);
         lines.RemoveRange(at - 2, 4);
         Assert.Equal(expected, string.Join('\n', lines));
     }
@@ -190,7 +190,7 @@ public sealed class OtherGeneratorPartTests
                 Assert.NotNull(read);
                 foreach (var type in model.Types.Where(PartsRead.Read))
                 {
-                    var seen = read[type.Name];
+                    var seen = read[type.QualifiedName];
                     Assert.Equal((type.Parts, type.Interfaces), (seen.Parts, seen.Interfaces));
                     Assert.Null(PartsRead.Unseen(seen, type with { Parts = seen.Parts + 1 }, rowThroughGrown: true));
                     compared++;
@@ -238,7 +238,7 @@ public sealed class OtherGeneratorPartTests
     public async Task Only_the_exporter_the_generator_writes_is_read(string declaration, bool reported)
     {
         var compilation = GeneratorCompilations.Create(
-            Contract(), Declared, Fields, $"namespace App;\n{declaration} {{ private const string OahuRead = \"1 type Shape = record {{}}\"; }}");
+            Contract(), Declared, Fields, $"namespace App;\n{declaration} {{ private const string OahuRead = \"1 global::App.Shape type Shape = record {{}}\"; }}");
 
         var analyzed = await Analyze(compilation);
 
@@ -264,27 +264,33 @@ public sealed class OtherGeneratorPartTests
     // Only the constant as the generator writes it is read: of the exporter, a constant string that is the generator's
     // text, and nothing else.
     [Theory]
-    [InlineData("private const string OahuRead = \"1 type Shape = record {}\";", true)]
-    [InlineData("private const string OahuRead = \"1 type Shape = record {\";", false)]
-    [InlineData("private const string OahuRead = \"1 Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"1 type Shape = record {} \";", false)]
-    [InlineData("private const string OahuRead = \"0 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=1 type Shape = record {}\";", true)]
-    [InlineData("private const string OahuRead = \"0+App.Board+IRow`1=2,App.IA=1 type Shape = record {}\";", true)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=0 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=x type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=1=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=1, type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IRow=1,App.IRow=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+App.IB=1,App.IA=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"0+ type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"+App.IRow=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"x+App.IRow=1 type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"x type Shape = record {}\";", false)]
-    [InlineData("private const string OahuRead = \"1 type Shape = record {}\\n1 type Shape = record {}\";", false)]
-    [InlineData("private static readonly string OahuRead = \"1 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::App.Shape type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"1 global::App.Shape type Shape = record {\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::App.Shape Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1  type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1  type Other = record {}\\n1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::App.Other type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::App.Outer<int, string>.Inner type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::App.Shape type Shape = record {}\\n1 global::App.Shape type Other = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 global::B.Shape type Shape = record {}\\n1 global::App.Shape type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"1 global::App.Shape type Shape = record {} \";", false)]
+    [InlineData("private const string OahuRead = \"0 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=1 global::App.Shape type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"0+App.Board+IRow`1=2,App.IA=1 global::App.Shape type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=0 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=x global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=1=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=1, global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IRow=1,App.IRow=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+App.IB=1,App.IA=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"0+ global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"+App.IRow=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"x+App.IRow=1 global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"x global::App.Shape type Shape = record {}\";", false)]
+    [InlineData("private static readonly string OahuRead = \"1 global::App.Shape type Shape = record {}\";", false)]
     [InlineData("private const int OahuRead = 1;", false)]
     public async Task Only_the_generator_s_text_is_compared(string constant, bool reported)
     {
@@ -311,12 +317,12 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
         Assert.Contains("0xd8aa24237752a29aUL", run.Exporter, StringComparison.Ordinal);
-        Assert.Contains("\"0+App.IRow=1 type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
         Assert.Equal(
-            "Record Shape is a row through IRow, which has a part another source generator writes. No generator sees what " +
+            "Record Shape is a row through App.IRow, which has a part another source generator writes. No generator sees what " +
             "another writes, so Oahu's generator read Shape without it, and its exporter was written without IOahuKeyed, " +
             "which makes it a row. Declare that part in source, or have that generator write it in its post-initialization " +
             "output, which every generator sees.",
@@ -332,9 +338,9 @@ public sealed class OtherGeneratorPartTests
     // is named: not one that has as many, even one through which the record is a row.
     [Theory]
     [InlineData("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }",
-        "Record Shape is a row through IRow, which has a part another source generator writes. ")]
+        "Record Shape is a row through App.IRow, which has a part another source generator writes. ")]
     [InlineData("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }\npublic partial interface IOther { }",
-        "Record Shape is a row through IOther and IRow, which have parts another source generator writes. ")]
+        "Record Shape is a row through App.IOther and App.IRow, which have parts another source generator writes. ")]
     public async Task Each_partial_interface_with_a_part_unseen_that_makes_it_a_row_is_named(string written, string message)
     {
         var run = await Run(
@@ -368,7 +374,7 @@ public sealed class OtherGeneratorPartTests
         var run = await Run(sources, new Writes(written));
 
         Assert.Empty(run.Compiler);
-        Assert.Contains($"\"{line}type Shape = record {{Key: string}}\"", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains($"\"{line}global::App.Shape type Shape = record {{Key: string}}\"", run.Exporter, StringComparison.Ordinal);
         Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
     }
 
@@ -383,7 +389,7 @@ public sealed class OtherGeneratorPartTests
 
         var error = Assert.Single(run.Analyzer);
         Assert.StartsWith(
-            "Record Shape is a row through IRow, which has a part another source generator writes. ",
+            "Record Shape is a row through App.IRow, which has a part another source generator writes. ",
             error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
@@ -404,6 +410,7 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }\npublic sealed record Shape(string Key) : IRow;")]
     [InlineData("namespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key, int Count) : IRow;")]
+    [InlineData("namespace App;\npublic partial interface IRow { }\npublic sealed partial record Shape(string Key, int Count) : IRow;")]
     public async Task An_exporter_written_before_an_edit_of_an_interface_is_not_reported(string edited)
     {
         var before = await Run([Contract(), Row]);
@@ -422,7 +429,7 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData("public sealed record Shape(string Key) : IPlain, IRow;", null)]
     [InlineData("public sealed record Shape(string Key) : IPlain;\npublic partial interface IPlain : AdamE.Oahu.IOahuKeyed { }",
-        "Record Shape is a row through IPlain, which has a part another source generator writes. ")]
+        "Record Shape is a row through App.IPlain, which has a part another source generator writes. ")]
     public async Task An_interface_the_record_reaches_only_after_an_edit_is_not_one_the_generator_read(string edited, string? message)
     {
         const string Interfaces = "namespace App;\npublic partial interface IPlain { }\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }\n";
@@ -495,7 +502,7 @@ public sealed class OtherGeneratorPartTests
 
         var error = Assert.Single(run.Analyzer);
         Assert.StartsWith(
-            "Record Shape has a part another source generator writes, and is a row through IMarked, which has one too. No " +
+            "Record Shape has a part another source generator writes, and is a row through App.IMarked, which has one too. No " +
             "generator sees what another writes, so Oahu's generator read Shape without it, and its exporter was written " +
             "without IOahuKeyed, which makes it a row. ",
             error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
@@ -528,8 +535,139 @@ public sealed class OtherGeneratorPartTests
                 (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Empty(before.Analyzer);
-        Assert.Contains("\"0+App.IRow=2 type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
+        Assert.Contains("\"0+App.IRow=2 global::App.Shape type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
         Assert.Empty(await Analyze(after));
+    }
+
+    // An interface of a referenced project has declarations in that project's compilation, where no generator of this
+    // one writes: it is not counted, whether the project is referenced as a project or as its assembly. An interface of
+    // this compilation with the same name is, and the part another generator writes of it is reported.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_interface_of_a_referenced_project_is_not_counted(bool asProject)
+    {
+        var library = GeneratorCompilations.Create("namespace App;\npublic partial interface IRow { }").WithAssemblyName("Library");
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        MetadataReference reference = asProject
+            ? library.ToMetadataReference(aliases: ["Lib"])
+            : MetadataReference.CreateFromImage(image.ToArray()).WithAliases(["Lib"]);
+
+        var run = await Run(
+            [Contract(), "extern alias Lib;\nnamespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key) : IRow, Lib::App.IRow;"],
+            new Writes(RowPart),
+            reference);
+
+        Assert.Empty(run.Compiler);
+        Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through App.IRow, which has a part another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A record of a referenced project has its declarations in that project's compilation, where no generator of this
+    // one writes: it is not counted, and the exporter carries nothing of it.
+    [Fact]
+    public async Task A_record_of_a_referenced_project_is_not_counted()
+    {
+        var library = GeneratorCompilations.Create("namespace Lib;\npublic sealed partial record Shape(int Count);\npublic sealed partial record Shape;")
+            .WithAssemblyName("Library");
+
+        var run = await Run([Contract("IOahuState<Lib.Shape> Value { get; }")], references: library.ToMetadataReference());
+
+        Assert.Empty(run.Compiler);
+        Assert.Contains("ScreenExporter", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain($"string {PartsRead.Constant} ", run.Exporter, StringComparison.Ordinal);
+    }
+
+    // A type is found by its name in C#, its namespaces included.
+    [Fact]
+    public async Task A_type_in_a_namespace_of_its_own_is_compared()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Models.Shape> Value { get; }"), "namespace App.Models;\npublic sealed partial record Shape;"],
+            new Writes("namespace App.Models;\npublic sealed partial record Shape(int Count);"));
+
+        Assert.Contains("\"1 global::App.Models.Shape type Shape = record {}\"", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A file-local interface, or one in a file-local type, is not counted: no generator writes in its file, and its
+    // name has its file's path in it. The interfaces it extends that are not file-local are. So the exporter is the
+    // same wherever the file is.
+    [Fact]
+    public async Task A_file_local_interface_is_not_counted_and_the_exporter_is_the_same_wherever_its_file_is()
+    {
+        const string Local =
+            "namespace App;\npublic partial interface IRow { }\nfile partial interface IFile : IRow { }\n" +
+            "file static class Holder { public partial interface INested : IRow { } }\n" +
+            "public sealed record Shape(string Key) : IFile, Holder.INested;";
+        var first = await Run([Contract(), Local], new Writes(RowPart));
+        var moved = await Run([Contract(), "namespace App;", Local], new Writes(RowPart));
+
+        Assert.Empty(first.Compiler);
+        Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", first.Exporter, StringComparison.Ordinal);
+        Assert.Equal(first.Exporter, moved.Exporter);
+        Assert.Equal([ContractRules.UnseenParts], first.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal([ContractRules.UnseenParts], moved.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A stream that now has another type of the same name on the wire, before the generators run again: the type the
+    // generator read is another in C#, so nothing is compared, though the type now has more declarations and fields.
+    [Fact]
+    public async Task A_type_is_the_one_the_generator_read_only_by_its_name_in_CSharp()
+    {
+        string[] types =
+        [
+            "namespace App.A;\npublic sealed partial record Shape;",
+            "namespace App.B;\npublic sealed partial record Shape(int Count);\npublic sealed partial record Shape;",
+        ];
+        var before = await Run([Contract("IOahuState<A.Shape> Value { get; }"), .. types]);
+        var contract = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source0.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            contract,
+            CSharpSyntaxTree.ParseText(
+                Contract("IOahuState<B.Shape> Value { get; }"), (CSharpParseOptions)contract.Options, contract.FilePath,
+                cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Analyzer);
+        Assert.Contains("\"1 global::App.A.Shape type Shape = record {}\"", before.Exporter, StringComparison.Ordinal);
+        Assert.Empty(await Analyze(after));
+    }
+
+    // Two interfaces of one name are named as the error list names them, with their namespaces and type parameters.
+    [Fact]
+    public async Task Interfaces_are_named_as_the_error_list_names_them()
+    {
+        var run = await Run(
+            [
+                Contract(), "namespace App.A;\npublic partial interface IRow { }", "namespace App.B;\npublic partial interface IRow<T> { }",
+                "namespace App;\npublic sealed record Shape(string Key) : App.A.IRow, App.B.IRow<int>;",
+            ],
+            new Writes(
+                "namespace App.A { public partial interface IRow : AdamE.Oahu.IOahuKeyed { } }\n" +
+                "namespace App.B { public partial interface IRow<T> : AdamE.Oahu.IOahuKeyed { } }"));
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through App.A.IRow and App.B.IRow<T>, which have parts another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A record in a generic type is generic, which a value is not: the contract has no model, and so no exporter that
+    // names it, as its name in C# would have the generic type's arguments, and a space between them.
+    [Fact]
+    public async Task A_record_in_a_generic_type_has_no_exporter_to_compare()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Outer<int, string>.Inner> Value { get; }"), "namespace App;\npublic class Outer<T, U> { public sealed partial record Inner(int X); }"],
+            new Writes("namespace App;\npublic partial class Outer<T, U> { public sealed partial record Inner { public int Twice => 2; } }"));
+
+        Assert.Equal("", run.Exporter);
+        Assert.Contains(ContractRules.NotGenericValues, run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.DoesNotContain(ContractRules.UnseenParts, run.Analyzer.Select(diagnostic => diagnostic.Id));
     }
 
     // A contract with a problem has no model and no exporter, and its problem is what is reported.
@@ -576,16 +714,16 @@ public sealed class OtherGeneratorPartTests
     [Fact]
     public void A_union_s_cases_are_not_compared()
     {
-        var read = PartsRead.Read("1 type Shape = union {Circle {R: int}}")!["Shape"];
+        var read = PartsRead.Read("1 global::App.Shape type Shape = union {Circle {R: int}}")!["global::App.Shape"];
         var now = ContractSignature.ParseLine("type Shape = union {Circle {R: int}, Square {S: int}}")! with { Parts = 2 };
 
         Assert.Null(PartsRead.Unseen(read, now, rowThroughGrown: false));
         Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, rowThroughGrown: false));
     }
 
-    private static async Task<Ran> Run(string[] sources, Writes? other = null)
+    private static async Task<Ran> Run(string[] sources, Writes? other = null, params MetadataReference[] references)
     {
-        var compilation = GeneratorCompilations.Create(sources);
+        var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
