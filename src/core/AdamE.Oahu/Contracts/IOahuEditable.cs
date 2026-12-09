@@ -26,9 +26,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// What the native model and the exporter do, which is not the implementation's work: the screen does not take an
 /// edited value for itself, and shows only what the view model publishes. The exporter delivers the result of an edit
-/// before the outermost native call returns. An edit the screen makes while it is receiving a message is delivered
-/// later in the delivery turn already running. An edit that changes nothing leaves the screen showing the value it
-/// already had.
+/// in the running delivery turn or in the outermost native call's drain. In particular, an outermost subscription
+/// drains edits made during its initial replay before returning. An edit that changes nothing leaves the screen
+/// showing the value it already had.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">

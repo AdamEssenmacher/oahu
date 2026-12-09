@@ -614,8 +614,7 @@ public sealed class OahuLoop : IDisposable
         {
             try
             {
-                // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop
-                // posts when the message's call ends, and the actions wait for that turn's end.
+                // A standalone outbound message has no enclosing drain. Its delivery actions wait for the posted turn.
                 if (drain && !_turnRunning && HasDeliveryActions)
                 {
                     // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn.
@@ -644,8 +643,8 @@ public sealed class OahuLoop : IDisposable
     /// <summary>
     /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
     /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain. A
-    /// message handed out outside a run has no drain, so inside one the action waits for the end of the turn the loop
-    /// posts when the message's call ends. The loop's thread only, inside a turn or a native call.
+    /// message handed out outside both a run and an enclosing native call has no drain of its own. Its action waits
+    /// for the end of the posted turn. The loop's thread only, inside a turn or a native call.
     /// </summary>
     /// <remarks>
     /// <para>
