@@ -359,7 +359,7 @@ public sealed class StateSourceTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_for_each_observer_and_the_others_still_receive_the_value()
+    public void A_throwing_observer_stops_delivery_and_preserves_the_first_fault()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -383,14 +383,14 @@ public sealed class StateSourceTests
         var escaped = Record.Exception(host.Dispatcher.RunNext);
 
         Assert.Null(escaped);
-        Assert.Equal(["first:1", "second:1", "third:1"], _log);
-        Assert.Equal([firstFault, thirdFault], host.Sink.Faults);
+        Assert.Equal(["first:1"], _log);
+        Assert.Equal([firstFault], host.Sink.Faults);
         Assert.True(host.Loop.IsFaulted);
         Assert.Same(firstFault, host.Sink.TakeEnd());
     }
 
     [Fact]
-    public void One_exception_instance_thrown_by_two_observers_is_reported_once()
+    public void A_second_observer_prepared_to_throw_the_same_fault_is_skipped()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -411,7 +411,7 @@ public sealed class StateSourceTests
         source.Set(1);
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["first:1", "second:1", "third:1"], _log);
+        Assert.Equal(["first:1"], _log);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
@@ -438,7 +438,7 @@ public sealed class StateSourceTests
 
         // The thread check reported its fault when it threw; the observer letting it go reports nothing more.
         Assert.IsType<OahuFaultException>(thrownToObserver);
-        Assert.Equal(["first:1", "second:1"], _log);
+        Assert.Equal(["first:1"], _log);
         var fault = Assert.Single(host.Sink.Faults);
         Assert.NotSame(thrownToObserver, fault);
         Assert.Equal(thrownToObserver!.Message, fault.Message);
@@ -478,7 +478,7 @@ public sealed class StateSourceTests
     }
 
     [Fact]
-    public void A_values_Equals_that_throws_in_a_delivery_is_a_fault_for_that_observer_and_the_others_still_receive_the_value()
+    public void A_value_comparison_that_throws_stops_the_delivery()
     {
         using var host = new LoopHarness();
         var fuse = new Fuse();
@@ -498,22 +498,8 @@ public sealed class StateSourceTests
         var escaped = Record.Exception(host.Dispatcher.RunNext);
 
         Assert.Null(escaped);
-        Assert.Equal(["first:1", "third:1"], _log);
+        Assert.Equal(["first:1"], _log);
         Assert.Same(fuse.Thrown, Assert.Single(host.Sink.Faults));
-
-        // The loop is faulted and delivers nothing more. Running the source's delivery by hand, as a loop that lived on
-        // would, shows the second observer's last value is still 0: a set back to 0 reaches the others and not it, and
-        // the next change reaches everyone.
-        _log.Clear();
-        source.Set(new Fragile(0, fuse));
-        ((IOahuLoopEntry)source).Run();
-        Assert.Equal(["first:0", "third:0"], _log);
-
-        _log.Clear();
-        source.Set(new Fragile(2, fuse));
-        ((IOahuLoopEntry)source).Run();
-        Assert.Equal(["first:2", "second:2", "third:2"], _log);
-        subscriptions.ForEach(subscription => subscription.Dispose());
     }
 
     [Fact]
@@ -627,7 +613,7 @@ public sealed class StateSourceTests
     }
 
     [Fact]
-    public void A_fault_from_an_observer_followed_by_a_nested_run_loop_unwinds_nothing_and_the_others_receive_the_value()
+    public void A_throwing_observer_stops_before_an_observer_that_would_pump_the_dispatcher()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -651,12 +637,12 @@ public sealed class StateSourceTests
         // Nothing is posted for the fault, so the observer that pumps the run loop meets nothing.
         Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
+        Assert.Equal(["throws:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
     }
 
     [Fact]
-    public void A_fault_exception_from_another_loop_in_an_observer_is_a_fault_here_and_the_others_still_receive_the_value()
+    public void A_fault_exception_from_another_loop_in_an_observer_faults_this_loop()
     {
         using var host = new LoopHarness();
         using var elsewhere = new ForeignLoop();
@@ -677,7 +663,7 @@ public sealed class StateSourceTests
 
         Assert.Null(escaped);
         Assert.IsType<OahuFaultException>(thrownToObserver);
-        Assert.Equal(["first:1", "second:1"], _log);
+        Assert.Equal(["first:1"], _log);
         Assert.Same(thrownToObserver, Assert.Single(host.Sink.Faults));
         Assert.True(host.Loop.IsFaulted);
         Assert.Single(elsewhere.Harness.Sink.Faults);

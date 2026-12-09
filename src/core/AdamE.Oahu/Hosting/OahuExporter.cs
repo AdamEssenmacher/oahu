@@ -727,9 +727,7 @@ public abstract class OahuExporter : IDisposable
     /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
     /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
     /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec. That code
-    /// can still end the loop, and so can another thread while it runs. Once the loop is disposed or has stopped,
-    /// nothing more of the view model's is read or compared: not the rest of that check, and not the checks of the
-    /// other editables edited in the same delivery. A loop that is only faulted goes on with them, as a turn does.
+    /// can still end the loop, and so can another thread while it runs. Once the loop ends, the exporter skips any remaining comparisons.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The editable's value type.</typeparam>
@@ -781,8 +779,7 @@ public abstract class OahuExporter : IDisposable
     // disposed would keep those for good.
     private void DropSettlements() => _settling = null;
 
-    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
-    // throws is a fault, and the others still run.
+    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. A fault ends the remaining checks.
     private void CheckSettlements()
     {
         // None are left when the exporter was disposed since they were given.
@@ -794,9 +791,8 @@ public abstract class OahuExporter : IDisposable
         foreach (var check in checks.Values)
         {
             // The check before this one can have ended the loop, from its value code or by another thread meanwhile.
-            // Nothing is delivered then, so nothing more of the view model's is read. A loop that is only faulted goes
-            // on: a fault from one check does not stop the next.
-            if (_loop.IsDisposedOrStopped)
+            // Nothing is delivered then, so nothing more of the view model's is read.
+            if (!_loop.TakesWork)
                 return;
 
             try
@@ -818,14 +814,12 @@ public abstract class OahuExporter : IDisposable
             return;
 
         // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
-        // is still subscribed afterwards. They can still end the loop, and so can another thread. Once the loop is
-        // disposed or has stopped, Current's value is not compared. After a fault it is, and nothing is reported, as
-        // nothing is delivered either.
+        // is still subscribed afterwards. They can still end the loop, and so can another thread. A loop that ends here skips the comparison.
         bool settled;
         using (_loop.EnterValueCode())
         {
             var current = editable.Current;
-            if (_loop.IsDisposedOrStopped)
+            if (!_loop.TakesWork)
                 return;
 
             settled = EqualityComparer<T>.Default.Equals(sender.Last, current);

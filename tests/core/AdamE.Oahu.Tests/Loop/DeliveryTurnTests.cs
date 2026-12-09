@@ -85,7 +85,7 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void An_action_given_in_a_run_in_which_a_fault_is_raised_still_runs_at_the_end_of_that_run()
+    public void A_fault_drops_the_action_waiting_for_the_end_of_the_run()
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -100,9 +100,7 @@ public sealed class DeliveryTurnTests
 
         host.Dispatcher.RunNext();
 
-        // A run in progress finishes on a loop that is only faulted, and its last phase is part of it. The action
-        // finds for itself that the loop takes no more work.
-        Assert.Equal(["the run goes on", "the action, on a loop that takes work: False"], log);
+        Assert.Equal(["the action, dropped", "the run goes on"], log);
         Assert.Single(host.Sink.Faults);
     }
 
@@ -527,7 +525,7 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void A_turn_reports_the_delivery_limit_even_if_an_earlier_observer_threw()
+    public void An_earlier_observer_fault_stops_delivery_before_the_limit()
     {
         using var host = new LoopHarness();
         QueueEventBurst(new CountingObserver<int>());
@@ -541,9 +539,7 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunNext();
 
         Assert.Equal(0, skipped.Count);
-        Assert.Collection(host.Sink.Faults,
-            fault => Assert.Same(first, fault),
-            fault => Assert.Contains("1,000,000 observer deliveries", fault.Message));
+        Assert.Same(first, Assert.Single(host.Sink.Faults));
         Assert.Same(first, host.Loop.GetFirstFault()!.InnerException);
     }
 
@@ -587,7 +583,7 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void An_entry_that_throws_in_round_100_leaves_its_queued_work_to_run()
+    public void An_entry_that_throws_in_round_100_drops_the_work_it_queued()
     {
         using var host = new LoopHarness();
         var failure = new FormatException("Delivery failed.");
@@ -609,7 +605,7 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunNext();
 
         Assert.Equal(100, round);
-        Assert.Equal(1, pending.Runs);
+        Assert.Equal(0, pending.Runs);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
         Assert.Same(failure, host.Sink.TakeEnd());
     }

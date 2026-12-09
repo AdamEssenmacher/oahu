@@ -325,8 +325,7 @@ public sealed class StateSourceLoopTests
         var watcher = new RecordingObserver<int>();
         using var watcherSubscription = source.Subscribe(watcher);
 
-        // In one turn: the trigger's observer subscribes from another thread, which faults the loop; the turn then
-        // finishes what is queued, and the source's delivery that follows does not reach the stranger.
+        // The trigger faults the loop before its queued source can deliver.
         trigger.Set(1);
         source.Set(1);
         host.Dispatcher.RunNext();
@@ -335,7 +334,7 @@ public sealed class StateSourceLoopTests
         Assert.Contains("subscribed to off its loop's thread", caught.Message);
         Assert.Single(host.Sink.Faults);
         Assert.Empty(stranger.Values);
-        Assert.Equal([0, 1], watcher.Values);
+        Assert.Equal([0], watcher.Values);
     }
 
     [Fact]
@@ -360,7 +359,7 @@ public sealed class StateSourceLoopTests
         var caught = Assert.IsType<OahuFaultException>(thrown);
         Assert.Contains("disposed off its loop's thread", caught.Message);
         Assert.Single(host.Sink.Faults);
-        Assert.Equal([0, 1], observer.Values);
+        Assert.Equal([0], observer.Values);
         subscription.Dispose();
     }
 

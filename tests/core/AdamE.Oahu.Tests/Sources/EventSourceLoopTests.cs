@@ -141,9 +141,7 @@ public sealed class EventSourceLoopTests
             disposed = OtherThread.Catch(subscription.Dispose);
         }));
 
-        // In one turn: the trigger's observer breaks the rules from another thread, which faults the loop; the turn
-        // then finishes what is queued, and the source's delivery that follows reaches the observer still subscribed,
-        // with only the occurrence published on the loop's thread, and not the stranger.
+        // The trigger breaks all three rules before its callback returns.
         trigger.Set(1);
         source.Publish(1);
         host.Dispatcher.RunNext();
@@ -152,7 +150,7 @@ public sealed class EventSourceLoopTests
         Assert.Contains("subscribed to off its loop's thread", Assert.IsType<OahuFaultException>(subscribed).Message);
         Assert.Contains("disposed off its loop's thread", Assert.IsType<OahuFaultException>(disposed).Message);
         Assert.Equal(3, host.Sink.Faults.Count);
-        Assert.Equal([1], observer.Values);
+        Assert.Empty(observer.Values);
         Assert.Empty(stranger.Values);
         subscription.Dispose();
     }
@@ -282,7 +280,7 @@ public sealed class EventSourceLoopTests
     }
 
     [Fact]
-    public void An_occurrence_queued_before_a_fault_in_the_same_turn_is_still_delivered()
+    public void A_fault_drops_an_occurrence_queued_before_it()
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -296,7 +294,7 @@ public sealed class EventSourceLoopTests
         }));
         using var publishes = state.Subscribe(new RecordingObserver<int>(then: value =>
         {
-            // The loop has faulted by now: this publish is dropped, and what was pending is not.
+            // The loop has faulted by now: this publish and the pending occurrence are dropped.
             if (value == 1)
                 events.Publish(2);
         }));
@@ -307,12 +305,12 @@ public sealed class EventSourceLoopTests
         events.Publish(1);
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["events:1"], log);
+        Assert.Empty(log);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
     [Fact]
-    public void An_occurrence_published_in_a_delivery_before_an_observer_faults_in_it_is_still_delivered()
+    public void An_occurrence_published_in_a_delivery_is_dropped_if_an_observer_faults()
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -332,7 +330,7 @@ public sealed class EventSourceLoopTests
         source.Publish(1);
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["first:1", "second:1", "first:2", "second:2"], log);
+        Assert.Equal(["first:1", "second:1"], log);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 

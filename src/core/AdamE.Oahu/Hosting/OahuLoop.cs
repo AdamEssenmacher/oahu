@@ -49,8 +49,8 @@ namespace AdamE.Oahu.Hosting;
 /// loop has ended already, so a refusal of it stops nothing.
 /// </para>
 /// <para>
-/// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws is a fault, and the
-/// turn goes on with the next entry. Other work posted to the loop's thread that throws is a fault too. Asking for a
+/// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws faults its loop and ends delivery.
+/// Other work posted to the loop's thread that throws is a fault too. Asking for a
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
@@ -65,9 +65,8 @@ namespace AdamE.Oahu.Hosting;
 /// process.
 /// </para>
 /// <para>
-/// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. A turn
-/// that faults at any delivery limit drops its remaining entries. For other faults, the running turn continues with
-/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
+/// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. The current
+/// callback may finish. The turn skips its remaining observers and entries, and no new turn starts.
 /// </para>
 /// <para>
 /// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
@@ -318,14 +317,16 @@ public sealed class OahuLoop : IDisposable
     internal bool IsTurnRunning => _turnRunning;
 
     // On the loop's thread only. Sources stop their current entry when either count exceeds its allowance.
-    internal bool DeliveryLimitExceeded { get; private set; }
+    private bool DeliveryLimitExceeded { get; set; }
+
+    internal bool ObserverDeliveryStopped => DeliveryLimitExceeded || IsFaulted;
 
     internal bool TryBeginObserverDelivery()
     {
         // An immediate replay during Subscribe counts only if it happens inside a turn.
         if (!_turnRunning)
             return true;
-        if (DeliveryLimitExceeded)
+        if (ObserverDeliveryStopped)
             return false;
         if (_observerDeliveries < MaxObserverDeliveries)
         {
@@ -476,17 +477,14 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     /// <remarks>
     /// The entry runs in a later turn, never during this call. Queuing an entry twice runs it twice. On a loop that is
-    /// disposed, stopped or faulted, the entry is dropped and nothing is thrown, and so is the rest of the queue,
-    /// unless a turn running on a loop that is only faulted still finishes it. A dispatcher that refuses the turn stops
-    /// the loop, which drops the entry and the rest of its queue.
+    /// disposed, stopped or faulted, the entry and the rest of the queue are dropped. A dispatcher that refuses the turn stops the loop.
     /// </remarks>
     internal void Enqueue(IOahuLoopEntry entry)
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread before they change anything.");
 
         // Dropped, not thrown: the caller may be a view model that outlived its screen, or a continuation that runs
-        // while the app shuts down, and no observer can be reached. The queue goes too, unless a turn running on a
-        // loop that is only faulted still has to finish it.
+        // while the app shuts down, and no observer can be reached. The queue is dropped as well.
         if (!TakesWork)
         {
             entry.Drop();
@@ -680,8 +678,13 @@ public sealed class OahuLoop : IDisposable
             return;
 
         _whenDelivered = null;
-        foreach (var (run, _) in actions)
-            run();
+        foreach (var (run, dropped) in actions)
+        {
+            if (IsFaulted)
+                dropped();
+            else
+                run();
+        }
     }
 
     // Once a run or the last native call has ended: posts a turn for entries still queued, as a posted turn that
@@ -940,26 +943,21 @@ public sealed class OahuLoop : IDisposable
 
     // The loop's thread only, on a loop that takes no more work. It is what that thread does wherever it finds the
     // loop ended: it drops the waiting work, the queue and what waits for a delivery to reach the screen, and has
-    // Oahu's own sources drop what they hold for the loop. A run in progress on a loop that is only faulted keeps the
-    // queue, which RunTurn still finishes, and what waits for the end of that run.
+    // Oahu's own sources drop what they hold for the loop.
     //
     // It runs none of the app's code, and no code of a state that is not Oahu's own, so it is safe inside a turn, a
     // source's operation or a source's binding lock.
     private void DropWork()
     {
         _waiting.Clear();
-        if (!_turnRunning || Is(Disposed | Stopped))
-        {
-            DropEntries();
+        DropEntries();
 
-            // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
-            // has ended must not keep them, and the exporter must not keep what it held for them.
-            if (_whenDelivered is { } waiting)
-            {
-                _whenDelivered = null;
-                foreach (var (_, dropped) in waiting)
-                    dropped();
-            }
+        // Release editables held for a delivery that can no longer run.
+        if (_whenDelivered is { } waiting)
+        {
+            _whenDelivered = null;
+            foreach (var (_, dropped) in waiting)
+                dropped();
         }
 
         if (_dropOnEnd is { } drops)
@@ -1158,9 +1156,8 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
-    // run. A turn limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
-    // the current entry.
+    // Run the posted work, if any, then the queued entries in rounds. A fault stops the remaining observers and entries.
+    // Disposal or dispatcher refusal stops the turn after the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
@@ -1193,7 +1190,7 @@ public sealed class OahuLoop : IDisposable
                 IOahuLoopEntry? lastToQueue = null;
                 while (remaining-- > 0)
                 {
-                    if (Is(Disposed | Stopped) || DeliveryLimitExceeded)
+                    if (!TakesWork || DeliveryLimitExceeded)
                         return;
 
                     var entry = _queue.Dequeue();

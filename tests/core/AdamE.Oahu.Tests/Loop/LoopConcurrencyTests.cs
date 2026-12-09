@@ -9,7 +9,7 @@ public sealed class LoopConcurrencyTests
     private readonly List<string> _log = [];
 
     [Fact]
-    public void A_fault_from_another_thread_during_a_turn_lets_it_finish_the_queue_and_drops_what_comes_after()
+    public void A_fault_from_another_thread_drops_the_next_entry_in_the_running_turn()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("first", _log, () =>
@@ -21,7 +21,7 @@ public sealed class LoopConcurrencyTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["first", "second"], _log);
+        Assert.Equal(["first"], _log);
         Assert.Single(host.Sink.Faults);
         host.Sink.TakeEnd();
         Assert.Equal(0, host.Dispatcher.PostedCount);

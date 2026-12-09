@@ -39,7 +39,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// <para>
 /// <b>Observer exceptions.</b> As <see cref="StateSource{T}"/>: an exception an observer throws is a fault of the
-/// loop. Where the fault does not end the process, as in a test, the other observers still receive their batch.
+/// loop. Where the fault does not end the process, as in a test, the turn skips the remaining observers.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of a row: a record, or a union of records, with a key.</typeparam>
@@ -441,7 +441,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
 
                 subscription.Seen = to;
                 loop.NotifyObserver(observer, batch);
-                if (loop.DeliveryLimitExceeded)
+                if (loop.ObserverDeliveryStopped)
                     return;
             }
         }

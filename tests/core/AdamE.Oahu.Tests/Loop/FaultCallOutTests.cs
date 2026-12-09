@@ -88,14 +88,15 @@ public sealed class FaultCallOutTests
 
     [Theory]
     [MemberData(nameof(TurnSites))]
-    public void A_fault_raised_inside_what_a_turn_calls_ends_the_app_there_and_the_turn_goes_on(string site, Raised raised)
+    public void A_fault_raised_inside_a_turn_reaches_the_sink_and_stops_further_delivery(string site, Raised raised)
     {
         using var scene = new Scene(raised);
         var host = scene.Host;
         var log = new List<string>();
+        var otherLoopFaulted = raised == Raised.OnAnotherLoop;
         var source = new StateSource<int>(1);
 
-        // Subscribed behind the observer that faults, where there is one: it still receives the value.
+        // Subscribed behind the observer that faults, where there is one: it keeps only its replay.
         var later = new RecordingObserver<int>();
         var disposables = new List<IDisposable>();
         Action delivered = () => { };
@@ -111,14 +112,14 @@ public sealed class FaultCallOutTests
                 disposables.Add(source.Subscribe(new RecordingObserver<int>(then: AtTwo)));
                 disposables.Add(source.Subscribe(later));
                 source.Set(2);
-                delivered = () => Assert.Equal([1, 2], later.Values);
+                delivered = () => Assert.Equal(otherLoopFaulted ? [1, 2] : new[] { 1 }, later.Values);
                 break;
             case "an event's observer":
                 var events = new EventSource<int>();
                 disposables.Add(events.Subscribe(new RecordingObserver<int>(then: AtTwo)));
                 disposables.Add(events.Subscribe(later));
                 events.Publish(2);
-                delivered = () => Assert.Equal([2], later.Values);
+                delivered = () => Assert.Equal(otherLoopFaulted ? [2] : Array.Empty<int>(), later.Values);
                 break;
             case "a keyed list's observer":
                 var list = new KeyedListSource<Row>();
@@ -130,14 +131,14 @@ public sealed class FaultCallOutTests
                 })));
                 disposables.Add(list.Subscribe(laterBatches));
                 list.Apply([new ListOp<Row>.Insert(0, new Row("a"))]);
-                delivered = () => Assert.Equal(2, laterBatches.Values.Count);
+                delivered = () => Assert.Equal(otherLoopFaulted ? 2 : 1, laterBatches.Values.Count);
                 break;
             case "a derived state's observer":
                 var derived = OahuState.Derive(source, value => value * 10);
                 disposables.Add(derived.Subscribe(new RecordingObserver<int>(then: value => AtTwo(value / 10))));
                 disposables.Add(derived.Subscribe(later));
                 source.Set(2);
-                delivered = () => Assert.Equal([10, 20], later.Values);
+                delivered = () => Assert.Equal(otherLoopFaulted ? [10, 20] : new[] { 10 }, later.Values);
                 break;
             case "a derived state's function":
                 disposables.Add(OahuState.Derive(
@@ -148,14 +149,14 @@ public sealed class FaultCallOutTests
                         return value * 10;
                     }).Subscribe(later));
                 source.Set(2);
-                delivered = () => Assert.Equal([10, 20], later.Values);
+                delivered = () => Assert.Equal(otherLoopFaulted ? [10, 20] : new[] { 10 }, later.Values);
                 break;
             case "an input's current":
                 var input = new CustomState(1);
                 disposables.Add(OahuState.Derive(input, value => value * 10).Subscribe(later));
                 input.Reading = scene.FaultAndPump;
                 input.Set(2);
-                delivered = () => Assert.Equal([10, 20], later.Values);
+                delivered = () => Assert.Equal(otherLoopFaulted ? [10, 20] : new[] { 10 }, later.Values);
                 break;
             case "the comparison of a value":
                 // The delivery compares the value with the one the observer received last, which is the first.
@@ -169,7 +170,7 @@ public sealed class FaultCallOutTests
                 disposables.Add(touchy.Subscribe(touched));
                 touchy.Set(new Touchy(2));
                 armed = true;
-                delivered = () => Assert.Equal(2, touched.Values.Count);
+                delivered = () => Assert.Equal(otherLoopFaulted ? 2 : 1, touched.Values.Count);
                 break;
             case "the comparison of a derived value":
                 // The delivery computes the value again, and compares the result with the one it kept.
@@ -183,7 +184,7 @@ public sealed class FaultCallOutTests
                 disposables.Add(compared.Subscribe(kept));
                 source.Set(2);
                 comparing = true;
-                delivered = () => Assert.Equal(2, kept.Values.Count);
+                delivered = () => Assert.Equal(otherLoopFaulted ? 2 : 1, kept.Values.Count);
                 break;
             case "an exporter's sink":
                 var receives = 0;
@@ -200,7 +201,7 @@ public sealed class FaultCallOutTests
                 delivered = () =>
                 {
                     Assert.Equal(2, receives);
-                    Assert.Equal([1, 2], later.Values);
+                    Assert.Equal(otherLoopFaulted ? [1, 2] : new[] { 1 }, later.Values);
                 };
                 break;
             case "an exporter's codec":
@@ -215,7 +216,7 @@ public sealed class FaultCallOutTests
                 {
                     // The message the codec wrote is still handed to the screen.
                     Assert.Equal(2, sent);
-                    Assert.Equal([1, 2], later.Values);
+                    Assert.Equal(otherLoopFaulted ? [1, 2] : new[] { 1 }, later.Values);
                 };
                 break;
             case "posted work":
@@ -244,7 +245,7 @@ public sealed class FaultCallOutTests
 
         scene.AssertTheAppEndedInTheCall();
         Assert.False(host.Loop.IsTurnRunning);
-        Assert.Contains("after", log);
+        Assert.Equal(otherLoopFaulted, log.Contains("after"));
         delivered();
         foreach (var disposable in disposables)
             disposable.Dispose();
@@ -1094,7 +1095,7 @@ public sealed class FaultCallOutTests
                 })));
                 disposables.Add(source.Subscribe(later));
                 source.Set(2);
-                finished = () => Assert.Equal([1, 2], later.Values);
+                finished = () => Assert.Equal([1], later.Values);
                 break;
             case "the replay to a state's new observer":
                 var replayed = new RecordingObserver<int>(then: _ => FaultAndRunWhatTheSinkPosted());
@@ -1118,9 +1119,9 @@ public sealed class FaultCallOutTests
                 armed = true;
                 finished = () =>
                 {
-                    // The observer whose comparison threw did not receive the value. The one behind it did.
+                    // The observer whose comparison threw did not receive the value. The one behind it is skipped.
                     Assert.Single(touched.Values);
-                    Assert.Equal(2, behind.Values.Count);
+                    Assert.Single(behind.Values);
                 };
                 break;
             case "posted work":
@@ -1141,7 +1142,7 @@ public sealed class FaultCallOutTests
                 receiving.Subscribe(0);
                 disposables.Add(source.Subscribe(later));
                 source.Set(2);
-                finished = () => Assert.Equal([1, 2], later.Values);
+                finished = () => Assert.Equal([1], later.Values);
                 break;
             case "opening a stream":
                 var opening = new Streams(source) { Opening = FaultAndRunWhatTheSinkPosted };
@@ -1206,7 +1207,7 @@ public sealed class FaultCallOutTests
         Assert.Empty(host.FailFasts);
         Assert.False(host.Loop.IsTurnRunning);
         if (ReferenceEquals(act.Target, host.Dispatcher))
-            Assert.Contains("after", log);
+            Assert.DoesNotContain("after", log);
         finished();
         foreach (var disposable in disposables)
             disposable.Dispose();

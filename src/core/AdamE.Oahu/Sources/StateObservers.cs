@@ -71,7 +71,7 @@ internal sealed class StateObservers<T>(
                 if (subscription.Observer is not null)
                 {
                     DeliverIfDifferent(loop, subscription, value);
-                    if (loop.DeliveryLimitExceeded)
+                    if (loop.ObserverDeliveryStopped)
                         return;
                 }
             }

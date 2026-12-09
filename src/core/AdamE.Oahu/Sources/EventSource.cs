@@ -48,7 +48,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, as for
 /// <see cref="StateSource{T}"/>; it is not thrown to the code that published. Where the fault does not end the process,
-/// as in a test, the other observers still receive the occurrence.
+/// as in a test, the turn skips the remaining observers.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
@@ -418,7 +418,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
                     if (subscription.Since < number && subscription.Observer is { } observer)
                     {
                         SourceLoop.Deliver(loop, observer, occurrence);
-                        if (loop.DeliveryLimitExceeded)
+                        if (loop.ObserverDeliveryStopped)
                             return;
                     }
                 }
