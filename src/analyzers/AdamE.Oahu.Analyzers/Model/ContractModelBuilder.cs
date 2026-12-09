@@ -868,13 +868,6 @@ internal sealed partial class ContractModelBuilder
                 return null;
             }
 
-            // What the record derives from decides whether it is a case, and whether it derives from a record. Its base
-            // is a record or object, and a record's own base is too, so an error is the last of the chain.
-            // Each base is written by the type that derives from it. One that cannot be found is placed at the use: the
-            // record is not yet reached, and a case used alone never is.
-            for (var (from, at) = (type, type.BaseType); at is not null; (from, at) = (at, at.BaseType))
-                MeetDeclaration(at, where, from);
-
             // Whether the record is a union's case is asked first. A case that is itself abstract is a case all the
             // same, and read as a union of its own it would be a type that its own field reaches.
             if (type.BaseType is { IsRecord: true, IsAbstract: true } union && Is(type.ContainingType, union))
@@ -1009,12 +1002,19 @@ internal sealed partial class ContractModelBuilder
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
     // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
-    // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it.
+    // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it. The
+    // first type a declaration's base list names is its base when it cannot be found, though it may be an interface, so
+    // a base that cannot be found is noted too.
     private void MeetInterfaces(ITypeSymbol type)
     {
         var writers = new List<ITypeSymbol>();
         for (var at = type; at is not null; at = at.BaseType)
+        {
             writers.Add(at);
+            if (at.BaseType is { } next)
+                MeetDeclaration(next, type, at);
+        }
+
         foreach (var writer in writers.Concat(type.AllInterfaces))
         {
             foreach (var implemented in writer.Interfaces)

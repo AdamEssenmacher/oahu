@@ -31,8 +31,6 @@ public sealed partial class UnfoundTypeTests
         ("a function pointer's signature", "[OahuContract] public unsafe interface IScreen { void Pick(delegate*<Missing, void> value); }"),
         ("an array's element", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(Missing[] Ms);"),
         ("a containing type's type argument", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic static class Outer<T> { public sealed record Inner(int N); }\npublic sealed record R(Outer<Missing>.Inner I);"),
-        ("what a record derives from", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : Missing;"),
-        ("an interface a record implements", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : IMissing;"),
         ("an interface an implemented interface extends", "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }\npublic interface ITag : IMissing { }\npublic sealed record Row(string Key) : ITag;"),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(Missing Label) { public sealed record Circle(string Label) : Shape(Label); }"),
         ("a case's field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(Missing Center) : Shape; }"),
@@ -47,6 +45,8 @@ public sealed partial class UnfoundTypeTests
         ("what a union's nested record derives from, beside a case", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(int N) { public sealed record Round(int N) : Shape(N); public sealed record Square(int N) : Shap(N); }"),
         ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(Missing m) : this(0) { } }"),
         ("an interface a case implements, which no rule asks of a union that is no row", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(int N) : Shape, IMissing; }"),
+        ("what a record derives from", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : Missing;"),
+        ("an interface a record implements", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : IMissing;"),
         ("a constructor's parameter's type argument", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(OahuList<Missing> m) : this(0) { } }"),
     ];
 
