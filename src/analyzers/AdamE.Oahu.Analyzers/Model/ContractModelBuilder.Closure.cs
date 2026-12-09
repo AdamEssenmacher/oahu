@@ -35,7 +35,7 @@ internal sealed partial class ContractModelBuilder
         var problems = ImmutableArray.CreateBuilder<ModelProblem>();
         var names = new List<string>();
         var writers = ImmutableArray.CreateBuilder<ISymbol>();
-        var given = new HashSet<(string, string?)>();
+        var given = new HashSet<(string, string?, bool)>();
         foreach (var (type, where, writer) in _unfound)
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
@@ -48,13 +48,25 @@ internal sealed partial class ContractModelBuilder
                 continue;
             }
 
-            if (!given.Add((shown, declaring?.Identity.ToString())))
+            if (!given.Add((shown, declaring?.Identity.ToString(), IsOmitted(type))))
                 continue;
 
             // The message gives what the compiler gives, and no guess at the cause: the type, the assembly that uses it,
             // and where the compiler looked for it, or that it found it ambiguous or inaccessible there, which is that
             // assembly's own error. Then every fix that can apply, as CS0012 names the assembly to reference.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
+            if (IsOmitted(type))
+            {
+                // What stands for an omitted type argument is no type to reference: the declaration that omits it is
+                // the error of the assembly that uses it, which is reported there.
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                    $"{user} leaves out a type argument here, for the type parameter {shown}, so the type cannot be read, " +
+                    $"and {user} does not compile. Supply the type argument in {user}: the type may be a value once it " +
+                    "can be read.",
+                    Uses(where)));
+                continue;
+            }
+
             var why = type is IErrorTypeSymbol { CandidateReason: CandidateReason.Ambiguous } ? $"it is ambiguous in {user}"
                 : type is IErrorTypeSymbol { CandidateReason: CandidateReason.Inaccessible } ? $"it is inaccessible in {user}"
                 : null;

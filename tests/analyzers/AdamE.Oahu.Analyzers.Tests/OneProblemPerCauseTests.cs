@@ -808,6 +808,28 @@ public sealed class OneProblemPerCauseTests
         Assert.DoesNotContain(" T,", text, StringComparison.Ordinal);
     }
 
+    // A referenced project that omits a type argument does not compile, and its error is its own: here, OAHU045 at the
+    // contract's use says that it omits one, and to supply it there, not to reference an assembly for the type
+    // parameter's name. A reference assembly cannot omit one: a project that does is not built.
+    [Theory]
+    [InlineData("[OahuContract] public interface IScreen { void Save(Holder value); }", "value")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", "Value")]
+    public async Task A_type_argument_a_referenced_project_omits_is_OAHU045_to_supply_it(string contract, string use)
+    {
+        var compilation = Compile(Head + contract,
+            Project("Values", "public sealed record Holder(OahuList<> Items);", allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([$"OAHU045 {use}"], await Diagnostics(compilation));
+        var reported = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.EndsWith(
+            ": Values leaves out a type argument here, for the type parameter T, so the type cannot be read, and Values " +
+            "does not compile. Supply the type argument in Values: the type may be a value once it can be read.",
+            reported.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A constructor of a referenced project is read: one that takes a type the project cannot find, though its name is
     // the contract's exporter's, is OAHU045, and the contract gets no exporter.
     [Fact]
