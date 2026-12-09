@@ -1396,6 +1396,21 @@ public sealed class OneProblemPerCauseTests
             .Select(diagnostic => $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")];
     }
 
+    // Each referenced project that omits a type argument has its own error to fix, so each is reported, though every
+    // omitted argument stands for its type parameter by the same name and has no assembly.
+    [Fact]
+    public async Task A_type_argument_two_referenced_projects_omit_is_OAHU045_for_each()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            Project("Values", "public sealed record Holder(OahuList<> Items);", allowErrors: true),
+            Project("Others", "public sealed record Keeper(OahuList<> Items);", allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+        Assert.Contains(" The contract has 2 problems.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     // A name a linked module leaves empty is no compiler's to report: the module was compiled on its own, and its
     // metadata may have been written by other tools. It is reported at the use, as in a referenced project, so that the
     // contract is never left with no exporter and nothing said.

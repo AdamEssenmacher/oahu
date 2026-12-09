@@ -48,7 +48,9 @@ internal sealed partial class ContractModelBuilder
                 continue;
             }
 
-            if (!given.Add((shown, declaring?.Identity.ToString(), IsOmitted(type))))
+            // An omitted type argument stands for its type parameter's name and has no assembly: what tells one from
+            // another is the declaration that omits it, each its own fix.
+            if (!given.Add((shown, IsOmitted(type) ? $"{writer.ContainingAssembly?.Identity} {writer.ToDisplayString()}" : declaring?.Identity.ToString(), IsOmitted(type))))
                 continue;
 
             // The message gives what the compiler gives, and no guess at the cause: the type, the assembly that uses it,
