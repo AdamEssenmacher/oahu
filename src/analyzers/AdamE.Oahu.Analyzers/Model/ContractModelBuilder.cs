@@ -501,6 +501,7 @@ internal sealed partial class ContractModelBuilder
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
             if (!IsKeyed(row))
             {
+                MeetInterfaces(row);
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
                     "is a record or a union that implements IOahuKeyed, whose Key tells one row from another.");
@@ -1004,15 +1005,11 @@ internal sealed partial class ContractModelBuilder
         ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
-    // An interface that cannot be found might extend IOahuKeyed.
-    private bool IsKeyed(ITypeSymbol type)
-    {
-        MeetInterfaces(type);
-        return _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
-    }
+    private bool IsKeyed(ITypeSymbol type) =>
+        _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
-    // Notes each interface a type implements that cannot be found, for a rule whose verdict depends on which interfaces
-    // it implements. Each is written by the type or interface that names it.
+    // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
+    // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it.
     private void MeetInterfaces(ITypeSymbol type)
     {
         var writers = new List<ITypeSymbol>();

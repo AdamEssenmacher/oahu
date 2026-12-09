@@ -40,9 +40,6 @@ public sealed class OneProblemPerCauseTests
         new("a record deriving from a type that does not exist",
             "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
             "public sealed record R(int N) : Missing;", ["CS0246"], None, null),
-        new("a record implementing an interface that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
-            "public sealed record R(int N) : IComparable<R>, IMissing { public int CompareTo(R? other) => 0; }", ["CS0246"], None, null),
         new("a union deriving from a type that does not exist",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape : Missing\n{\n    public sealed record Circle(int N) : Shape;\n}", ["CS0246"], None, null),
@@ -53,18 +50,12 @@ public sealed class OneProblemPerCauseTests
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape\n{\n    public sealed record Next(Shape Child) : Shape;\n    public sealed class End : Shape { }\n}",
             ["CS8865"], None, null),
-        new("a case implementing an interface that does not exist",
-            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
-            "public abstract record Shape\n{\n    public sealed record Circle(int N) : Shape, IMissing;\n}", ["CS0246"], None, null),
         new("a keyed list's row implementing only an interface that does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
             "public sealed record Tag(string Key) : IMissing;", ["CS0246", "CS0311"], None, null),
         new("a keyed list's row implementing an interface whose own interface does not exist",
             "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
             "public interface IFoo : IMissing { }\npublic sealed record Tag(string Key) : IFoo;", ["CS0246", "CS0311"], None, null),
-        new("a row implementing an interface that does not exist",
-            "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
-            "public sealed record Tag(string Key) : IOahuKeyed, IMissing;", ["CS0246"], None, null),
         new("a union's own field of a type that does not exist",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape(Missing Label)\n{\n    public sealed record Circle(string Label) : Shape(Label);\n}",
@@ -525,9 +516,19 @@ public sealed class OneProblemPerCauseTests
         "public class DetailClass { }\npublic interface IKeyedDetail : IOahuKeyed { }\npublic record DetailRecord(int N);";
 
     // What no rule reads, of a type that cannot be found: the compiler reports the type, and the contract has its model.
-    // An interface is the declaration it is, whatever its type arguments are, and no rule reads them.
+    // An interface is the declaration it is, whatever its type arguments are, and no rule reads them. Nor are the interfaces a
+    // record or case implements read, unless a keyed list's row does not implement IOahuKeyed, which one might extend.
     private static readonly (string What, string Contract, string Types)[] NotRead =
     [
+        ("a record implementing an interface that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
+            "public sealed record R(int N) : IComparable<R>, IMissing { public int CompareTo(R? other) => 0; }"),
+        ("a case implementing an interface that does not exist",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape\n{\n    public sealed record Circle(int N) : Shape, IMissing;\n}"),
+        ("a row implementing an interface that does not exist, beside IOahuKeyed",
+            "[OahuContract] public interface IScreen { IOahuKeyedList<Tag> Tags { get; } }",
+            "public sealed record Tag(string Key) : IOahuKeyed, IMissing;"),
         ("a record implementing an interface nested in a type whose type argument does not exist",
             "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }",
             "public static class Outer<T> { public interface IFace { } }\npublic sealed record R(int N) : Outer<Missing>.IFace;"),
@@ -581,34 +582,47 @@ public sealed class OneProblemPerCauseTests
     public static TheoryData<string> OverCompiledTypes => new(Rows.Where(row => row.Compiled is not null).Select(row => row.What));
 
     public static TheoryData<string> OverAnUnreferencedAssembly =>
-        new(Unreferenced.Select(row => row.What).Where(what => !ReferencedConstructors.Any(row => row.What == what)));
+        new(Unreferenced.Select(row => row.What).Where(what => !NotReadInReferences.Any(row => row.What == what)));
 
     public static TheoryData<string> OverAnUnreferencedProject =>
-        new(Unreferenced.Select(row => row.What).Where(what => !ReferencedConstructors.Any(row => row.What == what)));
+        new(Unreferenced.Select(row => row.What).Where(what => !NotReadInReferences.Any(row => row.What == what)));
 
-    // What a referenced record's constructors take is not read, beyond its fields: which constructors the exporter
-    // needs is a question of its own. The exporter is the one written without that reading. Where the call that builds
-    // the record could bind a constructor that takes Detail, as one with an optional parameter, the compiler reports
-    // that call in the exporter, CS0012, as it did before the reading. One of the same arity whose parameter's type
-    // cannot be found leaves the call to the other.
-    private static readonly (string What, string[] Output)[] ReferencedConstructors =
+    // What a referenced declaration names beyond a value's fields is not read: its constructors, and the interfaces a
+    // record or case implements, unless a keyed list's row does not implement IOahuKeyed. Which of them the exporter
+    // needs is a question of its own. The contract is read as without them: the exporter is written, or a problem of its
+    // own refuses the contract. Where the call that builds the record could bind a constructor that takes Detail, as one
+    // with an optional parameter, the compiler reports that call in the exporter, CS0012. One of the same arity whose
+    // parameter's type cannot be found leaves the call to the other. Output is the exporter's errors, null for none.
+    // A compiled assembly may show a problem a project's compilation does not: Compiled is that one's diagnostics,
+    // where they differ.
+    private static readonly (string What, string[] Diagnostics, string[]? Output, string[]? Compiled)[] NotReadInReferences =
     [
-        ("a constructor's parameter", []),
-        ("a constructor's parameter, beside one that is optional", ["CS0012"]),
-        ("a parameter of a constructor of another arity, which the call that builds the record does not bind", []),
+        ("a constructor's parameter", [], [], null),
+        ("a constructor's parameter, beside one that is optional", [], ["CS0012"], null),
+        ("a parameter of a constructor of another arity, which the call that builds the record does not bind", [], [], null),
+        ("an interface a record implements", [], [], null),
+        ("an interface that an interface a record implements extends", [], [], null),
+        ("an interface a union implements, which its cases inherit", [], [], null),
+        ("an interface a record's base implements", ["OAHU027 Value"], null, null),
+        ("an interface of a keyed union's case, which may decide the case's key", ["OAHU025 Shapes"], null, ["OAHU025 Shapes", "OAHU037 Shapes"]),
     ];
 
-    public static TheoryData<string, bool> OverReferencedConstructors =>
-        new(ReferencedConstructors.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
+    public static TheoryData<string, bool> OverNotReadInReferences =>
+        new(NotReadInReferences.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
 
     // A linked module's union whose own fields hold the type is left out: the reading takes a record of the
     // compilation's assembly for one its source declares, so it finds none of the union's fields and reports the union
     // before it meets the type. Linked modules are not supported, as the contract model's page says under Diagnostics,
-    // so that reading stays as it is.
+    // so that reading stays as it is. Nor are the interfaces a linked module's record implements read: its record is
+    // refused for its fields, OAHU026 to OAHU028, as it was before.
     public static TheoryData<string> OverALinkedModule => new(Unreferenced.Select(row => row.What).Except(
     [
         "a union's own field, in a union with no case",
         "a union's own field, in a union whose only case is generic",
+        "an interface a record implements",
+        "an interface that an interface a record implements extends",
+        "an interface a union implements, which its cases inherit",
+        "an interface a record's base implements",
         "an interface of a keyed union's case, which may decide the case's key",
     ]));
 
@@ -882,8 +896,8 @@ public sealed class OneProblemPerCauseTests
     }
 
     [Theory]
-    [MemberData(nameof(OverReferencedConstructors))]
-    public async Task A_constructor_of_a_referenced_record_is_not_read_and_the_exporter_is_as_before(string what, bool compiled)
+    [MemberData(nameof(OverNotReadInReferences))]
+    public async Task What_a_referenced_declaration_names_beyond_its_fields_is_not_read(string what, bool compiled)
     {
         var (_, contract, types, _) = Unreferenced.Single(row => row.What == what);
         var holder = compiled
@@ -891,12 +905,19 @@ public sealed class OneProblemPerCauseTests
             : Project("Holder", types, Project("Detail", DetailTypes));
         var compilation = Compile(Head + contract, holder);
 
+        var (_, diagnostics, output, fromCompiled) = NotReadInReferences.Single(row => row.What == what);
         Assert.Empty(Errors(compilation));
-        Assert.Empty(await Diagnostics(compilation));
+        Assert.Equal(compiled ? fromCompiled ?? diagnostics : diagnostics, await Diagnostics(compilation));
         var run = Generated.Run(compilation);
+        if (output is null)
+        {
+            Assert.DoesNotContain(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+            return;
+        }
+
         Assert.Empty(run.Diagnostics);
         Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
-        Assert.Equal(ReferencedConstructors.Single(row => row.What == what).Output, Errors(run.Output));
+        Assert.Equal(output, Errors(run.Output));
     }
 
     // A constructor of a referenced project that takes a type the project cannot find, though its name is the contract's
@@ -1070,14 +1091,10 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains("or fix the errors of Values if it does not compile", message, StringComparison.Ordinal);
     }
 
-    // An interface a local record implements, which extends one that cannot be found, or a record a local record derives
-    // from, whose base cannot be found: the referenced declaration writes the type, so the compiler does not report it
-    // here, and it is one OAHU045 at the record that uses it, naming the assembly of the declaration that writes it.
+    // A record a local record derives from, whose base cannot be found: the referenced declaration writes the type, so
+    // the compiler does not report it here, and it is one OAHU045 at the record that uses it, naming the assembly of the
+    // declaration that writes it.
     [Theory]
-    [InlineData(true, "public interface ITag : IDetail { }", "public sealed record Shape(int X) : ITag;",
-        "IDetail, which Tags uses here, cannot be read: the compiler looked for it in the assembly Detail.")]
-    [InlineData(false, "public interface ITag : IMissing { }", "public sealed record Shape(int X) : ITag;",
-        "IMissing, which Tags uses here, cannot be read: the compiler looked for it in the assembly Tags.")]
     [InlineData(true, "public abstract record Base(int N) : Detail(N);", "public sealed record Shape(int X) : Base(X);",
         "Detail, which Tags uses here, cannot be read: the compiler looked for it in the assembly Detail.")]
     [InlineData(false, "public abstract record Base : MissingBase;", "public sealed record Shape(int X) : Base;",
@@ -1097,6 +1114,27 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU045 Shape"], diagnostics);
         Assert.StartsWith(wording, Assert.Single(analyzed).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         await NoModelWithoutADiagnostic(compilation);
+    }
+
+    // An interface a local record implements, which extends one that cannot be found: no rule reads it, and the exporter
+    // is written. The compiler reports one of an assembly the project does not reference at the record, CS0012, and
+    // nothing of one a referenced project that does not compile cannot find.
+    [Theory]
+    [InlineData(true, "public interface ITag : IDetail { }", new[] { "CS0012" })]
+    [InlineData(false, "public interface ITag : IMissing { }", new string[0])]
+    public async Task What_a_referenced_interface_extends_is_not_read_and_leaves_the_exporter(bool compiled, string tags, string[] errors)
+    {
+        var reference = compiled
+            ? Library("Tags", tags, Library("Detail", DetailTypes))
+            : Project("Tags", tags, allowErrors: true);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
+            "public sealed record Shape(int X) : ITag;", reference);
+
+        Assert.Equal(errors, Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
+        Assert.Equal(errors, Errors(run.Output));
     }
 
     // A type behind an extern alias that nothing defines, in a referenced project: the compiler puts it in an assembly of

@@ -712,9 +712,6 @@ internal sealed partial class ContractModelBuilder
             // problem: Build keeps one of each rule, symbol and message.
             foreach (var owner in type.IsAbstract ? ReadCases(type).ToArray() : new[] { type })
             {
-                // Which member implements the key depends on the interfaces the row implements. A row's own are read
-                // where it is found to be keyed, and a keyed union's case's are read here.
-                MeetInterfaces(owner);
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
                         Is(property.ContainingType, holder)))
