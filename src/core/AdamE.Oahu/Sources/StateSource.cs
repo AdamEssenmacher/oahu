@@ -247,19 +247,19 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         return _observers.Add(loop, observer, _current);
     }
 
+    void IOahuWatchedState.CheckReadThread(ref HashSet<IOahuWatchedState>? visited) =>
+        SourceLoop.CheckDerivedReadThread(Volatile.Read(ref _loop));
+
     int IOahuWatchedState.Depth => 0;
 
     bool IOahuWatchedState.IsVersioned => true;
 
-    long IOahuWatchedState.CurrentVersion() => Volatile.Read(ref _version);
+    long IOahuWatchedState.CurrentVersion() => _version;
 
-    // A derived state can read the new version before it sees the process-wide change count advance. Publish the
-    // value through the version too, so a derived state that reads the version before the value cannot cache an old
-    // value under the new version.
     private void Write(T value)
     {
         _current = value;
-        Volatile.Write(ref _version, _version + 1);
+        _version++;
         StateWatch.NoteChange();
     }
 

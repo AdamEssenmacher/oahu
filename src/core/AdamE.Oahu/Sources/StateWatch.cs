@@ -29,6 +29,9 @@ internal interface IOahuWatchedState
     /// </summary>
     void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs);
 
+    /// <summary>Checks the thread of each bound built-in input without binding an unbound state.</summary>
+    void CheckReadThread(ref HashSet<IOahuWatchedState>? visited);
+
     /// <summary>
     /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
     /// derived state whose inputs are all states of Oahu's own for which it is true. A derived state over such
@@ -235,6 +238,26 @@ internal static class StateWatch
             ? null
             : (InsufficientExecutionStackException)System.Runtime.ExceptionServices.ExceptionDispatchInfo
                 .SetCurrentStackTrace(new InsufficientExecutionStackException(OutOfStackMessage));
+
+    // Reuse the visited set of a branching read. Detach it during the walk in case a host's
+    // thread check reenters. Clearing it at the end releases every state in the graph.
+    [ThreadStatic]
+    private static HashSet<IOahuWatchedState>? t_readInputs;
+
+    internal static void CheckReadThread(IOahuWatchedState state)
+    {
+        var visited = t_readInputs;
+        t_readInputs = null;
+        try
+        {
+            state.CheckReadThread(ref visited);
+        }
+        finally
+        {
+            visited?.Clear();
+            t_readInputs = visited;
+        }
+    }
 
     // Moves on every change of every source, on any thread. A derived state that has checked its inputs since the
     // last move need not check them again, so one change costs each derived state one check, whatever the paths.

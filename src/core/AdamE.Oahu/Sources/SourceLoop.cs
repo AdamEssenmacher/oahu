@@ -24,6 +24,12 @@ internal static class SourceLoop
         }
     }
 
+    internal static void CheckDerivedReadThread(OahuLoop? owner)
+    {
+        if (owner is not null && !owner.IsOnThread)
+            throw new InvalidOperationException("Read a derived state on the thread that owns its bound inputs and subscriptions.");
+    }
+
     internal static void Deliver<T>(OahuLoop loop, IObserver<T> observer, T value)
     {
         if (loop.TryBeginObserverDelivery())

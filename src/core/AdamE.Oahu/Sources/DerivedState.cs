@@ -50,28 +50,12 @@ internal sealed class DerivedState<T>
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
     private readonly IOahuWatchedState[] _builtInInputs;
 
-    // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
-    // when the inputs were last found unchanged, _version moves when a stored value differs from the one before, and
-    // _generation moves each time the kept value is stored or dropped.
-    //
-    // All of it is read and written under the monitor of _seen, on whatever thread reads Current: reading Current is
-    // not checked, and a read writes here. Without the lock, a read on another thread could leave an old value
-    // beside new versions, and the loop's thread would go on giving that value.
-    //
-    // The lock is held only to read and write these fields. Nothing of the app's runs under it: not the function,
-    // not a value's Equals, not an input being brought up to date. So it cannot be part of a deadlock, whatever
-    // locks that code takes.
-    //
-    // Two threads can therefore compute at once. One rule keeps that safe: a result is stored only if the kept value
-    // has not been stored or dropped since the read took it. Otherwise the result is discarded and the read starts
-    // again from what is kept now. So a computation never replaces one that started after it, and the value a
-    // result was compared with is always the one it replaces.
+    // Last result and input versions, accessed exclusively by the graph's current reader.
     private readonly long[]? _seen;
     private bool _kept;
     private T _value = default!;
     private long _checked;
     private long _version;
-    private long _generation;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -136,6 +120,7 @@ internal sealed class DerivedState<T>
     {
         get
         {
+            StateWatch.CheckReadThread(this);
             if (_seen is not null)
                 return UpToDate(out _);
 
@@ -175,114 +160,64 @@ internal sealed class DerivedState<T>
         var seen = _seen!;
         var inputs = _builtInInputs;
         Span<long> versions = stackalloc long[inputs.Length];
-        while (true)
+        var changes = StateWatch.Changes;
+        if (_kept && _checked == changes)
         {
-            // Read before the inputs, so that a change made while this runs is found by the next read.
-            var changes = StateWatch.Changes;
-            long generation;
-            lock (seen)
+            version = _version;
+            return _value;
+        }
+
+        // A failed computation or comparison leaves nothing cached. Unwind with a finally:
+        // a catch at each level would need extra stack on the failure path of a deep graph.
+        var settled = false;
+        try
+        {
+            StateWatch.EnsureStack();
+            for (var i = 0; i < inputs.Length; i++)
+                versions[i] = inputs[i].CurrentVersion();
+
+            if (!_kept || !versions.SequenceEqual(seen))
             {
-                if (_kept && _checked == changes)
-                {
-                    version = _version;
-                    return _value;
-                }
-
-                generation = _generation;
-            }
-
-            // From here on, anything that throws leaves nothing kept: the check for stack, an input as it is brought up
-            // to date, the function, or the comparison. The next read then has nothing to compare with, and stores
-            // what it computes.
-            //
-            // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
-            // each level of a graph, and a handler at each level would run on top of the stack the failure left: a
-            // few hundred of them, nested, overflow it.
-            var settled = false;
-            try
-            {
-                // Each input brought up to date below is one level deeper, and so is each one the function reads.
-                StateWatch.EnsureStack();
-
-                // Each input is brought up to date here, which is what makes one read compute each state once. The
-                // versions are taken before the function reads the values: a version that is older than its value
-                // only costs another computation.
-                for (var i = 0; i < inputs.Length; i++)
-                    versions[i] = inputs[i].CurrentVersion();
-
-                bool had;
-                T previous;
-                lock (seen)
-                {
-                    // If another thread has stored a value since this read began, this is that value, and the result
-                    // computed below will be discarded for it: the generation is the one this read began with.
-                    had = _kept;
-                    if (had && versions.SequenceEqual(seen))
-                    {
-                        _checked = changes;
-                        version = _version;
-                        settled = true;
-                        return _value;
-                    }
-
-                    previous = _value;
-                }
-
-                // The function and the comparison run with no lock held.
                 var evaluation = new DerivedEvaluation(reuseInputs: false);
                 var value = _compute(ref evaluation);
-
-                // Another thread may have stored a value while this one computed, perhaps from newer inputs. Then
-                // this result is discarded, and the read starts again from what is kept now. Looked at here too, so
-                // that a result that is already out of date is not compared with anything.
-                lock (seen)
-                {
-                    if (_generation != generation)
-                    {
-                        settled = true;
-                        continue;
-                    }
-                }
-
-                var equal = had && EqualityComparer<T>.Default.Equals(previous, value);
-
-                lock (seen)
-                {
-                    if (_generation != generation)
-                    {
-                        settled = true;
-                        continue;
-                    }
-
-                    // A value equal to the kept one is no change: the states computed from this one keep theirs.
-                    if (!equal)
-                        _version++;
-                    _generation++;
-                    versions.CopyTo(seen);
-                    _value = value;
-                    _kept = true;
-                    _checked = changes;
-                    version = _version;
-                    settled = true;
-                    return value;
-                }
+                if (!_kept || !EqualityComparer<T>.Default.Equals(_value, value))
+                    _version++;
+                _value = value;
+                versions.CopyTo(seen);
+                _kept = true;
             }
-            finally
+
+            _checked = changes;
+            version = _version;
+            settled = true;
+            return _value;
+        }
+        finally
+        {
+            if (!settled)
             {
-                if (!settled)
-                {
-                    // Unless another thread has stored a value since: that one is not this read's to drop.
-                    lock (seen)
-                    {
-                        if (_generation == generation)
-                        {
-                            _kept = false;
-                            _value = default!;
-                            _generation++;
-                        }
-                    }
-                }
+                _kept = false;
+                _value = default!;
             }
+        }
+    }
+
+    void IOahuWatchedState.CheckReadThread(ref HashSet<IOahuWatchedState>? visited)
+    {
+        var owner = Volatile.Read(ref _loop);
+        SourceLoop.CheckDerivedReadThread(owner);
+        // A successful watch bound and checked every built-in input, and bindings never move.
+        if (owner is not null && _inputs is not null)
+            return;
+
+        // Before observation an input can bind independently, even after this node cached a value.
+        // Only a branching path needs a set to avoid repeatedly walking shared subgraphs.
+        if (_builtInInputs.Length > 1)
+            visited ??= new(ReferenceEqualityComparer.Instance);
+        foreach (var input in _builtInInputs)
+        {
+            if (visited is null || visited.Add(input))
+                input.CheckReadThread(ref visited);
         }
     }
 
