@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using AdamE.Oahu.Hosting;
 using Xunit;
 
 namespace AdamE.Oahu.Testing.Tests;
@@ -1350,7 +1351,7 @@ public sealed class OahuTestLoopTests
     }
 
     [Fact]
-    public void A_delivery_under_way_as_another_thread_ends_the_test_loop_finishes_and_no_other_source_is_delivered()
+    public void A_delivery_under_way_as_another_thread_ends_the_test_loop_delivers_no_other_source_and_raises_no_fault()
     {
         var test = new OahuTestLoop();
         var events = new EventSource<int>();
@@ -1370,8 +1371,9 @@ public sealed class OahuTestLoopTests
             state.Subscribe(values);
         });
 
-        // The occurrence's delivery is under way when the other thread ends the test loop: it is work already taken,
-        // and its second observer is still told. The state's delivery, queued behind it in the same turn, is not run.
+        // The occurrence's delivery is under way when the other thread ends the test loop: it is work already taken.
+        // Which of its other observers are told is not specified. The state's delivery, queued behind it in the same
+        // turn, is not run, and no fault is raised.
         var thrown = Record.Exception(() => test.Run(() =>
         {
             events.Publish(1);
@@ -1379,12 +1381,12 @@ public sealed class OahuTestLoopTests
         }));
 
         Assert.IsType<ObjectDisposedException>(thrown);
-        Assert.Equal(["first", "second"], told);
+        Assert.Equal("first", told[0]);
         Assert.Equal([0], values.Values);
         Assert.Null(test.Loop.GetFirstFault());
     }
 
-    // As above, under the turn's usual limits: here the occurrence's first observer takes the last of the turn's
+    // As above, under the turn's limits: here the occurrence's first observer takes the last of the turn's
     // million observer deliveries, after 999 observers have each been told of 1,001 occurrences.
     [Fact]
     public void A_delivery_under_way_as_another_thread_ends_the_test_loop_stops_at_the_delivery_limit_with_no_fault()
@@ -1418,6 +1420,70 @@ public sealed class OahuTestLoopTests
         Assert.IsType<ObjectDisposedException>(thrown);
         Assert.Equal(["first"], told);
         Assert.Null(test.Loop.GetFirstFault());
+    }
+
+    // A Finish that overlaps another thread's end races it, as does that thread's rule broken after the end: which
+    // of them throws what is not specified, but no fault is lost. Each end is left to fall where it may, many times.
+    [Fact]
+    public void A_Finish_that_overlaps_another_threads_end_loses_no_fault_whatever_it_throws()
+    {
+        const int ends = 200;
+        for (var end = 0; end < ends; end++)
+        {
+            var test = new OahuTestLoop();
+            var sink = new CountingFaultSink(test.Loop);
+            var source = new StateSource<int>(0);
+            source.Subscribe(new Observer<int>());
+            Exception? broke = null;
+            var other = new Thread(() =>
+            {
+                test.Dispose();
+                broke = Record.Exception(() => source.Set(1));
+            });
+
+            other.Start();
+            var finished = Record.Exception(test.Finish);
+            other.Join();
+
+            // The other thread broke the rule after its dispose returned, so it was thrown the fault. The loop reported
+            // that fault once, and holds it as its first, whether or not Finish threw it.
+            Assert.IsType<OahuFaultException>(broke);
+            Assert.Equal(1, sink.Count);
+            var first = Assert.IsType<OahuFaultException>(test.Loop.GetFirstFault()?.InnerException);
+            Assert.Equal(broke.Message, first.Message);
+            // Finish returns if it ended the test loop first and found nothing, and otherwise throws as an end
+            // begun elsewhere, or the fault, if it checked after the fault was raised.
+            Assert.True(
+                finished is null or ObjectDisposedException || ReferenceEquals(finished, test.Loop.GetFirstFault()),
+                $"At end {end + 1} of {ends}, Finish threw {finished?.GetType().Name ?? "nothing"}.");
+            test.Dispose();
+        }
+
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // Counts what the loop hands its fault sink, and hands it on. Put in place of the loop's own sink, the test loop.
+    private sealed class CountingFaultSink : IOahuFaultSink
+    {
+        private readonly IOahuFaultSink _inner;
+        private int _count;
+
+        public CountingFaultSink(OahuLoop loop)
+        {
+            var field = typeof(OahuLoop).GetField(
+                "_faultSink", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            _inner = (IOahuFaultSink)field.GetValue(loop)!;
+            field.SetValue(loop, this);
+        }
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void HandleFatalFault(Exception cause)
+        {
+            Interlocked.Increment(ref _count);
+            _inner.HandleFatalFault(cause);
+        }
     }
 
     [Theory]

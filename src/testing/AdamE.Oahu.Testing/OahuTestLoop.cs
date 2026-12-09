@@ -239,6 +239,13 @@ public sealed class OahuTestLoop : IDisposable
     /// any more: it runs, and it may start after a dispose on another thread has returned. If that work returns, the
     /// run then throws; if it throws, the run throws what it threw.
     /// </para>
+    /// <para>
+    /// What a call does after the end is exact once the end has completed: this method or <see cref="Finish"/> has
+    /// returned, and the call begins after that, on the thread where it returned or on one that joined that thread. A
+    /// call that overlaps an end still in progress on another thread races it: nothing deadlocks, no fault is lost, no
+    /// work still queued starts once the end has returned, and nothing throws other than what is documented. Which
+    /// overlapping call throws, and what, is not specified.
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">Called inside a run.</exception>
     public void Dispose()
