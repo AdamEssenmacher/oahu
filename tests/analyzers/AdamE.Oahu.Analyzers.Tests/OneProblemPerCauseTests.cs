@@ -775,6 +775,39 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU019 Rate"], await Diagnostics(run.Output));
     }
 
+    // An omitted type argument is the compiler's CS7003, wherever a rule reads it. What the compiler puts in its place
+    // is named as the type parameter, T here, but it is no type: a project type of that name is not it, and it is not
+    // named as a type that could not be read. The contract has no exporter, and the compiler's error alone says why.
+    [Theory]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<> Data { get; } }")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<> Data { get; } }\npublic sealed record T(int N);")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<OahuList<>> Data { get; } }")]
+    [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Data { get; } }\npublic sealed record R(OahuList<> Items);")]
+    [InlineData("[OahuContract] public interface IScreen { void Pick(OahuList<> items); }")]
+    public async Task An_omitted_type_argument_is_the_compilers_error_alone(string source)
+    {
+        var compilation = Compile(Head + "namespace App;\n" + source);
+
+        Assert.Equal(["CS7003"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Empty(run.Diagnostics);
+    }
+
+    // Beside a type that cannot be found, the generator's error names that type alone.
+    [Fact]
+    public void An_omitted_type_argument_beside_a_type_that_cannot_be_found_leaves_that_type_alone_named()
+    {
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen\n{\n" +
+            "    IOahuState<> Data { get; }\n    IOahuState<Missing> Other { get; }\n}\npublic sealed record T(int N);");
+
+        Assert.Equal(["CS0246", "CS7003"], Errors(compilation));
+        var text = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(" T,", text, StringComparison.Ordinal);
+    }
+
     // A constructor of a referenced project is read: one that takes a type the project cannot find, though its name is
     // the contract's exporter's, is OAHU045, and the contract gets no exporter.
     [Fact]

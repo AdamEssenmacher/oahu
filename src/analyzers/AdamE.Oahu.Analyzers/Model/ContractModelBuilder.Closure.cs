@@ -43,7 +43,7 @@ internal sealed partial class ContractModelBuilder
             if (values.Compiles(writer))
             {
                 writers.Add(writer);
-                if (!names.Contains(shown))
+                if (!IsOmitted(type) && !names.Contains(shown))
                     names.Add(shown);
                 continue;
             }
@@ -73,6 +73,12 @@ internal sealed partial class ContractModelBuilder
 
         return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());
     }
+
+    // Whether a type is what the compiler puts where a type argument is omitted, as in IOahuState<>, which is CS7003
+    // where it is written, and named as the type parameter it stands for: it is no type, and no other generator can
+    // write it, so it is the compiler's alone and its name is not one of a type that could not be read. Of the types
+    // that cannot be found, it alone is in no namespace or type.
+    private static bool IsOmitted(ITypeSymbol type) => type is IErrorTypeSymbol { ContainingSymbol: null };
 
     // The types that cannot be found that a type is or has inside it: as an array's or a pointer's element, in a function
     // pointer's signature, as a type argument, or in a type it is nested in. Of a type that cannot be found, nothing more
