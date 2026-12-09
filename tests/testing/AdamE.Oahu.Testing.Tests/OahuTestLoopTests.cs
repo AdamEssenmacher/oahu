@@ -1680,11 +1680,19 @@ public sealed class OahuTestLoopTests
     {
         using var test = new OahuTestLoop();
 
+        var source = new StateSource<int>(0);
+        var told = new Observer<int>();
+        source.Subscribe(told);
+
         Assert.Throws<InvalidOperationException>(() => test.Run(test.Finish));
         Assert.Throws<InvalidOperationException>(() => test.Run(test.Dispose));
+
+        // Neither ended anything: the loop still delivers.
+        test.Run(() => source.Set(1));
+        Assert.Equal([0, 1], told.Values);
+
         ContextOf(test).Post(_ => test.Dispose(), null);
         Assert.Throws<InvalidOperationException>(test.RunPosted);
-
         test.Finish();
     }
 
@@ -1729,6 +1737,36 @@ public sealed class OahuTestLoopTests
 
         Assert.IsType<InvalidOperationException>(inside);
         Assert.IsType<ObjectDisposedException>(run);
+        test.Dispose();
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // A dispose inside running work, after another thread's end has finished, throws as inside any run, and the test's
+    // thread still lets go of the ended loop and what it holds before the exception leaves: as a run under way does
+    // before it throws, and with no other use of Oahu needed afterwards.
+    [Fact]
+    public void A_dispose_inside_running_work_after_another_threads_end_throws_and_lets_go_of_what_the_loop_held()
+    {
+        var test = new OahuTestLoop();
+        var source = new EventSource<object>(hold: 1);
+        var held = PublishNew(source);
+
+        var run = Record.Exception(() => test.Run(() =>
+        {
+            var other = new Thread(test.Dispose);
+            other.Start();
+            other.Join();
+            test.Dispose();
+        }));
+        var registered = typeof(OahuLoop)
+            .GetField("t_current", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .GetValue(null);
+
+        Assert.IsType<InvalidOperationException>(run);
+        Assert.Null(registered);
+        Assert.False(IsAliveAfterCollecting(held));
+        GC.KeepAlive(source);
         test.Dispose();
         using var next = new OahuTestLoop();
         next.Finish();
