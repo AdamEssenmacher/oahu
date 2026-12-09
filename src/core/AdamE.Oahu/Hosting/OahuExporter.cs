@@ -29,8 +29,9 @@ namespace AdamE.Oahu.Hosting;
 /// <see cref="IOahuFailureSink"/>, and the app goes on.
 /// </para>
 /// <para>
-/// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
-/// an editable's <see cref="IOahuState{T}.Current"/> and its value's comparison as an edit's settlement is checked.
+/// A method's argument reader and a stream's codec may only read. When <c>AdamE.Oahu.VerifyEditSettlement</c>
+/// is enabled, the same rule applies to the editable's <see cref="IOahuState{T}.Current"/> getter and the value
+/// comparison used to verify settlement.
 /// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="CreateScreen{TScreen}"/>,
 /// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
 /// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
@@ -801,15 +802,16 @@ public abstract class OahuExporter : IDisposable
     /// one is a fault, raised before <see cref="IOahuEditable{T}.Edit"/> is called, so nothing is proposed. So is the
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
-    /// same object at every read. A stream that is not subscribed is not checked, as the exporter has kept nothing to
-    /// compare with. A null <paramref name="editable"/> is a fault that names the stream, as a null stream is for
-    /// <see cref="Forward"/>.
+    /// same object at every read. If the stream has no subscription at entry, the edit can proceed. When delivery
+    /// finishes, the exporter checks the pending edit against the subscription then in effect, including one opened
+    /// during the edit. Both identity checks apply regardless of the settlement verification switch. A null
+    /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
     /// </para>
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
     /// value, or the value it held. When the <c>AdamE.Oahu.VerifyEditSettlement</c> switch is enabled, the exporter
-    /// checks that result once delivery reaches the screen: at the end of the outermost call from the native side, after its drain, or for an edit
-    /// the screen makes while it receives a message, at the end of the delivery turn running. The check is the last
+    /// checks that result after the outermost native call drains its deliveries. For an edit the screen makes while
+    /// receiving a message, the check runs at the end of the delivery turn. The check is the last
     /// part of that delivery, so work the run loop reaches during it waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
