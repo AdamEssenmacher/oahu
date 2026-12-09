@@ -10,6 +10,12 @@ namespace AdamE.Oahu.Analyzers.Generation;
 /// <summary>Writes a contract's exporter from its model.</summary>
 internal static class ExporterEmitter
 {
+    /// <summary>The tool the exporter's <c>GeneratedCodeAttribute</c> names, by which the analyzer finds the exporter.</summary>
+    public const string Tool = "AdamE.Oahu";
+
+    /// <summary>The base class of every exporter.</summary>
+    public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
+
     private static readonly string Version =
         typeof(ExporterEmitter).Assembly.GetName().Version?.ToString() ?? "0.0.0.0";
 
@@ -60,8 +66,8 @@ internal static class ExporterEmitter
         code.Line($"/// The exporter of <see cref=\"{model.QualifiedName}\"/>. Construct it from the view model, on the UI");
         code.Line("/// thread, and hand it to the host.");
         code.Line("/// </summary>");
-        code.Line($"[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"AdamE.Oahu\", \"{Version}\")]");
-        code.Line($"{(model.IsPublic ? "public" : "internal")} sealed class {name} : global::AdamE.Oahu.Hosting.OahuExporter");
+        code.Line($"[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"{Tool}\", \"{Version}\")]");
+        code.Line($"{(model.IsPublic ? "public" : "internal")} sealed class {name} : global::{BaseClass}");
         code.Open();
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
