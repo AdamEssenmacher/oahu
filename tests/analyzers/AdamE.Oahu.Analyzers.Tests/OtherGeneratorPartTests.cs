@@ -56,7 +56,9 @@ public sealed class OtherGeneratorPartTests
     [InlineData("namespace App;\npublic sealed partial record Shape(string Key);", "namespace App;\npublic sealed partial record Shape : IOahuKeyed;",
         "IOahuKeyed, which makes it a row")]
     [InlineData(Declared, "namespace App;\npublic sealed partial record Shape(string Key, int Count) : IOahuKeyed;",
-        "IOahuKeyed, which makes it a row and its fields Key, Count")]
+        "IOahuKeyed, which makes it a row, and its fields Key and Count")]
+    [InlineData(Declared, "namespace App;\npublic sealed partial record Shape(int Count, int Total, int Left);",
+        "its fields Count, Total and Left")]
     [InlineData(Declared, "namespace App;\npublic sealed partial record Shape(Detail Item);\npublic sealed record Detail(int N);",
         "its field Item")]
     [InlineData(
@@ -627,6 +629,76 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
         Assert.Empty(after.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         Assert.Empty(await Analyze(after));
+    }
+
+    // A record nested in a type that is not partial has its parts in that type's one declaration, which no generator
+    // writes: its own declarations are not counted, so a part added there in an edit is not reported. The partial
+    // interfaces it implements are, and one nested in a partial type is too.
+    [Fact]
+    public async Task A_record_in_a_type_that_is_not_partial_counts_no_declarations_of_its_own()
+    {
+        var before = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), "namespace App;\npublic class Outer { public sealed partial record Shape; }"]);
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                "namespace App;\npublic class Outer { public sealed partial record Shape; public sealed partial record Shape(int Count); }",
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Compiler);
+        Assert.DoesNotContain($"string {PartsRead.Constant} ", before.Exporter, StringComparison.Ordinal);
+        Assert.Empty(after.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(after));
+
+        // Every type it is nested in, not only the nearest.
+        var deeper = await Run(
+            [Contract("IOahuState<Outer.Middle.Shape> Value { get; }"), "namespace App;\npublic class Outer { public partial class Middle { public sealed partial record Shape; } }"]);
+        Assert.Empty(deeper.Compiler);
+        Assert.DoesNotContain($"string {PartsRead.Constant} ", deeper.Exporter, StringComparison.Ordinal);
+
+        var row = await Run(
+            [Contract("IOahuState<Outer.Shape> Value { get; }"), "namespace App;\npublic partial interface IRow { }\npublic class Outer { public sealed partial record Shape(string Key) : IRow; }"],
+            new Writes(RowPart));
+        Assert.Contains("\"0+App.IRow=1 global::App.Outer.Shape type Shape = record {Key: string}\"", row.Exporter, StringComparison.Ordinal);
+        Assert.Equal([ContractRules.UnseenParts], row.Analyzer.Select(diagnostic => diagnostic.Id));
+
+        var partial = await Run(
+            [Contract("IOahuState<Outer.Shape> Value { get; }"), "namespace App;\npublic partial class Outer { public sealed partial record Shape; }"],
+            new Writes("namespace App;\npublic partial class Outer { public sealed partial record Shape(int Count); }"));
+        Assert.Contains("\"1 global::App.Outer.Shape type Shape = record {}\"", partial.Exporter, StringComparison.Ordinal);
+        Assert.Equal([ContractRules.UnseenParts], partial.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // An interface in a namespace named by a keyword is carried by the name the compilation finds it by, and named in
+    // the message as C# names it.
+    [Fact]
+    public async Task An_interface_in_a_keyword_namespace_is_carried_by_its_metadata_name()
+    {
+        var run = await Run(
+            [Contract(), "namespace @event { public partial interface IRow { } }\nnamespace App { public sealed record Shape(string Key) : @event.IRow; }"],
+            new Writes("namespace @event { public partial interface IRow : AdamE.Oahu.IOahuKeyed { } }"));
+
+        Assert.Empty(run.Compiler);
+        Assert.Contains("\"0+event.IRow=1 global::App.Shape type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
+        Assert.NotNull(run.Output.GetTypeByMetadataName("event.IRow"));
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through @event.IRow, which has a part another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A union whose cases are all in a part another generator writes has none that Oahu's generator sees: the contract
+    // has no exporter, and the generator's error says why. The analyzer, which sees the case, reports nothing.
+    [Fact]
+    public async Task A_union_whose_cases_another_generator_writes_has_no_exporter()
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic abstract partial record Shape;"],
+            new Writes("namespace App;\npublic abstract partial record Shape { public sealed record Circle(int R) : Shape; }"));
+
+        Assert.Equal("", run.Exporter);
+        Assert.Equal(["OAHU900"], run.Generator);
+        Assert.Empty(run.Analyzer);
     }
 
     // A record of a referenced project has its declarations in that project's compilation, where no generator of this

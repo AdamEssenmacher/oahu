@@ -127,19 +127,21 @@ internal static class PartsRead
     internal static string? Unseen(NamedTypeModel read, NamedTypeModel now, bool rowThroughGrown)
     {
         var own = InOwnParts(read, now);
-        var unseen = new List<string>();
-        if (now.IsKeyed && !read.IsKeyed && (own || rowThroughGrown))
-            unseen.Add("IOahuKeyed, which makes it a row");
-
-        if (own)
+        var row = now.IsKeyed && !read.IsKeyed && (own || rowThroughGrown) ? "IOahuKeyed, which makes it a row" : null;
+        var fields = own ? now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList() : [];
+        var named = fields.Count == 0 ? null : $"its {(fields.Count == 1 ? "field" : "fields")} {List(fields)}";
+        return (row, named) switch
         {
-            var fields = now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList();
-            if (fields.Count > 0)
-                unseen.Add($"its {(fields.Count == 1 ? "field" : "fields")} {string.Join(", ", fields)}");
-        }
-
-        return unseen.Count == 0 ? null : string.Join(" and ", unseen);
+            (null, null) => null,
+            (_, null) => row,
+            (null, _) => named,
+            _ => row + ", and " + named,
+        };
     }
+
+    /// <summary>Names as a list in a sentence: <c>A</c>, <c>A and B</c>, or <c>A, B and C</c>.</summary>
+    internal static string List(IReadOnlyList<string> names) =>
+        names.Count < 2 ? string.Concat(names) : string.Join(", ", names.Take(names.Count - 1)) + " and " + names[names.Count - 1];
 
     /// <summary>
     /// Whether the type has more declarations of its own than the generator read. A count of 0 is the type's one
