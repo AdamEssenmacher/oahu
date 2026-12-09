@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
+using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -19,14 +21,14 @@ internal sealed class ContractValues
         new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, string?>[] _names =
         [new(SymbolEqualityComparer.Default), new(SymbolEqualityComparer.Default)];
-    private readonly Lazy<NameProbe> _probe;
+    private readonly object _gate = new();
+    private NameProbe? _probe;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
         _attribute = attribute;
         _list = list;
         _compilation = compilation;
-        _probe = new(() => new NameProbe(compilation), LazyThreadSafetyMode.ExecutionAndPublication);
         State = core.GetTypeByMetadataName("AdamE.Oahu.IOahuState`1");
         Editable = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEditable`1");
         Events = core.GetTypeByMetadataName("AdamE.Oahu.IOahuEvents`1");
@@ -59,11 +61,16 @@ internal sealed class ContractValues
 
     /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
-    /// project is not one of them: it is read in its own compilation.
+    /// project is not one of them: it is read in its own compilation. Each type's attributes are bound to tell, so a
+    /// cancellation is honoured between types.
     /// </summary>
     internal IEnumerable<INamedTypeSymbol> Contracts(CancellationToken cancellationToken) =>
         _compilation.GetSymbolsWithName(static _ => true, SymbolFilter.Type, cancellationToken)
-            .OfType<INamedTypeSymbol>().Where(IsContract);
+            .OfType<INamedTypeSymbol>().Where(type =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return IsContract(type);
+            });
 
     internal INamedTypeSymbol? State { get; }
 
@@ -167,13 +174,26 @@ internal sealed class ContractValues
     /// compiler binds it in the generated file, in a namespace or at file scope for a contract in the global namespace:
     /// global::, then each other alias of the references in ordinal order, then @global:: last, an alias of the
     /// references that list global among their aliases. Null when none does, as when two assemblies that one qualifier
-    /// reaches declare the type's full name. The compilation is copied once for every name, the first time one is asked.
+    /// reaches declare the type's full name. The compilation is copied once for every name, the first time one is asked;
+    /// a copy that is cancelled is made again the next time.
     /// </summary>
-    internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope) =>
-        _names[atFileScope ? 1 : 0].GetOrAdd(type, each => _probe.Value.Name(each, atFileScope));
+    internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope, CancellationToken cancellationToken) =>
+        _names[atFileScope ? 1 : 0].GetOrAdd(type, each => Probe(cancellationToken).Name(each, atFileScope));
 
-    // The compilation with two files more, which declare every extern alias of its references, one at file scope and
-    // one in a namespace, as the generated file does. A name is bound in them as it would be in the generated file.
+    // Built once for the compilation, at the first name asked. A cancelled build leaves nothing, so a later name builds
+    // it again.
+    private NameProbe Probe(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _probe ??= new NameProbe(_compilation, Contracts(cancellationToken));
+        }
+    }
+
+    // The compilation with the files the generated ones add to it: two that declare every extern alias of its
+    // references, one at file scope and one in a namespace, as a generated file does, and one that declares every
+    // exporter. A name is bound in them as it would be in the generated file.
     private sealed class NameProbe
     {
         private static readonly SymbolDisplayFormat Unqualified =
@@ -184,7 +204,7 @@ internal sealed class ContractValues
         private readonly ImmutableArray<string> _aliases;
         private readonly (SemanticModel Model, int Position)[] _scopes;
 
-        internal NameProbe(Compilation compilation)
+        internal NameProbe(Compilation compilation, IEnumerable<INamedTypeSymbol> contracts)
         {
             // Each alias is written verbatim, with @, so that no keyword, contextual or not, changes how C# reads it,
             // and declared once: one declared twice binds nothing. An alias C# reads as another, as it drops a soft
@@ -205,13 +225,25 @@ internal sealed class ContractValues
             var probe = Enumerable.Range(0, int.MaxValue).Select(count => "OahuProbe" + count)
                 .First(name => !compilation.GlobalNamespace.GetMembers(name).Any());
 
+            // An exporter's class hides a type or namespace of its full name, and so a type in it, in the generated
+            // files, and a class here hides it as well. Every contract has its exporter here, one with a problem too:
+            // whether a contract has one depends on the names read here, and this way the analyzer and the generator
+            // read them alike. Where the project already declares the full name, there is none here: the analyzer's
+            // compilation has the generated exporter, and the name binds to it as to a class here; and a type or
+            // namespace of the project's own is the compiler's error in the generated file, which a class here, of
+            // another kind than a struct, a record or a namespace, would turn into two symbols of one name.
+            var exporters = string.Concat(contracts.Where(contract => !Declared(contract)).Select(contract =>
+                ContractModelBuilder.Namespace(contract) is { Length: > 0 } space
+                    ? $"namespace {space} {{ class {Exporter(contract)} {{ }} }}\n"
+                    : $"class {Exporter(contract)} {{ }}\n"));
+
             var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
             SyntaxTree[] trees =
             [
                 CSharpSyntaxTree.ParseText(declared + $"class {probe} {{ }}", options),
                 CSharpSyntaxTree.ParseText($"namespace {probe} {{\n" + declared + "}", options),
             ];
-            _copy = compilation.AddSyntaxTrees(trees);
+            _copy = compilation.AddSyntaxTrees([.. trees, CSharpSyntaxTree.ParseText(exporters, options)]);
             _scopes = [.. trees.Select(tree => (_copy.GetSemanticModel(tree), tree.ToString().LastIndexOf('}') - 1))];
 
             // Each assembly of the compilation, and the copy's of the same reference. The copy's assemblies are the
@@ -252,6 +284,16 @@ internal sealed class ContractValues
 
             return null;
         }
+
+        private static string Exporter(INamedTypeSymbol contract) =>
+            NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name));
+
+        // Whether the project declares a namespace, or a type the generated file would see, with the full name of the
+        // contract's exporter. A contract's namespace is its assembly's, and holds the project's own members alone. A
+        // generic type's name has its arity, and a file-local type is seen in its own file alone.
+        private static bool Declared(INamedTypeSymbol contract) =>
+            contract.ContainingNamespace.GetMembers(Exporter(contract))
+                .Any(member => member is INamespaceSymbol or INamedTypeSymbol { Arity: 0, IsFileLocal: false });
 
         // The assembly's type of the given one's namespaces, containing types and metadata name, which one assembly
         // declares once at most. The metadata name carries the arity, and a file-local type's is its own, though its
