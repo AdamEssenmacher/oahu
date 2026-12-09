@@ -476,37 +476,98 @@ public sealed class CultureReadCheckTests
     [Fact]
     public void A_read_made_as_the_test_takes_its_reads_is_taken_then_or_later()
     {
-        // The tests' own assembly stands in for Oahu's, and a test that does not exist for the one being run. Another
-        // thread makes reads, each of its own, while this one takes them as they come.
+        // A test that does not exist stands in for the one being run. Another thread records reads, each of its own,
+        // while this one takes them as they come. What is tested is the gate between recording and taking, so the
+        // reads are recorded as Oahu's without the stack walk that tells whose a read is, which other tests cover.
+        //
+        // Without the gate, a read is lost only when its thread is held up between finding where the test's reads
+        // are kept and adding to it, just as the take removes what is kept: a moment, so the reads are taken many
+        // times. Both threads pause between their turns, outside the gate, since a gate need not be fair: a thread
+        // that takes it again at once can keep the other from it for most of a second. The reader stops once the takes
+        // are done, and waits whenever it is far ahead of the last take that found reads, so that neither a taker that
+        // is not run for a while nor takes that find nothing leave it recording reads by the million.
+        //
+        // The takes go on until there have been a number of them, or for a time, as the next test's wait does. A slow
+        // machine takes fewer in that time, and catches a lost read less often, so fewer are needed: the test needs a
+        // smaller number of takes that found reads, to show that it raced at all, and goes on past the time until it
+        // has them. That is bounded only by a guard against a hang, so that if the reads are never taken the reader is
+        // still stopped. The guard is not a speed the test needs: a run that passes has stopped long before it.
+        //
+        // The reads are numbered, and each take's are marked off by number and then let go, so that what the test
+        // holds stays small however many reads a slow taker leaves the reader to record.
         const string test = "a test that takes its reads as they are made";
-        const int reads = 200_000;
-        var taken = new HashSet<string>(StringComparer.Ordinal);
+        const int takesWanted = 300_000;
+        const int takesNeeded = 1_000;
+        var taken = new NumberedReads();
+        var takes = 0;
+        var recorded = 0;
         var before = CultureInfo.CurrentCulture;
         CultureReads.Watch(test, s_tests);
         try
         {
-            var reader = new Thread(static () => MakesReads(test, reads));
+            var taking = new StrongBox<int>();
+            using var stop = new ManualResetEventSlim();
+            var reader = new Thread(() => recorded = RecordsReadsAheadOfTakes(test, stop, taking));
             reader.Start();
-            while (reader.IsAlive)
-                taken.UnionWith(CultureReads.Take(test));
-
-            reader.Join();
+            try
+            {
+                var waited = Stopwatch.StartNew();
+                while (takes < takesWanted &&
+                    (waited.Elapsed < ReadWait || (takes < takesNeeded && waited.Elapsed < TakesHangGuard)))
+                {
+                    var some = CultureReads.Take(test);
+                    if (some.Count > 0)
+                        Volatile.Write(ref taking.Value, ++takes);
+                    taken.MarkOff(some);
+                    Thread.SpinWait(PauseBetweenTakes);
+                }
+            }
+            finally
+            {
+                // Stopped however the takes end, so that a take that throws does not leave the reader recording.
+                stop.Set();
+                reader.Join();
+            }
         }
         finally
         {
-            taken.UnionWith(CultureReads.Unwatch(test));
+            taken.MarkOff(CultureReads.Unwatch(test));
             CultureInfo.CurrentCulture = before;
         }
 
-        Assert.Equal(reads, taken.Count);
+        Assert.True(
+            takes >= takesNeeded,
+            $"Reads were taken {takes} time(s) while they were recorded, of at least {takesNeeded}, when the guard " +
+            $"against a hang ran out at {TakesHangGuard.TotalSeconds:F0} s: the reader recorded {recorded} read(s). " +
+            "The takes stalled: a run that passes reaches the number long before.");
+        Assert.True(
+            taken.Unnumbered == 0,
+            $"{taken.Unnumbered} read(s) taken were not numbered, the first \"{taken.FirstUnnumbered}\": the test counts " +
+            "only the reads its reader numbers.");
+        Assert.Equal(recorded, taken.Count);
     }
 
     [Fact]
     public void A_read_made_as_its_test_ends_is_the_tests_or_late()
     {
-        // As above, and the test ends while the reads are made: each read is taken during the test, taken at its end,
-        // or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told the
-        // test has ended, and makes a few reads more, so each end comes while reads are being made.
+        // As above, and the test ends while the reads are recorded: each read is taken during the test, taken at its
+        // end, or kept as late. The end is a moment, so the test ends many times. The reader goes on until it is told
+        // the test has ended, and records a few reads more, so each end comes while reads are being recorded. Until a
+        // take has found reads, the reader records only a number of them, and then waits outside the gate, so that
+        // the reads it holds stay bounded if none is ever taken, and so that the taker gets the gate.
+        //
+        // Each signal is set by one thread and seen by the other, and proves what happened before it:
+        // - waiting, set by the reader: it has recorded its number of reads, and each of those records has returned.
+        //   A take that begins after the taker sees it must find them, so one that then finds nothing fails the test,
+        //   at the first assertion.
+        // - firstTaken, set by the taker: a take has found reads. The reader records again from then on, and pauses
+        //   outside the gate between its records, as the take test's reader does, so that the end gets the gate.
+        // - recordedSinceTheTake, set by the reader: a record that it began after it saw firstTaken has returned, so it
+        //   is recording again. A record begun before firstTaken does not count, even one that returns after it. The
+        //   test ends only once this is set, or fails at the second assertion, so each end races a read.
+        // - ended, set by the taker: the end has returned, or the test failed. Each record that the reader begins
+        //   after it sees this comes after the end, and is kept as late: the third and fourth assertions.
+        // - The join: every record has returned, and the reader's count includes each one: the last assertion.
         const string test = "a test that ends as its reads are made";
         const int ends = 200;
         const int readsAfterTheEnd = 10;
@@ -516,23 +577,79 @@ public sealed class CultureReadCheckTests
         {
             var taken = new HashSet<string>(StringComparer.Ordinal);
             using var ended = new ManualResetEventSlim();
-            var made = 0;
+            using var firstTaken = new ManualResetEventSlim();
+            using var waiting = new ManualResetEventSlim();
+            using var recordedSinceTheTake = new ManualResetEventSlim();
+            var recorded = 0;
             CultureReads.Watch(test, s_tests);
             CultureInfo.CurrentCulture = before;
-            var reader = new Thread(() => made = MakesReadsUntil(test, ended, readsAfterTheEnd));
+            var reader = new Thread(
+                () => recorded = RecordsReadsUntil(
+                    test, ended, readsAfterTheEnd, firstTaken, waiting, recordedSinceTheTake));
             reader.Start();
-            while (taken.Count == 0)
-                taken.UnionWith(CultureReads.Take(test));
 
-            taken.UnionWith(CultureReads.Unwatch(test));
-            ended.Set();
-            reader.Join();
-            var late = CultureReads.TakeLate(test);
+            // The test ends once a read is taken, and the reader stops once the test has ended. The wait for that
+            // first read is bounded, so that if no read is ever taken the reader is still stopped, and the test fails
+            // here rather than runs until the runner is killed.
+            var firstReadTaken = false;
+            var nothingLeftToTake = false;
+            var recordedAgain = false;
+            var unwatched = false;
+            IReadOnlyList<string> late;
+            try
+            {
+                var waited = Stopwatch.StartNew();
+                while (taken.Count == 0 && waited.Elapsed < ReadWait)
+                {
+                    var readerWaits = waiting.IsSet;
+                    taken.UnionWith(CultureReads.Take(test));
+                    if (readerWaits && taken.Count == 0)
+                    {
+                        nothingLeftToTake = true;
+                        break;
+                    }
 
+                    Thread.Yield();
+                }
+
+                // The wait for a record begun after the take has a bound of its own.
+                firstReadTaken = taken.Count > 0;
+                if (firstReadTaken)
+                {
+                    firstTaken.Set();
+                    recordedAgain = recordedSinceTheTake.Wait(ReadWait, TestContext.Current.CancellationToken);
+                }
+
+                taken.UnionWith(CultureReads.Unwatch(test));
+                unwatched = true;
+            }
+            finally
+            {
+                // Stopped however the test ends, as above, and its late reads taken, so that a take or an end that
+                // throws does not leave them for the end of the run, which would fail the run for reads of Oahu's.
+                // They are taken first: the reader has stopped, and an end that threw may throw again.
+                ended.Set();
+                reader.Join();
+                late = CultureReads.TakeLate(test);
+                if (!unwatched)
+                    CultureReads.Unwatch(test);
+            }
+
+            Assert.True(
+                firstReadTaken,
+                nothingLeftToTake
+                    ? $"The first read was never taken: at end {end + 1} of {ends}, the reader had recorded its " +
+                        "reads and was waiting, and a take begun after that found none."
+                    : $"The first read was never taken: at end {end + 1} of {ends}, the reader recorded {recorded} " +
+                        $"read(s) and none was taken, in {ReadWait.TotalSeconds:F0} s.");
+            Assert.True(
+                recordedAgain,
+                $"The reader recorded no read after the first take: at end {end + 1} of {ends}, in " +
+                $"{ReadWait.TotalSeconds:F0} s, so the test ended without racing a read.");
             Assert.True(late.Count >= readsAfterTheEnd, $"{late.Count} read(s) were kept as late.");
             Assert.All(late, static read => Assert.EndsWith(afterTheEnd, read, StringComparison.Ordinal));
             taken.UnionWith(late.Select(static read => read[..^afterTheEnd.Length]));
-            Assert.Equal(made, taken.Count);
+            Assert.Equal(recorded, taken.Count);
         }
     }
 
@@ -565,25 +682,124 @@ public sealed class CultureReadCheckTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Prints(object value) => $"The value is {value}.";
 
-    // Makes reads numbered from 0, each of its own, for the test.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void MakesReads(string test, int reads)
-    {
-        for (var read = 0; read < reads; read++)
-            CultureReads.Check($"read {read}", test, s_tests);
-    }
+    // How long the race tests wait for the reads they take. A read is recorded at once.
+    private static readonly TimeSpan ReadWait = TimeSpan.FromSeconds(10);
 
-    // Makes reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Returns how
-    // many it made.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int MakesReadsUntil(string test, ManualResetEventSlim stop, int more)
+    // How long the take test may go on for the takes it needs, measured, as ReadWait is, from the start of the takes,
+    // so it ends 50 s past ReadWait: a guard against a hang, not a speed the test needs. A shared runner has made fewer
+    // than a hundred a second, and a run stops once it has them.
+    private static readonly TimeSpan TakesHangGuard = TimeSpan.FromSeconds(60);
+
+    // Records reads numbered from 0, each of its own, for the test, until it is told to stop, then some more. Until
+    // it is told that a take has found reads, it records only a number of them, and then says it waits, and waits,
+    // outside the gate, to be told that or to stop. Once a record that it began after it was told has returned, it
+    // says so, and from then on it pauses outside the gate between its records. Returns how many it recorded.
+    private static int RecordsReadsUntil(
+        string test,
+        ManualResetEventSlim stop,
+        int more,
+        ManualResetEventSlim taken,
+        ManualResetEventSlim waiting,
+        ManualResetEventSlim recordedSinceTheTake)
     {
+        const int readsBeforeATake = 10_000;
         var read = 0;
         while (!stop.IsSet)
-            CultureReads.Check($"read {read++}", test, s_tests);
+        {
+            if (read >= readsBeforeATake && !taken.IsSet)
+            {
+                waiting.Set();
+                var spin = new SpinWait();
+                while (!taken.IsSet && !stop.IsSet)
+                    spin.SpinOnce();
+
+                continue;
+            }
+
+            var afterTheTake = taken.IsSet;
+            CultureReads.Record($"read {read++}", test);
+            if (afterTheTake)
+            {
+                if (!recordedSinceTheTake.IsSet)
+                    recordedSinceTheTake.Set();
+                Thread.SpinWait(PauseBetweenReads);
+            }
+        }
 
         for (var last = read + more; read < last; read++)
-            CultureReads.Check($"read {read}", test, s_tests);
+            CultureReads.Record($"read {read}", test);
+
+        return read;
+    }
+
+    // How long each of the take test's threads pauses between its turns, outside the gate. The taker's pause lets the
+    // reader in. The reader's is shorter: it leaves the gate free for a take that waits, and a reader that is quicker
+    // between reads gives a take that races it more reads to race.
+    private const int PauseBetweenTakes = 20;
+    private const int PauseBetweenReads = 4;
+
+    // The reads the take test has taken, read 0, read 1 and so on, marked off by number: a bit for each, where a set of
+    // the reads themselves would hold every one of them until the test ends. Count is the number of different reads
+    // marked off. A read that is not numbered is counted, and the first one kept, to fail the test and name it.
+    private sealed class NumberedReads
+    {
+        private const string Prefix = "read ";
+        private System.Collections.BitArray _marked = new(1 << 16);
+
+        public int Count { get; private set; }
+
+        public int Unnumbered { get; private set; }
+
+        public string? FirstUnnumbered { get; private set; }
+
+        public void MarkOff(IReadOnlyList<string> reads)
+        {
+            foreach (var read in reads)
+            {
+                if (!read.StartsWith(Prefix, StringComparison.Ordinal) ||
+                    !int.TryParse(read.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
+                {
+                    FirstUnnumbered ??= read;
+                    Unnumbered++;
+                    continue;
+                }
+
+                if (number >= _marked.Length)
+                    _marked.Length = Math.Max(number + 1, _marked.Length * 2);
+                if (!_marked[number])
+                {
+                    _marked[number] = true;
+                    Count++;
+                }
+            }
+        }
+    }
+
+    // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
+    // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
+    // Returns how many it recorded.
+    private static int RecordsReadsAheadOfTakes(string test, ManualResetEventSlim stop, StrongBox<int> taking)
+    {
+        const int readsAhead = 1_000;
+        var read = 0;
+        var seen = 0;
+        var since = 0;
+        while (!stop.IsSet)
+        {
+            var spin = new SpinWait();
+            while (since >= readsAhead && Volatile.Read(ref taking.Value) == seen && !stop.IsSet)
+                spin.SpinOnce();
+
+            if (Volatile.Read(ref taking.Value) is var now && now != seen)
+            {
+                seen = now;
+                since = 0;
+            }
+
+            CultureReads.Record($"read {read++}", test);
+            since++;
+            Thread.SpinWait(PauseBetweenReads);
+        }
 
         return read;
     }

@@ -208,7 +208,15 @@ internal static class CultureReads
         if (Reader(new StackTrace(fNeedFileInfo: false), oahu) is not { } reader)
             return;
 
-        var read = $"{reader} read the culture's {what}";
+        Record($"{reader} read the culture's {what}", test);
+    }
+
+    /// <summary>
+    /// Records a read that Oahu's code made, for the test: found while the test is watched, and late once it has
+    /// ended. The stack walk that tells whose a read is comes before, in <see cref="Check"/>.
+    /// </summary>
+    internal static void Record(string read, string test)
+    {
         lock (s_gate)
         {
             if (s_watched.ContainsKey(test))
