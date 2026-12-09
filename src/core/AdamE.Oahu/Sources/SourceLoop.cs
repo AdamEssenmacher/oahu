@@ -5,6 +5,35 @@ namespace AdamE.Oahu;
 /// <summary>What the sources do alike with their loop: binding to it, and delivering to an observer.</summary>
 internal static class SourceLoop
 {
+    private static long s_bindings;
+    private static long s_nextReadToken;
+    [ThreadStatic] private static long t_bindings;
+    [ThreadStatic] private static long t_readToken;
+
+    // A token identifies one physical thread and one generation of bindings. An unobserved shared
+    // graph can reuse successful checks until another source binds, without allocating a visited set.
+    internal static long ReadToken
+    {
+        get
+        {
+            var bindings = Volatile.Read(ref s_bindings);
+            if (t_readToken == 0 || t_bindings != bindings)
+            {
+                t_readToken = Interlocked.Increment(ref s_nextReadToken);
+                t_bindings = bindings;
+            }
+
+            return t_readToken;
+        }
+    }
+
+    // A cached ownership check expires when an input anywhere first binds, including a source bound by Set.
+    internal static void PublishBinding(ref OahuLoop? field, OahuLoop owner)
+    {
+        Volatile.Write(ref field, owner);
+        Interlocked.Increment(ref s_bindings);
+    }
+
     // Under the source's binding lock, gate, which the source takes only while it is unbound: returns the loop the
     // source is bound to, binding it to the calling thread's loop if it is not bound yet, or null when it is unbound
     // and this thread has no loop. The first binding wins, so a source never binds to a second loop; a loser's thread
@@ -19,7 +48,7 @@ internal static class SourceLoop
 
             bound = OahuLoop.ForCurrentThread;
             if (bound is not null)
-                Volatile.Write(ref loop, bound);
+                PublishBinding(ref loop, bound);
             return bound;
         }
     }

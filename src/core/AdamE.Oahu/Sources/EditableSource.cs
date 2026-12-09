@@ -97,8 +97,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 
-    void IOahuWatchedState.CheckReadThread(ref HashSet<IOahuWatchedState>? visited) =>
-        ((IOahuWatchedState)_state).CheckReadThread(ref visited);
+    void IOahuWatchedState.CheckReadThread(long readToken) =>
+        ((IOahuWatchedState)_state).CheckReadThread(readToken);
 
     int IOahuWatchedState.Depth => 0;
 

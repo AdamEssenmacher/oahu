@@ -2589,6 +2589,65 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void First_replay_keeps_the_newer_value_when_equality_reenters_the_graph()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(0);
+        Action? duringComparison = null;
+        var graph = OahuState.Derive(source, value => new StateSourceTests.Compared(value, () => duringComparison?.Invoke()));
+        Assert.Equal(0, graph.Current.Value);
+        source.Set(1);
+        duringComparison = () =>
+        {
+            duringComparison = null;
+            source.Set(2);
+            Assert.Equal(2, graph.Current.Value);
+        };
+
+        var observer = new RecordingObserver<StateSourceTests.Compared>();
+        using var subscription = graph.Subscribe(observer);
+        host.Loop.Drain();
+
+        Assert.Equal([2], observer.Values.Select(value => value.Value));
+        Assert.Equal(2, graph.Current.Value);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_original_reader_rechecks_ownership_after_an_unobserved_input_binds(bool bindBySet)
+    {
+        var source = new StateSource<int>(1);
+        var graph = OahuState.Derive(source, value => value + 1);
+        Assert.Equal(2, graph.Current);
+
+        OtherThread.Run(() =>
+        {
+            using var worker = new LoopHarness();
+            if (bindBySet)
+                source.Set(2);
+            else
+                source.Subscribe(new RecordingObserver<int>()).Dispose();
+        });
+
+        Assert.Throws<InvalidOperationException>(() => graph.Current);
+    }
+
+    [Fact]
+    public void A_formerly_watched_chain_checks_its_owner_once_on_a_cache_hit()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var graph = OahuState.Derive(OahuState.Derive(source, value => value + 1), value => value + 1);
+        graph.Subscribe(new RecordingObserver<int>()).Dispose();
+        var checks = 0;
+        host.Dispatcher.CheckingThread = () => checks++;
+        Assert.Equal(3, graph.Current);
+        host.Dispatcher.CheckingThread = null;
+        Assert.Equal(1, checks);
+    }
+
+    [Fact]
     public void A_worker_can_prepare_an_unbound_graph_before_the_UI_subscribes()
     {
         using var host = new LoopHarness();

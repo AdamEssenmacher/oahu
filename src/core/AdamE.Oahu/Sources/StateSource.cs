@@ -247,7 +247,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         return _observers.Add(loop, observer, _current);
     }
 
-    void IOahuWatchedState.CheckReadThread(ref HashSet<IOahuWatchedState>? visited) =>
+    void IOahuWatchedState.CheckReadThread(long readToken) =>
         SourceLoop.CheckDerivedReadThread(Volatile.Read(ref _loop));
 
     int IOahuWatchedState.Depth => 0;
@@ -328,7 +328,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
                 return null;
             }
 
-            Volatile.Write(ref _loop, here);
+            SourceLoop.PublishBinding(ref _loop, here);
             boundHere = true;
             return here;
         }

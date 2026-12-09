@@ -56,6 +56,10 @@ internal sealed class DerivedState<T>
     private T _value = default!;
     private long _checked;
     private long _version;
+    private long _cacheRevision;
+
+    private long _checkedReadToken;
+    private bool _inputsBound;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -120,7 +124,7 @@ internal sealed class DerivedState<T>
     {
         get
         {
-            StateWatch.CheckReadThread(this);
+            CheckReadThread(SourceLoop.ReadToken);
             if (_seen is not null)
                 return UpToDate(out _);
 
@@ -160,65 +164,76 @@ internal sealed class DerivedState<T>
         var seen = _seen!;
         var inputs = _builtInInputs;
         Span<long> versions = stackalloc long[inputs.Length];
-        var changes = StateWatch.Changes;
-        if (_kept && _checked == changes)
+        while (true)
         {
-            version = _version;
-            return _value;
-        }
-
-        // A failed computation or comparison leaves nothing cached. Unwind with a finally:
-        // a catch at each level would need extra stack on the failure path of a deep graph.
-        var settled = false;
-        try
-        {
-            StateWatch.EnsureStack();
-            for (var i = 0; i < inputs.Length; i++)
-                versions[i] = inputs[i].CurrentVersion();
-
-            if (!_kept || !versions.SequenceEqual(seen))
+            var changes = StateWatch.Changes;
+            if (_kept && _checked == changes)
             {
-                var evaluation = new DerivedEvaluation(reuseInputs: false);
-                var value = _compute(ref evaluation);
-                if (!_kept || !EqualityComparer<T>.Default.Equals(_value, value))
-                    _version++;
-                _value = value;
-                versions.CopyTo(seen);
-                _kept = true;
+                version = _version;
+                return _value;
             }
 
-            _checked = changes;
-            version = _version;
-            settled = true;
-            return _value;
-        }
-        finally
-        {
-            if (!settled)
+            // An input, projection or result comparison can reenter on this same thread.
+            // Only the read that still owns the cache revision may replace it or clear it on failure.
+            var revision = _cacheRevision;
+            var settled = false;
+            try
             {
-                _kept = false;
-                _value = default!;
+                StateWatch.EnsureStack();
+                for (var i = 0; i < inputs.Length; i++)
+                    versions[i] = inputs[i].CurrentVersion();
+
+                if (!_kept || !versions.SequenceEqual(seen))
+                {
+                    var evaluation = new DerivedEvaluation(reuseInputs: false);
+                    var value = _compute(ref evaluation);
+                    if (revision != _cacheRevision)
+                        continue;
+                    var equal = _kept && EqualityComparer<T>.Default.Equals(_value, value);
+                    if (revision != _cacheRevision)
+                        continue;
+                    if (!equal)
+                        _version++;
+                    _value = value;
+                    versions.CopyTo(seen);
+                    _kept = true;
+                    _cacheRevision++;
+                }
+
+                _checked = changes;
+                version = _version;
+                settled = true;
+                return _value;
+            }
+            finally
+            {
+                if (!settled && revision == _cacheRevision)
+                {
+                    _kept = false;
+                    _value = default!;
+                    _cacheRevision++;
+                }
             }
         }
     }
 
-    void IOahuWatchedState.CheckReadThread(ref HashSet<IOahuWatchedState>? visited)
+    void IOahuWatchedState.CheckReadThread(long readToken) => CheckReadThread(readToken);
+
+    private void CheckReadThread(long readToken)
     {
         var owner = Volatile.Read(ref _loop);
-        SourceLoop.CheckDerivedReadThread(owner);
-        // A successful watch bound and checked every built-in input, and bindings never move.
-        if (owner is not null && _inputs is not null)
-            return;
-
-        // Before observation an input can bind independently, even after this node cached a value.
-        // Only a branching path needs a set to avoid repeatedly walking shared subgraphs.
-        if (_builtInInputs.Length > 1)
-            visited ??= new(ReferenceEqualityComparer.Instance);
-        foreach (var input in _builtInInputs)
+        if (owner is not null)
         {
-            if (visited is null || visited.Add(input))
-                input.CheckReadThread(ref visited);
+            SourceLoop.CheckDerivedReadThread(owner);
+            if (_inputsBound)
+                return;
         }
+
+        if (Volatile.Read(ref _checkedReadToken) == readToken)
+            return;
+        foreach (var input in _builtInInputs)
+            input.CheckReadThread(readToken);
+        Volatile.Write(ref _checkedReadToken, readToken);
     }
 
     public IDisposable Subscribe(IObserver<T> observer)
@@ -429,6 +444,9 @@ internal sealed class DerivedState<T>
 
         if (refusal is not null)
             return refusal;
+
+        // Every built-in input was bound successfully. Unsubscribing cannot change its owner.
+        _inputsBound = true;
 
         // An input's Subscribe may have ended the loop.
         if (_hasCustomInputs)
