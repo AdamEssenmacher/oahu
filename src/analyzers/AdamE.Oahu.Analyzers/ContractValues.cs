@@ -21,6 +21,7 @@ internal sealed class ContractValues
         new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, string?>[] _names =
         [new(SymbolEqualityComparer.Default), new(SymbolEqualityComparer.Default)];
+    private readonly object _gate = new();
     private NameProbe? _probe;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
@@ -179,8 +180,16 @@ internal sealed class ContractValues
     internal string? QualifiedName(INamedTypeSymbol type, bool atFileScope, CancellationToken cancellationToken) =>
         _names[atFileScope ? 1 : 0].GetOrAdd(type, each => Probe(cancellationToken).Name(each, atFileScope));
 
-    private NameProbe Probe(CancellationToken cancellationToken) => Volatile.Read(ref _probe) ??
-        Interlocked.CompareExchange(ref _probe, new NameProbe(_compilation, Contracts(cancellationToken)), null) ?? _probe!;
+    // Built once for the compilation, at the first name asked. A cancelled build leaves nothing, so a later name builds
+    // it again.
+    private NameProbe Probe(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return _probe ??= new NameProbe(_compilation, Contracts(cancellationToken));
+        }
+    }
 
     // The compilation with the files the generated ones add to it: two that declare every extern alias of its
     // references, one at file scope and one in a namespace, as a generated file does, and one that declares every
