@@ -138,9 +138,13 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_rejected_hash_read_keeps_the_exporter_guarded_until_its_queued_observers_finish(bool getterThrows)
+    [InlineData("direct", false)]
+    [InlineData("direct", true)]
+    [InlineData("parent provider", false)]
+    [InlineData("parent provider", true)]
+    [InlineData("posted work", false)]
+    [InlineData("posted work", true)]
+    public void A_rejected_hash_read_keeps_the_exporter_guarded_until_its_queued_observers_finish(string caller, bool getterThrows)
     {
         using var host = new LoopHarness();
         var screen = new Screen(connect: false);
@@ -162,7 +166,33 @@ public sealed class ExporterEditTests
             return getterThrows ? throw unreadable : screen.Exporter.ContractHash ^ (1UL << 63);
         }, _ => throw new NotSupportedException());
 
-        var error = Record.Exception(() => screen.Exporter.CreateScreen(rejected));
+        void CreateChild() => screen.Exporter.CreateScreen(rejected);
+
+        Exception? error;
+        if (caller == "parent provider")
+        {
+            var parent = new Screen(connect: false);
+            var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+            {
+                CreateChild();
+                return parent.Sink;
+            });
+            error = Record.Exception(() => parent.Exporter.CreateScreen(provider));
+        }
+        else if (caller == "posted work")
+        {
+            error = null;
+            host.Loop.Post(() =>
+            {
+                error = Record.Exception(CreateChild);
+                Assert.Equal([false], observer.Values);
+            });
+            host.Dispatcher.RunPosted();
+        }
+        else
+        {
+            error = Record.Exception(CreateChild);
+        }
 
         if (getterThrows)
             Assert.Same(unreadable, error);

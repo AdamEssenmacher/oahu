@@ -131,8 +131,8 @@ public abstract class OahuExporter : IDisposable
     /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
     /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
     /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
-    /// A failed hash check keeps the exporter guarded through its delivery turn. Once the host catches the error,
-    /// it can retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
+    /// A failed hash check keeps the exporter guarded until the enclosing delivery and edit settlement finish.
+    /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
     /// Outermost creation drains the changes made by the screen and checks its edits before returning.
     /// </remarks>
     /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
@@ -154,7 +154,6 @@ public abstract class OahuExporter : IDisposable
         ArgumentNullException.ThrowIfNull(provider);
 
         var outermost = _loop.EnterNativeCall();
-        var releaseAfterExit = false;
         try
         {
             CheckScreenLifetime();
@@ -164,41 +163,40 @@ public abstract class OahuExporter : IDisposable
                 throw new InvalidOperationException("This exporter already has a screen's sink.");
 
             _screenCreation = ScreenCreation.ReadingHash;
-            releaseAfterExit = true;
-            var providerHash = provider.ContractHash;
-            if (providerHash != ContractHash)
+            try
             {
-                throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
-                    $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
+                var providerHash = provider.ContractHash;
+                if (providerHash != ContractHash)
+                {
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
+                }
+
+                if (_screenCreation == ScreenCreation.CalledDuringHashRead)
+                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+
+                // Reading the provider's hash can run host code, including a close.
+                CheckScreenLifetime();
             }
-
-            if (_screenCreation == ScreenCreation.CalledDuringHashRead)
-                throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
-
-            // Reading the provider's hash can run host code, including a close.
-            CheckScreenLifetime();
+            catch
+            {
+                // A nested call leaves its deliveries to the enclosing call or turn.
+                _loop.AfterDelivery(ReleaseScreenClaim);
+                throw;
+            }
 
             // Once handed the exporter, even a provider that throws can have installed a sink or retained a port.
             _screenCreation = ScreenCreation.Claimed;
-            releaseAfterExit = false;
             return provider.CreateScreen(this)
                 ?? throw new InvalidOperationException("The screen provider returned a null handle.");
         }
         finally
         {
-            try
-            {
-                _loop.ExitNativeCall(outermost);
-            }
-            finally
-            {
-                // The drain can call observers. Keep the failed attempt guarded until they have returned.
-                // Only the call that started the hash read can release it for the host to retry.
-                if (releaseAfterExit)
-                    _screenCreation = ScreenCreation.Available;
-            }
+            _loop.ExitNativeCall(outermost);
         }
     }
+
+    private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
 
     private void CheckScreenLifetime()
     {
