@@ -632,7 +632,7 @@ public sealed class CultureReadCheckTests
                 firstReadTaken,
                 nothingLeftToTake
                     ? $"The first read was never taken: at end {end + 1} of {ends}, the reader had recorded its " +
-                        "reads and was waiting, and a take begun after that found none: the reads were lost."
+                        "reads and was waiting, and a take begun after that found none."
                     : $"The first read was never taken: at end {end + 1} of {ends}, the reader recorded {recorded} " +
                         $"read(s) and none was taken, in {ReadWait.TotalSeconds:F0} s.");
             Assert.True(
