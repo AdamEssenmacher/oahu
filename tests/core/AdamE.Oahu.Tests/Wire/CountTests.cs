@@ -1,3 +1,4 @@
+using AdamE.Oahu.Tests.Hosting;
 using AdamE.Oahu.Wire;
 using Xunit;
 
@@ -30,7 +31,9 @@ public sealed class CountTests
     {
         var writer = new OahuWriter();
 
-        Assert.Throws<ArgumentOutOfRangeException>(() => writer.WriteCount(count));
+        var exception = UnreadableCulture.Run(() => writer.WriteCount(count));
+
+        Assert.IsType<ArgumentOutOfRangeException>(exception);
         Assert.Equal(0, writer.WrittenCount);
     }
 
