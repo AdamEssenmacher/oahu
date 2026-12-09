@@ -76,13 +76,15 @@ public abstract class OahuExporter : IDisposable
     // the first such call, so a screen that never makes one allocates nothing.
     private CancellationTokenSource? _closing;
 
-    // Set by an adapter's conformance test executable before the first exporter is used.
+    // Read once from the test executable's startup configuration (RuntimeHostConfigurationOption).
     private static readonly bool VerifyEditSettlement =
         AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
 
     // The settlement checks of the edits made since the last delivery, by stream: a later edit of a stream replaces
     // the check of an earlier one. The loop runs them once that delivery has reached the screen.
-    private Dictionary<int, Action>? _settling;
+    private Dictionary<int, PendingEdit>? _settling;
+
+    private readonly record struct PendingEdit(object Source, Action<OahuExporter, int, object> Check);
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>
@@ -767,7 +769,7 @@ public abstract class OahuExporter : IDisposable
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
         // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
         // waits for a delivery before this call from the native side returns, and tells the exporter, below.
-        if (!VerifyEditSettlement || _disposed)
+        if (_disposed)
             return;
 
         var settling = _settling;
@@ -777,7 +779,9 @@ public abstract class OahuExporter : IDisposable
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
 
-        settling[stream] = () => CheckSettled(stream, editable);
+        // Keep identity through delivery even when value verification is off. The delegate is shared per T.
+        settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
+            exporter.CheckSettled(number, (IOahuEditable<T>)source));
     }
 
     // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
@@ -794,7 +798,7 @@ public abstract class OahuExporter : IDisposable
         if (checks is null || _disposed || !_loop.TakesWork)
             return;
 
-        foreach (var check in checks.Values)
+        foreach (var (stream, edit) in checks)
         {
             // The check before this one can have ended the loop, from its value code or by another thread meanwhile.
             // Nothing is delivered then, so nothing more of the view model's is read. A loop that is only faulted goes
@@ -804,7 +808,7 @@ public abstract class OahuExporter : IDisposable
 
             try
             {
-                check();
+                edit.Check(this, stream, edit.Source);
             }
             catch (Exception fault)
             {
@@ -817,7 +821,7 @@ public abstract class OahuExporter : IDisposable
     {
         // Nothing of the view model's runs for a stream that has been sent nothing to compare with. The stream can
         // have been subscribed since the edit, so what it forwards is looked at again.
-        if (EditedSender(stream, editable) is not { HasSent: true } sender)
+        if (EditedSender(stream, editable) is not { HasSent: true } sender || !VerifyEditSettlement)
             return;
 
         // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
