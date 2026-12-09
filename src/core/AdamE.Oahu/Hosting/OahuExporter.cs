@@ -199,6 +199,24 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
+    /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
+    /// <remarks>
+    /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
+    /// If creation fails, the caller still owns the exporter and any resource it supplied.
+    /// </remarks>
+    /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
+    /// <param name="provider">The platform adapter for the native provider.</param>
+    /// <param name="closeScreen">Closes the native handle on the UI thread.</param>
+    /// <param name="owned">An optional resource the host owns for the view model.</param>
+    /// <returns>The screen owner. Dispose it to close the screen.</returns>
+    public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
+        Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
+    {
+        ArgumentNullException.ThrowIfNull(closeScreen);
+        var handle = CreateScreen(provider);
+        return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+    }
+
     private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
 
     private void CheckScreenLifetime()
@@ -458,6 +476,13 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
+        DisposeCore(_loop.ReportFailure);
+    }
+
+    // The public Dispose reports each cancellation failure as it happens. A screen owner collects them
+    // alongside its other cleanup failures. Subscription faults still follow the loop's fatal path.
+    internal void DisposeCore(Action<Exception> reportFailure)
+    {
         if (_disposed)
             return;
 
@@ -502,7 +527,7 @@ public abstract class OahuExporter : IDisposable
             foreach (var failure in thrown.InnerExceptions)
             {
                 if (failure is not OperationCanceledException)
-                    _loop.ReportFailure(failure);
+                    reportFailure(failure);
             }
         }
         catch (OperationCanceledException)
@@ -522,7 +547,7 @@ public abstract class OahuExporter : IDisposable
             // whole. This is the close's own rule. A method's task that ends after the close reports nothing that
             // replaces its cancellation, since that cancellation is expected, while here a callback threw, which may
             // have been a failure.
-            _loop.ReportFailure(thrown);
+            reportFailure(thrown);
         }
     }
 

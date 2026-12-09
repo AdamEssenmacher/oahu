@@ -36,9 +36,33 @@ public sealed class ScreenContractTests
         loop.Finish();
     }
 
+    [Fact]
+    public void Closing_the_owner_detaches_the_generated_exporter_from_the_view_model()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        var exporter = new ItemViewModelExporter(model);
+        var provider = new Provider(ProviderHash);
+        var closed = new List<RecordingSink>();
+        var screen = exporter.CreateOwnedScreen(provider, closed.Add);
+        Assert.Same(provider.Sink, screen.Handle);
+        model.Source.Set(new Item("B"));
+        loop.RunPosted();
+        Assert.Equal(2, provider.Sink.Messages.Count);
+
+        screen.Dispose();
+        model.Source.Set(new Item("C"));
+        loop.RunPosted();
+
+        Assert.Same(provider.Sink, Assert.Single(closed));
+        Assert.Equal(2, provider.Sink.Messages.Count);
+        loop.Finish();
+    }
+
     private sealed class ViewModel : IItemViewModel
     {
-        public IOahuState<Item> Item { get; } = new StateSource<Item>(new Item("A"));
+        public StateSource<Item> Source { get; } = new(new Item("A"));
+        public IOahuState<Item> Item => Source;
         public IOahuState<ItemRow> Row { get; } = new StateSource<ItemRow>(new ItemRow("B"));
     }
 

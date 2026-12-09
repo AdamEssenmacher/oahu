@@ -1,0 +1,245 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Loop;
+using Xunit;
+
+namespace AdamE.Oahu.Tests.Hosting;
+
+public sealed class ScreenOwnershipTests
+{
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    public void All_steps_run_once_and_failures_reach_the_host_together(bool nativeFails, bool cancelFails, bool ownedFails)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var native = new InvalidOperationException("native");
+        var cancel = new InvalidOperationException("cancel");
+        var owned = new InvalidOperationException("owned");
+        var provider = new Provider();
+        var exporter = new Exporter();
+        exporter.UnsubscribeAction = () => log.Add("unsubscribe");
+        exporter.CancelAction = () =>
+        {
+            log.Add("cancel");
+            if (cancelFails)
+                throw cancel;
+        };
+        host.Failures.Reporting = _ => log.Add("reported");
+        OahuScreen<Provider>? screen = null;
+        screen = exporter.CreateOwnedScreen(provider, handle =>
+        {
+            Assert.Same(provider, handle);
+            log.Add("native");
+            screen!.Dispose();
+            if (nativeFails)
+                throw native;
+        }, new Cleanup(() =>
+        {
+            log.Add("owned");
+            screen!.Dispose();
+            if (ownedFails)
+                throw owned;
+        }));
+        Assert.Same(provider, screen.Handle);
+        exporter.Subscribe(0);
+        exporter.Run(1, []);
+
+        screen.Dispose();
+        screen.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(() => screen.Handle);
+        Assert.Equal(0, exporter.SubscribedCount);
+        List<Exception> expected = [];
+        if (nativeFails) expected.Add(native);
+        if (cancelFails) expected.Add(cancel);
+        if (ownedFails) expected.Add(owned);
+        if (expected.Count > 0)
+        {
+            var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+            Assert.Equal(expected, report.InnerExceptions);
+            Assert.Equal(["native", "unsubscribe", "cancel", "owned", "reported"], log);
+        }
+        else
+        {
+            Assert.Empty(host.Failures.Failures);
+            Assert.Equal(["native", "unsubscribe", "cancel", "owned"], log);
+        }
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("running")]
+    [InlineData("dispose during call")]
+    [InlineData("dispose after post")]
+    [InlineData("fault during call")]
+    [InlineData("worker fault after post")]
+    public void A_deferred_close_runs_on_a_later_UI_pass_even_if_ordinary_work_is_dropped(string end)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var exporter = new Exporter();
+        var fault = new Exception("fatal");
+        var thread = Environment.CurrentManagedThreadId;
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ =>
+        {
+            Assert.Equal(thread, Environment.CurrentManagedThreadId);
+            log.Add("close");
+        });
+        exporter.Action = () =>
+        {
+            screen.Dispose();
+            screen.Dispose();
+            if (end == "dispose during call")
+                host.Loop.Dispose();
+            if (end == "fault during call")
+                host.Loop.RaiseFault(fault);
+            host.Dispatcher.RunPosted();
+            log.Add("method returns");
+        };
+        exporter.Run(0, []);
+        Assert.Equal(["method returns"], log);
+        host.Loop.Post(() => log.Add("ordinary"));
+        if (end == "dispose after post")
+            host.Loop.Dispose();
+        if (end == "worker fault after post")
+            OtherThread.Run(() => host.Loop.RaiseFault(fault));
+
+        host.Dispatcher.RunPosted();
+        screen.Dispose();
+
+        string[] expected = end == "running" ? ["method returns", "close", "ordinary"] : ["method returns", "close"];
+        Assert.Equal(expected, log);
+        if (end.Contains("fault", StringComparison.Ordinal))
+            Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        else
+            Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_close_reached_in_another_native_call_waits_until_that_call_returns()
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var count = 0;
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => count++);
+        exporter.Action = screen.Dispose;
+        exporter.Run(0, []);
+        exporter.Action = host.Dispatcher.RunPosted;
+        exporter.Run(0, []);
+        Assert.Equal(0, count);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, count);
+    }
+
+    [Theory]
+    [InlineData(PostMode.Refuses)]
+    [InlineData(PostMode.Throws)]
+    [InlineData(PostMode.RunsInline)]
+    internal void A_host_can_finish_a_refused_close_after_the_native_call(PostMode mode)
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var count = 0;
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => count++);
+        exporter.Action = screen.Dispose;
+        host.Dispatcher.Mode = mode;
+        exporter.Run(0, []);
+        Assert.Equal(0, count);
+        Assert.False(host.Loop.TakesWork);
+
+        screen.Dispose();
+        screen.Dispose();
+        Assert.Equal(1, count);
+        Assert.Equal(mode == PostMode.RunsInline ? 1 : 0, host.Sink.Faults.Count);
+    }
+
+    [Fact]
+    public void A_stream_teardown_fault_keeps_its_fatal_identity_and_remaining_cleanup_runs()
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var fault = new Exception("broken unsubscribe");
+        var failure = new Exception("native close");
+        var cleaned = false;
+        exporter.UnsubscribeAction = () => throw fault;
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => throw failure, new Cleanup(() => cleaned = true));
+        exporter.Subscribe(0);
+
+        screen.Dispose();
+
+        Assert.True(cleaned);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(failure, Assert.Single(report.InnerExceptions));
+    }
+
+    [Fact]
+    public void A_worker_cannot_claim_or_perform_the_close()
+    {
+        using var host = new LoopHarness();
+        var count = 0;
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => count++);
+        OtherThread.Run(screen.Dispose);
+        Assert.Equal(0, count);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        screen.Dispose();
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void A_failed_creation_leaves_resources_with_the_caller()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter();
+        var log = new List<string>();
+        var resource = new Cleanup(() => log.Add("owned"));
+        var provider = new Provider();
+        Assert.Throws<ArgumentNullException>(() => exporter.CreateOwnedScreen(provider, null!, resource));
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(new Provider(2), _ => log.Add("stale"), resource));
+        Assert.Empty(log);
+
+        exporter.CreateOwnedScreen(provider, _ => log.Add("current"), resource).Dispose();
+        Assert.Equal(["current", "owned"], log);
+    }
+
+    private sealed class Cleanup(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+    }
+
+    private sealed class Provider(ulong hash = 1) : IOahuScreenProvider<Provider>, IOahuSink
+    {
+        public ulong ContractHash => hash;
+        Provider IOahuScreenProvider<Provider>.CreateScreen(OahuExporter exporter)
+        {
+            exporter.Connect(this);
+            return this;
+        }
+        public void Receive(int stream, ReadOnlySpan<byte> message) { }
+    }
+
+    private sealed class Exporter() : OahuExporter("Screen", 1)
+    {
+        public Action Action { get; set; } = () => { };
+        public Action UnsubscribeAction { get; set; } = () => { };
+        public Action CancelAction { get; set; } = () => { };
+        protected override IDisposable OpenStream(int stream) => new Cleanup(UnsubscribeAction);
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument)
+        {
+            if (member == 0)
+                Call(argument, Action);
+            else
+                CallTask(argument, token =>
+                {
+                    token.Register(CancelAction);
+                    return Task.CompletedTask;
+                });
+        }
+    }
+}
