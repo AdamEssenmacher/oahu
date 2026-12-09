@@ -540,7 +540,10 @@ public sealed class CultureReadCheckTests
             $"Reads were taken {takes} time(s) while they were recorded, of at least {takesNeeded}, when the guard " +
             $"against a hang ran out at {TakesHangGuard.TotalSeconds:F0} s: the reader recorded {recorded} read(s). " +
             "The takes stalled: a run that passes reaches the number long before.");
-        Assert.Empty(taken.Unnumbered);
+        Assert.True(
+            taken.Unnumbered == 0,
+            $"{taken.Unnumbered} read(s) taken were not numbered, the first \"{taken.FirstUnnumbered}\": the test counts " +
+            "only the reads its reader numbers.");
         Assert.Equal(recorded, taken.Count);
     }
 
@@ -734,21 +737,19 @@ public sealed class CultureReadCheckTests
     private const int PauseBetweenTakes = 20;
     private const int PauseBetweenReads = 4;
 
-    // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
-    // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
-    // Returns how many it recorded.
     // The reads the take test has taken, read 0, read 1 and so on, marked off by number: a bit for each, where a set of
     // the reads themselves would hold every one of them until the test ends. Count is the number of different reads
-    // marked off. A read that is not numbered is kept, to fail the test.
+    // marked off. A read that is not numbered is counted, and the first one kept, to fail the test and name it.
     private sealed class NumberedReads
     {
         private const string Prefix = "read ";
-        private readonly List<string> _unnumbered = [];
         private System.Collections.BitArray _marked = new(1 << 16);
 
         public int Count { get; private set; }
 
-        public IReadOnlyList<string> Unnumbered => _unnumbered;
+        public int Unnumbered { get; private set; }
+
+        public string? FirstUnnumbered { get; private set; }
 
         public void MarkOff(IReadOnlyList<string> reads)
         {
@@ -757,7 +758,8 @@ public sealed class CultureReadCheckTests
                 if (!read.StartsWith(Prefix, StringComparison.Ordinal) ||
                     !int.TryParse(read.AsSpan(Prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var number))
                 {
-                    _unnumbered.Add(read);
+                    FirstUnnumbered ??= read;
+                    Unnumbered++;
                     continue;
                 }
 
@@ -772,6 +774,9 @@ public sealed class CultureReadCheckTests
         }
     }
 
+    // Records reads numbered from 0, each of its own, for the test, until it is told to stop, with a pause between
+    // them. Once it has recorded a number of reads since it last saw a take that found reads, it waits for the next.
+    // Returns how many it recorded.
     private static int RecordsReadsAheadOfTakes(string test, ManualResetEventSlim stop, StrongBox<int> taking)
     {
         const int readsAhead = 1_000;
