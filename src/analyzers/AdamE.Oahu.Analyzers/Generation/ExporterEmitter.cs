@@ -66,6 +66,14 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
+        if (PartsRead.Of(model) is { } read)
+        {
+            code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
+            code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
+            code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line();
+        }
+
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");

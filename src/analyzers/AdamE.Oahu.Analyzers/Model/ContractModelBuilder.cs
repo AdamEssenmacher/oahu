@@ -322,7 +322,7 @@ internal sealed partial class ContractModelBuilder
         return true;
     }
 
-    // A contract is read where it is declared, so its syntax is there.
+    // Whether one of the type's declarations is partial. A type of a referenced assembly has no syntax, and is not.
     private bool IsPartial(INamedTypeSymbol type) =>
         type.DeclaringSyntaxReferences.Length > 1 || type.DeclaringSyntaxReferences.Any(reference =>
             reference.GetSyntax(_cancellationToken) is TypeDeclarationSyntax declaration &&
@@ -779,7 +779,8 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, _contract));
+        var parts = IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
+        _reading.Push(new Reading(type, kind, IsKeyed(type), parts, _values, _contract));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -808,7 +809,8 @@ internal sealed partial class ContractModelBuilder
 
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, INamedTypeSymbol contract)
+    private sealed class Reading(
+        INamedTypeSymbol type, NamedKind kind, bool keyed, int parts, ContractValues values, INamedTypeSymbol contract)
     {
         // What has the fields: the record itself, or each of the union's cases.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -857,9 +859,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, _name, type.IsValueType)
+                keyed, _name, type.IsValueType, parts)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, _name, type.IsValueType);
+                keyed, _name, type.IsValueType, parts);
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.

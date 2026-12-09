@@ -183,6 +183,12 @@ internal enum NamedKind
 /// Whether the type is a record struct or an enum, and not a record class. A nullable value of a value type is a
 /// <c>Nullable&lt;T&gt;</c> in C#, and of a class it is a reference that may be null.
 /// </param>
+/// <param name="Parts">
+/// How many declarations the type has, when one of them is <c>partial</c>, and 0 when none is. Only a partial type can
+/// have a part another source generator writes, which Oahu's generator does not see. The exporter carries what the
+/// generator read of each partial type, and the analyzer compares that with the type as the project is built, as
+/// <see cref="PartsRead"/> says.
+/// </param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
@@ -191,7 +197,8 @@ internal sealed record NamedTypeModel(
     EquatableArray<string> Members,
     bool IsKeyed,
     [property: CSharpOnly] string QualifiedName,
-    [property: CSharpOnly] bool IsValueType);
+    [property: CSharpOnly] bool IsValueType,
+    [property: CSharpOnly] int Parts = 0);
 
 /// <summary>A field of a record or of a union's case: one of its positional parameters.</summary>
 internal sealed record FieldModel(string Name, ValueTypeModel Type);
