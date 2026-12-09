@@ -278,7 +278,7 @@ The test loop, `OahuTestLoop` in the `AdamE.Oahu.Testing` package, stands in for
 
    - Nothing deadlocks or hangs, and `Dispose()` returns only once the test loop has ended, as rule 6 says.
    - No fault is lost: each fault is reported to the loop's fault sink once, and `Loop.GetFirstFault()` holds the first.
-   - No work that is still queued starts once the end has returned. Work already taken may finish, as rule 6 says, under the turn's [limits](#delivery-turns), and a turn under way delivers no other source.
+   - No work that is still queued starts once the end has returned. Work already taken may finish, as rule 6 says, under the turn's [limits](#delivery-turns). A turn under way stops at the first boundary between its entries after it finds the loop disposed. A dispose on another thread disposes the loop only after it has closed the test loop's queue, so until then the turn may deliver further sources.
    - A run, `Finish()` or `Dispose()` throws only what these rules say it may.
 
    Which overlapping call throws, and what, is not specified. Nor is whether a `Finish()` under way throws a fault raised during the overlap or an `ObjectDisposedException`, or which of the remaining observers of a delivery under way are told.

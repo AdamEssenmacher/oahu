@@ -1451,17 +1451,61 @@ public sealed class OahuTestLoopTests
             Assert.Equal(1, sink.Count);
             var first = Assert.IsType<OahuFaultException>(test.Loop.GetFirstFault()?.InnerException);
             Assert.Equal(broke.Message, first.Message);
-            // Finish returns if it ended the test loop first and found nothing, and otherwise throws as an end
-            // begun elsewhere, or the fault, if it checked after the fault was raised.
-            Assert.True(
-                finished is null or ObjectDisposedException || ReferenceEquals(finished, test.Loop.GetFirstFault()),
-                $"At end {end + 1} of {ends}, Finish threw {finished?.GetType().Name ?? "nothing"}.");
+            AssertFinishedAsDocumented(test, finished, $"At end {end + 1} of {ends}");
             test.Dispose();
         }
 
         using var next = new OahuTestLoop();
         next.Finish();
     }
+
+    // The ordering the test above rarely meets: Finish has found no end begun elsewhere, and checks for a fault only
+    // after the other thread's dispose and the rule it broke after it. A drop that the loop runs as it ends, on the
+    // test's thread inside Finish, holds Finish there until the other thread is done.
+    [Fact]
+    public void A_Finish_that_checks_after_another_threads_end_and_fault_throws_the_first_fault_diagnostic()
+    {
+        var test = new OahuTestLoop();
+        var sink = new CountingFaultSink(test.Loop);
+        var source = new StateSource<int>(0);
+        source.Subscribe(new Observer<int>());
+        Exception? broke = null;
+        var other = new Thread(() =>
+        {
+            test.Dispose();
+            broke = Record.Exception(() => source.Set(1));
+        });
+        Action holdsFinish = () =>
+        {
+            other.Start();
+            other.Join();
+        };
+        typeof(OahuLoop)
+            .GetMethod("DropOnEnd", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(test.Loop, [holdsFinish]);
+
+        var finished = Record.Exception(test.Finish);
+
+        Assert.IsType<OahuFaultException>(broke);
+        Assert.Equal(1, sink.Count);
+        var fault = Assert.IsType<OahuFaultException>(finished);
+        Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        Assert.Equal(broke.Message, fault.InnerException?.Message);
+        AssertFinishedAsDocumented(test, finished, "Held until the other thread was done");
+        GC.KeepAlive(holdsFinish);
+        test.Dispose();
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // Finish returns if it ended the test loop first and found nothing. Otherwise it throws as after an end begun
+    // elsewhere, or throws the loop's first-fault diagnostic if it checked after the fault was raised. The diagnostic
+    // is made afresh at each call, so it is known by IsFirstFaultDiagnostic, not by reference.
+    private static void AssertFinishedAsDocumented(OahuTestLoop test, Exception? finished, string when) =>
+        Assert.True(
+            finished is null or ObjectDisposedException ||
+                (finished is OahuFaultException fault && test.Loop.IsFirstFaultDiagnostic(fault)),
+            $"{when}, Finish threw {finished?.GetType().Name ?? "nothing"}.");
 
     // Counts what the loop hands its fault sink, and hands it on. Put in place of the loop's own sink, the test loop.
     private sealed class CountingFaultSink : IOahuFaultSink
