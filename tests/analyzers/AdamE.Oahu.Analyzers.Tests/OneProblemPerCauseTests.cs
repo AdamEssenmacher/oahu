@@ -1336,6 +1336,29 @@ public sealed class OneProblemPerCauseTests
         return ModuleMetadata.CreateFromImage(image.ToArray()).GetReference();
     }
 
+    // A linked module of the types whose field of the name given has an empty name in metadata, which C# cannot write.
+    private static MetadataReference ModuleWithNamelessField(string name, string types, string field)
+    {
+        var module = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
+            cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.NetModule, nullableContextOptions: NullableContextOptions.Enable));
+        using var stream = new MemoryStream();
+        Assert.True(module.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var image = stream.ToArray();
+        using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(image)))
+        {
+            var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
+            var handle = reader.FieldDefinitions.Single(each => reader.GetString(reader.GetFieldDefinition(each).Name) == field);
+            var row = System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(handle);
+            var at = pe.PEHeaders.MetadataStartOffset + System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableMetadataOffset(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) +
+                (row - 1) * System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableRowSize(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) + sizeof(ushort);
+            var width = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetHeapSize(reader, System.Reflection.Metadata.Ecma335.HeapIndex.String) > ushort.MaxValue ? 4 : 2;
+            Array.Clear(image, at, width);
+        }
+
+        return ModuleMetadata.CreateFromImage(image).GetReference();
+    }
+
     // A project's compilation, as an editor gives a project reference, of the types, built against the references given.
     private static MetadataReference Project(string name, string types, params MetadataReference[] more) =>
         Project(name, types, allowErrors: false, more);
@@ -1371,6 +1394,21 @@ public sealed class OneProblemPerCauseTests
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
         return [.. diagnostics.OrderBy(diagnostic => diagnostic.Location.SourceSpan.Start).ThenBy(diagnostic => diagnostic.Id, StringComparer.Ordinal)
             .Select(diagnostic => $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")];
+    }
+
+    // A name a linked module leaves empty is no compiler's to report: the module was compiled on its own, and its
+    // metadata may have been written by other tools. It is reported at the use, as in a referenced project, so that the
+    // contract is never left with no exporter and nothing said.
+    [Fact]
+    public async Task An_enum_member_a_linked_module_leaves_without_a_name_is_reported_at_the_use()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Color> Value { get; } }",
+            ModuleWithNamelessField("Colors", "public enum Color { Red, Green }", "Green"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU040 Value"], await Diagnostics(compilation));
+        Assert.Contains(" Problem: OAHU040 ", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
     }
 
     // Roslyn may give the type a record's property has and the one its Deconstruct gives as two symbols that are not

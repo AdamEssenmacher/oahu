@@ -776,12 +776,13 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    // Leaves what is wrong with a symbol to the compiler, which reports it, where the compiler checks the symbol: the
-    // contract then has no model, and the compiler's error says why. Every check that defers to the compiler asks here,
-    // and one that is told no reports the problem itself.
+    // Leaves what is wrong with a symbol to the compiler, which reports it, where the compiler checks the symbol: in the
+    // contract's own source module, not in a module linked into its assembly, which was compiled on its own. The contract
+    // then has no model, and the compiler's error says why. Every check that defers to the compiler asks here, and one
+    // that is told no reports the problem itself.
     private bool LeaveToCompiler(ISymbol symbol)
     {
-        if (!_values.Declares(symbol))
+        if (!_values.Compiles(symbol))
             return false;
 
         _left.Add(symbol);
