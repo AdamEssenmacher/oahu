@@ -8,7 +8,7 @@ namespace AdamE.Oahu.Analyzers.Model;
 
 /// <summary>
 /// What Oahu's generator read of each partial record and union a contract uses. No source generator sees what another
-/// writes, except in its post-initialization output, so a part of a partial type that another generator writes is not
+/// writes in its ordinary output, so a part of a partial type that another generator writes is not
 /// in the type Oahu's generator reads, and the exporter is written without what that part declares. The exporter
 /// carries this text as a constant. The analyzer reads the project as it is built, with every generator's output, and
 /// compares the type it reads there with this. A contract that uses no partial type carries nothing, and nothing is

@@ -45,7 +45,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
         Assert.Equal("Shape", error.Location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
         Assert.Equal(
-            "Record Shape has a part another source generator writes. No generator sees what another writes, so Oahu's " +
+            "Record Shape has a part another source generator writes. No generator sees what another writes in its ordinary output, so Oahu's " +
             "generator read Shape without it, and its exporter was written without its field Count. Declare that part in " +
             "source, or have that generator write it in its post-initialization output, which every generator sees.",
             error.GetMessage(CultureInfo.InvariantCulture));
@@ -93,11 +93,14 @@ public sealed class OtherGeneratorPartTests
         Assert.StartsWith("Record Shape ", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    // Every generator sees what another writes at its initialization, so Oahu's generator reads the fields there.
-    [Fact]
-    public async Task A_part_another_generator_writes_at_its_initialization_is_read()
+    // Every generator sees what another writes at its initialization, or before the compilation, so Oahu's generator
+    // reads the fields there. Output before the compilation is experimental in Roslyn.
+    [Theory]
+    [InlineData(Output.Initialization)]
+    [InlineData(Output.PreCompilation)]
+    public async Task A_part_another_generator_writes_at_its_initialization_is_read(Output output)
     {
-        var run = await Run([Contract(), Declared], new Writes(Fields, initialization: true));
+        var run = await Run([Contract(), Declared], new Writes(Fields, output));
 
         Assert.Empty(run.Generator);
         Assert.Empty(run.Compiler);
@@ -323,7 +326,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
         Assert.Equal(
             "Record Shape is a row through App.IRow, which has a part another source generator writes. No generator sees what " +
-            "another writes, so Oahu's generator read Shape without it, and its exporter was written without IOahuKeyed, " +
+            "another writes in its ordinary output, so Oahu's generator read Shape without it, and its exporter was written without IOahuKeyed, " +
             "which makes it a row. Declare that part in source, or have that generator write it in its post-initialization " +
             "output, which every generator sees.",
             error.GetMessage(CultureInfo.InvariantCulture));
@@ -397,7 +400,7 @@ public sealed class OtherGeneratorPartTests
     [Fact]
     public async Task An_interface_part_another_generator_writes_at_its_initialization_is_read()
     {
-        var run = await Run([Contract(), Row], new Writes(RowPart, initialization: true));
+        var run = await Run([Contract(), Row], new Writes(RowPart, Output.Initialization));
 
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Analyzer);
@@ -421,6 +424,28 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(before.Analyzer);
         Assert.Empty(await Analyze(after));
+    }
+
+    // An interface that another generator writes a part of has more declarations than the source, which the exporter
+    // read. An edit that adds IOahuKeyed to the interface in source is then reported as that generator's part, until
+    // the generators run again: the analyzer cannot tell which part brought it.
+    [Fact]
+    public async Task An_edit_of_an_interface_another_generator_writes_a_part_of_is_reported_until_the_generators_run()
+    {
+        var before = await Run([Contract(), Row], new Writes("namespace App;\npublic partial interface IRow { }"));
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                "namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }\npublic sealed record Shape(string Key) : IRow;",
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Analyzer);
+        Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(await Analyze(after));
+        Assert.StartsWith(
+            "Record Shape is a row through App.IRow, which has a part another source generator writes. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     // A record edited to implement an interface it did not, which was declared before and makes it a row, before the
@@ -503,7 +528,7 @@ public sealed class OtherGeneratorPartTests
         var error = Assert.Single(run.Analyzer);
         Assert.StartsWith(
             "Record Shape has a part another source generator writes, and is a row through App.IMarked, which has one too. No " +
-            "generator sees what another writes, so Oahu's generator read Shape without it, and its exporter was written " +
+            "generator sees what another writes in its ordinary output, so Oahu's generator read Shape without it, and its exporter was written " +
             "without IOahuKeyed, which makes it a row. ",
             error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -547,17 +572,10 @@ public sealed class OtherGeneratorPartTests
     [InlineData(false)]
     public async Task An_interface_of_a_referenced_project_is_not_counted(bool asProject)
     {
-        var library = GeneratorCompilations.Create("namespace App;\npublic partial interface IRow { }").WithAssemblyName("Library");
-        using var image = new MemoryStream();
-        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
-        MetadataReference reference = asProject
-            ? library.ToMetadataReference(aliases: ["Lib"])
-            : MetadataReference.CreateFromImage(image.ToArray()).WithAliases(["Lib"]);
-
         var run = await Run(
             [Contract(), "extern alias Lib;\nnamespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key) : IRow, Lib::App.IRow;"],
             new Writes(RowPart),
-            reference);
+            Library("namespace App;\npublic partial interface IRow { }", asProject));
 
         Assert.Empty(run.Compiler);
         Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", run.Exporter, StringComparison.Ordinal);
@@ -565,6 +583,50 @@ public sealed class OtherGeneratorPartTests
         Assert.StartsWith(
             "Record Shape is a row through App.IRow, which has a part another source generator writes. ",
             error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A referenced interface of the same name as one the model counts is not that one: when a part another generator
+    // writes of the local interface makes the record a row through the referenced one, only the local one is named.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_referenced_interface_of_a_counted_one_s_name_is_not_named(bool asProject)
+    {
+        var run = await Run(
+            [Contract(), Row],
+            new Writes("extern alias Lib;\nnamespace App;\npublic partial interface IRow : Lib::App.IRow { }"),
+            Library("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }", asProject));
+
+        Assert.Empty(run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith(
+            "Record Shape is a row through App.IRow, which has a part another source generator writes. No generator",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // A record edited to implement a referenced interface that makes it a row, before the generators run again, beside
+    // a local interface of the same name that another generator writes a part of: the edit is what makes it a row, and
+    // nothing is reported.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_referenced_interface_an_edit_adds_is_not_blamed_on_a_counted_one_s_part(bool asProject)
+    {
+        var before = await Run(
+            [Contract(), Row],
+            new Writes("namespace App;\npublic partial interface IRow { }"),
+            Library("namespace App;\npublic partial interface IRow : AdamE.Oahu.IOahuKeyed { }", asProject));
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var after = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                "extern alias Lib;\nnamespace App;\npublic partial interface IRow { }\npublic sealed record Shape(string Key) : IRow, Lib::App.IRow;",
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Empty(before.Analyzer);
+        Assert.Contains("\"0+App.IRow=1 global::App.Shape type Shape = record {Key: string}\"", before.Exporter, StringComparison.Ordinal);
+        Assert.Empty(after.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(after));
     }
 
     // A record of a referenced project has its declarations in that project's compilation, where no generator of this
@@ -740,6 +802,18 @@ public sealed class OtherGeneratorPartTests
             await Analyze(output));
     }
 
+    // A referenced project of these sources under the alias Lib, as a project or as its assembly.
+    private static MetadataReference Library(string source, bool asProject)
+    {
+        var library = GeneratorCompilations.Create(source).WithAssemblyName("Library");
+        if (asProject)
+            return library.ToMetadataReference(aliases: ["Lib"]);
+
+        using var image = new MemoryStream();
+        Assert.True(library.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        return MetadataReference.CreateFromImage(image.ToArray()).WithAliases(["Lib"]);
+    }
+
     private static async Task<IReadOnlyList<Diagnostic>> Analyze(Compilation compilation) =>
         await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
 
@@ -754,15 +828,34 @@ public sealed class OtherGeneratorPartTests
     // Another package's generator, which writes one file: in its ordinary output, which no other generator sees, or
     // at its initialization, which every generator sees. A generated file has nullable reference types off unless it
     // turns them on, as this one does.
-    private sealed class Writes(string written, bool initialization = false) : IIncrementalGenerator
+    private sealed class Writes(string written, Output output = Output.Ordinary) : IIncrementalGenerator
     {
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             var source = "#nullable enable\n" + written;
-            if (initialization)
-                context.RegisterPostInitializationOutput(output => output.AddSource("Added.g.cs", source));
-            else
-                context.RegisterSourceOutput(context.CompilationProvider, (output, _) => output.AddSource("Added.g.cs", source));
+            switch (output)
+            {
+                case Output.Initialization:
+                    context.RegisterPostInitializationOutput(each => each.AddSource("Added.g.cs", source));
+                    break;
+                case Output.PreCompilation:
+                    // Experimental in Roslyn: what a generator writes before the compilation is seen by the others.
+#pragma warning disable RSEXPERIMENTAL007
+                    context.RegisterPreCompilationSourceOutput(context.ParseOptionsProvider, (each, _) => each.AddSource("Added.g.cs", source));
+#pragma warning restore RSEXPERIMENTAL007
+                    break;
+                default:
+                    context.RegisterSourceOutput(context.CompilationProvider, (each, _) => each.AddSource("Added.g.cs", source));
+                    break;
+            }
         }
+    }
+
+    // Where another generator writes: in its ordinary output, at its initialization, or before the compilation.
+    public enum Output
+    {
+        Ordinary,
+        Initialization,
+        PreCompilation,
     }
 }
