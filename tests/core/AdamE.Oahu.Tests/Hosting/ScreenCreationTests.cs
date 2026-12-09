@@ -1,0 +1,174 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Tests.Loop;
+using Xunit;
+
+namespace AdamE.Oahu.Tests.Hosting;
+
+public sealed class ScreenCreationTests
+{
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(ulong.MaxValue)]
+    public void All_hash_values_can_match_and_an_exporter_creates_only_one_screen(ulong hash)
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(hash);
+        var handle = new object();
+        var provider = new Provider(() => hash, actual =>
+        {
+            Assert.Same(exporter, actual);
+            return handle;
+        });
+
+        Assert.Same(handle, exporter.CreateScreen(provider));
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
+    }
+
+    [Fact]
+    public void A_low_bit_mismatch_names_both_hashes_in_vector_format_under_any_culture()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var provider = new Provider(() => 0, _ => throw new NotSupportedException());
+
+        var thrown = UnreadableCulture.Run(() => exporter.CreateScreen(provider));
+
+        var error = Assert.IsType<InvalidOperationException>(thrown);
+        Assert.Equal("Contract Counter has exporter hash 0000000000000001 and screen provider hash 0000000000000000.", error.Message);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void An_unreadable_hash_leaves_the_exporter_available()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var error = new FormatException();
+        var unreadable = new Provider(() => throw error, _ => throw new NotSupportedException());
+        var handle = new object();
+
+        Assert.Same(error, Assert.Throws<FormatException>(() => exporter.CreateScreen(unreadable)));
+        Assert.Same(handle, exporter.CreateScreen(new Provider(() => 1, _ => handle)));
+    }
+
+    [Fact]
+    public void Neither_provider_callback_can_create_a_second_screen_and_posted_work_waits_until_the_first_returns()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var ran = false;
+        var provider = new Provider(() =>
+        {
+            Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
+            host.Loop.Post(() => ran = true);
+            host.Dispatcher.RunPosted();
+            Assert.False(ran);
+            return 1;
+        }, _ =>
+        {
+            Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
+            Assert.False(ran);
+            return new object();
+        });
+
+        exporter.CreateScreen(provider);
+        host.Dispatcher.RunPosted();
+        Assert.True(ran);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Once_given_the_exporter_even_a_provider_that_fails_cannot_be_retried(bool throws)
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var error = new FormatException();
+        var provider = new Provider(() => 1, _ => throws ? throw error : null!);
+
+        if (throws)
+            Assert.Same(error, Assert.Throws<FormatException>(() => exporter.CreateScreen(provider)));
+        else
+            Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(provider));
+
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(UnusedProvider));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_disposed_exporter_cannot_be_handed_to_a_provider(bool disposeDuringRead)
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var provider = UnusedProvider;
+        if (disposeDuringRead)
+        {
+            provider = new Provider(() =>
+            {
+                exporter.Dispose();
+                return 1;
+            }, _ => throw new NotSupportedException());
+        }
+        else
+        {
+            exporter.Dispose();
+        }
+
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateScreen(provider));
+    }
+
+    [Fact]
+    public void An_exporter_whose_loop_ended_or_which_already_has_a_sink_refuses_creation()
+    {
+        using var host = new LoopHarness();
+        using var connected = new Exporter(1);
+        using var unconnected = new Exporter(1);
+        connected.Connect(new Sink());
+
+        Assert.Throws<InvalidOperationException>(() => connected.CreateScreen(UnusedProvider));
+        host.Loop.Dispose();
+        Assert.Throws<InvalidOperationException>(() => unconnected.CreateScreen(UnusedProvider));
+    }
+
+    [Fact]
+    public void Calling_on_another_thread_raises_one_fault_before_asking_the_provider()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+
+        var refused = OtherThread.Catch(() => exporter.CreateScreen(UnusedProvider));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(fault.Message, Assert.IsType<OahuFaultException>(refused).Message);
+    }
+
+    [Fact]
+    public void A_null_provider_is_refused_by_name()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+
+        Assert.Throws<ArgumentNullException>("provider", () => exporter.CreateScreen<object>(null!));
+    }
+
+    private static Provider UnusedProvider => new(() => throw new NotSupportedException(), _ => throw new NotSupportedException());
+
+    private sealed class Provider(Func<ulong> readHash, Func<OahuExporter, object> create) : IOahuScreenProvider<object>
+    {
+        public ulong ContractHash => readHash();
+        object IOahuScreenProvider<object>.CreateScreen(OahuExporter exporter) => create(exporter);
+    }
+
+    private sealed class Exporter(ulong hash) : OahuExporter("Counter", hash)
+    {
+        protected override IDisposable? OpenStream(int stream) => null;
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument) { }
+    }
+
+    private sealed class Sink : IOahuSink
+    {
+        public void Receive(int stream, ReadOnlySpan<byte> message) { }
+    }
+}
