@@ -76,6 +76,23 @@ public sealed class OtherGeneratorTests
         }
     }
 
+    // A constructor the project declares is not read, so one that takes a type another generator writes, whatever its
+    // arity, leaves the exporter to be written: the compilation the generated call is built in has the type.
+    [Theory]
+    [InlineData("public Holder(Report report, int n) : this(n) { }")]
+    [InlineData("public Holder(Report report) : this(0) { }")]
+    public async Task A_constructor_that_takes_a_type_another_generator_writes_gets_the_exporter(string overload)
+    {
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { void Save(Holder value); }\n" +
+            "public sealed record Holder(int N)\n{\n    " + overload + "\n}";
+        var run = await Run([contract], new Writes("namespace App;\npublic sealed record Report(int Id);"));
+
+        Assert.Equal(["Detail.g.cs", "ScreenExporter.g.cs"], run.Files);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
     // Every generator sees what another writes at its initialization.
     [Fact]
     public async Task A_type_another_generator_writes_at_its_initialization_gets_the_exporter()

@@ -726,26 +726,35 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains(" The contract uses Missing, which could not be read ", text, StringComparison.Ordinal);
     }
 
-    // A record's constructor may take the exporter the generator writes for the contract, which the generator's
-    // compilation does not have yet. No value converts to an exporter, so such a constructor decides nothing of the
-    // generated call, at any arity: the generator writes the exporter, and the build has no error.
+    // A constructor the project declares is not read: a type its parameter names that cannot be found is the compiler's
+    // error there, and the call generated code makes binds as if the constructor were not there. The exporter the
+    // generator writes is found once it is written, at any arity and whichever way it is named, so the build has no
+    // error; a type nothing declares, whatever its name, keeps the compiler's error alone, beside the exporter.
     [Theory]
-    [InlineData("", "public Holder(ScreenExporter exporter, int n) : this(n) { }", "CS0246")]
-    [InlineData("", "public Holder(ScreenExporter exporter) : this(0) { }", "CS0246")]
-    [InlineData("", "public Holder(ScreenExporter[] exporters, long n) : this((int)n) { }", "CS0246")]
-    [InlineData("", "public Holder(ScreenExporter? exporter, string n) : this(0) { }", "CS0246")]
-    [InlineData("namespace App;\n", "public Holder(App.ScreenExporter exporter, int n) : this(n) { }", "CS0234")]
-    [InlineData("namespace App;\n", "public Holder(ScreenExporter exporter, int n) : this(n) { }", "CS0246")]
-    public async Task A_constructor_that_takes_the_exporter_the_generator_writes_leaves_an_exporter_that_compiles(string space, string overload, string error)
+    [InlineData("", "ScreenExporter exporter, int n", false, "CS0246", "")]
+    [InlineData("", "ScreenExporter exporter", false, "CS0246", "")]
+    [InlineData("", "ScreenExporter[] exporters, long n", false, "CS0246", "")]
+    [InlineData("", "ScreenExporter? exporter, string n", false, "CS0246", "")]
+    [InlineData("namespace App;\n", "App.ScreenExporter exporter, int n", false, "CS0234", "")]
+    [InlineData("namespace App;\n", "ScreenExporter exporter, int n", false, "CS0246", "")]
+    [InlineData("namespace App;\n", "global::App.ScreenExporter exporter", true, "CS0234", "")]
+    [InlineData("namespace App;\n", "global::ScreenExporter exporter", false, "CS0400", "CS0400")]
+    [InlineData("", "OtherExporter exporter, int n", false, "CS0246", "CS0246")]
+    [InlineData("namespace Other { public static class Marker { } }\nnamespace App {\n", "Other.ScreenExporter exporter, int n", false, "CS0234", "CS0234")]
+    public async Task A_constructor_the_project_declares_is_not_read_and_leaves_an_exporter(
+        string space, string parameters, bool shared, string before, string after)
     {
         var compilation = Compile(Head + space + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
-            "public sealed record Holder(int N)\n{\n    " + overload + "\n}");
+                "public sealed record Holder(int N)\n{\n    public Holder(" + parameters + ") : this(0) { }\n}" +
+                (space.EndsWith("{\n", StringComparison.Ordinal) ? "\n}" : ""),
+            shared ? [Library("Shared", "namespace App { public static class SharedMarker { } }")] : []);
 
-        Assert.Equal([error], Errors(compilation));
+        Assert.Equal([before], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
         var run = Generated.Run(compilation);
         Assert.Empty(run.Diagnostics);
         Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
-        Assert.Empty(Errors(run.Output));
+        Assert.Equal(after.Length == 0 ? [] : [after], Errors(run.Output));
         Assert.Empty(await Diagnostics(run.Output));
     }
 
@@ -766,29 +775,15 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU019 Rate"], await Diagnostics(run.Output));
     }
 
-    // A type whose name only looks like an exporter's is a type that cannot be found: in source, the compiler's, and
-    // the generator's error names it, as for the contract's exporter's name in another namespace; in a referenced
-    // project, where the contract's exporter is not, OAHU045.
-    [Theory]
-    [InlineData("", "OtherExporter", "OtherExporter", "CS0246")]
-    [InlineData("namespace Other { public static class Marker { } }\nnamespace App {\n", "Other.ScreenExporter", "Other.ScreenExporter", "CS0234")]
-    public async Task A_constructor_that_takes_a_type_named_like_an_exporter_the_generator_does_not_write_is_a_type_that_cannot_be_found(
-        string space, string type, string shown, string error)
+    // A constructor of a referenced project is read: one that takes a type the project cannot find, though its name is
+    // the contract's exporter's, is OAHU045, and the contract gets no exporter.
+    [Fact]
+    public async Task A_constructor_of_a_referenced_project_that_takes_a_type_it_cannot_find_is_OAHU045()
     {
-        var compilation = Compile(Head + space + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
-            "public sealed record Holder(int N)\n{\n    public Holder(" + type + " exporter, int n) : this(n) { }\n}" +
-            (space.Length == 0 ? "" : "\n}"));
-        var run = Generated.Run(compilation);
-
-        Assert.Empty(run.Files);
-        Assert.Contains($" The contract uses {shown}, which could not be read ",
-            Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
-        Assert.Equal([error], Errors(run.Output));
-        Assert.Empty(await Diagnostics(run.Output));
-
         var referenced = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             Project("Holder", "public sealed record Holder(int N)\n{\n    public Holder(ScreenExporter exporter, int n) : this(n) { }\n}",
                 allowErrors: true));
+
         Assert.Empty(Errors(referenced));
         Assert.Equal(["OAHU045 Value"], await Diagnostics(referenced));
         Assert.Empty(Generated.Run(referenced).Files);

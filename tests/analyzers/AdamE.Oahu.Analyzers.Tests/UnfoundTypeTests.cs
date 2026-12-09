@@ -34,8 +34,6 @@ public sealed partial class UnfoundTypeTests
         ("what a record derives from", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : Missing;"),
         ("an interface a record implements", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : IMissing;"),
         ("an interface an implemented interface extends", "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }\npublic interface ITag : IMissing { }\npublic sealed record Row(string Key) : ITag;"),
-        ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(Missing m) : this(0) { } }"),
-        ("a constructor's parameter's type argument", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(OahuList<Missing> m) : this(0) { } }"),
         ("a union's own field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape(Missing Label) { public sealed record Circle(string Label) : Shape(Label); }"),
         ("a case's field", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(Missing Center) : Shape; }"),
         ("an interface a case implements", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }\npublic abstract record Shape { public sealed record Circle(int N) : Shape, IMissing; }"),
@@ -43,7 +41,17 @@ public sealed partial class UnfoundTypeTests
         ("a row's key", "[OahuContract] public interface IScreen { IOahuKeyedList<Shape> Rows { get; } }\npublic abstract record Shape(Missing Key) : IOahuKeyed { string IOahuKeyed.Key => \"\"; public sealed record Circle(Missing Key) : Shape(Key); }"),
     ];
 
+    // A type that cannot be found where no rule reads in the project's own source: a constructor the project declares,
+    // whose types are the compiler's.
+    private static readonly (string Position, string Source)[] Compilers =
+    [
+        ("a constructor's parameter", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(Missing m) : this(0) { } }"),
+        ("a constructor's parameter's type argument", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) { public R(OahuList<Missing> m) : this(0) { } }"),
+    ];
+
     public static TheoryData<string> Each => new(Positions.Select(position => position.Position));
+
+    public static TheoryData<string> EachCompilers => new(Compilers.Select(position => position.Position));
 
     [Theory]
     [MemberData(nameof(Each))]
@@ -61,6 +69,25 @@ public sealed partial class UnfoundTypeTests
         Assert.Empty(types);
         Assert.NotEmpty(left);
         Assert.NotEmpty(names);
+    }
+
+    // A type that cannot be found in a constructor the project declares is the compiler's error there, and the call
+    // generated code makes binds as if the constructor were not there: the contract has its model, and nothing is noted.
+    [Theory]
+    [MemberData(nameof(EachCompilers))]
+    public void A_type_that_cannot_be_found_in_a_constructor_the_project_declares_leaves_the_model(string position)
+    {
+        var source = Compilers.Single(each => each.Position == position).Source;
+        var compilation = GeneratorCompilations.Create(ExporterGeneratorTests.Usings + source);
+        var values = ContractValues.Create(compilation)!;
+        var contract = Assert.Single(values.Contracts(TestContext.Current.CancellationToken));
+
+        var (model, problems, _, left, names) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(model);
+        Assert.Empty(problems);
+        Assert.Empty(left);
+        Assert.Empty(names);
     }
 
     // Of a type that cannot be found nothing more is read: its type arguments are named once it is found.
@@ -85,7 +112,7 @@ public sealed partial class UnfoundTypeTests
     {
         int sources = 0, contracts = 0, reported = 0;
         var held = TestSources.All.SelectMany(text => new[] { text, ExporterGeneratorTests.Usings + text })
-            .Concat(Positions.Select(position => ExporterGeneratorTests.Usings + position.Source));
+            .Concat(Positions.Concat(Compilers).Select(position => ExporterGeneratorTests.Usings + position.Source));
         foreach (var source in held)
         {
             var without = GeneratorCompilations.Create(source);
