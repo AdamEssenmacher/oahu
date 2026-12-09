@@ -6,6 +6,8 @@ AdamE.Oahu.Hosting.IOahuFailureSink
 AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(System.Exception! exception) -> void
 AdamE.Oahu.Hosting.IOahuFaultSink
 AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> void
+AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>
+AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
@@ -19,6 +21,7 @@ AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, 
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
 AdamE.Oahu.Hosting.OahuExporter.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.OahuExporter.ContractName.get -> string!
+AdamE.Oahu.Hosting.OahuExporter.CreateScreen<TScreen>(AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen!>! provider) -> TScreen!
 AdamE.Oahu.Hosting.OahuExporter.Dispose() -> void
 AdamE.Oahu.Hosting.OahuExporter.Forward<T>(int stream, System.IObservable<T>! source, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! write) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.ForwardList<T>(int stream, AdamE.Oahu.IOahuKeyedList<T>! list, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> System.IDisposable!
