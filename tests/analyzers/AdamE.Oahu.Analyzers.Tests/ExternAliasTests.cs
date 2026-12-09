@@ -81,6 +81,7 @@ public sealed class ExternAliasTests
 
         var text = Assert.Single(run.Files).Text;
         Assert.Equal(1, Count(text, "extern alias @Models;"));
+        Assert.Contains("    extern alias @Models;\n\n    /// <summary>", text.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.True(text.IndexOf("namespace App", StringComparison.Ordinal) < text.IndexOf("extern alias @Models;", StringComparison.Ordinal));
         Assert.True(text.IndexOf("extern alias @Models;", StringComparison.Ordinal) < text.IndexOf("class ScreenExporter", StringComparison.Ordinal));
         Assert.DoesNotContain("global::Lib.", text, StringComparison.Ordinal);
@@ -727,6 +728,50 @@ public sealed class ExternAliasTests
 
         Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
         run.AssertCompilesClean();
+    }
+
+    // A type has a name for each scope a contract's file declares the aliases in, and one contract's does not answer for
+    // another's: in the namespace the alias binds, and at file scope a global using alias of its name hides it.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_type_is_named_for_the_scope_of_each_contract_that_uses_it(bool namespacedFirst)
+    {
+        var lib = Image("Lib", Values);
+        var compilation = Compilation(
+            """
+            USINGS
+            [OahuContract] public interface IScreen { IOahuState<Hold.Holder> Held { get; } }
+            namespace App { [OahuContract] public interface IOther { IOahuState<Hold.Holder> Held { get; } } }
+            """,
+            [Reference(lib, "Models"), Library("Hold", "namespace Hold;\npublic sealed record Holder(Lib.Point P);", [Reference(lib)])],
+            "global using Models = System.String;");
+        var values = ContractValues.Create(compilation)!;
+
+        string[] order = namespacedFirst ? ["App.IOther", "IScreen"] : ["IScreen", "App.IOther"];
+        var built = order.ToDictionary(name => name, name => ContractModelBuilder.BuildWithTypes(
+            compilation.GetTypeByMetadataName(name)!, values, TestContext.Current.CancellationToken));
+
+        Assert.Equal("@Models::Lib.Point", built["App.IOther"].Model!.Types.Single(type => type.Name == "Point").QualifiedName);
+        Assert.Null(built["IScreen"].Model);
+        Assert.Equal([(ContractRules.QualifiedNames, "Lib.Point")], built["IScreen"].Problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
+    }
+
+    // A contract whose name the project gives a namespace as well as a type, which the compiler reports, has no name
+    // generated C# can use, and the rule is broken on the contract itself.
+    [Fact]
+    public void A_contract_no_qualifier_names_is_a_problem()
+    {
+        var compilation = GeneratorCompilations.Create(
+        [
+            ExporterGeneratorTests.Usings + "namespace App { public class Outer { [OahuContract] public interface IScreen { IOahuState<int> A { get; } } } }",
+            "namespace App.Outer { public class Other { } }",
+        ]);
+
+        var (model, problems, _) = Build(compilation, "App.Outer+IScreen");
+
+        Assert.Null(model);
+        Assert.Equal([(ContractRules.QualifiedNames, "App.Outer.IScreen")], problems.Select(problem => (problem.Rule, problem.Symbol.ToDisplayString())));
     }
 
     // The probe reads every contract of the project, which a cancelled reading stops; the next reading makes it anew,
