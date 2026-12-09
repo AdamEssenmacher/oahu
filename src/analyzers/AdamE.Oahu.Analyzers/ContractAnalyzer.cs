@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -150,6 +151,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnseenPartsRule = new(
+        ContractRules.UnseenParts, "Oahu's generator sees every part of a type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -197,6 +201,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         NativeNamesRule,
         ListDepthRule,
         QualifiedNamesRule,
+        UnseenPartsRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -257,10 +262,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (_, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
+            if (model is not null)
+            {
+                foreach (var problem in UnseenParts(contract, model, types))
+                    Add(contract, problem);
+            }
         }
 
         // Every contract's native model lands in one generated module, with the types the contracts use, so a name there
@@ -282,6 +292,37 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (!owned.TryGetValue(owner, out var diagnostics))
                 owned.Add(owner, diagnostics = []);
             diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
+        }
+    }
+
+    // The parts of the contract's partial types that Oahu's generator did not see, as the exporter it wrote says what it
+    // read. The model is read here from the project as built, with every generator's output. With no exporter, or none
+    // that says what it read, there is nothing to compare: the generator did not run, or gave the contract no exporter.
+    private static IEnumerable<ModelProblem> UnseenParts(
+        INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types)
+    {
+        if (!model.Types.Any(type => type.Parts > 0))
+            yield break;
+
+        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault();
+        if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
+            PartsRead.Read(text) is not { } read)
+        {
+            yield break;
+        }
+
+        foreach (var type in model.Types)
+        {
+            if (!read.TryGetValue(type.Name, out var seen) || PartsRead.Unseen(seen.Parts, seen.Type, type) is not { } unseen)
+                continue;
+
+            var use = types.First(each => each.Type.Name == type.Name);
+            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                $"{(type.Kind == NamedKind.Union ? "Union" : "Record")} {type.Name} has a part another source generator writes. No " +
+                $"generator sees what another writes, so Oahu's generator read {type.Name} without it, and its exporter was " +
+                $"written without {unseen}. Declare that part in source, or have that generator write it in its " +
+                "post-initialization output, which every generator sees.",
+                [use.Use]);
         }
     }
 

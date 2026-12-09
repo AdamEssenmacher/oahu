@@ -1,0 +1,322 @@
+// The generators here stand for another package's, beside Oahu's in a build: a test assembly is not shipped to a
+// compiler, so the rules for one that is do not apply.
+#pragma warning disable RS1036, RS1041
+
+using System.Globalization;
+using AdamE.Oahu.Analyzers.Generation;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Xunit;
+
+namespace AdamE.Oahu.Analyzers.Tests;
+
+/// <summary>
+/// A part of a partial record or union that another source generator writes. No generator sees what another writes,
+/// except in its post-initialization output, so Oahu's generator reads the type without that part, and the exporter is
+/// written without what it declares. The exporter carries what the generator read of each partial type, and the
+/// analyzer, which runs on the project as built, compares the type there with it: OAHU047.
+/// </summary>
+public sealed class OtherGeneratorPartTests
+{
+    private const string Usings = ExporterGeneratorTests.Usings;
+
+    private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
+        Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
+
+    private const string Declared = "namespace App;\npublic sealed partial record Shape;";
+
+    private const string Fields = "namespace App;\npublic sealed partial record Shape(int Count);";
+
+    // The issue's case: the record's fields are in the part the other generator writes. The exporter compiles, and
+    // writes no field of the record, so before OAHU047 nothing at all was reported.
+    [Fact]
+    public async Task A_record_s_fields_in_another_generator_s_part_are_OAHU047_on_the_record()
+    {
+        var run = await Run([Contract(), Declared], new Writes(Fields));
+
+        Assert.Equal(["Added.g.cs", "ScreenExporter.g.cs"], run.Files);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.DoesNotContain("value.Count", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
+        Assert.Equal("Shape", error.Location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(
+            "Record Shape has a part another source generator writes. No generator sees what another writes, so Oahu's " +
+            "generator read Shape without it, and its exporter was written without its field Count. Declare that part in " +
+            "source, or have that generator write it in its post-initialization output, which every generator sees.",
+            error.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // What the part adds is named, whatever it is: a row's interface, and each field.
+    [Theory]
+    [InlineData("namespace App;\npublic sealed partial record Shape(string Key);", "namespace App;\npublic sealed partial record Shape : IOahuKeyed;",
+        "IOahuKeyed, which makes it a row")]
+    [InlineData(Declared, "namespace App;\npublic sealed partial record Shape(string Key, int Count) : IOahuKeyed;",
+        "IOahuKeyed, which makes it a row and its fields Key, Count")]
+    [InlineData(Declared, "namespace App;\npublic sealed partial record Shape(Detail Item);\npublic sealed record Detail(int N);",
+        "its field Item")]
+    [InlineData(
+        "namespace App;\npublic abstract partial record Shape(string Key) { public sealed record Circle(string Key, int R) : Shape(Key); }",
+        "namespace App;\npublic abstract partial record Shape : IOahuKeyed;",
+        "IOahuKeyed, which makes it a row")]
+    public async Task What_another_generator_s_part_adds_is_named(string declared, string added, string unseen)
+    {
+        var run = await Run([Contract(), declared], new Writes(Usings + added));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.StartsWith(
+            $"{(declared.Contains("abstract", StringComparison.Ordinal) ? "Union" : "Record")} Shape has a part another source generator writes.",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains($"its exporter was written without {unseen}. ", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // The exporter carries a line for each partial type, and each is compared on its own: the one another generator
+    // wrote a part of is reported, and the other is not.
+    [Fact]
+    public async Task Each_partial_type_is_compared_on_its_own()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Shape> Value { get; } IOahuState<Other> Second { get; }"), Declared,
+                "namespace App;\npublic sealed partial record Other(int N);"],
+            new Writes(Fields));
+
+        Assert.Empty(run.Compiler);
+        Assert.Contains("\"1 type Shape = record {}\\n1 type Other = record {N: int}\"", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.StartsWith("Record Shape ", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Every generator sees what another writes at its initialization, so Oahu's generator reads the fields there.
+    [Fact]
+    public async Task A_part_another_generator_writes_at_its_initialization_is_read()
+    {
+        var run = await Run([Contract(), Declared], new Writes(Fields, initialization: true));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
+    }
+
+    // A part that adds nothing the wire has, as a computed property, is a part the generator did not see, and that
+    // changes nothing it read: of a record that is a row, too.
+    [Theory]
+    [InlineData(Fields)]
+    [InlineData("namespace App;\npublic sealed partial record Shape(string Key, int Count) : AdamE.Oahu.IOahuKeyed;")]
+    public async Task A_part_that_adds_nothing_on_the_wire_is_not_reported(string declared)
+    {
+        var run = await Run(
+            [Contract(), declared], new Writes("namespace App;\npublic sealed partial record Shape { public int Twice => Count * 2; }"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+    }
+
+    // An editor may run the generators only when a file is saved, and analyze the source as it is typed, with the
+    // exporter written before. The record then has fields the exporter did not read, and as many declarations.
+    [Fact]
+    public async Task An_exporter_written_before_an_edit_is_not_reported()
+    {
+        var before = await Run([Contract(), Fields]);
+        var source = before.Output.SyntaxTrees.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = before.Output.ReplaceSyntaxTree(
+            source,
+            CSharpSyntaxTree.ParseText(
+                "namespace App;\npublic sealed partial record Shape(int Count, int Total);",
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken));
+
+        Assert.Contains(PartsRead.Constant, before.Exporter, StringComparison.Ordinal);
+        Assert.Empty(await Analyze(edited));
+
+        // A part added then is reported, until the generators run: the analyzer cannot tell it from another generator's.
+        var added = edited.AddSyntaxTrees(CSharpSyntaxTree.ParseText(
+            "namespace App;\npublic sealed partial record Shape { public int Twice => Count * 2; }",
+            (CSharpParseOptions)source.Options, "Source2.cs", cancellationToken: TestContext.Current.CancellationToken));
+        Assert.Equal([ContractRules.UnseenParts], (await Analyze(added)).Select(diagnostic => diagnostic.Id));
+    }
+
+    // A contract that uses no partial type gets the exporter it always had, to the byte: the example's is written out,
+    // and it is what the generator writes. One partial record adds the constant, and nothing else.
+    [Fact]
+    public void An_exporter_with_no_partial_type_carries_nothing_more()
+    {
+        var expected = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "GeneratorExample", "DownloadViewModelExporter.g.cs"));
+        var example = Generated.Run(GeneratorExampleTests.ExampleSource);
+        Assert.Equal(expected, ExporterGeneratorTests.WithoutVersion(Assert.Single(example.Files).Text));
+        Assert.DoesNotContain($"string {PartsRead.Constant} ", expected, StringComparison.Ordinal);
+
+        var partial = GeneratorExampleTests.ExampleSource.Replace(
+            "public sealed record PartRow(", "public sealed partial record PartRow(", StringComparison.Ordinal);
+        Assert.NotEqual(GeneratorExampleTests.ExampleSource, partial);
+        var text = ExporterGeneratorTests.WithoutVersion(Assert.Single(Generated.Run(partial).Files).Text);
+        var lines = text.Split('\n').ToList();
+        var at = lines.FindIndex(line => line.Contains($"private const string {PartsRead.Constant} = ", StringComparison.Ordinal));
+        Assert.True(at > 2, text);
+        Assert.Equal("\"1 type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}\";", lines[at][(lines[at].IndexOf('"', StringComparison.Ordinal))..]);
+        lines.RemoveRange(at - 2, 4);
+        Assert.Equal(expected, string.Join('\n', lines));
+    }
+
+    // Each model the tests' sources give, with its partial types, is generated, then analyzed with the exporter: what
+    // the generator read of each partial type is read back as the analyzer reads it, so nothing is reported.
+    [Fact]
+    public async Task No_model_of_the_tests_sources_is_reported_when_nothing_else_generates()
+    {
+        var compared = 0;
+        foreach (var held in TestSources.All)
+        {
+            var compilation = GeneratorCompilations.Create(held);
+            if (ContractValues.Create(compilation) is not { } values)
+                continue;
+
+            var models = values.Contracts(TestContext.Current.CancellationToken)
+                .Where(values.Declares)
+                .Select(contract => ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken).Model)
+                .OfType<ContractModel>()
+                .ToList();
+            if (!models.Any(model => model.Types.Any(type => type.Parts > 0)))
+                continue;
+
+            var run = Generated.Run(compilation);
+            Assert.All(await Analyze(run.Output), diagnostic => Assert.NotEqual(ContractRules.UnseenParts, diagnostic.Id));
+            compared += models.Sum(model => model.Types.Count(type => type.Parts > 0));
+        }
+
+        Assert.True(compared >= 20, $"{compared} partial types compared.");
+    }
+
+    // With no exporter, nothing says what the generator read, and nothing is compared.
+    [Fact]
+    public async Task With_no_generator_run_nothing_is_compared()
+    {
+        var compilation = GeneratorCompilations.Create(Contract(), Declared, "namespace App;\npublic sealed partial record Shape(int Count);");
+
+        Assert.Empty(await Analyze(compilation));
+    }
+
+    // Only the constant as the generator writes it is read. A class of the exporter's name that is the project's own
+    // says nothing of what was read, unless its constant is the generator's text.
+    [Theory]
+    [InlineData("private const string OahuRead = \"1 type Shape = record {}\";", true)]
+    [InlineData("private const string OahuRead = \"1 type Shape = record {\";", false)]
+    [InlineData("private const string OahuRead = \"1 Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 type Shape = record {} \";", false)]
+    [InlineData("private const string OahuRead = \"0 type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"x type Shape = record {}\";", false)]
+    [InlineData("private const string OahuRead = \"1 type Shape = record {}\\n1 type Shape = record {}\";", false)]
+    [InlineData("private static readonly string OahuRead = \"1 type Shape = record {}\";", false)]
+    [InlineData("private const int OahuRead = 1;", false)]
+    public async Task Only_the_generator_s_text_is_compared(string constant, bool reported)
+    {
+        var compilation = GeneratorCompilations.Create(
+            Contract(), Declared, Fields, $"namespace App;\ninternal sealed class ScreenExporter {{ {constant} }}");
+
+        var analyzed = await Analyze(compilation);
+
+        Assert.Equal(reported ? [ContractRules.UnseenParts] : [], analyzed.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A contract with a problem has no model and no exporter, and its problem is what is reported.
+    [Fact]
+    public async Task A_contract_with_a_problem_is_not_compared()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Shape> Value { get; } IOahuState<Bad> Other { get; }"), Declared, "namespace App;\npublic sealed record Bad(int N) { public int M { get; set; } }"],
+            new Writes(Fields));
+
+        Assert.DoesNotContain(ContractRules.UnseenParts, run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Contains(ContractRules.NoSetters, run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A case another generator declares in a part of a union breaks the rule on a union's cases, which reads every
+    // part, generated or not. So that rule is reported, and not OAHU047.
+    [Fact]
+    public async Task A_case_in_another_generator_s_part_is_the_case_order_rule()
+    {
+        var run = await Run(
+            [Contract(), "namespace App;\npublic abstract partial record Shape { public sealed record Circle(int R) : Shape; }"],
+            new Writes("namespace App;\npublic abstract partial record Shape { public sealed record Square(int S) : Shape; }"));
+
+        Assert.Empty(run.Generator);
+        Assert.Equal([ContractRules.CaseOrder, ContractRules.CaseOrder], run.Analyzer.Select(diagnostic => diagnostic.Id));
+    }
+
+    // A contract is one declaration, so a part another generator writes of it is that rule's, and the compiler's too
+    // when the contract is not partial.
+    [Theory]
+    [InlineData("[OahuContract] public partial interface IScreen", new string[0])]
+    [InlineData("[OahuContract] public interface IScreen", new[] { "CS0260" })]
+    public async Task A_part_of_a_contract_another_generator_writes_is_not_OAHU047(string declared, string[] compiler)
+    {
+        var run = await Run(
+            [Usings + $"namespace App;\n{declared} {{ IOahuState<int> Value {{ get; }} }}"],
+            new Writes("namespace App;\npublic partial interface IScreen { AdamE.Oahu.IOahuState<int> Other { get; } }"));
+
+        Assert.Equal([ContractRules.OneDeclaration], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Equal(compiler, run.Compiler);
+    }
+
+    // What the analyzer compares, read back: the generator's line for each partial type.
+    [Fact]
+    public void A_union_s_cases_are_not_compared()
+    {
+        var read = PartsRead.Read("1 type Shape = union {Circle {R: int}}")!;
+        var now = ContractSignature.ParseLine("type Shape = union {Circle {R: int}, Square {S: int}}")! with { Parts = 2 };
+
+        Assert.Null(PartsRead.Unseen(read["Shape"].Parts, read["Shape"].Type, now));
+        Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(1, read["Shape"].Type, now with { IsKeyed = true }));
+    }
+
+    private static async Task<Ran> Run(string[] sources, Writes? other = null)
+    {
+        var compilation = GeneratorCompilations.Create(sources);
+        ISourceGenerator[] generators = other is null
+            ? [new ExporterGenerator().AsSourceGenerator()]
+            : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
+        var driver = CSharpGeneratorDriver.Create(generators, parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
+        var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
+        var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+        return new Ran(
+            output,
+            [.. files.Select(tree => Path.GetFileName(tree.FilePath)).Order(StringComparer.Ordinal)],
+            exporter?.GetText(TestContext.Current.CancellationToken).ToString() ?? "",
+            [.. generator.Select(diagnostic => diagnostic.Id)],
+            [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id)],
+            await Analyze(output));
+    }
+
+    private static async Task<IReadOnlyList<Diagnostic>> Analyze(Compilation compilation) =>
+        await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+
+    private sealed record Ran(
+        Compilation Output,
+        IReadOnlyList<string> Files,
+        string Exporter,
+        IReadOnlyList<string> Generator,
+        IReadOnlyList<string> Compiler,
+        IReadOnlyList<Diagnostic> Analyzer);
+
+    // Another package's generator, which writes one file: in its ordinary output, which no other generator sees, or
+    // at its initialization, which every generator sees. A generated file has nullable reference types off unless it
+    // turns them on, as this one does.
+    private sealed class Writes(string written, bool initialization = false) : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context)
+        {
+            var source = "#nullable enable\n" + written;
+            if (initialization)
+                context.RegisterPostInitializationOutput(output => output.AddSource("Added.g.cs", source));
+            else
+                context.RegisterSourceOutput(context.CompilationProvider, (output, _) => output.AddSource("Added.g.cs", source));
+        }
+    }
+}

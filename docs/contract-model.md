@@ -106,6 +106,7 @@ The native code generator and the C# generator read one model: the C# generator 
 - **Extern aliases.** The aliases the qualified names start with, each once, in ordinal order, as generated C# writes them, with `@`, so that it declares each with `extern alias` before it names a type from it: in the exporter's namespace, or at file scope for a contract in the global namespace. None when every qualified name starts with `global::`.
 - **The contract's namespace and whether it is public.** The namespace the contract interface is in, as generated C# writes it after `namespace`: its names joined by dots, a keyword escaped, without `global::`, and empty for the global namespace. The types the interface is nested in are in its qualified name and not in its namespace. The contract is public when the interface and every type it is nested in are public.
 - **Value types.** Whether a named type is a value type: a record struct or an enum, and not a record class. A nullable value of a value type is a `Nullable<T>` in C#, and a nullable value of a class is a reference that may be null, so the C# codecs for the two differ.
+- **Partial types' declarations.** How many declarations a record or union has, when one of them is `partial`, and none when no one is. Only a partial type can have a part another source generator writes, which Oahu's generator does not see. The exporter of a contract that uses a partial type carries, in a constant, a line for each one: how many declarations the generator read, a space, and the type's line of the signature, such as `2 type Shape = record {Count: int}`. An exporter whose contract uses no partial type carries no such constant. The analyzer reads the model again from the project as built, with every generator's output, and compares each partial type with what the exporter carries: `OAHU047`.
 
 Names that the signature has, such as a field's or a method's, are the identifiers as the compiler knows them, without an `@`. The C# generator escapes one that is a keyword when it writes it.
 
@@ -170,6 +171,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
 | `OAHU044` | A value's type has at most 8 lists, one inside another. |
 | `OAHU046` | Generated C# can name each record, union and enum a contract uses: its name under `global::` or under one extern alias of the project's references binds to it, where the generated file declares the aliases. |
+| `OAHU047` | Oahu's generator reads every part of a partial record or union a contract uses: no part that another source generator writes, outside its post-initialization output, gives the type a field or `IOahuKeyed` that the exporter was written without. |
 
 ### Rules that only source shows
 
@@ -188,6 +190,7 @@ What is listed here is reported where the type's own project has a contract that
 | `OAHU027` | What a case passes to its union's constructor; that a case's parameter has the name of a property of its union that is private, or internal without that access; and a constructor of a union with an `[OverloadResolutionPriority]` that is private, or internal without that access. |
 | `OAHU028` | That a record declares the `Deconstruct` the compiler would have written. A compiled assembly then shows no fields, so the record is still refused, as a record with no parameter list whose properties are all its own: `OAHU002`, `OAHU025` and `OAHU028`. Also a private `Deconstruct` that the record marks `[CompilerGenerated]`. |
 | `OAHU031` | In which declaration of a partial union a case is, and that a case has more than one part. |
+| `OAHU047` | That a record or union is partial, and which of its parts another source generator wrote. |
 
 ## Diagnostics
 
