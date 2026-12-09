@@ -47,12 +47,14 @@ public sealed class ScreenOwnershipTests
         Assert.Same(provider, screen.Handle);
         exporter.Subscribe(0);
         exporter.Run(1, []);
+        Assert.False(exporter.Pending.Task.IsCompleted);
 
         screen.Dispose();
         screen.Dispose();
 
         Assert.Throws<ObjectDisposedException>(() => screen.Handle);
         Assert.Equal(0, exporter.SubscribedCount);
+        Assert.True(exporter.Pending.Task.IsCanceled);
         List<Exception> expected = [];
         if (nativeFails) expected.Add(native);
         if (cancelFails) expected.Add(cancel);
@@ -132,6 +134,25 @@ public sealed class ScreenOwnershipTests
         exporter.Action = host.Dispatcher.RunPosted;
         exporter.Run(0, []);
         Assert.Equal(0, count);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, count);
+    }
+
+    [Fact]
+    public void Shutdown_can_finish_an_accepted_close_if_the_dispatcher_has_stopped_pumping()
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var count = 0;
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => count++);
+        exporter.Action = screen.Dispose;
+        exporter.Run(0, []);
+        Assert.True(host.Dispatcher.PostedCount > 0);
+
+        host.Loop.Dispose();
+        screen.Dispose();
+        Assert.Equal(1, count);
 
         host.Dispatcher.RunPosted();
         Assert.Equal(1, count);
@@ -228,6 +249,7 @@ public sealed class ScreenOwnershipTests
     {
         public Action Action { get; set; } = () => { };
         public Action UnsubscribeAction { get; set; } = () => { };
+        public TaskCompletionSource Pending { get; } = new();
         public Action CancelAction { get; set; } = () => { };
         protected override IDisposable OpenStream(int stream) => new Cleanup(UnsubscribeAction);
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)
@@ -237,8 +259,12 @@ public sealed class ScreenOwnershipTests
             else
                 CallTask(argument, token =>
                 {
-                    token.Register(CancelAction);
-                    return Task.CompletedTask;
+                    token.Register(() =>
+                    {
+                        Pending.SetCanceled(token);
+                        CancelAction();
+                    });
+                    return Pending.Task;
                 });
         }
     }
