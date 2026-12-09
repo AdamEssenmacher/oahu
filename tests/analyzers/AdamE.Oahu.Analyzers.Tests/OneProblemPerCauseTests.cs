@@ -794,6 +794,27 @@ public sealed class OneProblemPerCauseTests
             Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A referenced union's nested record that derives from a record of an assembly the project does not reference cannot
+    // derive from the union, which is the referenced assembly's own: it is no case, and is not taken for one. With no
+    // case, the union has none; with one that holds the union, the union never ends.
+    [Theory]
+    [InlineData(true, "", "OAHU030 Shape")]
+    [InlineData(false, "", "OAHU030 Shape")]
+    [InlineData(true, "public sealed record Loop(int N, Shape Inner) : Shape(N); ", "OAHU034 Shape")]
+    [InlineData(false, "public sealed record Loop(int N, Shape Inner) : Shape(N); ", "OAHU034 Shape")]
+    public async Task A_referenced_union_s_nested_record_whose_base_is_another_assembly_s_is_no_case(bool compiled, string @case, string diagnostic)
+    {
+        var types = "public abstract record Shape(int N) { " + @case + "public sealed record Helper(int N) : DetailRecord(N); }";
+        var holder = compiled
+            ? Library("Holder", types, Library("Detail", DetailTypes))
+            : Project("Holder", types, Project("Detail", DetailTypes));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }", holder);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([diagnostic], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // A constructor the project declares is not read: a type its parameter names that cannot be found is the compiler's
     // error there, and the call generated code makes binds as if the constructor were not there. The exporter the
     // generator writes is found once it is written, at any arity and whichever way it is named, so the build has no
