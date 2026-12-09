@@ -62,6 +62,24 @@ public sealed class TeardownTests
 
     private static readonly int[] s_streams = [Title, Body, Draft, Lines, Notices, Summary, Extras];
 
+    [Fact]
+    public void A_generated_exporter_delivers_an_edit_without_reading_the_editable_back_by_default()
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        exporter.Connect(screen.Sink);
+        exporter.Subscribe(Draft);
+        var reads = screen.ViewModel.DraftSource.Reads;
+
+        exporter.Run(EditDraft, Bytes("edited"));
+
+        Assert.Equal([Bytes("no draft"), Bytes("edited")], screen.Sink.Of(Draft));
+        Assert.Equal(reads, screen.ViewModel.DraftSource.Reads);
+        exporter.Dispose();
+        loop.Finish();
+    }
+
     [Theory]
     [InlineData("the screen is disposed, and nothing is kept")]
     [InlineData("the screen is disposed, and its exporter is kept")]
@@ -434,7 +452,13 @@ public sealed class TeardownTests
         /// <summary>Each observer it was given, for as long as something else holds it.</summary>
         public List<WeakReference> Seen { get; } = [];
 
-        public TeardownPage Current { get; private set; } = new("no draft");
+        public int Reads { get; private set; }
+
+        public TeardownPage Current
+        {
+            get { Reads++; return field; }
+            private set;
+        } = new("no draft");
 
         public void Edit(TeardownPage value)
         {
