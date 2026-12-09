@@ -1076,24 +1076,16 @@ public sealed class OahuTestLoopTests
         var gate = typeof(OahuTestLoop).GetField("_gate", instance)!.GetValue(test)!;
         var host = typeof(OahuTestLoop).GetField("_host", instance)!.GetValue(test)!;
         var owner = host.GetType().GetField("_owner", instance)!;
-        var disposing = false;
-        var other = new Thread(() =>
-        {
-            Volatile.Write(ref disposing, true);
-            test.Dispose();
-        });
+        var other = new Thread(test.Dispose);
+        using var inItsEnd = SetBeforeTheLock(test, other);
         Exception? runPosted;
         Monitor.Enter(gate);
         try
         {
-            // Once the other thread has begun its dispose and waits, it waits for the lock: from the flag to the lock,
-            // its dispose checks the thread and reads whether the test loop has ended, and its end's first step takes
-            // the lock, with no other lock or wait on the way. It is in its end, since this thread has not ended the
-            // test loop yet.
+            // The other thread has found the test loop not ended, since this thread has not ended it yet, and is in its
+            // end, at the lock this thread holds or on its way there.
             other.Start();
-            Assert.True(SpinWait.SpinUntil(
-                () => Volatile.Read(ref disposing) && (other.ThreadState & ThreadState.WaitSleepJoin) != 0,
-                5000));
+            Assert.True(inItsEnd.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
             test.Dispose();
             runPosted = Record.Exception(test.RunPosted);
 
@@ -1128,16 +1120,14 @@ public sealed class OahuTestLoopTests
         var gate = typeof(OahuTestLoop)
             .GetField("_gate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .GetValue(test)!;
-        var owner = Thread.CurrentThread;
         using var holding = new ManualResetEventSlim();
+        using var atTheLock = SetBeforeTheLock(test, Thread.CurrentThread);
         var finishing = false;
         var waited = false;
 
-        // The other thread holds the test loop's queue lock, and once Finish has begun on the test's thread and waits
-        // for that lock, ends the test loop: its close comes after whatever Finish did before the lock, and before
-        // what Finish does under it. Finish checks the thread and whether a run is under way, then takes the lock,
-        // with no other lock or wait on the way, so the test's thread waiting there waits for the lock. The lock is
-        // the one Monitor, so the other thread's Dispose takes it again.
+        // The other thread holds the test loop's queue lock, and once Finish on the test's thread has got as far as
+        // that lock, ends the test loop: its close comes after whatever Finish did before the lock, and before what
+        // Finish does under it. The lock is the one Monitor, so the other thread's Dispose takes it again.
         var other = new Thread(() =>
         {
             Monitor.Enter(gate);
@@ -1145,7 +1135,7 @@ public sealed class OahuTestLoopTests
             {
                 holding.Set();
                 SpinWait.SpinUntil(() => Volatile.Read(ref finishing));
-                waited = SpinWait.SpinUntil(() => (owner.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000);
+                waited = atTheLock.Wait(TimeSpan.FromSeconds(5));
                 test.Dispose();
             }
             finally
@@ -1507,6 +1497,22 @@ public sealed class OahuTestLoopTests
                 (finished is OahuFaultException fault && test.Loop.IsFirstFaultDiagnostic(fault)),
             $"{when}, Finish threw {finished?.GetType().Name ?? "nothing"}.");
 
+    // Sets the test loop's step before its queue lock, which an end and Finish run on their own thread, to signal when
+    // the thread given gets there.
+    private static ManualResetEventSlim SetBeforeTheLock(OahuTestLoop test, Thread thread)
+    {
+        var there = new ManualResetEventSlim();
+        Action beforeTheLock = () =>
+        {
+            if (ReferenceEquals(Thread.CurrentThread, thread))
+                there.Set();
+        };
+        typeof(OahuTestLoop)
+            .GetProperty("BeforeTheLock", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(test, beforeTheLock);
+        return there;
+    }
+
     // Counts what the loop hands its fault sink, and hands it on. Put in place of the loop's own sink, the test loop.
     private sealed class CountingFaultSink : IOahuFaultSink
     {
@@ -1577,6 +1583,47 @@ public sealed class OahuTestLoopTests
         Assert.Null(test.Loop.GetFirstFault());
     }
 
+    // Once another test loop is made on the thread, the thread has a loop again. A source bound to the ended loop
+    // stays bound to it, and a source not bound yet binds to the new one.
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void After_the_end_a_source_not_bound_yet_binds_to_the_threads_next_test_loop_and_a_bound_one_stays(string end)
+    {
+        var test = new OahuTestLoop();
+        var bound = new StateSource<int>(1);
+        var toldBefore = new Observer<int>();
+        bound.Subscribe(toldBefore);
+        var state = new StateSource<int>(5);
+        var events = new EventSource<int>();
+        if (end == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+
+        using var next = new OahuTestLoop();
+        var toldState = new Observer<int>();
+        var toldEvents = new Observer<int>();
+        state.Subscribe(toldState);
+        events.Subscribe(toldEvents);
+        state.Set(7);
+        events.Publish(3);
+        next.RunPosted();
+
+        // Bound to the ended loop: a change delivers nothing, and a subscription replays.
+        bound.Set(2);
+        var replayed = new Observer<int>();
+        bound.Subscribe(replayed);
+
+        Assert.Equal([5, 7], toldState.Values);
+        Assert.Equal([3], toldEvents.Values);
+        Assert.Equal([1], toldBefore.Values);
+        Assert.Equal([2], replayed.Values);
+        Assert.Null(test.Loop.GetFirstFault());
+        Assert.Null(next.Loop.GetFirstFault());
+        next.Finish();
+    }
+
     [Theory]
     [InlineData("Finish")]
     [InlineData("Dispose")]
@@ -1635,9 +1682,7 @@ public sealed class OahuTestLoopTests
     }
 
     // A dispose inside running work throws whatever another thread's end has done by then. While that end is under way,
-    // it waits for the test loop's queue lock, which the running work holds: from the flag to the lock, the other
-    // thread's dispose checks the thread and reads whether the test loop has ended, and its end's first step takes the
-    // lock, with no other lock or wait on the way.
+    // it is held at the test loop's queue lock, which the running work holds.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -1647,12 +1692,8 @@ public sealed class OahuTestLoopTests
             System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
         var test = new OahuTestLoop();
         var gate = typeof(OahuTestLoop).GetField("_gate", instance)!.GetValue(test)!;
-        var disposing = false;
-        var other = new Thread(() =>
-        {
-            Volatile.Write(ref disposing, true);
-            test.Dispose();
-        });
+        var other = new Thread(test.Dispose);
+        using var inItsEnd = SetBeforeTheLock(test, other);
         Exception? inside = null;
 
         var run = Record.Exception(() => test.Run(() =>
@@ -1669,9 +1710,7 @@ public sealed class OahuTestLoopTests
             try
             {
                 other.Start();
-                Assert.True(SpinWait.SpinUntil(
-                    () => Volatile.Read(ref disposing) && (other.ThreadState & ThreadState.WaitSleepJoin) != 0,
-                    5000));
+                Assert.True(inItsEnd.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
                 inside = Record.Exception(test.Dispose);
             }
             finally

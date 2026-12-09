@@ -805,9 +805,11 @@ public sealed class OahuLoop : IDisposable
         // setting the bit for one that turns out to be reported already changes nothing.
         Interlocked.CompareExchange(ref _firstCause, fault, null);
         Interlocked.Or(ref _state, Faulted);
-        // Once an instance is in the table, raising it again, on any thread, skips the report: the raise that added it
-        // reports it. A raise that returns early may do so while that report is still in the sink on another thread,
-        // as when the app's code rethrows the first fault's cause while a worker reports it.
+        // Once an instance is in the table, raising it again, on any thread, skips the report: the fault is accounted
+        // for already. An instance this method adds, it reports. One that ThrowReported adds is the copy it throws to
+        // the caller, and the fault that copy stands for was reported as ThrowReported raised it. A raise that returns
+        // early may do so while that report is still in the sink on another thread, as when the app's code rethrows
+        // the first fault's cause while a worker reports it.
         if (!_reported.TryAdd(fault, s_reportedMark))
             return;
 

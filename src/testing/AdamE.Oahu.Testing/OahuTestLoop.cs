@@ -42,6 +42,11 @@ public sealed class OahuTestLoop : IDisposable
 
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
+    // Run by an end and by Finish on the thread that calls them, at the last step before either takes the queue lock,
+    // when set. The tests of an end that overlaps another set it, by reflection and before they start another thread,
+    // to know for certain that a thread has got that far: a thread's state says only that it waits, not for what.
+    private Action? BeforeTheLock { get; set; }
+
     /// <summary>Makes the calling thread the UI thread of a test: creates its loop.</summary>
     /// <exception cref="InvalidOperationException">The calling thread already has a loop that is not disposed.</exception>
     public OahuTestLoop()
@@ -184,6 +189,7 @@ public sealed class OahuTestLoop : IDisposable
     {
         CheckThreadAndNotRunning(nameof(Finish));
         bool endBegun, left;
+        BeforeTheLock?.Invoke();
         lock (_gate)
         {
             // Decided and closed in one step: an end begun on another thread, whose close has emptied the queue,
@@ -422,6 +428,7 @@ public sealed class OahuTestLoop : IDisposable
     // loop's own Dispose ends it once.
     private void End()
     {
+        BeforeTheLock?.Invoke();
         Drop(Closed.ByEnd);
         _host.Detach();
         Loop.Dispose();
