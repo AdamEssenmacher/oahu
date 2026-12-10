@@ -1192,6 +1192,21 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
+    public async Task An_unseen_terminating_case_leaves_the_existing_generation_error()
+    {
+        const string Shape = "namespace App; public abstract record Shape(int N) { " +
+            "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : RootAlias(N); }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        var early = await Run([Contract(), Shape, RootAlias]);
+
+        Assert.Empty(late.Exporter);
+        Assert.Contains("OAHU900", late.Generator);
+        Assert.DoesNotContain(ContractRules.UnseenCase, late.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.NotEmpty(early.Exporter);
+        Assert.Empty(early.Analyzer);
+    }
+
+    [Fact]
     public async Task A_nested_helper_with_a_generated_generic_base_keeps_the_same_exporter()
     {
         const string Shape = "namespace App; public abstract record Shape(int N) { public sealed record End(int N) : Shape(N); " +
