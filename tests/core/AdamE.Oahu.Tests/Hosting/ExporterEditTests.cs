@@ -19,6 +19,7 @@ public sealed class ExporterEditTests
     private const int Names = 6;
     private const int Unset = 7;
     private const int Rows = 8;
+    private const int Mixed = 9;
     private const int NegativeCustom = -9;
     private const int NegativePlain = -8;
     private const int NegativeNames = -7;
@@ -38,6 +39,9 @@ public sealed class ExporterEditTests
     private const int EditNegativeUnset = 11;
     private const int EditCustomAsRows = 12;
     private const int EditCustomWithoutReader = 13;
+
+    private const int EditMixedInt = 14;
+    private const int EditMixedString = 15;
 
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
@@ -1336,6 +1340,37 @@ public sealed class ExporterEditTests
         Assert.Empty(host.Failures.Failures);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_edit_cannot_hide_an_earlier_value_type_when_the_stream_is_subscribed_at_settlement(bool subscribed)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream != Title)
+                return;
+
+            screen.Exporter.Run(EditMixedInt, IntBytes(5));
+            screen.Exporter.Subscribe(Mixed);
+            screen.Exporter.Run(EditMixedString, StringBytes(""));
+            screen.Exporter.Run(EditMixedString, StringBytes(""));
+            if (!subscribed)
+                screen.Exporter.Unsubscribe(Mixed);
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.Equal(5, ((IOahuState<int>)screen.ViewModel.Mixed).Current);
+        Assert.Equal(2, screen.ViewModel.Mixed.Edits);
+        if (subscribed)
+            Assert.Contains("Edits of stream 9 used different value types", Assert.Single(host.Sink.Faults).Message);
+        else
+            Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
     [Fact]
     public void An_edit_whose_editable_is_null_is_a_fault_that_names_the_stream()
     {
@@ -1580,7 +1615,7 @@ public sealed class ExporterEditTests
     }
 
     /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
-    private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
+    private class CustomEditable<T>(T initial) : IOahuEditable<T>
     {
         private readonly List<IObserver<T>> _observers = [];
         private T _current = initial;
@@ -1665,6 +1700,18 @@ public sealed class ExporterEditTests
         }
     }
 
+    // A hand-written exporter can pass the same object as two different editable interfaces.
+    private sealed class MixedEditable() : CustomEditable<string>(""), IOahuEditable<int>
+    {
+        private readonly CustomEditable<int> _numbers = new(0);
+
+        int IOahuState<int>.Current => _numbers.Current;
+
+        void IOahuEditable<int>.Edit(int value) => _numbers.Edit(value);
+
+        IDisposable IObservable<int>.Subscribe(IObserver<int> observer) => _numbers.Subscribe(observer);
+    }
+
     // A value whose comparison runs what the test gives it.
     private sealed class Touchy(int number, Action? comparing) : IEquatable<Touchy>
     {
@@ -1726,6 +1773,8 @@ public sealed class ExporterEditTests
 
         public StateSource<int> Plain { get; } = new(0);
 
+        public MixedEditable Mixed { get; } = new();
+
         public CustomEditable<string> Names { get; } = new("");
 
         public KeyedListSource<KeyedListSourceTests.Row> Rows { get; } = new();
@@ -1778,6 +1827,7 @@ public sealed class ExporterEditTests
             NegativeCustom => Forward(stream, viewModel.Custom, static (writer, value) => writer.WriteInt(value)),
             NegativePlain => Forward(stream, viewModel.Plain, static (writer, value) => writer.WriteInt(value)),
             Fresh => Forward(stream, viewModel.Fresh, static (writer, value) => writer.WriteInt(value)),
+            Mixed => Forward<string>(stream, viewModel.Mixed, static (writer, value) => writer.WriteString(value)),
             Rows => ForwardList(stream, viewModel.Rows, static (writer, row) => writer.WriteString(row.Text)),
 
             // The editable of strings, forwarded as a state of objects.
@@ -1829,6 +1879,12 @@ public sealed class ExporterEditTests
                 case EditNegativeNames:
                     CallEdit(
                         argument, static (ref OahuReader reader) => reader.ReadString(), NegativeNames, viewModel.Names);
+                    break;
+                case EditMixedInt:
+                    CallEdit<int>(argument, static (ref OahuReader reader) => reader.ReadInt(), Mixed, viewModel.Mixed);
+                    break;
+                case EditMixedString:
+                    CallEdit<string>(argument, static (ref OahuReader reader) => reader.ReadString(), Mixed, viewModel.Mixed);
                     break;
                 case EditUnset:
                     CallEdit(argument, static (ref OahuReader reader) => reader.ReadInt(), Unset, viewModel.Unset!);
