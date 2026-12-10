@@ -79,7 +79,8 @@ public sealed class SourceWithErrorsTests
         foreach (var contract in contracts)
         {
             var (model, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
-            Assert.Equal(model is null, problems.Length > 0);
+            // A problem leaves no model. So does what the compiler could not read, which is the compiler's to report.
+            Assert.True(problems.IsEmpty || model is null);
             PlacementTests.AssertEachOnce(problems);
 
             // The way from each problem to the contract is found when a problem is placed, so it is walked here: it
