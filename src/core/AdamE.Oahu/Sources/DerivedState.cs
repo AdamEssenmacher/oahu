@@ -336,15 +336,13 @@ internal sealed class DerivedState<T>
 
     // Queued inside the input's change, so that this state's delivery sits behind the input's and ahead of anything
     // changed or published after it. Nothing is computed until the delivery runs.
-    void IOahuStateWatcher.QueueDelivery()
+    IOahuLoopEntry? IOahuStateWatcher.TakeDelivery()
     {
-        // Once per change since the last delivery. A loop that takes no more work drops the entry, and stays that way,
-        // so the flag staying set is right.
-        if (!_queued && _observers.Live > 0)
-        {
-            _queued = true;
-            _loop!.Enqueue(this);
-        }
+        if (_queued || _observers.Live == 0)
+            return null;
+
+        _queued = true;
+        return this;
     }
 
     // A state that cannot be watched delivered. Its replay, as this state starts watching it, queues nothing: no
@@ -365,7 +363,7 @@ internal sealed class DerivedState<T>
             loop.CheckThread(DeliveredOffThreadMessage);
         }
 
-        StateWatch.Changed(_self ??= [this]);
+        loop.Enqueue(null, _self ??= [this]);
     }
 
     /// <summary>Computes the value once and delivers it to each observer that last received a different one.</summary>
