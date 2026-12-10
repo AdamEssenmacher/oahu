@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -91,6 +92,62 @@ public abstract class OahuExporter : IDisposable
 
     private readonly record struct PendingEdit(object? CommonSource, Type? CommonValueType, Action<OahuExporter, int, PendingEdit> Check);
 
+    /// <summary>Creates the exporter registered for the selected contract on the calling thread's loop.</summary>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The instance whose streams and members the exporter exposes.</param>
+    /// <returns>A fresh exporter owned by the caller.</returns>
+    /// <exception cref="ArgumentNullException">The view model is null.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The contract has no registration or more than one, its registrations cannot be read, its registration creates
+    /// no exporter, or the calling thread has no loop.
+    /// </exception>
+    public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        var factory = Registration<TContract>.Read() switch
+        {
+            [var only] => only,
+            [] => throw new InvalidOperationException($"No exporter is registered for contract '{typeof(TContract)}'."),
+            var several => throw new InvalidOperationException(
+                $"{several.Length} exporters are registered for contract '{typeof(TContract)}': " +
+                string.Join(", ", several.Select(registration => $"'{registration.GetType()}'")) + "."),
+        };
+        return factory.CreateExporter(viewModel) ?? throw new InvalidOperationException(
+            $"Exporter registration '{factory.GetType()}' for contract '{typeof(TContract)}' created no exporter.");
+    }
+
+    // Every registration is read, so that more than one is reported on each call. They are in the order of their
+    // type's full name. They are read on the first call rather than in the type's initialization, and kept only once
+    // read: a registration that cannot be read, such as one whose constructor throws, is reported naming the contract,
+    // on each call, rather than failing the type's initialization, which would stay failed.
+    private static class Registration<TContract> where TContract : class
+    {
+        private static OahuExporterRegistrationAttribute<TContract>[]? s_factories;
+
+        internal static OahuExporterRegistrationAttribute<TContract>[] Read()
+        {
+            if (Volatile.Read(ref s_factories) is { } factories)
+                return factories;
+
+            try
+            {
+                factories =
+                [
+                    .. typeof(TContract).Assembly.GetCustomAttributes<OahuExporterRegistrationAttribute<TContract>>()
+                        .OrderBy(registration => registration.GetType().FullName, StringComparer.Ordinal),
+                ];
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException(
+                    $"The exporter registrations for contract '{typeof(TContract)}' could not be read.", exception);
+            }
+
+            Volatile.Write(ref s_factories, factories);
+            return factories;
+        }
+    }
+
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>
     /// The name is checked first, so a name that is not one is reported as that on any thread. Any hash is taken.
@@ -132,6 +189,21 @@ public abstract class OahuExporter : IDisposable
     /// <summary>The hash of the contract this exporter is for.</summary>
     /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
     public ulong ContractHash { get; }
+
+    /// <summary>Reports a terminal fault detected by the native connection, on the calling thread.</summary>
+    /// <remarks>
+    /// The platform port calls this synchronously, including for a message received off the UI thread.
+    /// The loop captures the managed stack while the native caller is still delivering the message
+    /// and passes the diagnostic to the host's fatal sink. In an app the sink ends the process here.
+    /// </remarks>
+    /// <param name="message">The native connection's diagnostic, without application values.</param>
+    public void ReportFault(string message) => _loop.RaiseTraced(message ?? "The native screen reported a fault.");
+
+    /// <summary>Reports a terminal platform fault and preserves its original exception for the host's fatal sink.</summary>
+    /// <param name="message">The platform port's diagnostic, without application values.</param>
+    /// <param name="cause">The exception caught by the port.</param>
+    public void ReportFault(string message, Exception cause) =>
+        _loop.RaiseTraced(message ?? "The native screen reported a fault.", cause);
 
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;

@@ -636,6 +636,37 @@ public sealed class ExporterTests
     }
 
     [Fact]
+    public void A_native_fault_reaches_the_loop_on_its_reporting_thread()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var worker = new Thread(() => screen.Exporter.ReportFault("Stream 4 received a null buffer."));
+        worker.Start();
+        worker.Join();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("Stream 4 received a null buffer.", fault.Message);
+        Assert.Equal(worker.ManagedThreadId, host.Sink.ThreadOf(fault));
+        Assert.NotNull(host.Sink.TraceWhenReported(fault));
+        Assert.Same(fault, host.Loop.GetFirstFault()?.InnerException);
+    }
+
+    [Fact]
+    public void A_platform_fault_delivers_the_original_exception_to_the_host()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var cause = new InvalidOperationException("Buffer access failed.");
+
+        screen.Exporter.ReportFault("The platform port failed.", cause);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("The platform port failed.", fault.Message);
+        Assert.Same(cause, fault.InnerException);
+        Assert.NotNull(host.Sink.TraceWhenReported(fault));
+    }
+
+    [Fact]
     public void A_call_on_another_thread_is_a_fault_and_does_nothing()
     {
         using var host = new LoopHarness();

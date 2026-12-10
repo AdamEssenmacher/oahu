@@ -38,6 +38,29 @@ jobs:
         working-directory: src/android
         run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
 
+  android:
+    name: Build the Android JNI smoke APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SMOKE_PROJECT: tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Install the Android workload and SDK dependencies
+        run: |
+          dotnet workload restore "$SMOKE_PROJECT"
+          dotnet build "$SMOKE_PROJECT" -t:InstallAndroidDependencies -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AcceptAndroidSdkLicenses=true -p:AndroidInstallJavaDependencies=false
+
+      - name: Build the ARM64 smoke APK
+        run: JAVA_HOME="$JAVA_HOME_21_X64" dotnet build "$SMOKE_PROJECT" -p:JavaSdkDirectory="$JAVA_HOME_21_X64" -c Debug -p:RuntimeIdentifier=android-arm64
+
   build:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
