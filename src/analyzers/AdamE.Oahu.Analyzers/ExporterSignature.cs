@@ -36,8 +36,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     internal IEnumerable<Change> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        string inputs, CancellationToken cancellationToken)
+        string inputs, bool sameSignature, CancellationToken cancellationToken)
     {
+        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        var conversions = WriterConversions.Find(compilation, codecs, types, cancellationToken);
+        if (sameSignature && conversions.Count == 0)
+            yield break;
+
         var (withoutAliases, alias, unaliasedValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
         var previousValues = withoutAliases == compilation ? values : unaliasedValues;
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
@@ -110,7 +115,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             if (withoutAliases == compilation)
                 continue;
 
-            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields))
+            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields, use.Type))
                 yield return problem;
 
             if (type.Cases.IsEmpty)
@@ -122,13 +127,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             {
                 if (cases.TryGetValue(each.Name, out var oldCase))
                 {
-                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields))
+                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields, use.Type))
                         yield return problem;
                 }
             }
         }
 
-        IEnumerable<Change> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
+        IEnumerable<Change> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields, INamedTypeSymbol writerType)
         {
             if (oldFields.IsEmpty || fields.IsEmpty ||
                 withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
@@ -144,17 +149,37 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 if (!previous.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                     continue;
 
-                if (ChangedValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", use) is { } problem)
+                if (ChangedValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", use, writerType) is { } problem)
                     yield return problem;
             }
         }
 
-        Change? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel? old, ValueTypeModel? now, string name, ISymbol use)
+        Change? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel? old, ValueTypeModel? now, string name, ISymbol use, INamedTypeSymbol? writerType = null)
         {
             if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                 ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
-                SameBinding(previousType, currentType) || Difference(old, before, now, built, cancellationToken) is not { } difference)
+                SameBinding(previousType, currentType))
                 return null;
+
+            if (sameSignature || Difference(old, before, now, built, cancellationToken) is not { } difference)
+            {
+                if (writerType is null || old != now || now?.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
+                    !SymbolEqualityComparer.Default.Equals(writerType, WriterConversions.WriterTarget(codecs, writerType.Name)))
+                    return null;
+
+                // Ordinary output can hide the original type even after its alias is removed.
+                if (!SameBinding(WriterConversions.Underlying(previousType), target))
+                {
+                    var (generatorInputs, _) = InputsFor(inputs);
+                    if (Rebind(generatorInputs, current) is not IParameterSymbol input || !SameBinding(WriterConversions.Underlying(input.Type), target))
+                        return null;
+                }
+
+                return new Change(new ModelProblem(ContractRules.ConvertedField, current,
+                    $"The writer for {name} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
+                    $"The wire definitions match. The conversion can change the value or throw. If another generator supplies {alias}, " +
+                    "use project source or post-initialization output so Oahu sees the same aliases.", [use]));
+            }
 
             // Use current edits to the generator's inputs. Removing only the alias can leave an ordinary
             // generated part on the original record, giving it the same fields or row identity as the new one.
@@ -176,14 +201,16 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = InputsFor(inputs);
-            if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
-                inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
+            if (inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+                Rebind(generatorInputs, parameter) is not { } input)
                 return null;
 
-            var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
-            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is { } input
-                ? ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken) : null;
+            return ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken);
         }
+
+        ISymbol? Rebind(Compilation generatorInputs, ISymbol symbol) =>
+            symbol.DeclaringSyntaxReferences.FirstOrDefault() is { } declaration && generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree)
+                ? generatorInputs.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) : null;
     }
 
     /// <summary>
