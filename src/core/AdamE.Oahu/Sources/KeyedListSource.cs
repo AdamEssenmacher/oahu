@@ -361,8 +361,9 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOah
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        // Ownership first: a source bound on another thread must fault the screen's loop, not its own.
         stream?.CheckLoop(loop);
+        loop.CheckThread(SubscribedOffThreadMessage);
 
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The
         // operations pending for the others are in the rows it receives now.

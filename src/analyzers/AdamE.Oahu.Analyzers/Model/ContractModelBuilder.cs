@@ -175,6 +175,26 @@ internal sealed partial class ContractModelBuilder
             : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
     }
 
+    // Read just the field being rebound. Other generated declarations may depend on a removed global alias, so
+    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
+    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
+        INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
+    {
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        if (builder.Value(field.Type, field, unitAllowed: false) is not { } type ||
+            builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
+            return null;
+
+        var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+        foreach (var definition in builder._types.Values)
+        {
+            if (definition is null || definitions.ContainsKey(definition.Name))
+                return null;
+            definitions.Add(definition.Name, definition);
+        }
+        return (type, definitions);
+    }
+
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
     // A rule reads only what the rules beneath it accept. What one of them refuses is unknown to every rule that reads
     // it, and those report nothing that depends on it; every other rule still reads the rest of that declaration. A

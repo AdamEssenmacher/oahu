@@ -1,0 +1,100 @@
+package com.adamessenmacher.oahu.runtime
+
+import com.google.gson.JsonParser
+import java.nio.ByteBuffer
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private typealias FourLists<T> = List<List<List<List<T>>>>
+
+class RecursiveReaderTest {
+    private class Node(val number: Int, val children: FourLists<FourLists<Node>>)
+
+    private inline fun <T> OahuReader.readFourLists(read: (OahuReader) -> T): FourLists<T> =
+        readList { it.readList { it.readList { it.readList(read) } } }
+
+    private val readNode = DeepRecursiveFunction<OahuReader, Node> { reader ->
+        reader.nested {
+            Node(reader.readInt(), reader.readFourLists { it.readFourLists { child -> callRecursive(child) } })
+        }
+    }
+
+    // The last record has an empty outer list. Each earlier record has one child.
+    private fun chain(levels: Int): ByteArray = OahuWriter.encode { writer ->
+        for (number in 1..levels) {
+            writer.writeInt(number)
+            if (number == levels) writer.writeCount(0) else repeat(8) { writer.writeCount(1) }
+        }
+    }
+
+    private fun <T> FourLists<T>.onlyItem(): T = single().single().single().single()
+
+    private fun <T> decodeOnSmallStack(message: ByteArray, stackKiB: Long, decode: (OahuReader) -> T): T {
+        val read = FutureTask {
+            val reader = OahuReader(ByteBuffer.wrap(message))
+            decode(reader).also { reader.expectEnd() }
+        }
+        Thread(null, read, "Kotlin decoder conformance", stackKiB * 1024).apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            return read.get(10, TimeUnit.SECONDS)
+        } finally {
+            read.cancel(true)
+        }
+    }
+
+    // The reader inlines these callbacks, so even plain recursion here takes one frame per record
+    // and fits on any thread. This test checks that callRecursive works inside the callbacks.
+    // The VectorCodec test below is the one that checks the stack budget.
+    @Test
+    fun readsTheWholeValueAtTheRecordNestingLimit() {
+        val reader = OahuReader(ByteBuffer.wrap(chain(64)))
+        var node = readNode(reader)
+        reader.expectEnd()
+        for (number in 1 until 64) {
+            assertEquals(number, node.number)
+            node = node.children.onlyItem().onlyItem()
+        }
+        assertEquals(64, node.number)
+        assertTrue(node.children.isEmpty())
+    }
+
+    @Test
+    fun vectorCodecReadsTheWholeValueAtTheRecordNestingLimit() {
+        val childrenType = "list<".repeat(8) + "Node" + ">".repeat(8)
+        val types = JsonParser.parseString(
+            """[{"name": "Node", "record": [
+                {"name": "number", "type": "int"},
+                {"name": "children", "type": "$childrenType"}
+            ]}]"""
+        ).asJsonArray
+        val codec = VectorCodec(types)
+        // Plain VectorCodec recursion can fit on a requested 512 KiB stack on JDK 21.
+        var node = decodeOnSmallStack(chain(64), stackKiB = 256) { codec.read(it, "Node") }.asJsonObject
+        for (number in 1 until 64) {
+            assertEquals(number, node["number"].asInt)
+            var child = node["children"]
+            repeat(8) { child = child.asJsonArray.single() }
+            node = child.asJsonObject
+        }
+        assertEquals(64, node["number"].asInt)
+        assertTrue(node["children"].asJsonArray.isEmpty)
+    }
+
+    @Test
+    fun rejectsTheNextRecordBeforeReadingItsFields() {
+        val message = chain(65)
+        val reader = OahuReader(ByteBuffer.wrap(message))
+        val failure = assertThrows(OahuFormatException::class.java) { readNode(reader) }
+        val lastRecordSize = OahuWriter.encode { it.writeInt(65); it.writeCount(0) }.size
+        assertEquals("too-deep", failure.reason)
+        assertEquals(message.size - lastRecordSize, failure.offset)
+        assertEquals(lastRecordSize, reader.remaining)
+    }
+}

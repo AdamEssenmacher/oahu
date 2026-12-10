@@ -25,7 +25,7 @@ public interface IOahuFailureSink
     /// The loop calls it on its own thread, the UI thread, once for each failure: inside the call from the native side
     /// when the method or the edit threw, or the method's <see cref="Task"/> had already ended when it returned, and
     /// otherwise in a later pass of the run loop, after the <see cref="Task"/> has ended. For a callback on the screen's token, it is
-    /// inside <see cref="OahuExporter.Dispose()"/> for an exporter disposed directly. When an
+    /// inside <see cref="OahuExporter.Dispose()"/> for a standalone exporter. When an
     /// <see cref="OahuScreen{TScreen}"/> owns teardown, its cleanup failures arrive in one
     /// <see cref="AggregateException"/> after all cleanup steps have been attempted.
     /// </para>
