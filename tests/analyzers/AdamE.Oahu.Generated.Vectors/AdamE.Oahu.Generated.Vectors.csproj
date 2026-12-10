@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <!-- The contract model's vectors, built as an assembly of their own, as an app that has them all would be: the
          generator runs in this project's build and writes an exporter for each, which the tests of generated code
          construct. An assembly's contracts and the types they use are one generated module, where a name is one thing,

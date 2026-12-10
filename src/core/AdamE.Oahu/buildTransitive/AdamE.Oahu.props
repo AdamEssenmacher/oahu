@@ -1,0 +1,11 @@
+<Project>
+    <!-- OAHU047 uses this marker to find a declaration the project compiled, including linked source files. -->
+    <ItemDefinitionGroup>
+        <Compile>
+            <OahuProjectSource>true</OahuProjectSource>
+        </Compile>
+    </ItemDefinitionGroup>
+    <ItemGroup>
+        <CompilerVisibleItemMetadata Include="Compile" MetadataName="OahuProjectSource" />
+    </ItemGroup>
+</Project>
