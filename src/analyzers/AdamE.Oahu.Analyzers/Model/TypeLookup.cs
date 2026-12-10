@@ -27,7 +27,7 @@ internal sealed class TypeLookup(Compilation compilation, CancellationToken canc
 
     // A static import brings in nested types declared directly by its target. A written qualifier
     // or a member found in an enclosing type takes precedence over that import.
-    internal TypeSyntax? UsingTarget(SimpleNameSyntax name, SemanticModel model, INamedTypeSymbol? enclosing)
+    private TypeSyntax? UsingTarget(SimpleNameSyntax name, SemanticModel model, INamedTypeSymbol? enclosing)
     {
         if (model.GetAliasInfo(name, cancellationToken)?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
             is UsingDirectiveSyntax alias)

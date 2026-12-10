@@ -423,7 +423,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         // Compile items were inputs to the generator, even those marked false for diagnostic placement.
         // An editor can add a project file and analyze it before regenerating the exporter.
         var classesWithoutBase = NamesIn(ExporterEmitter.ClassesWithoutBase);
-        var candidates = types.Where(use => use.Type.ContainingType is not null && (classesWithoutBase.Count > 0 || CouldBeGenerated(use.Type))).ToArray();
+        var candidates = types.Where(use => classesWithoutBase.Count > 0 || CouldBeGeneratedNested(use.Type)).ToArray();
         if (candidates.Length == 0)
             yield break;
 
@@ -467,13 +467,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        var bases = GeneratedBases(candidates.Where(use => changed.ContainsKey(use.Type.Name)), classesWithoutBase, compilation, options, cancellationToken);
         foreach (var use in candidates)
         {
             if (!changed.TryGetValue(use.Type.Name, out var at))
                 continue;
 
-            var inherited = GeneratedBase(use, classesWithoutBase, compilation, options, cancellationToken);
-            if (inherited is null && !CouldBeGenerated(use.Type))
+            if (!bases.TryGetValue(use.Type.Name, out var inherited) && !CouldBeGeneratedNested(use.Type))
                 continue;
 
             var codecType = rebound[use.Type.Name];
@@ -491,7 +491,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "post-initialization output so Oahu's generator sees it.", [at.Use]);
         }
 
-        bool CouldBeGenerated(INamedTypeSymbol type) => values.Declares(type) &&
+        bool CouldBeGeneratedNested(INamedTypeSymbol type) => type.ContainingType is not null && values.Declares(type) &&
             !type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _));
 
         HashSet<string> NamesIn(string constant) =>
@@ -499,115 +499,84 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal) : [];
     }
 
-    // Follow lookup at the field itself: an unqualified name can be inherited by an enclosing type,
-    // and a qualified name can be inherited by its qualifier. A base repeated in source was visible to Oahu.
-    // Only reached after the codec and wire definition at a use differ. The field and the base lists may be in different
-    // syntax trees, and each name is bound in its own tree.
-    private static INamedTypeSymbol? GeneratedBase(ContractModelBuilder.TypeUse use, HashSet<string> classesWithoutBase, Compilation compilation,
-        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    // For each changed wire use, let the compiler bind the field in the same project without the added base.
+    // This catches both a newly inherited name and a name that stops being inherited. Using directives,
+    // handwritten base lists and all other generated declarations still take part in lookup.
+    private static Dictionary<string, INamedTypeSymbol> GeneratedBases(IEnumerable<ContractModelBuilder.TypeUse> uses, HashSet<string> classesWithoutBase,
+        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        if (classesWithoutBase.Count == 0 || use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference ||
-            !compilation.ContainsSyntaxTree(reference.SyntaxTree) ||
-            reference.GetSyntax(cancellationToken) is not ParameterSyntax { Type: { } fieldType })
-            return null;
+        var found = new Dictionary<string, INamedTypeSymbol>(System.StringComparer.Ordinal);
+        if (classesWithoutBase.Count == 0)
+            return found;
 
-        var pending = new Queue<INamedTypeSymbol>();
-        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var lookup = new TypeLookup(compilation, cancellationToken);
-        foreach (var (name, semantic) in lookup.Names(fieldType, use.DirectUse.ContainingType))
+        var fields = new List<(INamedTypeSymbol Type, TypeSyntax Syntax)>();
+        foreach (var use in uses)
         {
-            if (name.Identifier.ValueText != use.Type.Name ||
-                !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
-                continue;
-
-            var enclosing = name.FirstAncestorOrSelf<UsingDirectiveSyntax>() is null ? use.DirectUse.ContainingType : null;
-            TraceName(name, enclosing, semantic);
+            if (use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is { } reference && compilation.ContainsSyntaxTree(reference.SyntaxTree) &&
+                reference.GetSyntax(cancellationToken) is ParameterSyntax { Type: { } field })
+                fields.Add((use.Type, field));
         }
 
-        // Each queued class supplied an inherited member along a lookup path. Its base may be
-        // generated directly, or the name in its own base list may depend on another such path.
-        while (pending.Count > 0)
+        var lookup = new TypeLookup(compilation, cancellationToken);
+        foreach (var name in classesWithoutBase)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var type = pending.Dequeue();
-            var hasBaseDeclaration = false;
-            var baseInSource = false;
-            foreach (var part in type.DeclaringSyntaxReferences)
+            if (found.Count == fields.Count)
+                break;
+            if (compilation.Assembly.GetTypeByMetadataName(name) is not { BaseType: { SpecialType: not SpecialType.System_Object } parent } derived)
+                continue;
+
+            var remove = new List<SyntaxNode>();
+            foreach (var part in derived.DeclaringSyntaxReferences)
             {
-                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
+                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { Types.Count: > 0 } list } ||
+                    !SymbolEqualityComparer.Default.Equals(parent, lookup.Model(part.SyntaxTree).GetTypeInfo(list.Types[0].Type, cancellationToken).Type))
                     continue;
-
-                var baseName = bases[0].Type;
-                var model = lookup.Model(part.SyntaxTree);
-                if (!SymbolEqualityComparer.Default.Equals(type.BaseType, model.GetTypeInfo(baseName, cancellationToken).Type))
-                    continue;
-
-                hasBaseDeclaration = true;
-                baseInSource |= options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _);
-                TraceName(Rightmost(baseName), type.ContainingType, model);
+                // A project declaration can also appear in an editor before the exporter is regenerated.
+                if (options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))
+                {
+                    remove.Clear();
+                    break;
+                }
+                remove.Add(list.Types.Count == 1 ? list : list.Types[0]);
             }
 
-            if (hasBaseDeclaration && !baseInSource && classesWithoutBase.Contains(ExporterGenerator.MetadataName(type)))
-                return type;
-        }
+            if (remove.Count == 0)
+                continue;
 
-        return null;
-
-        // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
-        // Walk the written name back to its root, continuing at the using directive that supplied it.
-        void TraceName(SimpleNameSyntax? component, INamedTypeSymbol? enclosing, SemanticModel model)
-        {
-            while (component is not null && component.Parent is not AliasQualifiedNameSyntax)
+            var before = compilation;
+            var moved = new Dictionary<TypeSyntax, TypeSyntax>();
+            foreach (var group in remove.GroupBy(node => node.SyntaxTree))
             {
-                if (lookup.UsingTarget(component, model, enclosing) is { } target)
-                {
-                    component = Rightmost(target);
-                    model = lookup.Model(target.SyntaxTree);
-                    enclosing = null; // A using directive has namespace scope.
-                    continue;
-                }
-
-                var qualifier = component.Parent is QualifiedNameSyntax qualified && qualified.Right == component ? qualified.Left : null;
-                if (model.GetSymbolInfo(component, cancellationToken).Symbol is INamedTypeSymbol { ContainingType: { } owner })
-                {
-                    if (qualifier is null)
-                    {
-                        for (var scope = enclosing; scope is not null; scope = scope.ContainingType)
-                        {
-                            if (TraceBasePath(scope, owner))
-                                break;
-                        }
-                    }
-                    else if (model.GetSymbolInfo(qualifier, cancellationToken).Symbol is INamedTypeSymbol scope)
-                    {
-                        TraceBasePath(scope, owner);
-                    }
-                }
-
-                component = Rightmost(qualifier);
-            }
-        }
-
-        bool TraceBasePath(INamedTypeSymbol scope, INamedTypeSymbol owner)
-        {
-            for (var type = scope; type is not null; type = type.BaseType)
-            {
-                if (!SymbolEqualityComparer.Default.Equals(type, owner))
-                    continue;
-
-                for (var derived = scope; !SymbolEqualityComparer.Default.Equals(derived, owner); derived = derived.BaseType!)
-                {
-                    var definition = derived.OriginalDefinition;
-                    if (SymbolEqualityComparer.Default.Equals(definition.ContainingAssembly, compilation.Assembly) && visited.Add(definition))
-                        pending.Enqueue(definition);
-                }
-                return true;
+                var tree = group.Key;
+                var inTree = fields.Select(field => field.Syntax).Where(field => field.SyntaxTree == tree).ToArray();
+                // A generator can write the field in the same file as the base. Track it across the edit.
+                var root = tree.GetRoot(cancellationToken).TrackNodes(group.Concat(inTree));
+                var edited = root.RemoveNodes(root.GetCurrentNodes(group), SyntaxRemoveOptions.KeepNoTrivia)!;
+                var replacement = tree.WithRootAndOptions(edited, tree.Options);
+                before = before.ReplaceSyntaxTree(tree, replacement);
+                foreach (var field in inTree)
+                    moved.Add(field, replacement.GetRoot(cancellationToken).GetCurrentNode(field)!);
             }
 
-            return false;
+            var previous = new TypeLookup(before, cancellationToken);
+            foreach (var (type, field) in fields)
+            {
+                if (found.ContainsKey(type.Name))
+                    continue;
+                var syntax = moved.TryGetValue(field, out var edited) ? edited : field;
+                var original = previous.Model(syntax.SyntaxTree).GetTypeInfo(syntax, cancellationToken).Type;
+                // TypeUse names the value inside any list or nullable wrappers. Symbols declared in the two
+                // compilations have different identities, so compare the defining assembly and metadata name.
+                while (original is INamedTypeSymbol { TypeArguments.Length: 1 } wrapper)
+                    original = wrapper.TypeArguments[0];
+                if (original is INamedTypeSymbol value && (value.TypeKind == TypeKind.Error ||
+                    !Equals(value.ContainingAssembly?.Identity, type.ContainingAssembly.Identity) ||
+                    ExporterGenerator.MetadataName(value) != ExporterGenerator.MetadataName(type)))
+                    found.Add(type.Name, derived);
+            }
         }
-
-        static SimpleNameSyntax? Rightmost(TypeSyntax? type) => type is QualifiedNameSyntax path ? path.Right : type as SimpleNameSyntax;
+        return found;
     }
 
     // A rebound type changes the wire if its own line differs, or if a field with the same wire name now

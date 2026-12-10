@@ -489,6 +489,50 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(visible.Analyzer);
     }
 
+    [Fact]
+    public async Task A_changed_base_can_remove_an_inherited_name_and_expose_a_namespace_type()
+    {
+        const string source = """
+            namespace App;
+            public class Group { public sealed record Detail(int X); }
+            public partial class Outer { public class Middle : Group { } }
+            public class Parent { public class Group { } }
+            public sealed record Detail(int X, int Y)
+            {
+                public static implicit operator global::App.Group.Detail(Detail d) => new(d.X);
+            }
+            public class Leaf : Outer.Middle { public sealed record Shape(Detail Item); }
+            """;
+        var sources = new[] { Contract("IOahuState<Leaf.Shape> Value { get; }"), source };
+        var visible = await Run(sources, new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+
+        var run = await Run(sources, new Writes(OuterBase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(run.Output.GetTypeByMetadataName("App.Leaf+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Detail", item.Type.ToDisplayString());
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
+        Assert.Equal(error.Location, documentError.Location);
+
+        // In an editor, qualifying the field can leave the same stale codec and the same generated base.
+        // The base no longer changes lookup at this use.
+        var tree = run.ProjectSources.Single(part => part.FilePath == "Source1.cs");
+        var qualified = source.Replace("Shape(Detail Item)", "Shape(global::App.Detail Item)", StringComparison.Ordinal);
+        var edit = CSharpSyntaxTree.ParseText(qualified, (CSharpParseOptions)tree.Options, tree.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(tree, edit), run.ProjectSources));
+    }
+
     private const string InheritedBox = """
         namespace App;
         public class Group { public class Box { public sealed record Detail(int X); } }
