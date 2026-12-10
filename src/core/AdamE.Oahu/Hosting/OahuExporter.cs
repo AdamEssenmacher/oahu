@@ -218,21 +218,32 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
     /// From then on, disposing either the owner or the exporter requests the same ordered screen close.
-    /// If creation fails, the caller still owns the exporter and any resource it supplied.
+    /// If creation fails, the caller still owns the exporter and any resource it supplied. If the exporter
+    /// was disposed during creation, a handle returned by the provider is closed under the usual deferral
+    /// rules. If shutdown prevents a deferred close, call <see cref="Dispose()"/> again on the UI thread
+    /// after native calls return.
     /// </remarks>
     /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
     /// <param name="provider">The platform adapter for the native provider.</param>
     /// <param name="closeScreen">Closes the native handle on the UI thread.</param>
     /// <param name="owned">An optional resource the host owns for the view model.</param>
     /// <returns>The screen owner. Dispose it to close the screen.</returns>
+    /// <exception cref="ObjectDisposedException">The exporter was disposed before ownership transferred.</exception>
     public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
         Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
         ArgumentNullException.ThrowIfNull(closeScreen);
         var handle = CreateScreenCore(provider);
-        var owner = new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+        // The provider or the final delivery turn can dispose this exporter before handoff.
+        var owner = new OahuScreen<TScreen>(_loop, this, handle, closeScreen, _disposed ? null : owned);
         _requestScreenClose = owner.RequestClose;
+        if (_disposed)
+        {
+            // Only the unreturned handle needs cleanup. A nested close can be retried through this exporter.
+            owner.RequestClose();
+            throw new ObjectDisposedException(GetType().FullName);
+        }
         return owner;
     }
 
@@ -250,7 +261,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     /// <summary>Gives the exporter its screen's sink. Called once, before any stream is subscribed.</summary>
-    /// <remarks>A second call, a null sink and a call after <see cref="Dispose()"/> are faults.</remarks>
+    /// <remarks>A second call, a null sink and a call after exporter teardown begins are faults.
+    /// While an owned close is deferred, the screen can still make its first connection.</remarks>
     /// <param name="sink">The screen's sink.</param>
     public void Connect(IOahuSink sink)
     {
@@ -288,9 +300,9 @@ public abstract class OahuExporter : IDisposable
     /// </para>
     /// <para>
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
-    /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
-    /// <see cref="Dispose()"/>. Subscribing to an <see cref="EditableSource{T}"/> bound to a different loop
-    /// raises a fault before the current value is replayed.
+    /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after exporter
+    /// teardown begins. While an owned close is deferred, the screen can still subscribe. Subscribing to an
+    /// <see cref="EditableSource{T}"/> bound to a different loop raises a fault before the current value is replayed.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -372,7 +384,8 @@ public abstract class OahuExporter : IDisposable
     /// The argument is read completely before the method is called, so the native side may release its bytes when the
     /// call returns. A method that takes no value has an empty argument. These are faults, and call nothing: bytes
     /// that are not the method's argument in the wire format, a number that names no member, and a call after
-    /// <see cref="Dispose()"/>. A call before <see cref="Connect"/> runs the method: a method does not need the sink.
+    /// exporter teardown begins. While an owned close is deferred, the screen can still run members.
+    /// A call before <see cref="Connect"/> runs the method: a method does not need the sink.
     /// </para>
     /// <para>
     /// An edit is run as a method is. Its argument is the value it proposes, read completely before
@@ -439,7 +452,8 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>
     /// <para>
     /// After <see cref="CreateOwnedScreen{TScreen}"/> succeeds, this requests the same ordered teardown as
-    /// disposing the returned owner. A request inside a native call waits for a later UI pass. Cleanup
+    /// disposing the returned owner. A request inside a native call waits for a later UI pass. The usual
+    /// rules for native calls still apply until exporter teardown begins, after native close returns. Cleanup
     /// failures reach the failure sink together after teardown. The owner also handles a repeated request
     /// after shutdown if a deferred close still needs to run.
     /// </para>

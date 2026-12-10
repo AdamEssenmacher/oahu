@@ -746,6 +746,88 @@ public sealed class ScreenOwnershipTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Disposal_before_ownership_transfers_closes_only_the_unreturned_handle(bool disposeInDrain)
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var handle = new object();
+        var state = new StateSource<int>(0);
+        using var subscription = state.Subscribe(new RecordingObserver<int>(then: value =>
+        {
+            if (value == 1)
+                exporter.Dispose();
+        }));
+        var provider = new TestScreenProvider(() => 1, _ =>
+        {
+            if (disposeInDrain)
+                state.Set(1);
+            else
+                exporter.Dispose();
+            return handle;
+        });
+        var closed = new List<object>();
+        var resourceDisposals = 0;
+        var resource = new Cleanup(() => resourceDisposals++);
+        var closeFailure = new FormatException();
+
+        Assert.Throws<ObjectDisposedException>(() => exporter.CreateOwnedScreen(provider, result =>
+        {
+            closed.Add(result);
+            exporter.Dispose();
+            throw closeFailure;
+        }, resource));
+
+        exporter.Dispose();
+        host.Dispatcher.RunPosted();
+        Assert.Same(handle, Assert.Single(closed));
+        Assert.Equal(0, resourceDisposals);
+        resource.Dispose();
+        Assert.Equal(1, resourceDisposals);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(closeFailure, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_nested_failed_transfer_can_close_on_a_later_pass_or_at_shutdown(bool shutdown)
+    {
+        using var host = new LoopHarness();
+        using var parent = new Exporter();
+        var child = new Exporter();
+        var provider = new TestScreenProvider(() => 1, exporter =>
+        {
+            exporter.Dispose();
+            return new object();
+        });
+        var closed = 0;
+        parent.Action = () =>
+        {
+            Assert.Throws<ObjectDisposedException>(() => child.CreateOwnedScreen(provider, _ => closed++));
+            host.Dispatcher.RunPosted();
+            Assert.Equal(0, closed);
+        };
+
+        parent.Run(0, []);
+        Assert.Equal(0, closed);
+        if (shutdown)
+        {
+            host.Loop.Dispose();
+            child.Dispose();
+            Assert.Equal(1, closed);
+        }
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, closed);
+        child.Dispose();
+        Assert.Equal(1, closed);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_failed_ownership_transfer_leaves_direct_exporter_disposal_synchronous()
     {
