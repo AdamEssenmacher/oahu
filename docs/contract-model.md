@@ -164,7 +164,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
 | `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
-| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
+| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. Records that hold each other so are one problem, reported at the one whose full name comes first, with its shortest way back. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, that accepts and returns only non-null strings, with no `[AllowNull]` on the parameter or its property and no `[MaybeNull]` on the property, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
 | `OAHU038` | No reference type among a contract's streams and its methods' parameters, or among the fields of a record, union or case it uses, is oblivious, with no nullable annotation. |
