@@ -1186,7 +1186,7 @@ public sealed class OahuTestLoopTests
     [InlineData("Finish")]
     public void A_test_loop_that_has_ended_is_not_named_when_another_loop_blocks_the_next(string ends)
     {
-        var first = new OahuTestLoop();
+        using var first = new OahuTestLoop();
         EndTestLoop(first, ends);
 
         var host = new LoopHost();
@@ -1399,7 +1399,8 @@ public sealed class OahuTestLoopTests
                 Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
                 break;
             case "the test's own call throws the first fault":
-                // Raised on another thread, so nothing is queued that throws it: only the test's own call does.
+                // The worker queues a callback that throws the first fault. The test's own call throws it before
+                // Run can drain the queue.
                 var bound = new StateSource<int>(0);
                 bound.Subscribe(new Observer<int>());
                 Assert.IsType<OahuFaultException>(OnOtherThread(() => bound.Set(1)));
