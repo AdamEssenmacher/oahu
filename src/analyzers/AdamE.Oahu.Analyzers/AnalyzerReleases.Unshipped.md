@@ -52,3 +52,4 @@ OAHU047 | Contracts | Error | A partial record or union a contract uses has a pa
 OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record constructions.
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
+OAHU049 | Contracts | Error | A union case resolved after generation is missing from the exporter.

@@ -87,7 +87,13 @@ public sealed partial class ContractModelTests
 
         // Base is source alone, so none of its types is of an assembly referenced by an alias: the model is given one,
         // as such a reference gives it.
-        model = model with { ExternAliases = ImmutableArray.Create("Models") };
+        model = model with
+        {
+            ExternAliases = ImmutableArray.Create("Models"),
+            Types = model.Types.Select(type => type.Kind == NamedKind.Union
+                ? type with { UnresolvedCases = ImmutableArray.Create(type.QualifiedName + ".Extra") }
+                : type).ToImmutableArray(),
+        };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
         Assert.All(MarkedFacts(), fact => Assert.NotEqual(model, Rewrite(model, fact, Emptied)));
@@ -541,6 +547,7 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
+        [ContractRules.UnseenCase] = "which nested records had unresolved bases when the exporter was generated",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
 
