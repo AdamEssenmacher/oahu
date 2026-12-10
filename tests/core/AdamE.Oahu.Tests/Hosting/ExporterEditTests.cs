@@ -1153,6 +1153,7 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
         Assert.True(ended);
+        Assert.True(host.Loop.IsDisposedOrStopped);
         Assert.Equal(0, compared);
         Assert.Empty(host.Sink.Faults);
     }
