@@ -299,6 +299,38 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun sparseRunsOfMultiRowGroupsMergeTheSameOnEitherSideOfTheShiftBudget() {
+        val retained = List(96) { Row("retained$it") }
+        // Densities from a lone group to a group before most rows cross the bulk-shift budget.
+        for (seed in 0 until 240) {
+            val random = kotlin.random.Random(seed)
+            val density = 0.01 + (seed % 24) / 24.0
+            val expected = ArrayList<Row>()
+            for (slot in 0..retained.size) {
+                if (random.nextDouble() < density) {
+                    repeat(1 + random.nextInt(4)) { expected.add(Row("new$slot-$it")) }
+                }
+                if (slot < retained.size) expected.add(retained[slot])
+            }
+            val operations = expected.withIndex()
+                .filter { it.value.key.startsWith("new") }
+                .map { ListOp.Insert(it.index, it.value) }
+            if (operations.isEmpty()) continue
+
+            val host = TestPort()
+            val link = OahuConnection(host)
+            host.replay = { stream ->
+                val replay = retained.mapIndexed { index, row -> ListOp.Insert(index, row) }
+                host.send(stream) { it.writeBatch(listOf(ListOp.Clear) + replay, Row::key, ::writeRow) }
+            }
+            val rows = link.subscribeKeyedList(7, Row::key) { readRow(it) }
+            host.send(7) { it.writeBatch(operations, Row::key, ::writeRow) }
+            assertEquals("seed $seed", expected, rows.value)
+            assertTrue(host.faults.isEmpty())
+        }
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))
