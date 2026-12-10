@@ -177,10 +177,14 @@ jobs:
                   if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
                       errors.append(f"No contract analyzer source metadata in {package.name}")
                   if package_id == "AdamE.Oahu":
-                      xml = ElementTree.fromstring(archive.read("lib/net11.0/AdamE.Oahu.xml"))
-                      remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
-                      if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
-                          errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
+                      docs_path = "lib/net11.0/AdamE.Oahu.xml"
+                      if docs_path not in archive.namelist():
+                          errors.append(f"Missing {docs_path} in {package.name}")
+                      else:
+                          xml = ElementTree.fromstring(archive.read(docs_path))
+                          remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
+                          if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
+                              errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 
