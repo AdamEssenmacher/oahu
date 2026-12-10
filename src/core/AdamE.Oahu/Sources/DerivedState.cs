@@ -249,13 +249,11 @@ internal sealed class DerivedState<T>
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = BindAndCheckThread();
-        if (stream is { } screen)
-        {
-            screen.CheckLoop(loop);
-            if (_builtInInputs.Length > 0)
-                CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), screen);
-        }
+        var loop = Bind();
+        stream?.CheckLoop(loop);
+        CheckThreadAndIdle(loop);
+        if (stream is { } screen && _builtInInputs.Length > 0)
+            CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), screen);
 
         if (WatchInputs(loop) is { } refusal)
             ExceptionDispatchInfo.Throw(refusal);
@@ -307,8 +305,9 @@ internal sealed class DerivedState<T>
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
-        var loop = BindAndCheckThread();
+        var loop = Bind();
         stream?.CheckLoop(loop);
+        CheckThreadAndIdle(loop);
         // A direct subscription can already be watching inputs bound to an earlier loop on this thread.
         if (stream.HasValue || _inputs is null)
             CheckInputWatchThreads(checkedInputs, stream);
@@ -395,13 +394,24 @@ internal sealed class DerivedState<T>
 
     private OahuLoop BindAndCheckThread()
     {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
-            ?? throw new InvalidOperationException(NoLoopMessage);
+        var loop = Bind();
+        CheckThreadAndIdle(loop);
+        return loop;
+    }
+
+    // Returns the winning owner even if another thread bound the state during this call. A screen checks that owner
+    // against its own loop before the thread check, so a state bound on another thread faults only the screen's loop.
+    private OahuLoop Bind() =>
+        Volatile.Read(ref _loop)
+        ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
+        ?? throw new InvalidOperationException(NoLoopMessage);
+
+    // After the thread check: only the owning thread writes _switching.
+    private void CheckThreadAndIdle(OahuLoop loop)
+    {
         loop.CheckThread(SubscribedOffThreadMessage);
         if (_switching)
             throw new InvalidOperationException(BusyMessage);
-        return loop;
     }
 
     // Starts watching the inputs, unless it is watching them. Returns null, or why an input refused, and then no

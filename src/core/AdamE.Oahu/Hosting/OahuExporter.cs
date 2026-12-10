@@ -302,8 +302,9 @@ public abstract class OahuExporter : IDisposable
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
     /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after exporter
     /// teardown begins. While an owned close is deferred, the screen can still subscribe. If a built-in source or
-    /// any built-in input of a derived state belongs to a different loop, the exporter reports a fault before that
-    /// stream sends a message.
+    /// any built-in input of a derived state belongs to a different loop, the exporter reports a fault naming the
+    /// stream before that stream sends a message. The exporter's loop reports it even when the source belongs to a
+    /// loop on another thread, and that loop is not faulted.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -875,7 +876,8 @@ public abstract class OahuExporter : IDisposable
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
     /// same object at every read. A built-in <see cref="EditableSource{T}"/> must belong to this exporter's loop,
-    /// even when the stream has no subscription. An unbound source binds on its first edit. When delivery
+    /// even when the stream has no subscription. A mismatch raises a fault naming the stream on the exporter's
+    /// loop before the accept function runs. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
     /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
     /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
