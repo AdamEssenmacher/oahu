@@ -77,6 +77,58 @@ class OahuPreviewListTest {
     }
 
     @Test
+    fun aKeyAccessorCannotPublishAnotherBatchWhileValidatingRows() {
+        var insertDuringValidation = false
+        preview.setList(0, listOf(a), { row ->
+            if (insertDuringValidation) {
+                insertDuringValidation = false
+                runCatching { change(ListOp.Insert(0, c)) }
+            }
+            row.key
+        }, read, write)
+        val screen = OahuConnection(preview)
+        val visible = screen.subscribeKeyedList(0, Row::key, read)
+        insertDuringValidation = true
+
+        val fault = assertThrows(IllegalStateException::class.java) { change(ListOp.Insert(1, b)) }
+        assertEquals(preview.reportedFault, fault.message)
+        assertTrue(screen.isClosed)
+        assertEquals(listOf(a), visible.value)
+    }
+
+    @Test
+    fun aListPastTheDeliveryLimitNeverRunsItsWriter() {
+        for (replay in listOf(false, true)) {
+            val port = OahuPreviewPort()
+            var countWrites = false
+            var writes = 0
+            port.setList(0, listOf(a), Row::key, read) { writer, row ->
+                if (countWrites) writes++
+                write(writer, row)
+            }
+            val screen = OahuConnection(port)
+            if (!replay) screen.subscribeKeyedList(0, Row::key, read)
+            var received = 0
+            screen.subscribe(1, { Unit }) {
+                received++
+                if (replay && received == 1_000_000) screen.subscribeKeyedList(0, Row::key, read)
+            }
+            port.onMethod(2) { {
+                repeat(1_000_000) { port.publish(1) {} }
+                if (!replay) {
+                    port.publish(0) { it.writeBatch(listOf(ListOp.Insert(1, b)), Row::key, write) }
+                }
+                countWrites = true
+            } }
+
+            val fault = assertThrows(IllegalStateException::class.java) { screen.call(2) }
+            assertEquals("Preview exceeded the delivery limit on stream 0.", fault.message)
+            assertEquals(1_000_000, received)
+            assertEquals(0, writes)
+        }
+    }
+
+    @Test
     fun queuedRowWriterFailureStopsTheTurnAndLaterCalls() {
         var refuse = false
         preview.setList(0, listOf(a), Row::key, read) { writer, row ->

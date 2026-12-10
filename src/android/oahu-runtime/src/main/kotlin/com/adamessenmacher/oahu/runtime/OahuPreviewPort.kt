@@ -26,6 +26,7 @@ internal class OahuPreviewPort : OahuPort {
     private var closed = false
     private var phase = Phase.Idle
     private var readingMember: Int? = null
+    private var publishingStream: Int? = null
     private var encodingStream: Int? = null
     private var deliveries = 0
     private var listOperations = 0L
@@ -58,11 +59,17 @@ internal class OahuPreviewPort : OahuPort {
 
     /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
     fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {
-        val message = OahuWriter.encodePreview(streams[stream] is PreviewState, write)
-        checkOpen()
-        val source = streams.getOrPut(stream) { PreviewEvents() }
         val subscribed = stream in observers
-        val added = source.publish(message, subscribed) ?: return@turn
+        publishingStream = stream
+        val added = try {
+            val message = OahuWriter.encodePreview(streams[stream] is PreviewState, write)
+            throwIfFaulted() // A writer may catch a refused call and finish the message.
+            val source = streams.getOrPut(stream) { PreviewEvents() }
+            source.publish(message, subscribed)
+        } finally {
+            publishingStream = null
+            throwIfFaulted() // Row readers and key accessors also run during publication.
+        } ?: return@turn
         if (phase == Phase.Replay || phase == Phase.Drain) {
             listOperations += added
             if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
@@ -85,7 +92,10 @@ internal class OahuPreviewPort : OahuPort {
         settle: (T) -> T = { it },
     ) = onMethod(member) { reader ->
         val proposal = read(reader)
-        return@onMethod { setState(stream) { write(it, settle(proposal)) } }
+        return@onMethod {
+            val accepted = settle(proposal)
+            setState(stream) { write(it, accepted) }
+        }
     }
 
     override fun connect(sink: OahuSink) {
@@ -100,7 +110,7 @@ internal class OahuPreviewPort : OahuPort {
         val observer = Observer(stream, source)
         observers[stream] = observer
         try {
-            encodeDelivery(stream) { source.replay() }?.let { deliver(observer, it) }
+            source.replay { encode -> deliver(observer, encode) }
         } catch (failure: Throwable) {
             if (observers[stream] === observer) detach(observer)
             throw failure
@@ -159,7 +169,7 @@ internal class OahuPreviewPort : OahuPort {
         throw IllegalStateException(fault.get())
     }
 
-    private inline fun <T> encodeDelivery(stream: Int, encode: () -> T): T {
+    private fun encodeDelivery(stream: Int, encode: () -> ByteArray): ByteArray {
         encodingStream = stream
         try {
             val message = encode()
@@ -172,11 +182,12 @@ internal class OahuPreviewPort : OahuPort {
         }
     }
 
-    private fun deliver(observer: Observer, bytes: ByteArray) {
+    private fun deliver(observer: Observer, encode: () -> ByteArray) {
         if (observers[observer.stream] !== observer) return
         if (phase == Phase.Drain && ++deliveries > MAX_PER_TURN) {
             stop("Preview exceeded the delivery limit on stream ${observer.stream}.")
         }
+        val bytes = encodeDelivery(observer.stream, encode)
         // Replay can nest before the drain and shares the drain's list-operation allowance.
         val previous = phase
         if (phase == Phase.Call) phase = Phase.Replay
@@ -206,8 +217,7 @@ internal class OahuPreviewPort : OahuPort {
                     for (stream in queued.toList()) {
                         queued.remove(stream)
                         val observer = observers[stream] ?: continue
-                        val messages = encodeDelivery(stream) { observer.source.takePending() }
-                        for (bytes in messages) deliver(observer, bytes)
+                        observer.source.drain { encode -> deliver(observer, encode) }
                     }
                 }
             }
@@ -239,6 +249,7 @@ internal class OahuPreviewPort : OahuPort {
 
     fun checkOutsideValueCode() {
         readingMember?.let { stop("Cannot enter the preview port while decoding member $it.") }
+        publishingStream?.let { stop("Cannot enter the preview port while publishing stream $it.") }
         encodingStream?.let { stop("Cannot enter the preview port while encoding stream $it.") }
     }
 

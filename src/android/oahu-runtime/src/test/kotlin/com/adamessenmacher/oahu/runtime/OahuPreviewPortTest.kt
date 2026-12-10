@@ -350,6 +350,31 @@ class OahuPreviewPortTest {
     }
 
     @Test
+    fun publicationWritersCannotCallMembersEvenIfTheyCatchTheRefusal() {
+        for (state in listOf(false, true)) {
+            val port = OahuPreviewPort()
+            if (state) port.setState(0) { it.writeInt(0) }
+            val screen = OahuConnection(port)
+            val seen = mutableListOf<Int>()
+            screen.subscribe(0, OahuReader::readInt) { seen += it }
+            var calls = 0
+            port.onMethod(1) { { calls++ } }
+
+            val fault = assertThrows(IllegalStateException::class.java) {
+                port.publish(0) { writer ->
+                    runCatching { screen.call(1) }
+                    writer.writeInt(1)
+                }
+            }
+            assertEquals(port.reportedFault, fault.message)
+            assertTrue(screen.isClosed)
+            assertTrue(port.calls.isEmpty())
+            assertEquals(0, calls)
+            assertEquals(if (state) listOf(0) else emptyList<Int>(), seen)
+        }
+    }
+
+    @Test
     fun aCaughtEncodingFailureLeavesPreviewStateUnchanged() {
         val preview = OahuPreviewPort()
         preview.setState(0) { it.writeInt(1) }

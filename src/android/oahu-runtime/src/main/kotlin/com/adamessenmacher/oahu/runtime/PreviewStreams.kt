@@ -20,12 +20,15 @@ internal class PreviewMessage(val bytes: ByteArray, private val fields: List<Pre
     }
 }
 
+/** The port checks observer identity and the delivery limit before asking for the message bytes. */
+internal typealias PreviewDelivery = (encode: () -> ByteArray) -> Unit
+
 /** Each source has at most one subscriber because a preview port belongs to one screen. */
 internal sealed interface PreviewStream {
     /** Return the number of queued list operations, or null if the source did not change. */
     fun publish(message: PreviewMessage, subscribed: Boolean): Int?
-    fun replay(): ByteArray?
-    fun takePending(): List<ByteArray>
+    fun replay(deliver: PreviewDelivery)
+    fun drain(deliver: PreviewDelivery)
     fun discardPending()
 }
 
@@ -36,8 +39,12 @@ internal class PreviewEvents : PreviewStream {
         if (subscribed) pending.add(message.bytes)
         return 0
     }
-    override fun replay(): ByteArray? = null
-    override fun takePending(): List<ByteArray> = pending.also { pending = mutableListOf() }
+    override fun replay(deliver: PreviewDelivery) {}
+    override fun drain(deliver: PreviewDelivery) {
+        val batch = pending
+        pending = mutableListOf()
+        for (bytes in batch) deliver { bytes }
+    }
     override fun discardPending() = pending.clear()
 }
 
@@ -51,9 +58,15 @@ internal class PreviewState : PreviewStream {
         return 0
     }
 
-    override fun replay(): ByteArray? = current.also { delivered = it }?.bytes
-    override fun takePending(): List<ByteArray> =
-        if (current?.sameValue(delivered) == true) emptyList() else listOfNotNull(replay())
+    override fun replay(deliver: PreviewDelivery) {
+        val value = current ?: return
+        delivered = value
+        deliver { value.bytes }
+    }
+
+    override fun drain(deliver: PreviewDelivery) {
+        if (current?.sameValue(delivered) == false) replay(deliver)
+    }
 
     override fun discardPending() { delivered = null }
 }
@@ -64,7 +77,7 @@ internal class PreviewRows<T : Any>(
     private val writeRow: (OahuWriter, T) -> Unit,
 ) : PreviewStream {
     private var rows: List<T>? = null
-    private val pending = mutableListOf<ListOp<T>>()
+    private var pending = mutableListOf<ListOp<T>>()
 
     override fun publish(message: PreviewMessage, subscribed: Boolean): Int {
         val reader = OahuReader(ByteBuffer.wrap(message.bytes))
@@ -76,10 +89,17 @@ internal class PreviewRows<T : Any>(
         return operations.size
     }
 
-    override fun replay(): ByteArray? = rows?.let { encode(replayOperations(it)) }
+    override fun replay(deliver: PreviewDelivery) {
+        val snapshot = rows ?: return
+        deliver { encode(replayOperations(snapshot)) }
+    }
 
-    override fun takePending(): List<ByteArray> =
-        if (pending.isEmpty()) emptyList() else listOf(encode(pending)).also { pending.clear() }
+    override fun drain(deliver: PreviewDelivery) {
+        if (pending.isEmpty()) return
+        val batch = pending
+        pending = mutableListOf()
+        deliver { encode(batch) }
+    }
 
     override fun discardPending() = pending.clear()
 
