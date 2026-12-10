@@ -26,6 +26,8 @@ public struct OahuFormatError: Error, Equatable {
         case invalidUTF8
         /// The instant fell outside UTC years 0001 through 9999.
         case instantOutOfRange
+        /// Fewer than four bytes remained for the color.
+        case truncatedColor
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -162,6 +164,15 @@ public struct OahuReader {
     /// Reads a signed duration in 100-nanosecond ticks.
     public mutating func readDurationTicks() throws(OahuFormatError) -> Int64 {
         try readLong()
+    }
+
+    /// Reads four straight-alpha sRGB bytes in red, green, blue, alpha order.
+    public mutating func readColor() throws(OahuFormatError) -> OahuColor {
+        guard remaining >= 4 else { throw OahuFormatError(reason: .truncatedColor, offset: offset) }
+        let color = OahuColor(
+            red: input[offset], green: input[offset + 1], blue: input[offset + 2], alpha: input[offset + 3])
+        offset += 4
+        return color
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.

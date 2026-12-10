@@ -87,21 +87,21 @@ internal static class ExporterEmitter
         }
 
         var signature = model.Signature;
-        var needsSignature = FieldCodecs.NeedsSignature(model);
+        var needsSignature = ExporterSignature.NeedsSignature(model);
         if (needsSignature || model.InputFiles.Length > 0)
         {
             if (needsSignature)
             {
-                code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+                code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
                 // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
                 var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
                 if (tokenOnly.Length > 0)
-                    code.Line($"private const string {FieldCodecs.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
+                    code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
             }
             if (model.InputFiles.Length > 0)
                 code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
-                code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+                code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
         }
 
