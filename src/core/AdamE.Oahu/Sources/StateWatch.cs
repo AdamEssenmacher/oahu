@@ -61,7 +61,9 @@ internal interface IOahuReleasing
     /// <param name="index">The one to release.</param>
     /// <param name="next">
     /// The derived state that this left with no observer and no watcher, if the input was a watch or subscription of
-    /// Oahu's own: the state to release next. Null otherwise.
+    /// Oahu's own: the state to release next. Null otherwise. Assign it only once its inputs have been taken, which
+    /// marks it busy: from then on it is the release's to finish, and if this method throws after the assignment, the
+    /// release tells the state that it was left.
     /// </param>
     /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
     void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
@@ -163,17 +165,24 @@ internal static class StateWatch
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
     {
-        var releasing = t_releasing ??= [];
-        var outer = releasing.Count;
-        releasing.Add(new Releasing(state, inputs));
+        var outer = t_releasing?.Count ?? 0;
+        IOahuReleasing? pending = state;
+        IDisposable?[]? pendingInputs = inputs;
 
         // No rule of Oahu's has an exception leave this loop: what an input's own code throws is a fault, raised where
         // it is caught, and a fault unwinds nothing. What nobody expects still can, such as running out of memory as
         // the list grows.
         try
         {
-            while (releasing.Count > outer)
+            var releasing = t_releasing ??= [];
+            do
             {
+                if (pending is not null)
+                {
+                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    pending = null;
+                }
+
                 var innermost = releasing[^1];
                 if (innermost.Next == innermost.Inputs.Length)
                 {
@@ -184,18 +193,21 @@ internal static class StateWatch
 
                 var index = innermost.Next;
                 releasing[^1] = innermost with { Next = index + 1 };
-                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
-                if (next is not null)
-                    releasing.Add(new Releasing(next, nextInputs!));
+                innermost.State.ReleaseInput(innermost.Inputs, index, out pending, out pendingInputs);
             }
+            while (releasing.Count > outer);
         }
         finally
         {
+            // Taking a state's inputs marks it busy. It stays pending until the list holds it, even if
+            // ReleaseInput throws after handing it back. Abandon it before unwinding its parents.
+            pending?.Abandoned();
+
             // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
             // those states and their inputs for as long as the thread lives, and a release this one runs inside would
             // go on with them as its own. Each is told that its release was left, innermost first, so that it does not
             // stay busy for good. It is not told that the release is over, as it is not.
-            while (releasing.Count > outer)
+            while (t_releasing is { } releasing && releasing.Count > outer)
             {
                 var left = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
