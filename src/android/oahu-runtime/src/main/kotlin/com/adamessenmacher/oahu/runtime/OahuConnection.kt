@@ -147,6 +147,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             val detail = when (failure) {
                 is OahuFormatException -> failure.message
                 is BatchRejection -> failure.message
+                is OahuCodecMisuse -> failure.message
                 else -> failure.javaClass.name
             }
             fault(host, "Stream $stream failed during delivery: $detail")

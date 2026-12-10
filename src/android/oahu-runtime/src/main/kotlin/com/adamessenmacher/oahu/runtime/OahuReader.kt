@@ -13,6 +13,9 @@ internal const val MAX_NESTING_DEPTH = 64
 internal class OahuFormatException(val reason: String, val offset: Int) :
     IllegalArgumentException("$reason at byte offset $offset")
 
+/** A generated codec broke the reader's rules. The message is fixed text from this runtime. */
+internal class OahuCodecMisuse(message: String) : IllegalStateException(message)
+
 /**
  * Reads the remaining bytes of one borrowed message, including a direct JNI buffer.
  * The caller's position and limit stay unchanged. Discard the reader before returning the buffer.
@@ -25,7 +28,7 @@ internal class OahuReader(message: ByteBuffer) {
     val remaining: Int get() = input.remaining()
 
     fun expectEnd() {
-        check(openCallbacks == 0) { "A codec left a composite value unfinished." }
+        if (openCallbacks != 0) throw OahuCodecMisuse("A codec left a composite value unfinished.")
         if (input.hasRemaining()) throw OahuFormatException("leftover-bytes", input.position())
     }
 
@@ -162,7 +165,7 @@ internal class OahuReader(message: ByteBuffer) {
     private inline fun <T> readItem(read: (OahuReader) -> T): T {
         val before = remaining
         val item = readCallback { read(this) }
-        check(remaining < before) { "A list item must consume at least one byte." }
+        if (remaining >= before) throw OahuCodecMisuse("A list item must consume at least one byte.")
         return item
     }
 
