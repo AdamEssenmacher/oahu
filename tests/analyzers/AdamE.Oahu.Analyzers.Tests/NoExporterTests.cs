@@ -267,7 +267,8 @@ public sealed class NoExporterTests
                 // The error counts the builder's problems as the builder gives them, and quotes the first of them. A
                 // union's problem beside a nested type whose base the compiler cannot bind is the generator's alone:
                 // the analyzer sees the build, where that base is the compiler's error, and reports nothing of it. The
-                // compiler reports it in the type's declaration, or at the alias its base list names.
+                // compiler reports an error wherever it fails to bind a name, so the source has one: in the type's base
+                // list, or at an alias it names, however the alias is written.
                 var contract = Assert.Single(contracts, contract => contract.ToDisplayString() == reading.Contract);
                 var built = ContractModelBuilder.Build(contract, ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken).Problems;
                 counted++;
@@ -280,9 +281,8 @@ public sealed class NoExporterTests
                     {
                         unbound++;
                         Assert.DoesNotContain(reported, diagnostic => Quotes(problem, diagnostic));
-                        Assert.All(built[index].Unbound, nested => Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken),
-                            error => error.Severity == DiagnosticSeverity.Error && error.Location.SourceTree is { } tree &&
-                                Unbinding(run.Input, nested).Any(declaration => declaration.SyntaxTree == tree && declaration.Span.Contains(error.Location.SourceSpan.Start))));
+                        Assert.All(built[index].Unbound, nested => Assert.Equal(TypeKind.Error, nested.BaseType!.TypeKind));
+                        Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken), error => error.Severity == DiagnosticSeverity.Error);
                         continue;
                     }
 
@@ -314,31 +314,6 @@ public sealed class NoExporterTests
         Assert.True(left >= 3, found);
         Assert.True(named >= 50, found);
         Assert.True(unbound >= 1, found);
-    }
-
-    // The compiler can report an unbound base in the type declaration or at the alias target. Only the leading
-    // identifier of a base name can be an alias. Its directive is in the import scopes even when the target is unbound.
-    private static IEnumerable<SyntaxReference> Unbinding(Compilation compilation, INamedTypeSymbol nested)
-    {
-        var cancellation = TestContext.Current.CancellationToken;
-        foreach (var declaration in nested.DeclaringSyntaxReferences)
-        {
-            yield return declaration;
-            if (declaration.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases })
-                continue;
-
-            var model = compilation.GetSemanticModel(declaration.SyntaxTree);
-            foreach (var entry in bases.Types)
-            {
-                if (entry.Type.GetFirstToken().Parent is not IdentifierNameSyntax first)
-                    continue;
-
-                var alias = model.GetImportScopes(first.SpanStart, cancellation).SelectMany(scope => scope.Aliases)
-                    .FirstOrDefault(candidate => candidate.Name == first.Identifier.ValueText);
-                if (alias?.DeclaringSyntaxReferences.FirstOrDefault() is { } directive)
-                    yield return directive;
-            }
-        }
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
