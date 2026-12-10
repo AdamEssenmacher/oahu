@@ -50,7 +50,7 @@ Creating a second loop on a thread whose loop is not disposed throws. Disposing 
 
 A loop is disposed on the thread that created it. Disposing drops the work still queued, and a turn that is running stops after the entry it is running. A dispose on another thread throws an `InvalidOperationException` and changes nothing: the loop is still its thread's loop, which can go on using it and dispose it. Disposing a loop that is already disposed does nothing, on any thread.
 
-The loop's thread owns its queue, posted work waiting for a run to end, pending edit checks, and what Oahu's own sources hold for the loop. Disposing the loop drops that work and clears the thread's reference to the loop, its dispatcher and its sinks. Once the thread finds the loop ended, it drops new deliveries and edit checks immediately. If [screen creation](architecture.md#other-operations) fails, the loop may keep the rejected exporter guarded until the enclosing delivery ends.
+The loop's thread owns its queue, posted work waiting for a run to end, pending edit checks, and what Oahu's own sources hold for the loop. Disposing the loop drops that work and clears the thread's reference to the loop. The loop itself keeps its dispatcher, its two sinks and its first fault, so whatever still holds a disposed loop, such as an exporter, holds those too. Once the thread finds the loop ended, it drops new deliveries and edit checks immediately. If [screen creation](architecture.md#other-operations) fails, the loop may keep the rejected exporter guarded until the enclosing delivery ends.
 
 The loop's thread drops what an ended loop holds no later than this:
 

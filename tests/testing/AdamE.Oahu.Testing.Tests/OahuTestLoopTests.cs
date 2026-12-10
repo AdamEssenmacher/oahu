@@ -709,9 +709,10 @@ public sealed class OahuTestLoopTests
     {
         var source = new EventSource<object>(hold: 1);
 
-        var (thrown, held) = FailAnAsyncTest(source);
+        var (thrown, held, resumedOn) = FailAnAsyncTest(source);
 
         Assert.Equal("The test failed.", thrown!.Message);
+        Assert.Equal(Environment.CurrentManagedThreadId, resumedOn);
         Assert.False(IsAliveAfterCollecting(held));
         GC.KeepAlive(source);
         using var next = new OahuTestLoop();
@@ -719,19 +720,18 @@ public sealed class OahuTestLoopTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (Exception? Thrown, WeakReference Held) FailAnAsyncTest(EventSource<object> source)
+    private static (Exception? Thrown, WeakReference Held, int ResumedOn) FailAnAsyncTest(EventSource<object> source)
     {
         WeakReference? held = null;
+        var resumedOn = -1;
         void Test()
         {
             using var test = new OahuTestLoop();
             test.Run(async () =>
             {
-                var loaded = new TaskCompletionSource();
-                var completer = new Thread(loaded.SetResult);
-                completer.Start();
-                await loaded.Task;
-                completer.Join();
+                // Always suspends, so the rest is posted to the run's context and comes back on the test's thread.
+                await Task.Yield();
+                resumedOn = Environment.CurrentManagedThreadId;
                 held = PublishNew(source);
             });
 
@@ -741,7 +741,7 @@ public sealed class OahuTestLoopTests
         }
 
         var thrown = Record.Exception(Test);
-        return (thrown, held!);
+        return (thrown, held!, resumedOn);
     }
 
     [Fact]

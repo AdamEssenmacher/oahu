@@ -109,8 +109,9 @@ public sealed class DeliveryTurnTests
         Assert.Equal(["dropped", "first release", "second release"], log);
     }
 
-    // A run on a loop that faults during it still delivers its queue, so a release given then waits for the end of that
-    // run, as one given before the fault does.
+    // A fault during the work a run is running drops what is queued, such as a change the work queued before it, as
+    // ExporterEditTests' rejected-hash test shows. The work itself finishes, and a release given in it waits for it to
+    // return, whether it was given before the fault or after.
     [Fact]
     public void A_release_given_in_a_run_after_a_fault_runs_when_the_run_ends()
     {
