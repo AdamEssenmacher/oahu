@@ -1476,13 +1476,16 @@ public sealed class OneProblemPerCauseTests
             Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    // Two projects' names that are each ambiguous are two errors, though Roslyn takes the same first candidate for both.
+    // Two projects' names that are each ambiguous are two errors, though both are ambiguous between the same two types,
+    // of a library both reference, and Roslyn takes the same first candidate for both.
     [Fact]
     public async Task A_name_two_referenced_projects_find_ambiguous_is_OAHU045_for_each()
     {
+        var shared = Library("Shared", "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }");
         var compilation = Compile(Head + "using V;\nusing W;\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
-            Project("Values", "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; public sealed record Holder(Item Items); }", allowErrors: true),
-            Project("Others", "namespace A { public sealed record Item(int N); }\nnamespace C { public sealed record Item(int N); }\nnamespace W { using A; using C; public sealed record Keeper(Item Items); }", allowErrors: true));
+            shared,
+            Project("Values", "namespace V { using A; using B; public sealed record Holder(Item Items); }", allowErrors: true, shared),
+            Project("Others", "namespace W { using A; using B; public sealed record Keeper(Item Items); }", allowErrors: true, shared));
 
         Assert.Empty(Errors(compilation));
         Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
