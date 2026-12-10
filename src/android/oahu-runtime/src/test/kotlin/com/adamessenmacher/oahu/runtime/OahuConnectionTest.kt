@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.runtime
 
+import com.adamessenmacher.oahu.abi.OahuSink
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -40,6 +41,30 @@ class OahuConnectionTest {
         assertEquals(listOf(7, -7, -8), seen)
         assertEquals(listOf(4), port.ended)
         assertEquals(setOf(4), port.active)
+    }
+
+    @Test
+    fun aFailedOuterOpenKeepsTheSubscriptionInstalledDuringReplay() {
+        val failure = IllegalStateException("Outer open failed")
+        val seen = mutableListOf<Int>()
+        port.replay = { stream ->
+            port.send(stream) { it.writeInt(1) }
+            throw failure
+        }
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            connection.subscribe(4, OahuReader::readInt) {
+                connection.unsubscribe(4)
+                port.replay = { stream -> port.send(stream) { writer -> writer.writeInt(2) } }
+                connection.subscribe(4, OahuReader::readInt) { replacement -> seen += replacement }
+            }
+        }
+        assertSame(failure, thrown)
+        assertEquals(setOf(4), port.active)
+        port.send(4) { it.writeInt(3) }
+        assertEquals(listOf(2, 3), seen)
+        connection.close()
+        assertEquals(listOf(4, 4), port.ended)
+        assertTrue(port.active.isEmpty())
     }
 
     @Test
@@ -143,6 +168,18 @@ class OahuConnectionTest {
     }
 
     @Test
+    fun nullBufferAtTheJvmBoundaryFaultsBeforeApplying() {
+        var callbacks = 0
+        connection.subscribe(3, { Unit }) { callbacks++ }
+        val receive = OahuSink::class.java.getMethod("receive", Int::class.javaPrimitiveType, ByteBuffer::class.java)
+        receive.invoke(port.sink, 3, null)
+        assertTrue(connection.isClosed)
+        assertTrue(port.faults.single().contains("Stream 3 arrived with a null message buffer"))
+        port.send(3)
+        assertEquals(0, callbacks)
+    }
+
+    @Test
     fun anObserverFailureCannotUnwindIntoThePortOrRunItsMessageGetter() {
         var inspected = false
         val failure = object : Error() {
@@ -169,15 +206,36 @@ class OahuConnectionTest {
     }
 
     @Test
-    fun outboundCallsFromAnotherThreadNeverUseThePort() {
+    fun anOffThreadEditReportsOnceOnTheWorkerAndStopsTheConnection() {
+        var encoded = false
         var ran = false
+        var reportedOn: Thread? = null
+        var closedWhenReported = false
+        port.replay = { stream -> port.send(stream) { it.writeInt(1) } }
+        val editable = connection.subscribeEditable(1, 4, OahuReader::readInt) { writer, value ->
+            encoded = true
+            writer.writeInt(value)
+        }
         port.onRun = { _, _ -> ran = true }
+        port.onFault = {
+            reportedOn = Thread.currentThread()
+            closedWhenReported = connection.isClosed
+        }
         val failure = AtomicReference<Throwable>()
-        thread {
-            failure.set(runCatching { connection.call(4) }.exceptionOrNull())
-        }.join()
+        val worker = thread {
+            failure.set(runCatching { editable.set(2) }.exceptionOrNull())
+            runCatching { editable.set(3) }
+        }
+        worker.join()
+        editable.set(4)
+        port.send(1) { it.writeInt(5) }
         assertTrue(failure.get() is IllegalStateException)
+        assertSame(worker, reportedOn)
+        assertTrue(closedWhenReported)
+        assertTrue(port.faults.single().contains("UI thread"))
+        assertFalse(encoded)
         assertFalse(ran)
+        assertEquals(1, editable.value)
     }
 
     @Test

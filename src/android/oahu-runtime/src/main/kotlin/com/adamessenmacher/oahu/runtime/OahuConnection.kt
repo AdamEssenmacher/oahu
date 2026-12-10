@@ -26,10 +26,18 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     }
 
     /** One callback per occurrence, including consecutive equal events. */
-    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) =
-        subscribe(stream, read, apply) {}
+    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
+        openSubscription(stream, read, hasReplay = null) { value, _ -> apply(value) }
+    }
 
-    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit, finish: () -> Unit) {
+    /** A current-value stream must still own its registration and have a value when the port returns. */
+    fun <T> openSubscription(
+        stream: Int,
+        read: (OahuReader) -> T,
+        hasReplay: (() -> Boolean)?,
+        finish: () -> Unit = {},
+        apply: (T, isActive: () -> Boolean) -> Unit,
+    ) {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
         val host = checkNotNull(port.get()) { "The screen no longer has a port." }
@@ -45,8 +53,31 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
                 subscriptions.remove(stream)
                 subscription.finish()
             }
+            if (hasReplay != null && stream !in subscriptions) closeAfterFailedOpen(failure)
             throw failure
         }
+
+        if (hasReplay == null) return
+        if (!isClosed) {
+            val current = subscriptions[stream]
+            if (hasReplay()) {
+                check(current === subscription) { "Stream $stream's subscription ended during replay." }
+                return
+            }
+            // Missing replay closes the screen unless a reentrant open already owns this stream.
+            check(current == null || current === subscription) { "Stream $stream was replaced before replay." }
+        }
+        val reason = if (isClosed) "The screen closed during replay." else "No current value arrived during subscribe."
+        closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
+    }
+
+    private fun closeAfterFailedOpen(failure: Throwable): Nothing {
+        try {
+            close()
+        } catch (cleanup: Throwable) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
     }
 
     fun unsubscribe(stream: Int) {
@@ -71,11 +102,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         host.run(member, argument)
     }
 
-    override fun receive(stream: Int, message: ByteBuffer) {
+    override fun receive(stream: Int, message: ByteBuffer?) {
         if (isClosed) return
         val host = port.get() ?: return
         if (Thread.currentThread() !== owner) {
             fault(host, "Stream $stream arrived off the connection's UI thread.")
+            return
+        }
+        if (message == null) {
+            fault(host, "Stream $stream arrived with a null message buffer.")
             return
         }
         val subscription = subscriptions[stream]
@@ -99,13 +134,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private inner class Subscription<T>(
         val stream: Int,
         val read: (OahuReader) -> T,
-        val apply: (T) -> Unit,
+        val apply: (T, isActive: () -> Boolean) -> Unit,
         val finish: () -> Unit,
     ) {
+        private val isActive = { !isClosed && subscriptions[stream] === this }
+
         fun deliver(reader: OahuReader) {
             val value = read(reader)
             reader.expectEnd()
-            if (!isClosed && subscriptions[stream] === this) apply(value)
+            if (isActive()) apply(value, isActive)
         }
     }
 
@@ -146,6 +183,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     }
 
     private fun checkOwner() {
-        check(Thread.currentThread() === owner) { "Use the connection on its UI thread." }
+        if (Thread.currentThread() === owner) return
+        val message = "Use the connection on its UI thread."
+        if (!isClosed) port.get()?.let { fault(it, message) }
+        // If the test port returns, still keep this thread out of the connection's state.
+        throw IllegalStateException(message)
     }
 }

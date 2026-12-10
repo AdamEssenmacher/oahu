@@ -10,7 +10,15 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     stream: Int,
     keyOf: (T) -> String,
     readRow: (OahuReader) -> T,
-): StateFlow<List<T>> = subscribeCurrent(stream, { it.readBatch(readRow) }) { current, operations ->
+): StateFlow<List<T>> = subscribeKeyedList(stream, keyOf, readRow) { _, _ -> }
+
+/** Delivers each accepted batch, including replay, with its complete snapshot inside the sink call. */
+internal fun <T : Any> OahuConnection.subscribeKeyedList(
+    stream: Int,
+    keyOf: (T) -> String,
+    readRow: (OahuReader) -> T,
+    onBatch: (operations: List<ListOp<T>>, rows: List<T>) -> Unit,
+): StateFlow<List<T>> = subscribeCurrent(stream, { it.readBatch(readRow) }, published = onBatch) { current, operations ->
     applyBatch(current?.value, operations, keyOf)
 }
 

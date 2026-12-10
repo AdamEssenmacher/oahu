@@ -8,7 +8,8 @@ import java.nio.ByteBuffer
 internal class TestPort : OahuPort {
     lateinit var sink: OahuSink
         private set
-    val active = linkedSetOf<Int>()
+    private val subscriptions = linkedMapOf<Int, Any>()
+    val active: Set<Int> get() = subscriptions.keys
     val ended = mutableListOf<Int>()
     val faults = mutableListOf<String>()
     var replay: (Int) -> Unit = {}
@@ -22,17 +23,18 @@ internal class TestPort : OahuPort {
     }
 
     override fun subscribe(stream: Int) {
-        check(active.add(stream))
+        val subscription = Any()
+        check(subscriptions.putIfAbsent(stream, subscription) == null)
         try {
             replay(stream)
         } catch (failure: Throwable) {
-            active.remove(stream)
+            subscriptions.remove(stream, subscription)
             throw failure
         }
     }
 
     override fun unsubscribe(stream: Int) {
-        check(active.remove(stream))
+        check(subscriptions.remove(stream) != null)
         ended += stream
         onEnd(stream)
     }
