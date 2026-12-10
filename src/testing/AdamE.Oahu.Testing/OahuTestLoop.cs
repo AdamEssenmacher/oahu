@@ -214,7 +214,8 @@ public sealed class OahuTestLoop : IDisposable
     }
 
     /// <summary>
-    /// Returns the failures the loop has reported since the last call, in the order reported, and forgets them.
+    /// Takes and returns the failures still available, in the order the loop reported them.
+    /// A refused <see cref="Dispose"/> on another thread takes the failures it carries.
     /// </summary>
     /// <remarks>
     /// Each is one report to the loop's <see cref="IOahuFailureSink"/>, as
@@ -237,7 +238,7 @@ public sealed class OahuTestLoop : IDisposable
     /// fault.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// A failure was recorded and <see cref="TakeFailures"/> never took it: the failure is the inner exception, or an
+    /// A recorded failure was still available to take. The inner exception is that failure, or an
     /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or it was
     /// called on another thread, or inside a run.
     /// </exception>
