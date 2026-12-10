@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.runtime
 import java.io.ByteArrayOutputStream
 import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
+import java.time.Instant
 
 /** A value the wire format cannot represent. */
 internal class OahuEncodingException(val reason: String) : IllegalArgumentException(reason)
@@ -34,6 +35,23 @@ internal class OahuWriter private constructor() {
     fun writeDouble(value: Double) {
         val bits = value.toRawBits()
         for (shift in 0 until 64 step 8) output.write((bits ushr shift).toInt())
+    }
+
+    fun writeInstant(value: Instant) {
+        // Check seconds first. Instant.MIN and Instant.MAX overflow toEpochMilli().
+        if (value.epochSecond !in instantMilliseconds.first / 1000..instantMilliseconds.last / 1000) {
+            throw OahuEncodingException("instant-range")
+        }
+        writeLong(value.toEpochMilli())
+    }
+
+    fun writeDurationTicks(ticks: Long) = writeLong(ticks)
+
+    fun writeColor(value: OahuColor) {
+        output.write(value.red)
+        output.write(value.green)
+        output.write(value.blue)
+        output.write(value.alpha)
     }
 
     fun writeString(value: String) {

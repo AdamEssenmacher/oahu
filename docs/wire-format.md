@@ -168,7 +168,9 @@ A duration is a length of time. It is written as a `long`: a number of ticks of 
 
 In C#, `OahuWriter.WriteInstant` takes a `DateTimeOffset`, and `OahuReader.ReadInstant` returns one with an offset of zero. Every `DateTimeOffset` is in the valid range, so the writer never writes an instant that a reader rejects. `OahuWriter.WriteDuration` and `OahuReader.ReadDuration` use a `TimeSpan`, whose ticks are exactly the wire value, so every `TimeSpan` round-trips exactly.
 
-The format fixes only the bytes and the valid range. A writer must never write an instant outside the range. What a native writer does with a value its own type can hold but the format cannot, such as a `Date` outside 0001–9999 or an infinite or oversized Kotlin `Duration`, is specified with that codec.
+The [Kotlin runtime](../src/android/oahu-runtime) uses `java.time.Instant`. Its writer rounds down to a whole millisecond and refuses instants outside years 0001 through 9999 UTC. For durations, `readDurationTicks` and `writeDurationTicks` keep the signed tick count as a `Long` so even the two ends of the `TimeSpan` range round-trip exactly.
+
+The format fixes only the bytes and the valid range. A writer must never write an instant outside the range. Each native codec specifies how it handles values outside that range.
 
 Notes for implementers. A Swift `Date` is a `Double` of seconds since 2001-01-01T00:00:00Z. Across the valid range, neighbouring `Date` values are at most 2^-15 seconds apart, so every millisecond has its own nearest `Date`. To write a `Date`, take the nearest millisecond. If that millisecond converts back to the same `Date`, write it. Otherwise, write the millisecond rounded down. To read, convert the millisecond to the nearest `Date`.
 

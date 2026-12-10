@@ -4,6 +4,7 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.nio.ByteBuffer
+import java.time.Instant
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -15,7 +16,9 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class WireVectorTest(private val name: String, private val vector: JsonObject) {
     companion object {
-        private val supported = setOf("varuint", "count", "bool", "int", "long", "double", "string")
+        private val supported = setOf(
+            "varuint", "count", "bool", "int", "long", "double", "string", "instant", "duration", "color", "unit",
+        )
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
@@ -48,6 +51,19 @@ class WireVectorTest(private val name: String, private val vector: JsonObject) {
                 if (text.isJsonArray) text.asJsonArray.map { it.asInt.toChar() }.joinToString("")
                 else text.asString
             }
+            "instant" -> verify(OahuReader::readInstant, OahuWriter::writeInstant) {
+                Instant.ofEpochMilli(it.asString.toLong())
+            }
+            "duration" -> verify(OahuReader::readDurationTicks, OahuWriter::writeDurationTicks) {
+                it.asString.toLong()
+            }
+            "color" -> verify(OahuReader::readColor, OahuWriter::writeColor) {
+                with(it.asJsonObject) {
+                    OahuColor(get("red").asInt, get("green").asInt, get("blue").asInt, get("alpha").asInt)
+                }
+            }
+            // Unit has no fields. A nonempty message still fails expectEnd().
+            "unit" -> verify({ Unit }, { _, _ -> }) { check(it.isJsonNull) }
             else -> error("No codec for $type")
         }
     }

@@ -3,6 +3,10 @@ package com.adamessenmacher.oahu.runtime
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
+import java.time.Instant
+
+// The range of DateTimeOffset, down to whole UTC milliseconds.
+internal val instantMilliseconds = -62_135_596_800_000L..253_402_300_799_999L
 
 /** A malformed message. The offset is relative to the start of the message. */
 internal class OahuFormatException(val reason: String, val offset: Int) :
@@ -77,6 +81,25 @@ internal class OahuReader(message: ByteBuffer) {
     fun readDouble(): Double {
         if (remaining < 8) throw OahuFormatException("bool-or-double-truncated", input.position())
         return Double.fromBits(input.long)
+    }
+
+    fun readInstant(): Instant {
+        val start = input.position()
+        val milliseconds = readLong()
+        if (milliseconds !in instantMilliseconds) {
+            input.position(start)
+            throw OahuFormatException("instant-range", start)
+        }
+        return Instant.ofEpochMilli(milliseconds)
+    }
+
+    /** A signed count of 100 ns ticks. Kotlin Duration loses precision for large values. */
+    fun readDurationTicks(): Long = readLong()
+
+    fun readColor(): OahuColor {
+        if (remaining < 4) throw OahuFormatException("color-truncated", input.position())
+        fun channel() = input.get().toInt() and 0xff
+        return OahuColor(channel(), channel(), channel(), channel())
     }
 
     fun readString(): String {
