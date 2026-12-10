@@ -688,9 +688,11 @@ public sealed partial class ContractModelTests
     {
         const int Length = 1_500;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
+        // A null top value lets the required-field chain fit on the wire while every field remains required.
+        var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
-        var signature = new System.Text.StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+            $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
+        var signature = new System.Text.StringBuilder($"oahu 1 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -703,16 +705,14 @@ public sealed partial class ContractModelTests
         Assert.NotEmpty(chain);
         foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
-            var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
-            if (chain == "records through a field")
+            var (actual, problems) = OnASmallStack(() =>
             {
-                Assert.Null(model);
-                Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(problems).Rule);
-                continue;
-            }
+                var result = Build(compilation, "Deep.IDeep");
+                return (result.Model?.Signature, result.Problems);
+            });
 
             Assert.Empty(problems);
-            Assert.Equal(signature.ToString(), model!.Signature);
+            Assert.Equal(signature.ToString(), actual);
         }
     }
 
