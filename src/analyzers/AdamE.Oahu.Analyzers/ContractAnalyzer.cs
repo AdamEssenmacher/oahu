@@ -160,6 +160,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnseenContractRule = new(
+        ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -210,6 +213,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
+        UnseenContractRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -269,6 +273,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
 
+        var discovered = contracts.Length == 0 ? null : ContractDiscovery.Read(compilation, options, cancellationToken);
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
@@ -280,6 +285,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             {
                 foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
                     Add(contract, problem);
+            }
+
+            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            {
+                Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
+                    $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
+                    $"{NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name))}. Declare the interface and its [OahuContract] attribute or alias in " +
+                    "project source or in the other generator's post-initialization output.", [contract]));
             }
         }
 
@@ -294,7 +307,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule == ContractRules.UnseenParts
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract
                 ? PlaceUnseenParts(contract, problem, options)
                 : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);

@@ -1311,6 +1311,60 @@ public sealed class OneProblemPerCauseTests
             messages);
     }
 
+    [Theory]
+    [InlineData("int A, int B", "A, 0", "passes the extra argument '0' to Shape")]
+    [InlineData("int A, int B", "A, new int[]\n{\n 1\n}.Length", "passes the extra argument 'new int[]...' to Shape")]
+    [InlineData("int A, int B", "A, 0 // note\n + 1", "passes the extra argument '0...' to Shape")]
+    [InlineData("int A, int B", "A, 0 /* note */ +\n 1", "passes the extra argument '0 /* note */ +...' to Shape")]
+    [InlineData("int A, string B", "A, @\"x\ny\"", "passes the extra argument '@\"x...' to Shape")]
+    [InlineData("int A, int B", "B: 0, A: A", "passes the extra argument 'B: 0' to Shape")]
+    [InlineData("int B, long A", "A, A: A", "passes 'A: A', which would supply parameter A of Shape's primary constructor a second time")]
+    public async Task A_case_that_calls_an_overload_is_told_which_argument_does_not_forward_a_union_parameter(
+        string overload, string arguments, string reason)
+    {
+        var compilation = Compile(Head + $$"""
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A)
+            {
+                protected Shape({{overload}}) : this(0) { }
+                public sealed record Round(int A) : Shape({{arguments}});
+            }
+            """);
+
+        Assert.Empty(Errors(compilation));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("OAHU027", diagnostic.Id);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(reason, message, StringComparison.Ordinal);
+        Assert.EndsWith("Pass each of its own parameters to Shape's of the same name, unchanged: (A).", message, StringComparison.Ordinal);
+    }
+
+    // The advice names only the parameters the case takes: what it would pass for one it does not take is not known, and
+    // that one is reported on its own.
+    [Fact]
+    public async Task A_case_that_calls_an_overload_is_asked_to_pass_only_the_fields_it_takes()
+    {
+        var compilation = Compile(Head + """
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A, int B)
+            {
+                protected Shape(int A, int B, int C) : this(A, B) { }
+                public sealed record Round(int A) : Shape(A, 0, 1);
+            }
+            """);
+        var messages = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
+            .Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(
+            ["Case Shape.Round has no parameter B of type int. A case takes each of its union's parameters, with its name and type.",
+                "Case Shape.Round passes the extra argument '1' to Shape, whose primary constructor has no corresponding parameter. " +
+                "Pass each of its own parameters to Shape's of the same name, unchanged: (A)."],
+            messages);
+    }
+
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder, string user = "Holder")
     {
         var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
