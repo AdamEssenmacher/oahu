@@ -43,11 +43,12 @@ For Android, choose the runtime identifier for the connected emulator or device.
 probe=tests/analyzers/RegistrationProbe
 rid=android-arm64
 package=com.adamessenmacher.oahu.registrationprobe
+package_pattern=$(printf '%s\n' "$package" | sed 's/\./[.]/g')
 dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:AndroidPackageFormats=apk
 adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk"
 since=$(adb shell date '+%m-%d\ %H:%M:%S.000')
 ! adb shell am start -S -n "$package/.Main" 2>&1 | grep -F 'Error' && \
-adb logcat -T "$since" -m 1 -e "PASS registered ItemViewModel|Process: $package, PID:" -s OahuRegistration:I AndroidRuntime:E | \
+adb logcat -T "$since" -m 1 -e "PASS registered ItemViewModel|Process: $package_pattern, PID:" -s OahuRegistration:I AndroidRuntime:E | \
     grep -F 'PASS registered ItemViewModel'
 ```
 
