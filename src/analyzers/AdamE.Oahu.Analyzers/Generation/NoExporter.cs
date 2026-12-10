@@ -46,11 +46,16 @@ internal static class NoExporter
     internal static string Exporter(string nativeName) => nativeName + "Exporter";
 
     /// <summary>
-    /// What a reading keeps of a contract the builder gave no model for: its names, and its problems as text. The
-    /// problems hold symbols, so they are quoted here and do not leave the reading.
+    /// What a reading keeps of a contract the builder gave no model for: its names, its problems as text, and the
+    /// types it uses that could not be found. The problems hold symbols, so they are quoted here and do not leave the
+    /// reading. A type that could not be found is named, as no generator sees what another writes: the compiler may find
+    /// it, and then no error of its gives the cause. A contract with no problem that leaves something else to the
+    /// compiler, as a parameter with no name, has the compiler's errors to give the cause, as the builder's rule is, so
+    /// it keeps nothing to say of its own; one with no problem and nothing unknown is a defect in the generator.
     /// </summary>
     internal static Refused Read(
-        INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, Compilation compilation, CancellationToken cancellation)
+        INamedTypeSymbol contract, ImmutableArray<ModelProblem> problems, bool unknown, ImmutableArray<string> unfound,
+        Compilation compilation, CancellationToken cancellation)
     {
         // The problems are the builder's, in its order and by its count, each as the analyzer shows it.
         var quoted = ImmutableArray.CreateBuilder<string>();
@@ -64,15 +69,19 @@ internal static class NoExporter
             contract,
             quoted.ToImmutable(),
             problems.Length,
-            problems.IsEmpty ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator." : null);
+            problems.IsEmpty && !unknown
+                ? "The contract's reading gave no model and named no problem, which is a defect in Oahu's generator."
+                : null,
+            unfound);
     }
 
     /// <summary>What a reading keeps of a contract whose reading failed: its names, and the failure.</summary>
     internal static Refused Unread(INamedTypeSymbol contract, Exception failure) =>
-        Of(contract, default, 0, Defect("read the contract", failure));
+        Of(contract, default, 0, Defect("read the contract", failure), default);
 
-    private static Refused Of(INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure) =>
-        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure);
+    private static Refused Of(
+        INamedTypeSymbol contract, EquatableArray<string> problems, int count, string? failure, EquatableArray<string> unfound) =>
+        new(contract.ToDisplayString(), ContractModelBuilder.NativeName(contract.Name), problems, count, failure, unfound);
 
     /// <summary>
     /// The error for a contract whose exporter the emitter failed to write. The output that writes files has no
@@ -85,17 +94,20 @@ internal static class NoExporter
             ? model.QualifiedName.Substring(Global.Length)
             : model.QualifiedName;
         return Diagnostic.Create(
-            Rule, Location.None, Message(contract, Exporter(model.NativeName), [], 0, Defect("wrote the exporter", failure)));
+            Rule, Location.None, Message(contract, Exporter(model.NativeName), [], 0, [], Defect("wrote the exporter", failure)));
     }
 
     /// <summary>
-    /// The error for a reading, or none for a contract that gets its exporter. A contract whose names clash with
-    /// another contract's is refused with or without a model, and those problems are quoted first.
+    /// The error for a reading, or none for a contract that gets its exporter, or whose cause the compiler's errors
+    /// certainly give. A contract whose names clash with another contract's is refused with or without a model, and
+    /// those problems are quoted first.
     /// </summary>
     internal static Refusal? For(ContractReading reading, EquatableArray<Clash> clashing)
     {
+        // A contract with no problem, no failure and no type it could not find has nothing to say: the compiler's errors
+        // give the cause, as Read says. Its clash with another contract's names is still its problem, and is quoted.
         var clashes = Clash.Of(reading.Name, clashing);
-        if (reading.Refused is null && clashes == 0)
+        if (reading.Refused is null or { Count: 0, Failure: null, Unfound.IsEmpty: true } && clashes == 0)
             return null;
 
         return new Refusal(
@@ -105,7 +117,8 @@ internal static class NoExporter
             clashes,
             reading.Refused?.Problems ?? default,
             (reading.Refused?.Count ?? 0) + clashes,
-            reading.Refused?.Failure);
+            reading.Refused?.Failure,
+            reading.Refused?.Unfound ?? default);
     }
 
     /// <summary>
@@ -160,6 +173,7 @@ internal static class NoExporter
                     refusal.Exporter,
                     quoted.Take(Quoted).ToArray(),
                     refusal.Count,
+                    refusal.Unfound,
                     refusal.Failure is null ? failures : refusal.Failure + " " + failures));
         }
     }
@@ -187,14 +201,18 @@ internal static class NoExporter
         return Diagnostic.Create(
             Rule,
             location ?? Location.None,
-            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Failure));
+            Message(refusal.Contract, refusal.Exporter, quoted.Take(Quoted).ToArray(), refusal.Count, refusal.Unfound, refusal.Failure));
     }
 
     /// <summary>
-    /// The error's text. It is one line: a build log ends a message at a line's end. A failure of the generator's
-    /// own, when there is one, is said last.
+    /// The error's text. It is one line: a build log ends a message at a line's end. The types the contract uses that
+    /// could not be found are named after its problems, and a failure of the generator's own, when there is one, is
+    /// said last. It does not say that fixing the problems gives the contract its exporter: a rule reads nothing of what
+    /// another refuses, so whether a fix is enough shows only on the next build.
     /// </summary>
-    internal static string Message(string contract, string exporter, IReadOnlyList<string> quoted, int count, string? failure = null)
+    internal static string Message(
+        string contract, string exporter, IReadOnlyList<string> quoted, int count, IReadOnlyList<string> unfound,
+        string? failure = null)
     {
         var text = new StringBuilder();
         text.Append("No exporter is generated for contract ").Append(contract)
@@ -204,9 +222,9 @@ internal static class NoExporter
         {
             var all = count.ToString(CultureInfo.InvariantCulture);
             if (count == 1)
-                text.Append(" The contract has 1 problem, and gets its exporter when it is fixed.");
+                text.Append(" The contract has 1 problem.");
             else
-                text.Append(" The contract has ").Append(all).Append(" problems, and gets its exporter when they are fixed.");
+                text.Append(" The contract has ").Append(all).Append(" problems.");
 
             for (var index = 0; index < quoted.Count; index++)
             {
@@ -226,6 +244,33 @@ internal static class NoExporter
                 text.Append(" The other 1 is quoted here when these are fixed: build again.");
             else if (more > 1)
                 text.Append(" The other ").Append(more.ToString(CultureInfo.InvariantCulture)).Append(" are quoted here when these are fixed: build again.");
+        }
+
+        // The generator cannot tell a type nothing declares from one another source generator writes, or one named
+        // through a using directive or alias another generator writes: it sees only its own input, and a type it cannot
+        // find carries nothing but the name it is written with. So each cause is given, and the compiler's error says
+        // which where there is one, as for a type it found ambiguous or inaccessible.
+        if (unfound.Count > 0)
+        {
+            var one = unfound.Count == 1;
+            var named = unfound.Take(Quoted).ToList();
+            if (unfound.Count > Quoted)
+                named.Add($"{(unfound.Count - Quoted).ToString(CultureInfo.InvariantCulture)} other type{(unfound.Count - Quoted == 1 ? "" : "s")}");
+
+            text.Append(" The contract uses ")
+                .Append(named.Count == 1 ? named[0] : string.Join(", ", named.Take(named.Count - 1)) + " and " + named[named.Count - 1])
+                .Append(", which could not be read while the source generators ran. If the compiler reports an error on ")
+                .Append(one ? "it, that error gives" : "them, those errors give")
+                .Append(" the cause. If not, another source generator may write ")
+                .Append(one ? "it" : "them")
+                .Append(", or a using directive or alias ")
+                .Append(one ? "it is" : "they are")
+                .Append(" named through, and Oahu's generator does not see what another writes: declare ")
+                .Append(one ? "it" : "them")
+                .Append(" in source, in a referenced assembly, or in that generator's post-initialization output; or, for a ")
+                .Append("using directive or alias, write ")
+                .Append(one ? "its full name" : "their full names")
+                .Append(" or put the directive in source.");
         }
 
         if (failure is not null)
@@ -333,12 +378,14 @@ internal static class NoExporter
 /// <param name="Problems">The first of the contract's problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
+/// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
 internal sealed record Refused(
     string Contract,
     string NativeName,
     EquatableArray<string> Problems,
     int Count,
-    string? Failure);
+    string? Failure,
+    EquatableArray<string> Unfound = default);
 
 /// <summary>
 /// The error for one contract with no exporter: what its text is made of, and how to find the contract in the
@@ -352,6 +399,7 @@ internal sealed record Refused(
 /// <param name="Problems">The first of the contract's own problems, each as the error quotes it.</param>
 /// <param name="Count">How many problems the contract has, its clashes among them.</param>
 /// <param name="Failure">What the error says of a failure in reading the contract, or null when it was read.</param>
+/// <param name="Unfound">The types the contract uses that could not be found, each once, as C# writes them.</param>
 internal sealed record Refusal(
     string Contract,
     string Exporter,
@@ -359,4 +407,5 @@ internal sealed record Refusal(
     int Clashes,
     EquatableArray<string> Problems,
     int Count,
-    string? Failure);
+    string? Failure,
+    EquatableArray<string> Unfound = default);

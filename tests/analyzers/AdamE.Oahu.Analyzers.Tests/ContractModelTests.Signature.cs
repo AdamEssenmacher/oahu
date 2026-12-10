@@ -87,7 +87,7 @@ public sealed partial class ContractModelTests
 
         // Base is source alone, so none of its types is of an assembly referenced by an alias: the model is given one,
         // as such a reference gives it.
-        model = model with { ExternAliases = ImmutableArray.Create("Models"), ReferencedTypes = ImmutableArray.Create(model.Types[0].Name) };
+        model = model with { ExternAliases = ImmutableArray.Create("Models"), ReferencedTypes = ImmutableArray.Create(model.Types[0].Name), GlobalAliases = "Double", InputFiles = "1234" };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
         Assert.All(MarkedFacts(), fact => Assert.NotEqual(model, Rewrite(model, fact, Emptied)));
@@ -534,6 +534,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = "the declarations a union's cases are in",
         [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
         [ContractRules.NativeNames] = "the other contracts of an assembly",
+        [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };

@@ -16,18 +16,8 @@ namespace App.Screens
     {
         private readonly global::App.Screens.IDownloadViewModel _viewModel;
 
-        // Wire: oahu 1 contract DownloadViewModel
-        // Wire: stream 0 state Status: DownloadStatus
-        // Wire: stream 1 editable FileName: string
-        // Wire: stream 2 events Messages: string
-        // Wire: stream 3 list Parts: PartRow
-        // Wire: member 0 edit FileName: stream 1
-        // Wire: member 1 method Cancel()
-        // Wire: member 2 method SaveTo(destination: Destination)
-        // Wire: type DownloadStatus = union {Waiting {}, Running {Fraction: double}, Failed {Reason: string}}
-        // Wire: type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}
-        // Wire: type Priority = enum {Low, Normal, High}
-        // Wire: type Destination = record {Folder: string, Overwrite: bool, Priority: Priority?, Note: string?}
+        private const string OahuSignature = "oahu 1 contract DownloadViewModel\nstream 0 state Status: DownloadStatus\nstream 1 editable FileName: string\nstream 2 events Messages: string\nstream 3 list Parts: PartRow\nmember 0 edit FileName: stream 1\nmember 1 method Cancel()\nmember 2 method SaveTo(destination: Destination)\ntype DownloadStatus = union {Waiting {}, Running {Fraction: double}, Failed {Reason: string}}\ntype PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}\ntype Priority = enum {Low, Normal, High}\ntype Destination = record {Folder: string, Overwrite: bool, Priority: Priority?, Note: string?}";
+
         /// <summary>Creates the exporter of a view model.</summary>
         /// <param name="viewModel">The view model whose streams are sent and whose members are called.</param>
         public DownloadViewModelExporter(global::App.Screens.IDownloadViewModel viewModel)

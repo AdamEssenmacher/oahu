@@ -148,6 +148,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ListDepthRule = new(
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ReferencedTypesRule = new(
+        ContractRules.ReferencedTypes, "Every type a contract's rules read can be read", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -203,6 +206,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseNamesRule,
         NativeNamesRule,
         ListDepthRule,
+        ReferencedTypesRule,
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
@@ -267,13 +271,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (model, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, options, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -336,7 +340,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (model.Types.IsEmpty)
             yield break;
@@ -348,8 +352,20 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        foreach (var problem in ReboundTypes(contract, exporter, model, types, values, options, cancellationToken))
-            yield return problem;
+        ModelProblem[] fieldErrors = [];
+        if (exporter.GetMembers(FieldCodecs.Signature).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string signature &&
+            signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
+        {
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, options, cancellationToken))
+                yield return problem;
+
+            if (FieldCodecs.HasFields(original))
+            {
+                fieldErrors = FieldCodecs.Changed(exporter, contract, model, original, types, values, compilation, options, cancellationToken).ToArray();
+                foreach (var problem in fieldErrors)
+                    yield return problem;
+            }
+        }
 
         if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
             PartsRead.Read(text) is not { } read)
@@ -359,6 +375,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        var reportedFields = fieldErrors.ToLookup(problem => problem.Symbol.ContainingType, problem => problem.Symbol.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -385,7 +402,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
@@ -409,7 +426,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
     // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
-        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
+        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         // Compile items were inputs to the generator, even those marked false for diagnostic placement.
@@ -438,15 +456,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
 
         if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
-            yield break;
-
-        if (exporter.InstanceConstructors.FirstOrDefault()?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } constructor)
-            yield break;
-
-        var signature = constructor.GetLeadingTrivia().Select(trivia => trivia.ToString())
-            .Where(text => text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
-            .Select(text => text.Substring(ExporterEmitter.WireDefinitionPrefix.Length));
-        if (ContractSignature.Parse(string.Join("\n", signature)).Model is not { } original)
             yield break;
 
         var changed = ChangedWireUses(model, original, rebound, cancellationToken);

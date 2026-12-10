@@ -19,9 +19,6 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
     internal const string ReferencedTypes = "OahuReferencedTypes";
 
-    /// <summary>The prefix of each wire definition in the leading comments of the exporter constructor.</summary>
-    internal const string WireDefinitionPrefix = "// Wire: ";
-
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -87,6 +84,17 @@ internal static class ExporterEmitter
             code.Line();
         }
 
+        var signature = model.Signature;
+        if (!model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null))
+        {
+            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            if (model.InputFiles.Length > 0)
+                code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+            if (model.GlobalAliases.Length > 0)
+                code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+            code.Line();
+        }
+
         if (PartsRead.Of(model) is { } read)
         {
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
@@ -95,9 +103,6 @@ internal static class ExporterEmitter
             code.Line();
         }
 
-        var signature = model.Signature;
-        foreach (var line in signature.Split('\n'))
-            code.Line(WireDefinitionPrefix + line);
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");
@@ -337,14 +342,13 @@ internal static class ExporterEmitter
         code.Open();
         if (record.IsValueType)
         {
-            // An inline field can be decoded directly into its parent's storage, even when it contains another
-            // nested read. Only callers that require a value by return (such as a list item reader) need a local.
+            // Inline fields and list items use the destination overload. Other callers expect a returned value.
             code.Line($"{method}(ref reader, out {type} value);");
             code.Line("return value;");
             code.Close();
             code.Line();
             code.Line(NoInlining);
-            code.Line($"private static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
+            code.Line($"public static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
             code.Open();
         }
 

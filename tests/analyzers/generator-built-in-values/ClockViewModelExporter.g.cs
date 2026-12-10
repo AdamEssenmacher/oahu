@@ -16,25 +16,8 @@ namespace App.Screens
     {
         private readonly global::App.Screens.IClockViewModel _viewModel;
 
-        // Wire: oahu 1 contract ClockViewModel
-        // Wire: stream 0 state Count: int
-        // Wire: stream 1 editable Title: string
-        // Wire: stream 2 events Refreshed: unit
-        // Wire: stream 3 state Running: bool
-        // Wire: stream 4 state Ticks: long
-        // Wire: stream 5 state Fraction: double
-        // Wire: stream 6 state Started: instant
-        // Wire: stream 7 editable Interval: duration
-        // Wire: stream 8 state Tint: color
-        // Wire: stream 9 events Messages: string
-        // Wire: member 0 edit Title: stream 1
-        // Wire: member 1 edit Interval: stream 7
-        // Wire: member 2 method Reset()
-        // Wire: member 3 method Add(amount: int)
-        // Wire: member 4 method Refresh()
-        // Wire: member 5 method Load(name: string)
-        // Wire: member 6 method Sync()
-        // Wire: member 7 method Find(text: string)
+        private const string OahuSignature = "oahu 1 contract ClockViewModel\nstream 0 state Count: int\nstream 1 editable Title: string\nstream 2 events Refreshed: unit\nstream 3 state Running: bool\nstream 4 state Ticks: long\nstream 5 state Fraction: double\nstream 6 state Started: instant\nstream 7 editable Interval: duration\nstream 8 state Tint: color\nstream 9 events Messages: string\nmember 0 edit Title: stream 1\nmember 1 edit Interval: stream 7\nmember 2 method Reset()\nmember 3 method Add(amount: int)\nmember 4 method Refresh()\nmember 5 method Load(name: string)\nmember 6 method Sync()\nmember 7 method Find(text: string)";
+
         /// <summary>Creates the exporter of a view model.</summary>
         /// <param name="viewModel">The view model whose streams are sent and whose members are called.</param>
         public ClockViewModelExporter(global::App.Screens.IClockViewModel viewModel)
