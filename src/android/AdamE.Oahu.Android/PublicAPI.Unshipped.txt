@@ -7,5 +7,3 @@ AdamE.Oahu.Android.Abi.IOahuPort.Subscribe(int stream) -> void
 AdamE.Oahu.Android.Abi.IOahuPort.Unsubscribe(int stream) -> void
 AdamE.Oahu.Android.Abi.IOahuSink
 AdamE.Oahu.Android.Abi.IOahuSink.Receive(int stream, Java.Nio.ByteBuffer? message) -> void
-AdamE.Oahu.Android.Resource
-AdamE.Oahu.Android.Resource.Resource() -> void

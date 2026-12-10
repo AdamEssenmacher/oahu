@@ -6,6 +6,8 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <IsAotCompatible>true</IsAotCompatible>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <!-- The binding has no Android resources, so it needs no public Resource class. -->
+        <AndroidGenerateResourceDesigner>false</AndroidGenerateResourceDesigner>
     </PropertyGroup>
 
     <ItemGroup>
