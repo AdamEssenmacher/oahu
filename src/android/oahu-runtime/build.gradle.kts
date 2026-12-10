@@ -19,8 +19,8 @@ kotlin {
     }
 }
 
-val animalSniffer by configurations.creating
-val androidSignature by configurations.creating
+val animalSniffer = configurations.create("animalSniffer")
+val androidSignature = configurations.create("androidSignature")
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
@@ -34,7 +34,7 @@ dependencies {
 }
 
 // Run the upstream signature checker directly so its Gradle reporting adapter is not required.
-val animalsnifferMain by tasks.registering(JavaExec::class) {
+val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
     group = "verification"
     description = "Check the shipped runtime bytecode against Android API 28."
     classpath = animalSniffer
