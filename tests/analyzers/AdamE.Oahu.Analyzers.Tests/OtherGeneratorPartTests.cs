@@ -1465,6 +1465,23 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_contract_with_an_invalid_property_still_reports_the_missing_exporter(bool suppressPropertyError)
+    {
+        var pragma = suppressPropertyError ? "#pragma warning disable OAHU008\n" : "";
+        var run = await RunWithDiscovery([""], new Writes(pragma + Contract("int Value { get; }")), build: true);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Exporter);
+        var discovery = Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == "OAHU051");
+        Assert.Contains("did not see contract App.IScreen, so it did not write ScreenExporter", discovery.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(suppressPropertyError ? Array.Empty<string>() : ["OAHU008"],
+            run.Analyzer.Where(diagnostic => diagnostic.Id != "OAHU051").Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_edit_in_a_generator_input_can_still_produce_the_exporter(bool markInputs)
