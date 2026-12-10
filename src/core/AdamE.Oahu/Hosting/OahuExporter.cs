@@ -286,7 +286,8 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
     /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
-    /// <see cref="Dispose()"/>.
+    /// <see cref="Dispose()"/>. Subscribing to an <see cref="EditableSource{T}"/> bound to a different loop
+    /// raises a fault before the current value is replayed.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -619,7 +620,9 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
-        return source.Subscribe(observer);
+        return source is IOahuExporterEditable<T> editable
+            ? editable.SubscribeToExporter(observer, _loop, stream)
+            : source.Subscribe(observer);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
