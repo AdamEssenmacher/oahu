@@ -2282,6 +2282,58 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
+    public async Task A_field_edit_does_not_blame_a_base_when_the_generator_inputs_already_use_its_type()
+    {
+        const string fallback = "namespace Fallback; public sealed record Detail(int X);";
+        const string before = """
+            using static App.Parent;
+            namespace App;
+            public partial class Outer { public sealed record Shape(global::Fallback.Detail Item); }
+            public class Parent
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator global::Fallback.Detail(Detail item) => new(item.X);
+                }
+            }
+            """;
+        const string added = "global using Detail = Fallback.Detail; " + OuterBase;
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var run = await Run([contract, fallback, before], new Writes(added));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+
+        var after = before.Replace("global::Fallback.Detail Item", "Detail Item", StringComparison.Ordinal);
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source2.cs");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var edited = CSharpSyntaxTree.ParseText(after, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: cancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.DoesNotContain(stale.GetDiagnostics(cancellationToken), diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(stale.GetTypeByMetadataName("App.Outer+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Detail", item.Type.ToDisplayString());
+        Assert.Empty(await Analyze(stale, run.ProjectSources, edited));
+        Assert.Empty(await Analyze(stale, run.ProjectSources));
+
+        var regenerated = await Run([contract, fallback, after], new Writes(added));
+        Assert.Empty(regenerated.Compiler);
+        Assert.Empty(regenerated.Generator);
+        Assert.Empty(regenerated.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", regenerated.Exporter, StringComparison.Ordinal);
+
+        // With only the fallback import in source, ordinary generated output still changes the codec.
+        var withoutStaticImport = after.Replace("using static App.Parent;", "using Fallback;", StringComparison.Ordinal);
+        var missed = await Run([contract, fallback, withoutStaticImport], new Writes(added));
+        Assert.Empty(missed.Compiler);
+        Assert.Empty(missed.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", missed.Exporter, StringComparison.Ordinal);
+        AssertLocations(missed, ["Outer"]);
+        Assert.Contains("Outer : Parent", Assert.Single(missed.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_handwritten_base_list_can_use_an_alias_whose_target_inherits_a_different_type()
     {
         const string source = InheritedBox + "\npublic class Leaf : SelectedBox { public sealed record Shape(Detail Item); }";

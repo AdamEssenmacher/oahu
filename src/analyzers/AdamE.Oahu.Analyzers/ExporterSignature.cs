@@ -205,6 +205,12 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
                 if (checkBases)
                 {
+                    // Removing only the base can expose a generated alias the generator never saw.
+                    // If today's inputs already match the built codec, regeneration will include the edit.
+                    if (CodecInGeneratorInputs(current) is { } inputCodec &&
+                        Difference(inputCodec.Type, inputCodec.Definitions, now, built, cancellationToken) is null)
+                        return null;
+
                     var responsible = bases!.ResponsibleFor((IParameterSymbol)former);
                     var declarations = string.Join(", ", responsible.Select(type => $"{type.Name} : {type.BaseType!.Name}"));
                     var message = $"The exporter of {model.NativeName} was written for {formerType.ToDisplayString()} at {location}, " +
