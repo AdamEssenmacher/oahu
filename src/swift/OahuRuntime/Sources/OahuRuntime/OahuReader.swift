@@ -10,6 +10,14 @@ public struct OahuFormatError: Error, Equatable {
         case varUIntOverflow
         /// The count exceeded the largest signed 32-bit integer.
         case countTooLarge
+        /// The input ended before the boolean byte.
+        case truncatedBool
+        /// The boolean byte was neither zero nor one.
+        case invalidBool
+        /// The decoded integer was outside the signed 32-bit range.
+        case intOverflow
+        /// Fewer than eight bytes remained for the double.
+        case truncatedDouble
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -20,7 +28,7 @@ public struct OahuFormatError: Error, Equatable {
     public let offset: Int
 }
 
-/// Reads a message in order. A failed integer or count read leaves the cursor at the start of that value.
+/// Reads a message in order. A failed primitive read leaves the cursor at the start of that value.
 public struct OahuReader {
     private let input: UnsafeRawBufferPointer
     private var offset = 0
@@ -67,6 +75,41 @@ public struct OahuReader {
             throw OahuFormatError(reason: .countTooLarge, offset: start)
         }
         return Int(value)
+    }
+
+    /// Reads one byte, accepting only zero for false and one for true.
+    public mutating func readBool() throws(OahuFormatError) -> Bool {
+        guard remaining > 0 else { throw OahuFormatError(reason: .truncatedBool, offset: offset) }
+        let byte = input[offset]
+        guard byte <= 1 else { throw OahuFormatError(reason: .invalidBool, offset: offset) }
+        offset += 1
+        return byte == 1
+    }
+
+    /// Reads a signed 32-bit integer. Only the value determines whether it fits, even in a longer encoding.
+    public mutating func readInt() throws(OahuFormatError) -> Int32 {
+        let start = offset
+        let value = try readLong()
+        guard let result = Int32(exactly: value) else {
+            offset = start
+            throw OahuFormatError(reason: .intOverflow, offset: start)
+        }
+        return result
+    }
+
+    /// Reads a signed 64-bit integer by undoing zigzag encoding.
+    public mutating func readLong() throws(OahuFormatError) -> Int64 {
+        let encoded = try readVarUInt()
+        // An odd encoding complements the high 63 bits. Both conversions fit even for UInt64.max.
+        return Int64(encoded >> 1) ^ -Int64(encoded & 1)
+    }
+
+    /// Reads a little-endian IEEE 754 binary64 value at any byte offset.
+    public mutating func readDouble() throws(OahuFormatError) -> Double {
+        guard remaining >= 8 else { throw OahuFormatError(reason: .truncatedDouble, offset: offset) }
+        let bits = input.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+        offset += 8
+        return Double(bitPattern: UInt64(littleEndian: bits))
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.

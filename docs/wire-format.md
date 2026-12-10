@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) currently implements variable-length integers and counts. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers and doubles. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -78,6 +78,8 @@ Zigzag encoding maps values near zero, negative or positive, to small unsigned v
 An `int` and a `long` with the same value have the same bytes. An `int` takes 1 to 5 bytes and a `long` 1 to 10.
 
 A reader of an `int` reads the variable-length integer, then checks its value: the zigzag value must be at most 4,294,967,295. A larger value does not fit in 32 bits, and the reader rejects it. Only the value counts, not the number of bytes. So a longer form than the shortest is accepted when its value fits: `ff ff ff ff 8f 00` is read as -2,147,483,648. `80 80 80 80 10`, whose value is 4,294,967,296, is rejected, as is any longer form of a value that large.
+
+In Swift, `readInt()` returns an `Int32` and `readLong()` returns an `Int64`. Write those values with `writeInt(_:)` and `writeLong(_:)`. For a Swift `Int` from a model or control, use `try writer.writeInt(exactly: value)`. It throws `OahuWriteError.intOverflow` before writing if the value is outside the signed 32-bit range.
 
 ## Doubles
 
