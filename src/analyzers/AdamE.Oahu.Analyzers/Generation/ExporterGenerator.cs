@@ -111,7 +111,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                        paths.Add(ExporterSignature.InputPath(pair.Left, tree));
+                        paths.Add(GeneratorInputs.InputPath(pair.Left, tree));
                 }
                 return new EquatableArray<string>(paths.ToImmutable());
             });
@@ -121,7 +121,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             foreach (var path in paths)
             {
                 cancellation.ThrowIfCancellationRequested();
-                files.Add(ExporterSignature.FileId(path));
+                files.Add(GeneratorInputs.FileId(path));
             }
             return string.Join(" ", files);
         }).WithTrackingName(InputFileHashesStep);
@@ -132,8 +132,13 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => ExporterSignature.HasFields(pair.Left)
-                ? pair.Left with { GlobalAliases = pair.Right.Left, InputFiles = pair.Right.Right } : pair.Left)
+            .Select(static (pair, _) =>
+            {
+                var (model, (aliases, files)) = pair;
+                if (ExporterSignature.HasFields(model))
+                    return model with { GlobalAliases = aliases, InputFiles = files };
+                return model.Types.Any(type => !type.CaseCandidates.IsEmpty) ? model with { InputFiles = files } : model;
+            })
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.

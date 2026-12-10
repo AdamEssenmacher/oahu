@@ -16,6 +16,8 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    internal const string CaseCandidates = "OahuCaseCandidates";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -76,11 +78,13 @@ internal static class ExporterEmitter
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
         var signature = model.Signature;
-        if (ExporterSignature.HasFields(model))
+        var hasFields = ExporterSignature.HasFields(model);
+        if (hasFields || model.InputFiles.Length > 0)
         {
-            code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            if (hasFields)
+                code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.InputFiles.Length > 0)
-                code.Line($"private const string {ExporterSignature.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+                code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
                 code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
@@ -91,6 +95,13 @@ internal static class ExporterEmitter
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
             code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
             code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line();
+        }
+
+        var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
+        if (candidates.Length > 0)
+        {
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
             code.Line();
         }
 

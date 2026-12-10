@@ -882,7 +882,7 @@ public sealed class ExporterGeneratorTests
         const string row = "namespace A; public sealed record Row(int X);";
         var marked = Generated.Run(contract, row, Two);
         var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
-        Assert.Contains(ExporterSignature.FileId(first.Input.SyntaxTrees[1].FilePath),
+        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath),
             first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
 
         var original = first.Input.SyntaxTrees[1];
@@ -894,11 +894,11 @@ public sealed class ExporterGeneratorTests
         var renamed = edited.WithFilePath("Moved.cs");
         var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
         var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
-        Assert.Contains(ExporterSignature.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
-        Assert.DoesNotContain(ExporterSignature.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
 
         var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
-        Assert.DoesNotContain(ExporterSignature.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
+        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
             StringComparison.Ordinal);
     }
 
