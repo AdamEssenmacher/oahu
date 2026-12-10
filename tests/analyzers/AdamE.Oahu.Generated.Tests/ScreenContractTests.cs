@@ -60,68 +60,99 @@ public sealed class ScreenContractTests
     }
 
     [Fact]
-    public void A_container_presents_the_checked_handle_and_uses_the_screen_owners_lifetime()
+    public void A_registered_exporter_presents_the_checked_handle_and_stops_delivery_on_dismissal()
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
-        var exporter = new ItemViewModelExporter(model);
+        var exporter = OahuExporter.Create<IItemViewModel>(model);
         var stale = new Provider(ProviderHash ^ (1UL << 63));
         var current = new Provider(ProviderHash);
         var closed = new List<RecordingSink>();
-        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
-        Assert.Equal(0, stale.Creations);
-
-        var screen = exporter.CreateOwnedScreen(current, closed.Add);
-        var controller = screen.CreateContainer(handle =>
+        var presentations = 0;
+        Controller CreateController(RecordingSink handle)
         {
-            Assert.Single(handle.Messages);
+            presentations++;
+            var (stream, bytes) = Assert.Single(handle.Messages);
+            Assert.Equal(0, stream);
+            Assert.Equal(new byte[] { 1, (byte)'A' }, bytes);
             model.Source.Set(new Item("B"));
             return new Controller(handle);
-        }, _ => { });
+        }
 
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
+        Assert.Equal(1, stale.HashReads);
+        Assert.Equal(0, stale.Creations);
+        Assert.Empty(closed);
+
+        var screen = exporter.CreateOwnedScreen(current, closed.Add);
+        var controller = screen.CreateContainer(CreateController, _ => { });
+        Assert.Equal(1, presentations);
         Assert.Same(current.Sink, controller.Content);
-        Assert.Equal(2, controller.Content.Messages.Count);
+        Assert.Equal(new byte[] { 1, (byte)'B' }, controller.Content.Messages[1].Bytes);
+
         screen.Dispose();
         model.Source.Set(new Item("C"));
         loop.RunPosted();
         Assert.Same(controller.Content, Assert.Single(closed));
         Assert.Equal(2, controller.Content.Messages.Count);
-        Assert.Empty(stale.Sink.Messages);
         loop.Finish();
     }
 
     [Fact]
-    public void A_native_view_can_resolve_the_checked_screen_until_its_owner_unmounts_it()
+    public void Unmounting_a_second_registered_screen_removes_its_ID_before_close_and_keeps_the_container_live()
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
-        var exporter = new ItemViewModelExporter(model);
+        var first = OahuExporter.Create<IItemViewModel>(model);
+        var containerScreen = first.CreateOwnedScreen(new Provider(ProviderHash), _ => { });
+        var controller = containerScreen.CreateContainer(handle => new Controller(handle), _ => { });
+
+        var second = OahuExporter.Create<IItemViewModel>(model);
         var registry = new Dictionary<Guid, RecordingSink>();
         var provider = new Provider(ProviderHash);
         var closed = new List<RecordingSink>();
-        var stale = new Provider(ProviderHash ^ 1);
-        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
-        Assert.Equal(0, stale.Creations);
-
-        var screen = exporter.CreateOwnedScreen(provider, closed.Add);
-        var id = screen.RegisterMount(handle =>
+        var removed = new List<Guid>();
+        void Close(RecordingSink handle)
+        {
+            Assert.Empty(registry);
+            closed.Add(handle);
+        }
+        Guid Register(RecordingSink handle)
         {
             var key = Guid.NewGuid();
             registry.Add(key, handle);
             return key;
-        }, key => registry.Remove(key));
+        }
+        void Unregister(Guid key)
+        {
+            removed.Add(key);
+            Assert.True(registry.Remove(key));
+        }
+
+        var stale = new Provider(ProviderHash ^ 1);
+        Assert.Throws<InvalidOperationException>(() => second.CreateOwnedScreen(stale, Close));
+        Assert.Equal(1, stale.HashReads);
+        Assert.Equal(0, stale.Creations);
+        Assert.Empty(closed);
+
+        var screen = second.CreateOwnedScreen(provider, Close);
+        var id = screen.RegisterMount(Register, Unregister);
         var view = registry[id];
         Assert.Same(provider.Sink, view);
+        Assert.NotSame(controller.Content, view);
         model.Source.Set(new Item("B"));
         loop.RunPosted();
-        Assert.Equal(2, view.Messages.Count);
+        Assert.Equal(new byte[] { 1, (byte)'B' }, view.Messages[1].Bytes);
 
         screen.Dispose();
-        Assert.Empty(registry);
+        screen.Dispose();
+        Assert.Equal(id, Assert.Single(removed));
         Assert.Same(view, Assert.Single(closed));
         model.Source.Set(new Item("C"));
         loop.RunPosted();
         Assert.Equal(2, view.Messages.Count);
+        Assert.Equal(new byte[] { 1, (byte)'C' }, controller.Content.Messages.Last().Bytes);
+        containerScreen.Dispose();
         loop.Finish();
     }
 
@@ -137,7 +168,8 @@ public sealed class ScreenContractTests
         Assert.Equal("ItemViewModel", first.ContractName);
         Assert.Equal(ProviderHash, first.ContractHash);
         Assert.Equal("EmptyViewModel", empty.ContractName);
-        Assert.NotEqual(first.ContractHash, empty.ContractHash);
+        // First eight SHA-256 bytes of the canonical signature "oahu 1 contract EmptyViewModel".
+        Assert.Equal(0x66b3d72cc37dbb0aUL, empty.ContractHash);
         Assert.NotSame(first, second);
         first.Dispose();
 
@@ -146,6 +178,28 @@ public sealed class ScreenContractTests
         model.Source.Set(new Item("B"));
         loop.RunPosted();
         Assert.Equal(new byte[] { 1, (byte)'B' }, handle.Messages.Last().Bytes);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void Lookup_without_a_loop_reports_missing_registration_before_requiring_a_loop_for_a_registered_contract()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        Exception? unregistered = null;
+        Exception? registered = null;
+        var worker = new Thread(() =>
+        {
+            unregistered = Record.Exception(() => OahuExporter.Create(model));
+            registered = Record.Exception(() => OahuExporter.Create<IItemViewModel>(model));
+        });
+        worker.Start();
+        worker.Join();
+
+        Assert.Contains(typeof(ViewModel).FullName!, Assert.IsType<InvalidOperationException>(unregistered).Message,
+            StringComparison.Ordinal);
+        Assert.Equal("An exporter must be created on a thread that has an Oahu loop, and this thread has none.",
+            Assert.IsType<InvalidOperationException>(registered).Message);
         loop.Finish();
     }
 
