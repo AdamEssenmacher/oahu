@@ -49,8 +49,8 @@ namespace AdamE.Oahu;
 /// It applies throughout the drain and while a built-in source's synchronous replay callback is running before
 /// the drain. An adapter can share this allowance by delegating its changes and subscriptions to a
 /// <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, it still takes effect in
-/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop reports a fault and
-/// drops the remaining deliveries.
+/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop drops the remaining
+/// deliveries. It reports a limit fault only if it still takes work when it checks after the batch commits.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list
