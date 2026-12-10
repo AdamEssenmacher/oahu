@@ -2416,6 +2416,28 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
     }
 
+    // Binding candidate bases costs a rebind per nested record. The exporter records them; the analyzer reads the
+    // exporter's record, so a build that does not ask for them binds none.
+    [Fact]
+    public async Task Case_candidates_are_recorded_only_when_asked_for()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
+
+        var contract = run.Output.GetTypeByMetadataName("App.IScreen")!;
+        var values = ContractValues.Create(run.Output)!;
+        var recorded = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+        var skipped = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(recorded.Model!.Types.Single(type => type.Name == "Shape").CaseCandidates);
+        Assert.All(skipped.Model!.Types, type => Assert.Empty(type.CaseCandidates));
+        Assert.Equal(recorded.Model.Signature, skipped.Model.Signature);
+        Assert.Empty(recorded.Problems);
+        Assert.Empty(skipped.Problems);
+    }
+
     private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
         "public sealed record Extra : RootAlias; }";
     private const string FallbackBase = "namespace Fallback; public abstract record RootAlias;";

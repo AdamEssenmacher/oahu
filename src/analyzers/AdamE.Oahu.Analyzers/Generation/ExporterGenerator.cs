@@ -55,7 +55,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
     /// <summary>The generator, as the compiler makes it.</summary>
     public ExporterGenerator()
-        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation), ExporterEmitter.Emit)
+        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation), ExporterEmitter.Emit)
     {
     }
 
