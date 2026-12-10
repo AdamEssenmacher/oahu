@@ -12,8 +12,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
-/// <summary>Compares the exporter's stream, method argument and positional field codecs with the built contract.</summary>
-internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptionsProvider options)
+/// <summary>Compares stream, method argument and positional field codecs, and row identity in the exporter's signature with the built contract.</summary>
+internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigOptionsProvider options)
 {
     // An analyzer pass can see exporters generated before different edits. Reuse a compilation only when the
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
@@ -30,9 +30,6 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     internal static string Recorded(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
-    internal static bool HasValues(ContractModel model) =>
-        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null);
-
     internal IEnumerable<ModelProblem> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         string inputs, bool sameSignature, CancellationToken cancellationToken)
@@ -42,36 +39,49 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         if (sameSignature && conversions.Count == 0)
             yield break;
 
-        var (withoutAliases, alias, previousValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
+        var (withoutAliases, alias, unaliasedValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
+        var previousValues = withoutAliases == compilation ? values : unaliasedValues;
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
-        var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
-        foreach (var stream in model.Streams)
+        if (withoutAliases != compilation)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (oldStreams.TryGetValue(stream.Name, out var old) && old.Kind == stream.Kind &&
-                contract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property &&
-                previousContract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } previous &&
-                ChangedValue(property, previous, old.Type, stream.Type, property.ToDisplayString(), contract) is { } problem)
-                yield return problem;
-        }
+            var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
+            foreach (var stream in model.Streams)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (oldStreams.TryGetValue(stream.Name, out var old) && old.Kind == stream.Kind &&
+                    contract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property &&
+                    previousContract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } previous &&
+                    ChangedValue(property, previous, old.Type, stream.Type, property.ToDisplayString(), contract) is { } problem)
+                    yield return problem;
+            }
 
-        var oldMethods = read.Members.Where(member => member.Value is not null).ToDictionary(member => member.Name, StringComparer.Ordinal);
-        foreach (var member in model.Members)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (member.Value is not { } value || !oldMethods.TryGetValue(member.Name, out var old) || old.Value!.Name != value.Name)
-                continue;
+            // The wire signature alone cannot distinguish a token-only method from a parameterless one.
+            var tokenOnly = RecordedSet(Recorded(exporter, TokenOnlyMethods));
+            var oldMethods = read.Members.Where(member => member.Value is not null || tokenOnly.Contains(member.Name))
+                .ToDictionary(member => member.Name, StringComparer.Ordinal);
+            foreach (var member in model.Members)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (member.Kind != MemberKind.Method || !oldMethods.TryGetValue(member.Name, out var old))
+                    continue;
 
-            IParameterSymbol? Parameter(INamedTypeSymbol owner) => owner.GetMembers(member.Name).OfType<IMethodSymbol>()
-                .SelectMany(method => method.Parameters).FirstOrDefault(parameter => parameter.Name == value.Name);
-            if (Parameter(contract) is { } parameter && Parameter(previousContract) is { } previous &&
-                ChangedValue(parameter, previous, old.Value.Type, value.Type, $"{contract.ToDisplayString()}.{member.Name} parameter {value.Name}", contract) is { } problem)
-                yield return problem;
+                // A token becoming a wire value (or the reverse) leaves exactly one parameter. Adding a
+                // separate value beside a token in the editor is a source edit.
+                var name = (member.Value ?? old.Value)?.Name;
+                if (name is null || (old.Value is null && member.TakesToken) || (old.Value is { } prior && prior.Name != name))
+                    continue;
+
+                IParameterSymbol? Parameter(INamedTypeSymbol owner) => owner.GetMembers(member.Name).OfType<IMethodSymbol>()
+                    .SelectMany(method => method.Parameters).FirstOrDefault(parameter => parameter.Name == name);
+                if (Parameter(contract) is { } parameter && Parameter(previousContract) is { } previous &&
+                    ChangedValue(parameter, previous, old.Value?.Type, member.Value?.Type, $"{contract.ToDisplayString()}.{member.Name} parameter {name}", contract) is { } problem)
+                    yield return problem;
+            }
         }
 
         foreach (var type in model.Types)
@@ -79,6 +89,26 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             cancellationToken.ThrowIfCancellationRequested();
             var use = uses[type.Name];
             if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
+                continue;
+
+            if (original.IsKeyed != type.IsKeyed)
+            {
+                // Project files known to MSBuild or present at generation keep their current edits here.
+                // A newly added, unmarked project file is indistinguishable from ordinary generator output.
+                var (inputsOnly, inputsOnlyValues) = InputsFor(inputs);
+                if (inputsOnly.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(use.Type)) is { } inputType &&
+                    inputsOnlyValues?.Keyed is { } keyed &&
+                    inputType.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default) == original.IsKeyed)
+                {
+                    var row = type.IsKeyed ? "keyed" : "unkeyed";
+                    var previous = original.IsKeyed ? "keyed" : "unkeyed";
+                    yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                        $"The exporter treats {use.Type.ToDisplayString()} as {previous}, but the built contract treats it as {row}. " +
+                        "Regenerate the exporter after a source edit. If another generator supplies the interface or alias that changes its row identity, use project source or post-initialization output.", [use.Use]);
+                }
+            }
+
+            if (withoutAliases == compilation)
                 continue;
 
             foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields, use.Type))
@@ -120,7 +150,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             }
         }
 
-        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use, INamedTypeSymbol? writerType = null)
+        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel? old, ValueTypeModel? now, string name, ISymbol use, INamedTypeSymbol? writerType = null)
         {
             if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                 ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
@@ -129,7 +159,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
             if (sameSignature || Difference(old, before, now, built, cancellationToken) is not { } difference)
             {
-                if (writerType is null || old != now || now.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
+                if (writerType is null || old != now || now?.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
                     !SymbolEqualityComparer.Default.Equals(writerType, WriterConversions.WriterTarget(codecs, writerType.Name)))
                     return null;
 
@@ -150,7 +180,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             // Apply current editor edits on both sides so a previously generated signature alone cannot cause an error.
             var unaliased = ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken)
                 ?? CodecInGeneratorInputs(current);
-            if (unaliased is null || Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
+            if (unaliased is null || (unaliased.Value.Type is null) != (old is null) ||
+                Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
                 return null;
 
             return new ModelProblem(ContractRules.UnseenParts, current,
@@ -161,7 +192,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
-        (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
+        (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = InputsFor(inputs);
             if (inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
@@ -174,6 +205,31 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         ISymbol? Rebind(Compilation generatorInputs, ISymbol symbol) =>
             symbol.DeclaringSyntaxReferences.FirstOrDefault() is { } declaration && generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree)
                 ? generatorInputs.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) : null;
+    }
+
+    /// <summary>
+    /// Whether a declaration of the type that the generator did not see, in neither project source nor its inputs, lists
+    /// a base type that is IOahuKeyed or extends it: then that part, and not an interface or alias another generator
+    /// supplies, is what made the type a row.
+    /// </summary>
+    internal bool UnseenPartListsRow(INamedTypeSymbol exporter, INamedTypeSymbol type, INamedTypeSymbol keyed, CancellationToken cancellationToken)
+    {
+        var inputs = RecordedSet(GeneratorInputs.Read(exporter));
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (GeneratorInputs.IsInput(compilation, reference.SyntaxTree, inputs, options) ||
+                reference.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { } bases })
+                continue;
+
+            var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
+            foreach (var each in bases.Types)
+            {
+                if (semantic.GetTypeInfo(each.Type, cancellationToken).Type is INamedTypeSymbol named &&
+                    (SymbolEqualityComparer.Default.Equals(named, keyed) || named.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
@@ -226,9 +282,14 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
     // A named field keeps its wire name when an alias selects another record of the same name. Compare every
     // definition its codec reaches, visiting recursive types once. The first difference gives the diagnostic its text.
-    private static (string Old, string New)? Difference(ValueTypeModel old, Dictionary<string, NamedTypeModel> before,
-        ValueTypeModel now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
+    private static (string Old, string New)? Difference(ValueTypeModel? old, Dictionary<string, NamedTypeModel> before,
+        ValueTypeModel? now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
     {
+        const string token = "the screen's cancellation token";
+        if (old is null)
+            return now is null ? null : (token, ContractSignature.Type(now));
+        if (now is null)
+            return (ContractSignature.Type(old), token);
         if (old != now)
             return (ContractSignature.Type(old), ContractSignature.Type(now));
 

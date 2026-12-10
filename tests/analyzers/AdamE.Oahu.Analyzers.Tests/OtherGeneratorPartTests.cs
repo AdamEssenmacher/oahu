@@ -24,8 +24,135 @@ public sealed class OtherGeneratorPartTests
 {
     private const string Usings = ExporterGeneratorTests.Usings;
 
+    // The contract hash of IScreen with Shape(string Key), as a row and as a plain record.
+    private const string KeyedHash = "0x1a6199051e6788b9UL";
+    private const string UnkeyedHash = "0xd8aa24237752a29aUL";
+
     private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
         Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
+
+    [Theory]
+    [InlineData("namespace App; public sealed record Shape(string Key) : IGeneratedRow;",
+        "namespace App; public interface IGeneratedRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("namespace App; public partial interface IRow : IGeneratedRow { } public sealed record Shape(string Key) : IRow;",
+        "namespace App; public interface IGeneratedRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("using Original; namespace App { public sealed record Shape(string Key) : IRow; } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } public interface IPlain { } }",
+        "global using IRow = Original.IPlain;", false)]
+    [InlineData("using Original; namespace App { public sealed record Shape(string Key) : IRow; } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } }",
+        "namespace App; public interface IRow { }", false)]
+    [InlineData("namespace App; public interface IRow { } public partial class Outer { public sealed record Shape(string Key) : IRow; }",
+        "namespace App; public partial class Outer { public interface IRow : AdamE.Oahu.IOahuKeyed { } }", true)]
+    public async Task A_generated_interface_or_alias_that_changes_row_identity_is_reported(string source, string generated, bool finalRow)
+    {
+        var contract = source.Contains("class Outer", StringComparison.Ordinal) ? Contract("IOahuState<Outer.Shape> Value { get; }") : Contract();
+        var before = await Run([contract, source], new Writes(generated));
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        var error = Assert.Single(before.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains(finalRow ? "as unkeyed, but the built contract treats it as keyed" : "as keyed, but the built contract treats it as unkeyed", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Shape", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var inSource = await Run([contract, source, generated]);
+        var atInitialization = await Run([contract, source], new Writes(generated, Output.Initialization));
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(atInitialization.Compiler);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Empty(atInitialization.Analyzer);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, inSource.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, atInitialization.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? UnkeyedHash : KeyedHash, before.Exporter, StringComparison.Ordinal);
+    }
+
+    // The contract hash of IScreen with the union Shape(string Key) { A(string Key) }, as a row and as a plain union.
+    private const string KeyedUnionHash = "0x0b2501497c69b995UL";
+    private const string UnkeyedUnionHash = "0x9e9cc3a87f4f7bf6UL";
+
+    // A union is a row as a record is, so an interface or alias another generator supplies changes its row identity too.
+    [Theory]
+    [InlineData("namespace App; public abstract record Shape(string Key) : IGeneratedRow { public sealed record A(string Key) : Shape(Key); }",
+        "namespace App; public interface IGeneratedRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("using Original; namespace App { public abstract record Shape(string Key) : IRow { public sealed record A(string Key) : Shape(Key); } } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } public interface IPlain { } }",
+        "global using IRow = Original.IPlain;", false)]
+    public async Task A_generated_interface_or_alias_that_changes_a_unions_row_identity_is_reported(string source, string generated, bool finalRow)
+    {
+        var before = await Run([Contract(), source], new Writes(generated));
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        var error = Assert.Single(before.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains(finalRow ? "as unkeyed, but the built contract treats it as keyed" : "as keyed, but the built contract treats it as unkeyed", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Shape", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var inSource = await Run([Contract(), source, generated]);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Contains(finalRow ? KeyedUnionHash : UnkeyedUnionHash, inSource.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? UnkeyedUnionHash : KeyedUnionHash, before.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Editing_row_identity_in_project_source_with_an_unrelated_generated_interface_regenerates_cleanly()
+    {
+        const string source = "namespace App; public sealed record Shape(string Key) : ITag;";
+        var before = await Run([Contract(), source], new Writes("namespace App; public interface ITag { }"));
+        Assert.Empty(before.Analyzer);
+        var tree = before.ProjectSources.Single(file => file.FilePath == "Source1.cs");
+        var edit = CSharpSyntaxTree.ParseText(source.Replace(" : ITag;", " : ITag, AdamE.Oahu.IOahuKeyed;", StringComparison.Ordinal),
+            (CSharpParseOptions)tree.Options, tree.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var edited = before.Output.ReplaceSyntaxTree(tree, edit);
+        Assert.Empty(await Analyze(edited, before.ProjectSources));
+    }
+
+    [Fact]
+    public async Task A_source_edit_to_use_a_visible_generated_row_interface_is_not_an_unseen_binding()
+    {
+        const string source = "namespace App; public sealed record Shape(string Key);";
+        var before = await Run([Contract(), source],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { }", Output.Initialization));
+        Assert.Empty(before.Analyzer);
+        var tree = before.ProjectSources.Single(file => file.FilePath == "Source1.cs");
+        var edit = CSharpSyntaxTree.ParseText(source.Replace("Key);", "Key) : IRow;", StringComparison.Ordinal),
+            (CSharpParseOptions)tree.Options, tree.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(before.Output.ReplaceSyntaxTree(tree, edit), before.ProjectSources));
+    }
+
+    // A generated part of the record is credited with IOahuKeyed only when it lists it. Here the part lists nothing and a
+    // generated interface makes the record a row, so the row-identity diagnostic names the cause, and the part adds
+    // nothing else to report.
+    [Fact]
+    public async Task A_generated_part_that_lists_no_row_interface_leaves_the_row_identity_diagnostic()
+    {
+        var run = await Run([Contract(), "namespace App; public sealed partial record Shape(string Key) : IRow;"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape;"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains(UnkeyedHash, run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // When the part also adds a field, the part's diagnostic names only the field, and the row-identity diagnostic
+    // still names the row. Detail gives the exporter a field of its own, so it carries the signature compared.
+    [Fact]
+    public async Task A_generated_part_with_a_field_and_a_generated_row_interface_are_reported_apart()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Shape> Value { get; } IOahuState<Detail> Other { get; }"),
+                "namespace App; public sealed partial record Shape : IRow; public sealed record Detail(int N);"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape(string Key);"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        var messages = run.Analyzer.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).OrderBy(text => text, StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, messages.Length);
+        Assert.Contains("its exporter was written without its field Key. ", messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task A_rebound_record_keeps_its_wire_name_but_changes_its_nested_codec()
@@ -467,19 +594,119 @@ public sealed class OtherGeneratorPartTests
             Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
             Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
         }
+    }
 
-        static IMethodSymbol Dispatch(Compilation compilation)
-        {
-            var token = TestContext.Current.CancellationToken;
-            var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
-            var model = compilation.GetSemanticModel(tree);
-            var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
-            return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
-        }
+    [Fact]
+    public async Task A_generated_nested_type_is_reported_once_per_rebound_use_with_or_without_an_alias()
+    {
+        const string contract = """
+            using System;
+            using AdamE.Oahu;
+            using Old;
+            namespace App;
+            public partial class Holder
+            {
+                [OahuContract] public interface IScreen { void Apply(Double item); void Save(Detail other); }
+            }
+            public static class Extensions
+            {
+                public static void Apply(this Holder.IScreen screen, double item) { }
+                public static void Save(this Holder.IScreen screen, Old.Detail other) { }
+            }
+            """;
+        const string original = "namespace Old; public sealed record Detail(string Text);";
+        const string generated = """
+            global using Double = App.Holder.Detail;
+            namespace App;
+            public partial class Holder { public sealed record Detail(int X); }
+            """;
+        var late = await Run([contract, original], new Writes(generated));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.NotNull(Dispatch(late.Output).ReducedFrom);
+        Assert.All(late.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+        var token = TestContext.Current.CancellationToken;
+        var locations = late.Analyzer.Select(diagnostic => diagnostic.Location)
+            .Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan));
+        Assert.Equal(["item", "other"], locations.Order(StringComparer.Ordinal));
+
+        var visible = await Run([contract, original, generated]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+    }
+
+    [Theory]
+    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "the screen's cancellation token", "int")]
+    [InlineData("Int32", "System.Threading.CancellationToken", "int", "int", "the screen's cancellation token")]
+    public async Task A_generated_alias_switches_a_method_parameter_between_a_value_and_the_screen_token(
+        string name, string target, string extensionType, string oldRole, string newRole)
+    {
+        var contract = Contract($"Task Apply({name} item);");
+        var support = $$"""
+            using System.Threading.Tasks;
+            namespace App;
+            public static class Extensions
+            {
+                public static Task Apply(this IScreen screen, {{extensionType}} item) => Task.CompletedTask;
+            }
+            """;
+        var alias = $"global using {name} = {target};";
+
+        var ordinary = await Run([contract, support], new Writes(alias));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains($"uses {oldRole} for App.IScreen.Apply parameter item, but the built contract uses {newRole}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var visible = await Run([contract, support, alias]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+    }
+
+    private static IMethodSymbol Dispatch(Compilation compilation)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+        var model = compilation.GetSemanticModel(tree);
+        var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
+        return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
     }
 
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
+
+    [Theory]
+    [InlineData("namespace App; public sealed record Shape(string Key) : IRow;",
+        "namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("using Original; namespace App { public sealed record Shape(string Key) : IRow; } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } public interface IPlain { } }",
+        "global using IRow = Original.IPlain;", false)]
+    public async Task A_new_unmarked_file_can_change_row_identity_until_the_exporter_regenerates(string shape, string added, bool finalRow)
+    {
+        var before = await Run([Contract(), shape], markInputs: false);
+        var regenerated = await Run([Contract(), shape, added], markInputs: false);
+        var edited = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
+        Assert.Empty(edited.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+
+        var error = Assert.Single(await Analyze(edited, []));
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(Location.None, error.Location);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(finalRow ? "as unkeyed, but the built contract treats it as keyed" : "as keyed, but the built contract treats it as unkeyed", message, StringComparison.Ordinal);
+        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+
+        Assert.Empty(regenerated.Generator);
+        Assert.Empty(regenerated.Compiler);
+        Assert.Empty(regenerated.Analyzer);
+        Assert.Contains(finalRow ? UnkeyedHash : KeyedHash, before.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, regenerated.Exporter, StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task A_new_unmarked_alias_file_can_be_project_source_awaiting_regeneration()
