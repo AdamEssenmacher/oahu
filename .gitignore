@@ -6,6 +6,10 @@ artifacts/
 *.snupkg
 TestResults/
 
+# Swift Package Manager
+.build/
+.swiftpm/
+
 # Editors
 .vs/
 .idea/

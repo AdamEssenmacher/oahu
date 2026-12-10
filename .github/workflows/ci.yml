@@ -18,6 +18,18 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  swift:
+    name: Test Swift runtime (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run the Swift package tests
+        run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+
   build:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
