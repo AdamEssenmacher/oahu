@@ -234,7 +234,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             start.RegisterSymbolAction(symbolContext =>
             {
                 var type = (INamedTypeSymbol)symbolContext.Symbol;
-                if (!type.IsRecord && type.TypeKind != TypeKind.Enum && !values.IsContract(type))
+                // A class that acquired a generated base has both its original and generated declarations.
+                var splitClass = type.TypeKind == TypeKind.Class && type.DeclaringSyntaxReferences.Length > 1;
+                if (!splitClass && !type.IsRecord && type.TypeKind != TypeKind.Enum && !values.IsContract(type))
                     return;
 
                 foreach (var diagnostic in Owned(type, symbolContext.CancellationToken))
@@ -294,7 +296,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var (on, location, message) = problem.Rule == ContractRules.UnseenParts
                 ? PlaceUnseenParts(contract, problem, options)
                 : problem.Shown(contract, compilation);
-            var owner = Owner(on, contract);
+            // A generated base is reported on the derived class, including when lookup reached a
+            // constructed ancestor. Roslyn runs the symbol action on its declaration.
+            var owner = problem.Rule == ContractRules.UnseenParts && on is INamedTypeSymbol named
+                ? named.OriginalDefinition : Owner(on, contract);
             if (!reported.Add((problem.Rule, location, message)))
                 return;
 
@@ -477,6 +482,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             reference.GetSyntax(cancellationToken) is not ParameterSyntax { Type: { } fieldType })
             return null;
 
+        var pending = new Queue<INamedTypeSymbol>();
+        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
         foreach (var name in fieldType.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
         {
@@ -484,64 +491,86 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
                 continue;
 
-            // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
-            // Walk the written name back to its root. An alias supplies its target independently of this lookup.
-            SimpleNameSyntax? component = name;
-            while (component is not null && component.Parent is not AliasQualifiedNameSyntax &&
-                semantic.GetAliasInfo(component, cancellationToken) is null)
-            {
-                var qualifier = component.Parent is QualifiedNameSyntax qualified && qualified.Right == component ? qualified.Left : null;
-                if (semantic.GetSymbolInfo(component, cancellationToken).Symbol is INamedTypeSymbol { ContainingType: { } owner } &&
-                    InheritedBase(owner, qualifier) is { } inherited)
-                    return inherited;
+            TraceName(name, use.DirectUse.ContainingType, semantic);
+        }
 
-                component = qualifier is QualifiedNameSyntax path ? path.Right : qualifier as SimpleNameSyntax;
+        // Each queued class supplied an inherited member along a lookup path. Its base may be
+        // generated directly, or the name in its own base list may depend on another such path.
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var type = pending.Dequeue();
+            var hasBaseDeclaration = false;
+            var baseInSource = false;
+            foreach (var part in type.DeclaringSyntaxReferences)
+            {
+                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
+                    continue;
+
+                var baseName = bases[0].Type;
+                var model = compilation.GetSemanticModel(part.SyntaxTree);
+                if (!SymbolEqualityComparer.Default.Equals(type.BaseType, model.GetTypeInfo(baseName, cancellationToken).Type))
+                    continue;
+
+                hasBaseDeclaration = true;
+                baseInSource |= options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _);
+                TraceName(Rightmost(baseName), type.ContainingType, model);
             }
+
+            if (hasBaseDeclaration && !baseInSource && classesWithoutBase.Contains(ExporterGenerator.MetadataName(type)))
+                return type;
         }
 
         return null;
 
-        INamedTypeSymbol? InheritedBase(INamedTypeSymbol owner, NameSyntax? qualifier)
+        // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
+        // Walk the written name back to its root. An alias supplies its target independently.
+        void TraceName(SimpleNameSyntax? component, INamedTypeSymbol? enclosing, SemanticModel model)
         {
-            var scope = qualifier is null ? use.DirectUse.ContainingType :
-                semantic.GetSymbolInfo(qualifier, cancellationToken).Symbol as INamedTypeSymbol;
-            for (; scope is not null; scope = qualifier is null ? scope.ContainingType : null)
+            while (component is not null && component.Parent is not AliasQualifiedNameSyntax &&
+                model.GetAliasInfo(component, cancellationToken) is null)
             {
-                INamedTypeSymbol? generated = null;
-                for (var type = scope; type is not null; type = type.BaseType)
+                var qualifier = component.Parent is QualifiedNameSyntax qualified && qualified.Right == component ? qualified.Left : null;
+                if (model.GetSymbolInfo(component, cancellationToken).Symbol is INamedTypeSymbol { ContainingType: { } owner })
                 {
-                    if (SymbolEqualityComparer.Default.Equals(type, owner))
-                        return generated;
-
-                    if (generated is null && HasGeneratedBase(type))
-                        generated = type;
+                    if (qualifier is null)
+                    {
+                        for (var scope = enclosing; scope is not null; scope = scope.ContainingType)
+                        {
+                            if (TraceBasePath(scope, owner))
+                                break;
+                        }
+                    }
+                    else if (model.GetSymbolInfo(qualifier, cancellationToken).Symbol is INamedTypeSymbol scope)
+                    {
+                        TraceBasePath(scope, owner);
+                    }
                 }
-            }
 
-            return null;
+                component = Rightmost(qualifier);
+            }
         }
 
-        bool HasGeneratedBase(INamedTypeSymbol type)
+        bool TraceBasePath(INamedTypeSymbol scope, INamedTypeSymbol owner)
         {
-            if (type.BaseType is not { SpecialType: not SpecialType.System_Object } ||
-                !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) ||
-                !classesWithoutBase.Contains(ExporterGenerator.MetadataName(type)))
-                return false;
-
-            var found = false;
-            foreach (var part in type.DeclaringSyntaxReferences)
+            for (var type = scope; type is not null; type = type.BaseType)
             {
-                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases } ||
-                    !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition.BaseType,
-                        compilation.GetSemanticModel(part.SyntaxTree).GetTypeInfo(bases[0].Type, cancellationToken).Type))
+                if (!SymbolEqualityComparer.Default.Equals(type, owner))
                     continue;
 
-                if (options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))
-                    return false;
-                found = true;
+                for (var derived = scope; !SymbolEqualityComparer.Default.Equals(derived, owner); derived = derived.BaseType!)
+                {
+                    var definition = derived.OriginalDefinition;
+                    if (SymbolEqualityComparer.Default.Equals(definition.ContainingAssembly, compilation.Assembly) && visited.Add(definition))
+                        pending.Enqueue(definition);
+                }
+                return true;
             }
-            return found;
+
+            return false;
         }
+
+        static SimpleNameSyntax? Rightmost(TypeSyntax? type) => type is QualifiedNameSyntax path ? path.Right : type as SimpleNameSyntax;
     }
 #pragma warning restore RS1030
 

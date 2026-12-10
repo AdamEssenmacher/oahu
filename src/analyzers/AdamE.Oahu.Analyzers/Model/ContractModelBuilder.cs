@@ -280,18 +280,27 @@ internal sealed partial class ContractModelBuilder
     {
         var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var names = new List<string>();
+        var scopes = new Stack<INamedTypeSymbol>();
         foreach (var used in _order.Append(_contract))
         {
-            for (var scope = used.ContainingType; scope is not null; scope = scope.ContainingType)
-            {
-                for (var type = scope.OriginalDefinition; type is not null && _values.Declares(type) && visited.Add(type);
-                    type = type.BaseType?.OriginalDefinition)
-                {
-                    if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
-                        IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
-                        names.Add(ExporterGenerator.MetadataName(type));
-                }
-            }
+            if (used.ContainingType is { } scope)
+                scopes.Push(scope);
+        }
+
+        while (scopes.Count > 0)
+        {
+            var type = scopes.Pop().OriginalDefinition;
+            if (!visited.Add(type) || !_values.Declares(type))
+                continue;
+
+            // Lookup in a handwritten base list can itself inherit a name from an enclosing class.
+            if (type.ContainingType is { } outer)
+                scopes.Push(outer);
+            if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
+                scopes.Push(parent);
+            else if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
+                IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
+                names.Add(ExporterGenerator.MetadataName(type));
         }
 
         return [.. names.OrderBy(name => name, StringComparer.Ordinal)];

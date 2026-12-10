@@ -365,6 +365,9 @@ public sealed class OtherGeneratorPartTests
             Assert.Contains("App.Parent.Detail", message, StringComparison.Ordinal);
             Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
             Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
+            Assert.Equal(error.Location, documentError.Location);
+            Assert.Equal(error.Id, documentError.Id);
         }
         else
         {
@@ -416,6 +419,64 @@ public sealed class OtherGeneratorPartTests
             Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             Assert.Empty(run.Analyzer);
         }
+    }
+
+    [Theory]
+    [InlineData(Output.Ordinary)]
+    [InlineData(Output.Initialization)]
+    public async Task A_generated_base_can_rebind_the_name_in_an_ancestors_handwritten_base_list(Output output)
+    {
+        const string source = """
+            namespace App;
+            public class Group { public sealed record Detail(int X); }
+            public partial class Outer { public class Middle : Group { } }
+            public class Leaf : Outer.Middle { public sealed record Shape(Detail Item); }
+            public class Parent
+            {
+                public class Group
+                {
+                    public sealed record Detail(int X, int Y)
+                    {
+                        public static implicit operator global::App.Group.Detail(Detail d) => new(d.X);
+                    }
+                }
+            }
+            """;
+        var run = await Run([Contract("IOahuState<Leaf.Shape> Value { get; }"), source], new Writes(OuterBase, output));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Equal("App.Parent.Group", run.Output.GetTypeByMetadataName("App.Outer+Middle")!.BaseType!.ToDisplayString());
+        if (output == Output.Ordinary)
+        {
+            Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+        }
+    }
+
+    [Fact]
+    public async Task A_base_on_a_constructed_ancestor_is_reported_on_its_declaration()
+    {
+        var source = InheritedDetail.Replace("class Outer {", "class Outer : Wrapper<int>.Middle {", StringComparison.Ordinal)
+            + "\npublic partial record Wrapper<T> { public partial class Middle { } }";
+        const string generated = "namespace App; public partial record Wrapper<T> { public partial class Middle : Parent { } }";
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), source], new Writes(generated));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Middle", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        var documentError = Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree));
+        Assert.Equal(error.Location, documentError.Location);
+        Assert.Equal(error.Id, documentError.Id);
     }
 
     [Fact]
