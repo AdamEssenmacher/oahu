@@ -144,8 +144,16 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             if (sameSignature || Difference(old, before, now, built, cancellationToken) is not { } difference)
             {
                 if (writerType is null || old != now || now.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
-                    codecs!.GetMembers("Write" + writerType).Length == 0 || !SameBinding(WriterConversions.Underlying(previousType), target))
+                    codecs!.GetMembers("Write" + writerType).Length == 0)
                     return null;
+
+                // Ordinary output can hide the original type even after its alias is removed.
+                if (!SameBinding(WriterConversions.Underlying(previousType), target))
+                {
+                    var (generatorInputs, _) = GeneratorInputs(inputs);
+                    if (Rebind(generatorInputs, current) is not IParameterSymbol input || !SameBinding(WriterConversions.Underlying(input.Type), target))
+                        return null;
+                }
 
                 return new ModelProblem(ContractRules.ConvertedField, current,
                     $"The writer for {name} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
@@ -170,14 +178,16 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = GeneratorInputs(inputs);
-            if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
-                inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
+            if (inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+                Rebind(generatorInputs, parameter) is not { } input)
                 return null;
 
-            var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
-            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is { } input
-                ? ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken) : null;
+            return ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken);
         }
+
+        ISymbol? Rebind(Compilation generatorInputs, ISymbol symbol) =>
+            symbol.DeclaringSyntaxReferences.FirstOrDefault() is { } declaration && generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree)
+                ? generatorInputs.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) : null;
     }
 
     internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>

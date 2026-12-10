@@ -366,6 +366,13 @@ internal sealed class ContractValues
             : ImmutableArray<IParameterSymbol>.Empty;
     }
 
+    // Referenced records describe their fields with Deconstruct's out parameters.
+    internal static bool TakesPositionalFields(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
+        constructor.Parameters.Length == positional.Length &&
+        constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
+            input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
+            SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+
     // Why the fields of a record the compilation does not declare cannot be read, or null when they can. Those of a
     // record it declares always can.
     internal string? Unreadable(INamedTypeSymbol record, CancellationToken cancellationToken)

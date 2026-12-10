@@ -61,9 +61,10 @@ internal static class WriterConversions
             return false;
 
         var fields = values.PositionalParameters(constructor.ContainingType, cancellationToken);
-        return Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default) &&
-            creation.Arguments.All(argument => argument.Value is IPropertyReferenceOperation { Instance: IParameterReferenceOperation source } property &&
-                SymbolEqualityComparer.Default.Equals(source.Parameter, conversion.Parameters[0]) && property.Property.Name == argument.Parameter?.Name &&
+        return ContractValues.TakesPositionalFields(constructor, fields) &&
+            creation.Arguments.All(argument => argument.Parameter is { RefKind: RefKind.None } parameter &&
+                argument.Value is IPropertyReferenceOperation { Instance: IParameterReferenceOperation source } property &&
+                SymbolEqualityComparer.Default.Equals(source.Parameter, conversion.Parameters[0]) && property.Property.Name == parameter.Name &&
                 argument.InConversion.IsIdentity);
     }
 }

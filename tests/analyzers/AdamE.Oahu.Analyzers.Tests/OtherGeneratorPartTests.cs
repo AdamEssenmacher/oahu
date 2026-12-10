@@ -168,6 +168,86 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("App.Sent.Other", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_late_generator_can_hide_the_original_writer_target_when_its_alias_is_removed()
+    {
+        const string source = """
+            using Old;
+            namespace Old
+            {
+                public class Parent { public sealed record Detail(int Amount); }
+                public partial class Selected : Parent { }
+            }
+            namespace New
+            {
+                public class Selected
+                {
+                    public sealed record Detail(int Amount)
+                    {
+                        public static implicit operator Old.Parent.Detail(Detail value) => new(0);
+                    }
+                }
+            }
+            namespace App { public sealed record Shape(Selected.Detail Item); }
+            """;
+        const string generated = """
+            global using Selected = New.Selected;
+            namespace Old { public partial class Selected { public new sealed record Detail(int Amount); } }
+            """;
+        var late = await Run([Contract(), source], new Writes(generated));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal([0x00], Written(late));
+        var warning = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.ConvertedField, warning.Id);
+        Assert.Contains("App.Shape.Item converts New.Selected.Detail to Old.Parent.Detail", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var visible = await Run([Contract(), source, generated]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal([0x0E], Written(visible));
+
+        static byte[] Written(Ran run) => OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape", assembly =>
+        {
+            var item = Activator.CreateInstance(assembly.GetType("New.Selected+Detail", throwOnError: true)!, 7);
+            return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, item)!;
+        });
+    }
+
+    [Theory]
+    [InlineData("value.Amount, value.Count", false)]
+    [InlineData("value.Count, value.Amount", true)]
+    public async Task Only_the_positional_constructor_of_a_referenced_record_is_a_direct_copy(string arguments, bool warns)
+    {
+        const string referenced = """
+            namespace Old;
+            public sealed record Detail(int Amount, long Count)
+            {
+                public Detail(long Count, int Amount) : this(0, Count) { }
+            }
+            """;
+        var source = $$"""
+            using Old;
+            namespace New
+            {
+                public sealed record Detail(int Amount, long Count)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new({{arguments}});
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        var library = Library(referenced, asProject: false).WithAliases(["global"]);
+        var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"), library);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        if (warns)
+            Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
+        else
+            Assert.Empty(run.Analyzer);
+    }
+
     private const string EquivalentRecords = """
         using Old;
         namespace Old { public sealed record Detail(int Amount); }

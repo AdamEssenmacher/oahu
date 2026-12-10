@@ -361,11 +361,7 @@ internal sealed partial class ContractModelBuilder
         // field as a plain argument. Of a record the compilation declares, the parameter says how it is taken. Any other
         // gives its fields from Deconstruct, so there the constructor that takes them says it: the one a plain argument
         // would choose.
-        bool Takes(IMethodSymbol constructor) =>
-            constructor.Parameters.Length == positional.Length &&
-            constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
-                input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
-                SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
+        bool Takes(IMethodSymbol constructor) => ContractValues.TakesPositionalFields(constructor, positional);
         var taken = _values.Declares(record)
             ? positional
             : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
