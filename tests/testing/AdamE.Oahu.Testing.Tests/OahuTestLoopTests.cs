@@ -1198,7 +1198,6 @@ public sealed class OahuTestLoopTests
             Assert.Null(error.InnerException);
         }
 
-        GC.KeepAlive(first);
         using var next = new OahuTestLoop();
         next.Finish();
     }
@@ -1422,9 +1421,11 @@ public sealed class OahuTestLoopTests
                 var unfinished = new TaskCompletionSource();
                 Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
                 break;
-            default:
+            case "Finish":
                 test.Finish();
                 break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(ends), ends, "No test loop ending has this name.");
         }
     }
 
