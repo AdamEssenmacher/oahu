@@ -101,8 +101,8 @@ public sealed class ExporterGeneratorTests
     [InlineData("namespace A { internal static class Outer { [OahuContract] public interface IScreen { void Go(); } } }", "namespace A\n{\n", "    internal sealed class ScreenExporter :", "global::A.Outer.IScreen")]
     [InlineData("namespace A { public static class Outer { [OahuContract] internal interface IScreen { void Go(); } } }", "namespace A\n{\n", "    internal sealed class ScreenExporter :", "global::A.Outer.IScreen")]
     [InlineData("namespace @namespace.Deep.@class { [OahuContract] public interface IScreen { void Go(); } }", "namespace @namespace.Deep.@class\n{\n", "    public sealed class ScreenExporter :", "global::@namespace.Deep.@class.IScreen")]
-    [InlineData("[OahuContract] public interface IScreen { void Go(); }", "#nullable enable\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::IScreen")]
-    [InlineData("public static class Outer { [OahuContract] public interface IScreen { void Go(); } }", "#nullable enable\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::Outer.IScreen")]
+    [InlineData("[OahuContract] public interface IScreen { void Go(); }", "[assembly: global::ScreenExporter.RegistrationAttribute]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::IScreen")]
+    [InlineData("public static class Outer { [OahuContract] public interface IScreen { void Go(); } }", "[assembly: global::ScreenExporter.RegistrationAttribute]\n\n/// <summary>", "\npublic sealed class ScreenExporter :", "global::Outer.IScreen")]
     public void The_exporter_is_at_the_top_of_its_contracts_namespace_and_as_visible_as_its_contract(
         string source, string opening, string declaration, string contract)
     {

@@ -38,6 +38,14 @@ When a C# project references the `AdamE.Oahu` package, the package's generator w
 var exporter = new DownloadViewModelExporter(viewModel);
 ```
 
+A host can also select the declared contract and ask for its registered exporter on the UI thread.
+
+```csharp
+var exporter = OahuExporter.Create<IDownloadViewModel>(viewModel);
+```
+
+The generator records a factory in the assembly that declares the contract. Each call creates a fresh exporter bound to the supplied instance. A model that implements two contracts can be exported through either interface. Passing a type with no registration raises an `InvalidOperationException` naming that type. So does a type with more than one registration, on every call, naming each registration. If reading the registrations fails (for example, because a registration constructor throws), the exception names the contract and carries the original failure. The next call reads the registrations again. If a factory returns null, the exception names the contract and the factory. The next call invokes the same cached factory. The caller owns the exporter until `CreateOwnedScreen` succeeds.
+
 The exporter holds that view model for as long as the exporter itself is held, and holds nothing else of its own: what writes and reads the contract's values is static, and keeps no value. So an exporter that is kept after it is disposed keeps the view model, and nothing else of the screen.
 
 A contract with a problem has no exporter. The analyzer reports each problem as an error, where the problem is. The generator reports one error of its own on the contract's name, `OAHU900`. That number is the generator's: it is not one of the rules of a contract. The error names the exporter that does not exist and quotes the contract's problems, each with its rule, what it is on, its file and line, and what is wrong. For this contract in `Contract.cs`, whose method returns a value:
