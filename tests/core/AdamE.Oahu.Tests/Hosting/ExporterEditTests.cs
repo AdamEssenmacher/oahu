@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -41,6 +42,7 @@ public sealed class ExporterEditTests
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
     {
         using var host = new LoopHarness();
@@ -324,6 +326,38 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
+
+    [Fact]
+    [Trait("EditSettlement", "BothModes")]
+    public void An_edit_rereads_Current_only_for_verification_and_releases_the_previous_value_by_default()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var editable = screen.ViewModel.Touchies;
+        screen.Exporter.Subscribe(Touchies);
+        var replayed = WeakCurrent(editable);
+        var reads = 0;
+        editable.Reading = () => reads++;
+
+        // Replace the replayed object with a distinct, equal value. The screen needs no further notification.
+        editable.Delivers = Delivery.Never;
+        screen.Exporter.Run(EditTouchies, IntBytes(0));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var verifies = AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
+        Assert.Equal(verifies ? 1 : 0, reads);
+        if (!verifies)
+            Assert.False(replayed.IsAlive);
+        Assert.Equal([0], screen.Sink.Ints(Touchies));
+        AssertNothingWentWrong(host);
+        GC.KeepAlive(screen);
+    }
+
+    // Keep the reference read from Current out of the frame that forces collection.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WeakCurrent(CustomEditable<Touchy> editable) => new(editable.Current);
 
     [Fact]
     public void The_settlement_is_checked_after_an_edit_that_threw_too()
@@ -1102,6 +1136,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void A_stream_subscribed_during_the_edit_that_forwards_another_object_is_a_fault_when_the_edit_is_checked()
     {
         using var host = new LoopHarness();
