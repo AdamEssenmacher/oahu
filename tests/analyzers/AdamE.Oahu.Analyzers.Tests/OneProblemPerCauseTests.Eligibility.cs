@@ -208,6 +208,28 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Errors(run.Output));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task A_dependency_shared_by_a_constructor_and_a_field_is_reported_at_its_first_requiring_use(
+        bool compiled, bool constructorFirst)
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } } " +
+            "public sealed record Later(Detail D);";
+        const string reader = "void Save(Holder readerUse);";
+        const string field = "void Show(Later fieldUse);";
+        var detail = Library("Detail", DetailTypes);
+        var members = constructorFirst ? reader + field : field + reader;
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Current { get; } " + members + " }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([constructorFirst ? "OAHU045 readerUse" : "OAHU045 fieldUse"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     [Fact]
     public async Task A_constructor_the_call_can_bind_is_named_with_its_assembly()
     {

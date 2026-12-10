@@ -18,7 +18,7 @@ internal sealed partial class ContractModelBuilder
     /// type inherits, as a base's base or an interface an interface extends.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
-        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, ISymbol? DecodedAt = null);
+        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -35,7 +35,11 @@ internal sealed partial class ContractModelBuilder
         var names = new List<string>();
         var writers = ImmutableArray.CreateBuilder<ISymbol>();
         var given = new HashSet<(string?, string?, string?)>();
-        foreach (var (type, where, writer, path, interfaceIndex, decodedAt) in _unfound)
+        // A reader's constructor signatures are checked after all declarations. Put those causes just after the
+        // declarations read for that use. The stable ordering keeps field causes first on a tie.
+        var inUseOrder = _unfound.Select((cause, index) => (Cause: cause, Order: cause.Reader?.UnfoundCount ?? index + 1))
+            .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
+        foreach (var (type, where, writer, path, interfaceIndex, reader) in inUseOrder)
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
@@ -84,7 +88,7 @@ internal sealed partial class ContractModelBuilder
                 problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
                     $"{what}, so the type cannot be read, and {user} does not compile. Fix the errors that {user}'s own build " +
                     $"reports, each where it reports it: the types {user} declares may be values once they can be read.",
-                    decodedAt is null ? Uses(where) : [decodedAt]));
+                    reader is null ? Uses(where) : [reader.Use]));
                 continue;
             }
 
@@ -95,7 +99,7 @@ internal sealed partial class ContractModelBuilder
                     ? $"the compiler looked for it in the assembly {declaring.Name}. Reference that assembly from "
                     : "the compiler found no assembly for it. Reference its assembly from ") +
                 "the contract's project, in a version that declares the type." + Why(writer, interfaceIndex, values),
-                decodedAt is null ? Uses(where) : [decodedAt]));
+                reader is null ? Uses(where) : [reader.Use]));
         }
 
         return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());

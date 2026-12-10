@@ -119,7 +119,7 @@ internal sealed partial class ContractModelBuilder
 
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
-    private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use);
+    private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
     private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
@@ -770,7 +770,7 @@ internal sealed partial class ContractModelBuilder
         Meet(type, where);
         var value = ReadValue(type, where, unitAllowed, 0, out var named);
         if (value is not null && named is not null)
-            _bindings.Add(value, new BoundValue(named, where));
+            _bindings.Add(value, new BoundValue(named, where, _unfound.Count));
         return value;
     }
 
@@ -1097,7 +1097,7 @@ internal sealed partial class ContractModelBuilder
                     {
                         _cancellationToken.ThrowIfCancellationRequested();
                         foreach (var (unfound, path) in UnfoundParts(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input, path, DecodedAt: binding.Use));
+                            _unfound.Add(new Unfound(unfound, input, input, path, Reader: binding));
                     }
                 }
             }
