@@ -349,6 +349,34 @@ public sealed class OtherGeneratorTests
         Assert.Equal([ContractRules.NativeNames], run.Analyzer.Select(error => error.Id));
     }
 
+    // A constructor the project declares is not read, though the exporter's call to build the record can bind it: a type
+    // its parameter names that another generator writes is found by the time the call is bound, so the exporter compiles.
+    // The same holds for a base another generator writes: the analyzer reads it on the final compilation.
+    [Fact]
+    public async Task A_constructor_taking_a_type_another_generator_writes_leaves_the_exporter()
+    {
+        var contract = Usings + "namespace App; [OahuContract] public interface IScreen { void Save(Holder value); }\n" +
+            "public sealed record Holder(int N) { public Holder(Detail item) : this(item.N) { } }";
+        var run = await Run([contract], new Writes("namespace App; public sealed record Detail(int N);"));
+
+        Assert.Equal(["Detail.g.cs", "ScreenExporter.g.cs"], run.Files);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.Empty(run.Generator);
+    }
+
+    [Fact]
+    public async Task A_record_deriving_from_another_generator_s_record_keeps_its_exporter_and_is_refused_by_the_analyzer()
+    {
+        var contract = Usings + "namespace App; [OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }\n" +
+            "public sealed record Holder(int M) : Generated;";
+        var run = await Run([contract], new Writes("namespace App; public abstract record Generated;"));
+
+        Assert.Equal(["Detail.g.cs", "ScreenExporter.g.cs"], run.Files);
+        Assert.Empty(run.Generator);
+        Assert.Equal(ContractRules.DerivedRecords, Assert.Single(run.Analyzer).Id);
+    }
+
     private static async Task<Ran> Run(string[] sources, params IIncrementalGenerator[] others) =>
         await Run(sources, new ExporterGenerator(), others);
 

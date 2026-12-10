@@ -89,6 +89,11 @@ public struct OahuWriter {
         bytes.append(color.alpha)
     }
 
+    /// Writes one nullable presence byte. When true, follow it with the payload.
+    public mutating func writePresence(_ present: Bool) {
+        writeBool(present)
+    }
+
     /// Lends the written bytes to the caller for the duration of the closure.
     public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
         try bytes.withUnsafeBytes(body)

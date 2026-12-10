@@ -19,6 +19,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -180,9 +181,11 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     "use project source or post-initialization output so Oahu sees the same aliases.", [use]));
             }
 
-            // Apply current editor edits on both sides so a previously generated signature alone cannot cause an error.
-            var unaliased = ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken)
-                ?? CodecInGeneratorInputs(current);
+            // Use current edits to the generator's inputs. Removing only the alias can leave an ordinary
+            // generated part on the original record, giving it the same fields or row identity as the new one.
+            // A declaration unavailable in those inputs can still be compared with just the alias removed.
+            var unaliased = CodecInGeneratorInputs(current)
+                ?? ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken);
             if (unaliased is null || (unaliased.Value.Type is null) != (old is null) ||
                 Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
                 return null;
@@ -217,7 +220,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     /// </summary>
     internal bool UnseenPartListsRow(INamedTypeSymbol exporter, INamedTypeSymbol type, INamedTypeSymbol keyed, CancellationToken cancellationToken)
     {
-        var inputs = RecordedSet(GeneratorInputs.Read(exporter));
+        var inputs = InputFiles(GeneratorInputs.Read(exporter));
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             if (GeneratorInputs.IsInput(compilation, reference.SyntaxTree, inputs, options) ||
@@ -325,7 +328,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), RecordedSet(inputs), cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), InputFiles(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }
@@ -336,11 +339,21 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
-            var previous = GeneratorInputs.Current(compilation, options, RecordedSet(inputs));
+            var previous = GeneratorInputs.Current(compilation, options, InputFiles(inputs));
             comparison = (previous, ContractValues.Create(previous));
             _generatorInputs.Add(inputs, comparison);
         }
         return comparison;
+    }
+
+    internal HashSet<string> InputFiles(string snapshot)
+    {
+        if (!_inputFiles.TryGetValue(snapshot, out var files))
+        {
+            files = GeneratorInputs.Parse(snapshot);
+            _inputFiles.Add(snapshot, files);
+        }
+        return files;
     }
 
     internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);

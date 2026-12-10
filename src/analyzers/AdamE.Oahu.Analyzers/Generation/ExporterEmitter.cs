@@ -53,23 +53,19 @@ internal static class ExporterEmitter
         code.Line();
 
         var inNamespace = model.Namespace.Length > 0;
+        var name = ClassName(model);
+        var exporter = inNamespace ? $"global::{model.Namespace}.{name}" : $"global::{name}";
+        if (!inNamespace)
+            ExternAliases(code, model);
+        code.Line($"[assembly: {exporter}.RegistrationAttribute]");
+        code.Line();
         if (inNamespace)
         {
             code.Line($"namespace {model.Namespace}");
             code.Open();
+            ExternAliases(code, model);
         }
 
-        // A type named from an extern alias needs the alias declared: in the namespace, where no global using alias of
-        // the project's has its name, and at file scope only for a contract in the global namespace.
-        if (!model.ExternAliases.IsEmpty)
-        {
-            foreach (var alias in model.ExternAliases)
-                code.Line($"extern alias {alias};");
-
-            code.Line();
-        }
-
-        var name = ClassName(model);
         code.Line("/// <summary>");
         code.Line($"/// The exporter of <see cref=\"{model.QualifiedName}\"/>. Construct it from the view model, on the UI");
         code.Line("/// thread, and hand it to the host.");
@@ -77,6 +73,12 @@ internal static class ExporterEmitter
         code.Line($"[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"{Tool}\", \"{Version}\")]");
         code.Line($"{(model.IsPublic ? "public" : "internal")} sealed class {name} : global::{BaseClass}");
         code.Open();
+
+        code.Line($"internal sealed class RegistrationAttribute : global::AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<{model.QualifiedName}>");
+        code.Open();
+        code.Line($"public override global::{BaseClass} CreateExporter({model.QualifiedName} viewModel) => new {exporter}(viewModel);");
+        code.Close();
+        code.Line();
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
@@ -139,6 +141,19 @@ internal static class ExporterEmitter
             code.Close();
 
         return code.ToString();
+    }
+
+    private static void ExternAliases(Code code, ContractModel model)
+    {
+        // A type named from an extern alias needs the alias declared: in the namespace, where no global using alias of
+        // the project's has its name, and at file scope only for a contract in the global namespace.
+        if (!model.ExternAliases.IsEmpty)
+        {
+            foreach (var alias in model.ExternAliases)
+                code.Line($"extern alias {alias};");
+
+            code.Line();
+        }
     }
 
     private static void OpenStream(Code code, ValueCode values, ContractModel model)
@@ -242,25 +257,9 @@ internal static class ExporterEmitter
     // the exporter's own.
     private static void Codecs(Code code, ValueCode values, ContractModel model)
     {
-        var writeRoots = new Stack<ValueTypeModel>();
-        var readRoots = new Stack<ValueTypeModel>();
-        foreach (var stream in model.Streams)
-        {
-            writeRoots.Push(stream.Type);
+        var written = CodecUsage.Reached(CodecUsage.Roots(model, reading: false), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        var read = CodecUsage.Reached(CodecUsage.Roots(model, reading: true), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
 
-            // An editable's value comes back from the screen as its edit.
-            if (stream.Kind == StreamKind.Editable)
-                readRoots.Push(stream.Type);
-        }
-
-        foreach (var member in model.Members)
-        {
-            if (member.Value is { } value)
-                readRoots.Push(value.Type);
-        }
-
-        var written = Reach(values, writeRoots);
-        var read = Reach(values, readRoots);
         if (written.Count == 0 && read.Count == 0)
             return;
 
@@ -311,32 +310,6 @@ internal static class ExporterEmitter
         }
 
         code.Close();
-    }
-
-    // Finds the named types reachable from these values. The worklist lives on the heap even for a deep record chain.
-    private static HashSet<string> Reach(ValueCode values, Stack<ValueTypeModel> pending)
-    {
-        var reached = new HashSet<string>(System.StringComparer.Ordinal);
-        while (pending.Count > 0)
-        {
-            var type = pending.Pop();
-            while (type.Kind == ValueKind.List)
-                type = type.Item!;
-
-            if (type.Kind != ValueKind.Named || !reached.Add(type.Name!))
-                continue;
-
-            var named = values.Named(type);
-            foreach (var field in named.Fields)
-                pending.Push(field.Type);
-            foreach (var @case in named.Cases)
-            {
-                foreach (var field in @case.Fields)
-                    pending.Push(field.Type);
-            }
-        }
-
-        return reached;
     }
 
     // A record enters, writes its fields in order, and exits. A record with no fields still enters and exits.

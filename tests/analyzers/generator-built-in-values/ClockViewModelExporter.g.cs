@@ -5,6 +5,8 @@
 #pragma warning disable
 #nullable enable
 
+[assembly: global::App.Screens.ClockViewModelExporter.RegistrationAttribute]
+
 namespace App.Screens
 {
     /// <summary>
@@ -14,6 +16,11 @@ namespace App.Screens
     [global::System.CodeDom.Compiler.GeneratedCodeAttribute("AdamE.Oahu", "VERSION")]
     public sealed class ClockViewModelExporter : global::AdamE.Oahu.Hosting.OahuExporter
     {
+        internal sealed class RegistrationAttribute : global::AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<global::App.Screens.IClockViewModel>
+        {
+            public override global::AdamE.Oahu.Hosting.OahuExporter CreateExporter(global::App.Screens.IClockViewModel viewModel) => new global::App.Screens.ClockViewModelExporter(viewModel);
+        }
+
         private readonly global::App.Screens.IClockViewModel _viewModel;
 
         private const string OahuSignature = "oahu 1 contract ClockViewModel\nstream 0 state Count: int\nstream 1 editable Title: string\nstream 2 events Refreshed: unit\nstream 3 state Running: bool\nstream 4 state Ticks: long\nstream 5 state Fraction: double\nstream 6 state Started: instant\nstream 7 editable Interval: duration\nstream 8 state Tint: color\nstream 9 events Messages: string\nmember 0 edit Title: stream 1\nmember 1 edit Interval: stream 7\nmember 2 method Reset()\nmember 3 method Add(amount: int)\nmember 4 method Refresh()\nmember 5 method Load(name: string)\nmember 6 method Sync()\nmember 7 method Find(text: string)";

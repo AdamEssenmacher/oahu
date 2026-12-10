@@ -12,13 +12,15 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
+    private enum BaseUse { None, Record, KeyedRow }
+
     /// <summary>
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
-        ImmutableStack<int>? Path = null, int? InterfaceIndex = null);
+        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -35,7 +37,11 @@ internal sealed partial class ContractModelBuilder
         var names = new List<string>();
         var writers = ImmutableArray.CreateBuilder<ISymbol>();
         var given = new HashSet<(string?, string?, string?)>();
-        foreach (var (type, where, writer, path, interfaceIndex) in _unfound)
+        // A reader's constructor signatures are checked after all declarations. Put those causes just after the
+        // declarations read for that use. The stable ordering keeps field causes first on a tie.
+        var inUseOrder = _unfound.Select((cause, index) => (Cause: cause, Order: cause.Reader?.UnfoundCount ?? index + 1))
+            .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
+        foreach (var (type, where, writer, path, interfaceIndex, reader, baseUse) in inUseOrder)
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
@@ -72,7 +78,7 @@ internal sealed partial class ContractModelBuilder
                 shown = error.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
                 var what = IsOmitted(error)
                     ? $"{user} leaves out a type argument here, for the type parameter {shown}"
-                    : $"{shown}, which {user} uses here, " + (error.CandidateReason switch
+                    : $"{Role(shown, writer, baseUse, user, values)}, " + (error.CandidateReason switch
                     {
                         CandidateReason.None => $"cannot be found in {user}",
                         CandidateReason.Ambiguous => $"is ambiguous in {user}",
@@ -84,22 +90,45 @@ internal sealed partial class ContractModelBuilder
                 problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
                     $"{what}, so the type cannot be read, and {user} does not compile. Fix the errors that {user}'s own build " +
                     $"reports, each where it reports it: the types {user} declares may be values once they can be read.",
-                    Uses(where)));
+                    reader is null ? Uses(where) : [reader.Use]));
                 continue;
             }
 
             // A compiled declaration can lose a type when the consumer binds its references, including a forwarder.
             problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
-                $"{shown}, which {user} uses here, cannot be read: " +
+                $"{Role(shown, writer, baseUse, user, values)}, cannot be read: " +
                 (declaring is not null
                     ? $"the compiler looked for it in the assembly {declaring.Name}. Reference that assembly from "
                     : "the compiler found no assembly for it. Reference its assembly from ") +
-                "the contract's project, in a version that declares the type.",
-                Uses(where)));
+                "the contract's project, in a version that declares the type." + Why(writer, where, baseUse, values),
+                reader is null ? Uses(where) : [reader.Use]));
         }
 
         return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());
     }
+
+    // The type, and what in the declaration that writes it holds it: a referenced record's constructor's parameter, or
+    // the base, which each matter for a reason of their own (Why); anything else is where the declaration uses it. A
+    // linked module's record shows its fields only as its constructors' parameters, so those are where it uses the type.
+    private static string Role(string shown, ISymbol writer, BaseUse baseUse, string user, ContractValues values) => writer switch
+    {
+        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } when !values.Declares(writer) =>
+            $"{shown}, which the constructor {constructor.ToDisplayString()} in {user} takes",
+        INamedTypeSymbol type when baseUse == BaseUse.KeyedRow => $"{shown}, which {type.Name} in {user} names in its base list",
+        INamedTypeSymbol type when baseUse == BaseUse.Record => $"{shown}, which {type.Name} in {user} derives from",
+        _ => $"{shown}, which {user} uses here",
+    };
+
+    private static string Why(ISymbol writer, ISymbol where, BaseUse baseUse, ContractValues values) => writer switch
+    {
+        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var record } } when !values.Declares(writer) =>
+            $" The compiler needs the type when binding the generated call that constructs {record.Name}.",
+        INamedTypeSymbol when baseUse == BaseUse.KeyedRow =>
+            $" The base may provide {where.Name}'s implementation of IOahuKeyed, which the keyed list requires.",
+        INamedTypeSymbol type when baseUse == BaseUse.Record =>
+            $" A record derives from no record, except a union's case from its union, and {type.Name} may hold the base's state.",
+        _ => "",
+    };
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>
@@ -119,30 +148,33 @@ internal sealed partial class ContractModelBuilder
 
     // Keep each unreadable part's position so we can check that same part in a project's original signature.
     // A value can wrap its item in lists and nullable types. Its ninth list has already failed the depth rule.
-    private static IEnumerable<(ITypeSymbol Type, ImmutableStack<int> Path)> UnfoundParts(ITypeSymbol type, INamedTypeSymbol? list = null, int lists = 0)
+    private static IEnumerable<(ITypeSymbol Type, ImmutableStack<int> Path)> UnfoundParts(ITypeSymbol type, INamedTypeSymbol? list = null)
     {
-        if (type.TypeKind == TypeKind.Error)
+        var pending = new Stack<(ITypeSymbol Type, ImmutableStack<int> Indices, int Lists)>();
+        pending.Push((type, ImmutableStack<int>.Empty, 0));
+        while (pending.Count > 0)
         {
-            yield return (type, ImmutableStack<int>.Empty);
-            yield break;
-        }
+            var (current, indices, lists) = pending.Pop();
+            if (current.TypeKind == TypeKind.Error)
+            {
+                yield return (current, ImmutableStack.CreateRange(indices));
+                continue;
+            }
 
-        if (Is(type, list))
-        {
-            if (++lists > ValueTypeModel.MaxLists)
-                yield break;
-        }
-        else if (type.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
-        {
-            list = null;
-        }
+            // A negative count disables the wire-list limit inside other signatures and type arguments.
+            if (lists >= 0 && Is(current, list))
+            {
+                if (++lists > ValueTypeModel.MaxLists)
+                    continue;
+            }
+            else if (current.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T)
+            {
+                lists = -1;
+            }
 
-        var index = 0;
-        foreach (var part in TypeParts(type))
-        {
-            foreach (var (unfound, path) in UnfoundParts(part, list, lists))
-                yield return (unfound, path.Push(index));
-            index++;
+            var parts = TypeParts(current).ToArray();
+            for (var index = parts.Length - 1; index >= 0; index--)
+                pending.Push((parts[index], indices.Push(index), lists));
         }
     }
 
