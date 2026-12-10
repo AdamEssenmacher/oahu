@@ -55,6 +55,26 @@ public sealed class ExporterGeneratorTests
     }
 
     [Fact]
+    public void The_exporter_writes_codecs_for_a_deep_chain_on_a_small_stack()
+    {
+        const int length = 1_500;
+        var source = new System.Text.StringBuilder(Usings +
+            "[OahuContract] public interface IDeep { IOahuState<T0> Value { get; } }\n");
+        for (var i = 0; i < length; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1}? Next);\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{length}(int End);");
+        var compilation = GeneratorCompilations.Compile(source.ToString());
+        var (model, problems) = ContractModelBuilder.Build(compilation.GetTypeByMetadataName("IDeep")!,
+            ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Empty(problems);
+
+        var text = ContractModelTests.OnASmallStack(() => ExporterEmitter.Emit(model!));
+
+        Assert.Contains("public static void WriteT0(", text, StringComparison.Ordinal);
+        Assert.Contains("public static void WriteT1500(", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_exporter_passes_its_contracts_native_name_and_hash_to_the_base()
     {
         var compilation = GeneratorCompilations.Compile(BuiltInValuesSource);
