@@ -1,0 +1,91 @@
+import OahuRuntime
+import Testing
+
+struct PrimitiveTests {
+    @Test(arguments: 0..<8)
+    func doubleBetweenFieldsPreservesAllBits(at offset: Int) throws {
+        let bits: UInt64 = 0xfff8_0000_0000_0123
+        var writer = OahuWriter()
+        for _ in 0..<offset { writer.writeBool(true) }
+        writer.writeDouble(Double(bitPattern: bits))
+        writer.writeInt(.min)
+        writer.writeLong(.max)
+        writer.writeBool(false)
+
+        try writer.withUnsafeBytes { buffer in
+            var reader = OahuReader(buffer)
+            for _ in 0..<offset { #expect(try reader.readBool()) }
+            #expect(try reader.readDouble().bitPattern == bits)
+            #expect(try reader.readInt() == .min)
+            #expect(try reader.readLong() == .max)
+            #expect(try !reader.readBool())
+            try reader.ensureEnd()
+        }
+    }
+
+    @Test func onlyZeroAndOneAreBooleans() {
+        for byte in UInt8(2)...UInt8.max {
+            [byte, 0].withUnsafeBytes { buffer in
+                var reader = OahuReader(buffer)
+                do throws(OahuFormatError) {
+                    _ = try reader.readBool()
+                    Issue.record("Accepted boolean byte \(byte)")
+                } catch {
+                    #expect(error.reason == .invalidBool)
+                    #expect(error.offset == 0)
+                    #expect(reader.remaining == 2)
+                }
+            }
+        }
+    }
+
+    @Test(arguments: 0..<8)
+    func truncatedFixedWidthValuesIdentifyTheField(_ remaining: Int) throws {
+        let bytes = [UInt8(1)] + Array(repeating: UInt8(0), count: remaining)
+        try bytes.withUnsafeBytes { buffer throws in
+            var reader = OahuReader(buffer)
+            #expect(try reader.readBool())
+            if remaining == 0 {
+                var boolean = reader
+                do throws(OahuFormatError) {
+                    _ = try boolean.readBool()
+                    Issue.record("Accepted an absent boolean")
+                } catch {
+                    #expect(error.reason == .truncatedBool)
+                    #expect(error.offset == 1)
+                    #expect(boolean.remaining == 0)
+                }
+            }
+            do throws(OahuFormatError) {
+                _ = try reader.readDouble()
+                Issue.record("Accepted a truncated double")
+            } catch {
+                #expect(error.reason == .truncatedDouble)
+                #expect(error.offset == 1)
+                #expect(reader.remaining == remaining)
+            }
+        }
+    }
+
+    @Test(arguments: [Int32.min, -65, -1, 0, 64, Int32.max])
+    func swiftIntAndBothSignedWidthsAgree(_ value: Int32) throws {
+        var narrow = OahuWriter()
+        narrow.writeInt(value)
+        var native = OahuWriter()
+        try native.writeInt(exactly: Int(value))
+        var wide = OahuWriter()
+        wide.writeLong(Int64(value))
+
+        let expected = narrow.withUnsafeBytes { Array($0) }
+        #expect(native.withUnsafeBytes { Array($0) } == expected)
+        #expect(wide.withUnsafeBytes { Array($0) } == expected)
+    }
+
+    @Test(arguments: [Int.min, Int(Int32.min) - 1, Int(Int32.max) + 1, Int.max])
+    func outOfRangeSwiftIntLeavesEarlierFieldsIntact(_ value: Int) {
+        var writer = OahuWriter()
+        writer.writeBool(true)
+        #expect(throws: OahuWriteError.intOverflow) { try writer.writeInt(exactly: value) }
+        #expect(writer.withUnsafeBytes { Array($0) } == [1])
+    }
+}
