@@ -163,6 +163,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor MinimumWireDepthRule = new(
+        ContractRules.MinimumWireDepth, "A contract member has a value within the wire depth limit", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -214,6 +217,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         UnseenPartsRule,
         ZeroByteConstructionRule,
         UnseenCaseRule,
+        MinimumWireDepthRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />

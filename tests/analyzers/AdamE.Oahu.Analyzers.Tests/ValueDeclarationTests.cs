@@ -1134,7 +1134,7 @@ public sealed class ValueDeclarationTests
     {
         const int Length = 1_500;
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0?> Top { get; } }\n");
         for (var i = 0; i < Length; i++)
             source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
         source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");

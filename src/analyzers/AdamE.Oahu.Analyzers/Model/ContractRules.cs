@@ -59,6 +59,7 @@ internal static class ContractRules
     internal const string UnseenParts = "OAHU047";
     internal const string ZeroByteConstruction = "OAHU048";
     internal const string UnseenCase = "OAHU049";
+    internal const string MinimumWireDepth = "OAHU050";
 }
 
 /// <summary>

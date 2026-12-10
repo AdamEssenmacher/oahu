@@ -177,6 +177,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU047` | Oahu's generator reads every part of a partial record or union a contract uses: no part that another source generator writes in its ordinary output gives the type a field or `IOahuKeyed` that the exporter was written without, and no part of a partial interface it implements gives it `IOahuKeyed`. An unseen global using alias that changes a field’s wire type is also reported. |
 | `OAHU048` | A zero-byte record requires at most 256 record constructions, counting itself and each nested field occurrence. |
 | `OAHU049` | A nested record whose base binds to the union only after generation must be included in the exporter. |
+| `OAHU050` | A stream value, keyed-list row or method argument has at least one representation within the wire depth limit of 64. |
 
 ### Rules that only source shows
 
