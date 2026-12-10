@@ -282,6 +282,35 @@ public sealed partial class OneProblemPerCauseTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cycle_of_type_forwarders_in_an_overload_is_reported_at_the_decoding_use(bool compiled)
+    {
+        const string types = "public sealed record Holder(int N) { public Holder(Data.Detail d) : this(0) { } } public sealed record Keeper(Data.Detail D);";
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        const string forward = "[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(Data.Detail))]";
+        const string declaration = "namespace Data { public sealed record Detail(int N); }";
+        var detail = Library("Detail", declaration);
+        var core = Library("Core", declaration);
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
+        var repaired = Generated.Run(Compile(Head + contract, values, Library("Detail", forward, core), core));
+        Assert.Empty(Errors(repaired.Output));
+        var fromDetail = Library("Detail", forward, core);
+        var fromCore = Library("Core", forward, detail);
+        var compilation = Compile(Head + contract, values, fromDetail, fromCore);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["CS0731"], Errors(compilation.AddSyntaxTrees(Assert.Single(repaired.GeneratedTrees))));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Contains("CS0731", await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+
+        var shared = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }",
+            values, fromDetail, fromCore);
+        Assert.Equal(["OAHU045 first"], await Diagnostics(shared));
+    }
+
     // An error of the call that does not say a type cannot be read is not the call's to report. A record obsolete as an
     // error is the compiler's error in the contract's own source, as on main, where the exporter it writes has it too.
     // An experimental record the contract's source allows is allowed in the generated file, which turns warnings off,
@@ -411,6 +440,25 @@ public sealed partial class OneProblemPerCauseTests
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Next(Keeper next); }", values);
 
         Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+    }
+
+    [Theory]
+    [InlineData("Item", "IOut<IDisposable>")]
+    [InlineData("IOut<Item>", "IOut<IOut<IDisposable>>")]
+    [InlineData("Item", "params IOut<IDisposable>[]")]
+    public async Task A_covariant_constructor_conversion_and_a_field_share_the_missing_interface(string source, string target)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", "public interface IOut<out T> { } public class Item : IDetail { } " +
+            $"public sealed record Entry(int N) : IOut<{source}>; public sealed record Holder(Entry E) " +
+            $"{{ public Holder({target} value) : this(E: new Entry(0)) {{ }} }} public sealed record Keeper(IDetail D);", detail);
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first);";
+        var call = Compile(Head + contract + " }", values);
+        await TheCallDecides(call, detail, reads: true, "first");
+
+        var both = Compile(Head + contract + " void Keep(Keeper next); }", values);
+        Assert.Equal(["OAHU045 first"], await Diagnostics(both));
+        Assert.Empty(Generated.Run(both).Files);
     }
 
     [Fact]

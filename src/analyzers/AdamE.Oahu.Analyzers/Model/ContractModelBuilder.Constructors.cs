@@ -40,7 +40,7 @@ internal sealed partial class ContractModelBuilder
             var semantic = bound.GetSemanticModel(site.Tree);
             var errors = semantic.GetDiagnostics(cancellationToken: _cancellationToken)
                 .Where(error => error.Severity == DiagnosticSeverity.Error && error.Id is
-                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS7069" or "CS7079")
+                    "CS0012" or "CS0246" or "CS0570" or "CS0648" or "CS0731" or "CS7069" or "CS7079")
                 .Where(error => site.Tree.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                     .FirstAncestorOrSelf<ObjectCreationExpressionSyntax>() is { } creation &&
                     creation.Type.Span == error.Location.SourceSpan && creation.Type.ToString() == site.Name)
@@ -121,31 +121,81 @@ internal sealed partial class ContractModelBuilder
         foreach (var constructor in site.Record.InstanceConstructors)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            // Normal-form arity governs declaration errors. Optional trailing arguments may be omitted, and
-            // __arglist takes a slot absent from Parameters. The compiler checks expanded-form conversions itself.
-            var parameters = constructor.Parameters;
-            var readsSignature = constructor.IsVararg ? arity == parameters.Length + 1 :
-                arity <= parameters.Length && parameters.Skip(arity).All(p => p.IsOptional);
-            if (!readsSignature || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
+            if (!ReadsSignature(constructor, arity) || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
                 continue;
-            foreach (var input in parameters)
+            foreach (var input in constructor.Parameters)
                 foreach (var (type, path) in UnfoundParts(input.Type))
                     yield return new Unfound(type, site.Record, input, path, Reader: site.Reader);
         }
     }
 
+    // Optional trailing arguments may be omitted. The required __arglist slot is absent from Parameters.
+    private static bool ReadsSignature(IMethodSymbol constructor, int arity) =>
+        constructor.IsVararg ? arity == constructor.Parameters.Length + 1 :
+        arity <= constructor.Parameters.Length && constructor.Parameters.Skip(arity).All(p => p.IsOptional);
+
     private IEnumerable<Unfound> InterfaceCauses(ConstructorSite site)
     {
-        foreach (var field in site.Parameters)
+        foreach (var type in ConversionInputs(site).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default))
         {
-            var type = field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                ? nullable.TypeArguments[0] : field.Type;
             foreach (var writer in type.AllInterfaces.Cast<ITypeSymbol>().Prepend(type))
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 for (var i = 0; i < writer.Interfaces.Length; i++)
                     if (writer.Interfaces[i] is IErrorTypeSymbol missing)
                         yield return new Unfound(missing, site.Record, writer, InterfaceIndex: i, Reader: site.Reader);
+            }
+        }
+    }
+
+    // An overload conversion can read the interfaces of the field itself, or of an argument of an
+    // implemented covariant interface. Follow the matching parameter type one argument at a time.
+    // This bounds the search even for a type T that implements IOut<IOut<T>>.
+    private IEnumerable<ITypeSymbol> ConversionInputs(ConstructorSite site)
+    {
+        var conversions = new Stack<(ITypeSymbol From, ITypeSymbol To)>();
+        var inputs = site.Parameters.Select(field =>
+            field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+                ? nullable.TypeArguments[0] : field.Type).ToArray();
+        foreach (var input in inputs)
+            yield return input;
+
+        foreach (var constructor in site.Record.InstanceConstructors)
+        {
+            var parameters = constructor.Parameters;
+            if (parameters.IsEmpty || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
+                continue;
+            var last = parameters[parameters.Length - 1];
+            var expanded = last.IsParams && inputs.Length >= last.Ordinal;
+            if (!expanded && !ReadsSignature(constructor, inputs.Length))
+                continue;
+            for (var i = 0; i < Math.Min(inputs.Length, parameters.Length); i++)
+                conversions.Push((inputs[i], parameters[i].Type));
+            if (expanded)
+                foreach (var element in TypeParts(last.Type))
+                    for (var i = last.Ordinal; i < inputs.Length; i++)
+                        conversions.Push((inputs[i], element));
+        }
+
+        while (conversions.Count > 0)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            var (source, destination) = conversions.Pop();
+            if (destination is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: > 0 } target ||
+                SymbolEqualityComparer.Default.Equals(source, target))
+                continue;
+            foreach (var implemented in source.AllInterfaces.Cast<ITypeSymbol>().Prepend(source).OfType<INamedTypeSymbol>())
+            {
+                if (!Is(implemented, target.OriginalDefinition))
+                    continue;
+                for (var i = 0; i < target.Arity; i++)
+                {
+                    if (target.TypeParameters[i].Variance != VarianceKind.Out ||
+                        SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[i], target.TypeArguments[i]))
+                        continue;
+                    yield return implemented.TypeArguments[i];
+                    conversions.Push((implemented.TypeArguments[i], target.TypeArguments[i]));
+                }
             }
         }
     }
@@ -159,6 +209,7 @@ internal sealed partial class ContractModelBuilder
         object?[]? arguments = error.Id switch
         {
             "CS0012" when identity is not null => [shortName, identity.ToString()],
+            "CS0731" when identity is not null && type is INamedTypeSymbol forwarded => [ExporterGenerator.MetadataName(forwarded), identity.Name],
             "CS7069" when identity is not null => [shortName, identity.Name],
             "CS0246" => [shortName],
             _ => null,
