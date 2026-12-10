@@ -59,6 +59,13 @@ public struct OahuWriter {
         Swift.withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
+    /// Writes the UTF-8 byte count and payload. An oversized count leaves the buffer unchanged.
+    public mutating func writeString(_ value: String) throws(OahuWriteError) {
+        let utf8 = value.utf8
+        try writeCount(utf8.count)
+        bytes.append(contentsOf: utf8)
+    }
+
     /// Lends the written bytes to the caller for the duration of the closure.
     public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
         try bytes.withUnsafeBytes(body)
