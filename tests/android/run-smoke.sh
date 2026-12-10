@@ -21,14 +21,15 @@ if [[ -z $cleared ]]; then
     exit 1
 fi
 
-# am start can report an error and still exit 0, so check what it prints.
-# Its errors go to stderr, which adb keeps apart from stdout, so capture both.
-launch=$(adb shell am start -W -n "$package/.ProbeActivity" 2>&1)
-echo "$launch"
-if grep -q 'Error' <<< "$launch"; then
+# The activity finishes from OnCreate, so waiting for its window with -W can hang.
+# A rejected launch can exit 0 and print an error to stderr.
+if ! launch=$(adb shell am start -n "$package/.ProbeActivity" 2>&1) ||
+    grep -q '^Error' <<< "$launch"; then
+    printf '%s\n' "$launch" >&2
     echo 'The smoke activity did not start.' >&2
     exit 1
 fi
+printf '%s\n' "$launch"
 
 report_logs() {
     # The runtime's own message is in the main log, the signal in the crash log.
@@ -37,12 +38,20 @@ report_logs() {
 }
 
 deadline=$((SECONDS + 60))
+startup_deadline=$((SECONDS + 5))
+saw_process=
 while (( SECONDS < deadline )); do
     # Check the process before reading the log, so a result logged just before it exits still counts.
     # The device prints "gone" only when pidof finds no process; a failed adb call is not taken as an exit.
     process=$(adb shell "pidof $package || echo gone") || process=
+    if [[ -n $process && $process != gone ]]; then
+        saw_process=1
+    fi
     # A failed poll is retried until the deadline instead of ending the script.
-    messages=$(adb logcat -b main -d -v raw -s OahuJniSmoke:I) || messages=
+    if ! messages=$(adb logcat -b main -d -v raw -s OahuJniSmoke:I); then
+        sleep 1
+        continue
+    fi
     if grep -q '^FAIL' <<< "$messages"; then
         echo "$messages" >&2
         exit 1
@@ -51,9 +60,10 @@ while (( SECONDS < deadline )); do
         echo 'Oahu JNI smoke passed.'
         exit 0
     fi
-    if grep -qx 'gone' <<< "$process"; then
+    # The launch can return before the process appears. Give it time to start.
+    if [[ $process == gone ]] && { [[ -n $saw_process ]] || (( SECONDS >= startup_deadline )); }; then
         # A fatal bridge error can end the process before either entry appears.
-        echo 'The smoke process exited without logging PASS or FAIL.' >&2
+        echo 'The smoke process is missing and did not log PASS or FAIL.' >&2
         report_logs
         exit 1
     fi
