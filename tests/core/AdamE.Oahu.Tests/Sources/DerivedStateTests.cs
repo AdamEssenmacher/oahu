@@ -339,6 +339,40 @@ public sealed class DerivedStateTests
         Assert.Equal(expected, string.Join(", ", log));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_event_published_inside_TryPost_follows_every_derived_state_in_a_chain(bool handWritten)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var handWrittenInput = new HandWrittenState<int>(0);
+        var source = new StateSource<int>(0);
+        IOahuState<int> input = handWritten ? handWrittenInput : source;
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var plusOne = OahuState.Derive(doubled, value => value + 1);
+        var events = new EventSource<int>();
+        using var a = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var b = plusOne.Subscribe(new RecordingObserver<int>("plus", log));
+        using var e = events.Subscribe(new RecordingObserver<int>("event", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            events.Publish(7);
+        };
+
+        if (handWritten)
+            handWrittenInput.SetAndDeliver(1);
+        else
+            source.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal("double:2, plus:3, event:7", string.Join(", ", log));
+    }
+
     [Fact]
     public void A_derived_state_delivers_behind_every_derived_state_it_is_computed_from()
     {
