@@ -98,7 +98,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Each member is compared with the first one before it of each number and of each name. A name declared twice
-        // is reported beside the compiler's error. An empty name is not compared: it is no name, which CheckName reports.
+        // is reported beside the compiler's error. A name with no key is compared with none (ContractNames).
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
         foreach (var member in members)
@@ -111,7 +111,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (names.TryGetValue(key, out var sameName))
+            if (key is not null && names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -120,7 +120,7 @@ internal sealed partial class ContractModelBuilder
 
             if (!numbers.ContainsKey(member.ConstantValue!))
                 numbers.Add(member.ConstantValue!, member);
-            if (member.Name.Length > 0 && !names.ContainsKey(key))
+            if (key is not null && !names.ContainsKey(key))
                 names.Add(key, member);
         }
     }
@@ -250,7 +250,7 @@ internal sealed partial class ContractModelBuilder
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
 
         // A case's fields that repeat its union's are named, and checked, on the union.
-        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => inherited.Name == parameter.Name)))
+        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => ContractNames.Same(inherited.Name, parameter.Name))))
             CheckName(field, "Field");
 
         // A field-like event keeps its handlers in a field the compiler writes, named like the event. Of a compiled
@@ -413,9 +413,8 @@ internal sealed partial class ContractModelBuilder
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
-        // A parameter of a name already declared is reported beside the compiler's error. An empty name is not compared:
-        // it is no name, which CheckName reports or leaves to the compiler.
-        foreach (var group in positional.Where(parameter => parameter.Name.Length > 0).GroupBy(parameter => ContractNames.Key(parameter.Name)))
+        // A parameter of a name already declared is reported beside the compiler's error.
+        foreach (var group in ContractNames.Group(positional, parameter => parameter.Name))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
@@ -555,16 +554,17 @@ internal sealed partial class ContractModelBuilder
         (_values.Declares(property.ContainingType) ? property.IsImplicitlyDeclared : _values.Marks(property, _cancellationToken));
 
     // A case takes each of its union's parameters, with its name and type, and passes exactly that parameter. Whether it
-    // passes it is seen only in a case the compilation declares.
+    // passes it is seen only in a case the compilation declares. A parameter with no name is no name to take or pass,
+    // and none of these checks reads it: CheckName reports it, or leaves it to the compiler.
     private void CheckCaseParameters(
         INamedTypeSymbol union,
         ImmutableArray<IParameterSymbol> unionPositional,
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
-        foreach (var parameter in unionPositional)
+        foreach (var parameter in unionPositional.Where(parameter => parameter.Name.Length > 0))
         {
-            if (!casePositional.Any(own => own.Name == parameter.Name && SameType(own.Type, parameter.Type)))
+            if (!casePositional.Any(own => ContractNames.Same(own.Name, parameter.Name) && SameType(own.Type, parameter.Type)))
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} has no parameter {parameter.Name} of type " +
@@ -574,7 +574,8 @@ internal sealed partial class ContractModelBuilder
 
         // A parameter named like a property the case inherits gets no property of its own, so its argument is dropped. A
         // private member of the union counts too: a case is nested in its union, so the compiler takes it as inherited.
-        foreach (var parameter in casePositional.Where(own => !unionPositional.Any(inherited => inherited.Name == own.Name)))
+        foreach (var parameter in casePositional.Where(own => own.Name.Length > 0 &&
+            !unionPositional.Any(inherited => ContractNames.Same(inherited.Name, own.Name))))
         {
             // An abstract one is overridden by the parameter's property, or the case does not compile.
             if (_values.Members(union).Any(member => member.Name == parameter.Name && !member.IsStatic && !member.IsAbstract &&
@@ -589,7 +590,7 @@ internal sealed partial class ContractModelBuilder
         // Of the union's parameters, only those the case takes are asked for: one it does not take is reported above, and
         // what it would pass is not known. A case that takes none has nothing to pass, however it calls its union.
         var names = unionPositional.Select(parameter => parameter.Name).ToArray();
-        var taken = names.Where(name => casePositional.Any(own => own.Name == name)).ToArray();
+        var taken = names.Where(name => casePositional.Any(own => ContractNames.Same(own.Name, name))).ToArray();
         if (taken.Length == 0 || !_values.Declares(@case))
             return;
 

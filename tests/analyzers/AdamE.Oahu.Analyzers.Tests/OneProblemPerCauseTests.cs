@@ -38,6 +38,15 @@ public sealed class OneProblemPerCauseTests
         new("a record's two fields with no name",
             "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", "public sealed record Holder(int, int);",
             ["CS0102", "CS1001"], None, null),
+        new("two streams with no name",
+            "[OahuContract] public interface IScreen { IOahuState<int> { get; } IOahuState<long> { get; } }", null,
+            ["CS0102", "CS1001"], None, null),
+        new("a union's field with no name, which its case takes by another",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record A(int V) : Shape(V); }", ["CS1001"], None, null),
+        new("a case named with an underscore beside a union's field with no name",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record _(int V) : Shape(V); }", ["CS1001"], ["OAHU040 _"], null),
 
         // What a declaration derives from or implements, and a union's own fields, which no field of a case reads.
         new("a union whose only type that derives from it is a class",
@@ -643,6 +652,10 @@ public sealed class OneProblemPerCauseTests
             "public sealed record Holder(int );", ["OAHU040 Value"]),
         ("a record's two fields with no name", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int, int);", ["OAHU040 Value"]),
+        ("a union's field with no name, which its case takes by another", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record A(int V) : Shape(V); }", ["OAHU040 Value"]),
+        ("a case named with an underscore beside a union's field with no name", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record _(int V) : Shape(V); }", ["OAHU040 Value", "OAHU040 Value"]),
         ("a union whose only type that derives from it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape { public sealed class End : Shape { } }", ["OAHU030 Value"]),
         ("a union whose only case that ends it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
@@ -1342,13 +1355,17 @@ public sealed class OneProblemPerCauseTests
     }
 
     // A linked module of the types whose fields of the names given have empty names in metadata, which C# cannot write.
-    private static MetadataReference ModuleWithNamelessField(string name, string types, params string[] fields)
+    private static MetadataReference ModuleWithNamelessField(string name, string types, params string[] fields) =>
+        WithNamelessField(name, types, module: true, fields);
+
+    // A compiled assembly, or a linked module, of the types whose fields of the names given have empty names in metadata.
+    private static MetadataReference WithNamelessField(string name, string types, bool module, params string[] fields)
     {
-        var module = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
+        var compiled = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
             cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References,
-            new CSharpCompilationOptions(OutputKind.NetModule, nullableContextOptions: NullableContextOptions.Enable));
+            new CSharpCompilationOptions(module ? OutputKind.NetModule : OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         using var stream = new MemoryStream();
-        Assert.True(module.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
+        Assert.True(compiled.Emit(stream, cancellationToken: TestContext.Current.CancellationToken).Success);
         var image = stream.ToArray();
         using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(image)))
         {
@@ -1364,7 +1381,7 @@ public sealed class OneProblemPerCauseTests
             }
         }
 
-        return ModuleMetadata.CreateFromImage(image).GetReference();
+        return module ? ModuleMetadata.CreateFromImage(image).GetReference() : AssemblyMetadata.CreateFromImage(image).GetReference();
     }
 
     // A project's compilation, as an editor gives a project reference, of the types, built against the references given.
@@ -1444,6 +1461,22 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         Assert.Equal(["OAHU040 Value"], await Diagnostics(compilation));
+    }
+
+    // An enum member named with an underscore has no key, as one with no name has none, so neither is compared with the
+    // other: each is OAHU040, and neither is said to have the other's name.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_enum_member_named_with_an_underscore_beside_one_with_no_name_is_not_said_to_share_its_name(bool module)
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Color> Value { get; } }",
+            WithNamelessField("Colors", "public enum Color { _ = 1, Green = 2 }", module, "Green"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU040 Value", "OAHU040 Value"], await Diagnostics(compilation));
+        Assert.Contains(" The contract has 2 problems.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
     }
 
     // What tells one cause in a referenced project from another. A name the project's compiler refused is its error where

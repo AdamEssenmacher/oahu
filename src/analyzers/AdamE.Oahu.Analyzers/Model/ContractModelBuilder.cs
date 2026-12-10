@@ -197,7 +197,10 @@ internal sealed partial class ContractModelBuilder
     //   declares the symbol, as ModelProblem.Place does: is it in the compilation's own assembly? There, an empty name
     //   and a token's empty name are the compiler's. Anywhere else, as in a referenced project that does not compile or
     //   a file linked into one, each is the analyzer's, reported at the use.
-    // - An empty name is not compared (CheckName, and a token's in ReadMethod). A name declared twice is compared, and
+    // - A name CheckName refuses by what it is made of, missing, not ASCII or not starting with a letter, takes part in
+    //   no comparison: it has no key (ContractNames.Key), every grouping and lookup leaves it out, and a check that
+    //   matches a C# name matches no missing one (ContractNames.Same). A token's empty name is not compared either
+    //   (ReadMethod). A name declared twice is compared, and
     //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
     //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
     //   which this does not repeat, and the same names are reported where the compiler does not see them.
@@ -645,7 +648,7 @@ internal sealed partial class ContractModelBuilder
     // all the same, and telling them from a duplicate is the compiler's comparison, which this does not repeat.
     private void CheckMemberNames(List<ISymbol> named)
     {
-        foreach (var group in named.GroupBy(member => ContractNames.Key(member.Name), StringComparer.Ordinal))
+        foreach (var group in ContractNames.Group(named, member => member.Name))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
@@ -669,7 +672,7 @@ internal sealed partial class ContractModelBuilder
         var native = NativeName(_contract.Name);
         var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
-        foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
+        foreach (var group in ContractNames.Group(_order, type => type.Name))
         {
             var first = group.First();
             if (group.Key == nativeKey)

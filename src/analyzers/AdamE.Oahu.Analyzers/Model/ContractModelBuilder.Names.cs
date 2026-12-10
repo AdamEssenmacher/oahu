@@ -33,18 +33,20 @@ internal sealed partial class ContractModelBuilder
         var ordered = contracts
             .Select(contract => (contract.Contract, Name: contract.Contract.ToDisplayString(), contract.Types))
             .OrderBy(contract => contract.Name, StringComparer.Ordinal).ToArray();
-        var natives = ordered.ToLookup(contract => ContractNames.Key(NativeName(contract.Contract.Name)), StringComparer.Ordinal);
+        var natives = ContractNames.Group(ordered, contract => NativeName(contract.Contract.Name))
+            .SelectMany(group => group.Select(contract => (group.Key, contract)))
+            .ToLookup(each => each.Key, each => each.contract, StringComparer.Ordinal);
 
         // The types of each name, each once with the first contract that uses it, in order of the types' names and then
         // of that contract's. Grouped and ordered once here, so that each use only skips the types of its own contract.
         // A type with its own contract's native name is OAHU022 there, and that use is not compared again, on either
         // side: the type is still compared through any other contract that uses it.
-        var named = ordered
+        var used = ordered
             .SelectMany(contract => contract.Types.Where(type => !OwnNative(contract.Contract, type.Type))
                 .Select(type => (Type: type.Type, Contract: contract.Name)))
             .GroupBy(use => use.Type, SymbolEqualityComparer.Default)
-            .Select(uses => (Type: (INamedTypeSymbol)uses.Key!, Display: uses.Key!.ToDisplayString(), uses.First().Contract))
-            .GroupBy(type => ContractNames.Key(type.Type.Name), StringComparer.Ordinal)
+            .Select(uses => (Type: (INamedTypeSymbol)uses.Key!, Display: uses.Key!.ToDisplayString(), uses.First().Contract));
+        var named = ContractNames.Group(used, type => type.Type.Name)
             .ToDictionary(
                 types => types.Key,
                 types => types.OrderBy(type => type.Display, StringComparer.Ordinal).ThenBy(type => type.Contract, StringComparer.Ordinal).ToArray(),
@@ -58,7 +60,7 @@ internal sealed partial class ContractModelBuilder
             // Each problem names one other contract or type, the first of the rest in order, and counts the others, so
             // that its message is the same size however many clash.
             // The contract is one of its own native name's.
-            var sameNative = natives[ownKey];
+            var sameNative = ownKey is null ? [] : natives[ownKey];
             var sameCount = sameNative.Count() - 1;
             if (sameCount > 0)
             {
@@ -76,14 +78,13 @@ internal sealed partial class ContractModelBuilder
             }
 
             var mine = new HashSet<INamedTypeSymbol>(types.Select(type => type.Type), SymbolEqualityComparer.Default);
-            var mineOfName = mine.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal)
+            var mineOfName = ContractNames.Group(mine, type => type.Name)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
             foreach (var (type, use) in types)
             {
                 // A type with the contract's own native name is OAHU022, of the contract alone. Every clash it has with
                 // another contract's native name or types follows from that one and the contracts' own clash.
-                var key = ContractNames.Key(type.Name);
-                if (key == ownKey)
+                if (ContractNames.Key(type.Name) is not { } key || key == ownKey)
                     continue;
 
                 var ofNative = natives[key];
@@ -127,7 +128,7 @@ internal sealed partial class ContractModelBuilder
         static bool Is(INamedTypeSymbol one, INamedTypeSymbol other) => SymbolEqualityComparer.Default.Equals(one, other);
 
         static bool OwnNative(INamedTypeSymbol contract, INamedTypeSymbol type) =>
-            ContractNames.Key(type.Name) == ContractNames.Key(NativeName(contract.Name));
+            ContractNames.SameKey(type.Name, NativeName(contract.Name));
 
         static string Count(int count, string what) => $"{count} {what}{(count == 1 ? "" : "s")}";
     }
@@ -185,11 +186,13 @@ internal sealed partial class ContractModelBuilder
     private void CheckCaseNames(INamedTypeSymbol union, INamedTypeSymbol[] cases)
     {
         var positional = _values.PositionalParameters(union, _cancellationToken);
-        var fields = new HashSet<string>(positional.Select(field => ContractNames.Key(field.Name)));
-        var named = new Dictionary<string, INamedTypeSymbol>();
+        var fields = new HashSet<string>(ContractNames.Group(positional, field => field.Name).Select(group => group.Key), StringComparer.Ordinal);
+        var named = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
         foreach (var @case in cases)
         {
-            var key = ContractNames.Key(@case.Name);
+            if (ContractNames.Key(@case.Name) is not { } key)
+                continue;
+
             if (key == ContractNames.Key(union.Name))
             {
                 Problem(ContractRules.CaseNames, @case,
