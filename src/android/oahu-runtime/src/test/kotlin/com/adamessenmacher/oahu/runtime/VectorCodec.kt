@@ -1,0 +1,130 @@
+package com.adamessenmacher.oahu.runtime
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonPrimitive
+import java.time.Instant
+
+/**
+ * Stands in for generated codecs by following the field and case declarations in vectors.json.
+ * The runtime owns the bytes, bounds checks and depth counter. JSON stays in the test project.
+ */
+internal class VectorCodec(types: JsonArray) {
+    private val declarations = types.map { it.asJsonObject }.associateBy { it["name"].asString }
+
+    fun read(reader: OahuReader, type: String): JsonElement {
+        if (type.endsWith('?')) {
+            return reader.readNullable { read(it, type.dropLast(1)) } ?: JsonNull.INSTANCE
+        }
+        if (type.startsWith("list<")) {
+            val itemType = type.removeSurrounding("list<", ">")
+            return JsonArray().apply { reader.readList { read(it, itemType) }.forEach { add(it) } }
+        }
+
+        return when (type) {
+            "varuint" -> JsonPrimitive(reader.readVarUInt().toString())
+            "count" -> JsonPrimitive(reader.readCount())
+            "bool" -> JsonPrimitive(reader.readBool())
+            "int" -> JsonPrimitive(reader.readInt())
+            "long" -> JsonPrimitive(reader.readLong().toString())
+            "double" -> JsonPrimitive(reader.readDouble().toRawBits().toHexString())
+            "string" -> JsonPrimitive(reader.readString())
+            "instant" -> JsonPrimitive(reader.readInstant().toEpochMilli().toString())
+            "duration" -> JsonPrimitive(reader.readDurationTicks().toString())
+            "color" -> reader.readColor().let { color ->
+                JsonObject().apply {
+                    addProperty("red", color.red)
+                    addProperty("green", color.green)
+                    addProperty("blue", color.blue)
+                    addProperty("alpha", color.alpha)
+                }
+            }
+            "unit" -> JsonNull.INSTANCE
+            else -> readDeclared(reader, declarations.getValue(type))
+        }
+    }
+
+    private fun readDeclared(reader: OahuReader, declaration: JsonObject): JsonElement {
+        fun fields(items: JsonArray) = JsonObject().apply {
+            for (item in items) {
+                val field = item.asJsonObject
+                add(field["name"].asString, read(reader, field["type"].asString))
+            }
+        }
+
+        return when {
+            declaration.has("enum") -> {
+                val names = declaration["enum"].asJsonArray
+                names[reader.readIndex(names.size())]
+            }
+            declaration.has("record") -> reader.nested { fields(declaration["record"].asJsonArray) }
+            else -> reader.nested {
+                val cases = declaration["union"].asJsonArray
+                val case = cases[reader.readIndex(cases.size())].asJsonObject
+                JsonObject().apply { add(case["name"].asString, fields(case["fields"].asJsonArray)) }
+            }
+        }
+    }
+
+    fun write(writer: OahuWriter, type: String, value: JsonElement) {
+        if (type.endsWith('?')) {
+            writer.writeNullable(value.takeUnless { it.isJsonNull }) { w, item -> write(w, type.dropLast(1), item) }
+            return
+        }
+        if (type.startsWith("list<")) {
+            val itemType = type.removeSurrounding("list<", ">")
+            writer.writeList(value.asJsonArray.asList()) { w, item -> write(w, itemType, item) }
+            return
+        }
+
+        when (type) {
+            "varuint" -> writer.writeVarUInt(value.asString.toULong())
+            "count" -> writer.writeCount(value.asInt)
+            "bool" -> writer.writeBool(value.asBoolean)
+            "int" -> writer.writeInt(value.asInt)
+            "long" -> writer.writeLong(value.asString.toLong())
+            "double" -> writer.writeDouble(Double.fromBits(value.asString.hexToLong()))
+            "string" -> writer.writeString(text(value))
+            "instant" -> writer.writeInstant(Instant.ofEpochMilli(value.asString.toLong()))
+            "duration" -> writer.writeDurationTicks(value.asString.toLong())
+            "color" -> with(value.asJsonObject) {
+                writer.writeColor(OahuColor(get("red").asInt, get("green").asInt, get("blue").asInt, get("alpha").asInt))
+            }
+            "unit" -> check(value.isJsonNull)
+            else -> writeDeclared(writer, declarations.getValue(type), value)
+        }
+    }
+
+    private fun writeDeclared(writer: OahuWriter, declaration: JsonObject, value: JsonElement) {
+        fun fields(items: JsonArray, values: JsonObject) {
+            for (item in items) {
+                val field = item.asJsonObject
+                write(writer, field["type"].asString, values[field["name"].asString])
+            }
+        }
+
+        when {
+            declaration.has("enum") -> {
+                val names = declaration["enum"].asJsonArray
+                writer.writeIndex(names.indexOf(value), names.size())
+            }
+            declaration.has("record") -> writer.nested {
+                fields(declaration["record"].asJsonArray, value.asJsonObject)
+            }
+            else -> writer.nested {
+                val (name, payload) = value.asJsonObject.entrySet().single()
+                val cases = declaration["union"].asJsonArray
+                val index = cases.indexOfFirst { it.asJsonObject["name"].asString == name }
+                writer.writeIndex(index, cases.size())
+                fields(cases[index].asJsonObject["fields"].asJsonArray, payload.asJsonObject)
+            }
+        }
+    }
+
+    // An array of UTF-16 code units preserves lone surrogates through the JSON parser.
+    private fun text(value: JsonElement): String =
+        if (value.isJsonArray) value.asJsonArray.map { it.asInt.toChar() }.joinToString("")
+        else value.asString
+}

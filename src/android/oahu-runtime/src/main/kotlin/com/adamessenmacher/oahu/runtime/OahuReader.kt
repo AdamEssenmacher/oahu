@@ -7,6 +7,7 @@ import java.time.Instant
 
 // The range of DateTimeOffset, down to whole UTC milliseconds.
 internal val instantMilliseconds = -62_135_596_800_000L..253_402_300_799_999L
+internal const val MAX_NESTING_DEPTH = 64
 
 /** A malformed message. The offset is relative to the start of the message. */
 internal class OahuFormatException(val reason: String, val offset: Int) :
@@ -18,6 +19,7 @@ internal class OahuFormatException(val reason: String, val offset: Int) :
  */
 internal class OahuReader(message: ByteBuffer) {
     private val input = message.slice().order(ByteOrder.LITTLE_ENDIAN)
+    private var depth = 0
 
     val remaining: Int get() = input.remaining()
 
@@ -59,6 +61,11 @@ internal class OahuReader(message: ByteBuffer) {
 
     fun readCount(): Int = readBounded(Int.MAX_VALUE.toULong(), "count-too-large")
 
+    fun readIndex(count: Int): Int {
+        require(count > 0)
+        return readBounded((count - 1).toULong(), "index-range")
+    }
+
     fun readInt(): Int {
         val bits = readBounded(UInt.MAX_VALUE.toULong(), "int-overflow")
         return (bits ushr 1) xor -(bits and 1)
@@ -69,14 +76,16 @@ internal class OahuReader(message: ByteBuffer) {
         return (bits ushr 1) xor -(bits and 1L)
     }
 
-    fun readBool(): Boolean {
+    private fun readFlag(truncated: String, invalid: String): Boolean {
         val start = input.position()
-        if (remaining == 0) throw OahuFormatException("bool-or-double-truncated", start)
+        if (remaining == 0) throw OahuFormatException(truncated, start)
         val byte = input.get(start).toInt()
-        if (byte != 0 && byte != 1) throw OahuFormatException("bool-invalid", start)
+        if (byte != 0 && byte != 1) throw OahuFormatException(invalid, start)
         input.position(start + 1)
         return byte == 1
     }
+
+    fun readBool(): Boolean = readFlag("bool-or-double-truncated", "bool-invalid")
 
     fun readDouble(): Double {
         if (remaining < 8) throw OahuFormatException("bool-or-double-truncated", input.position())
@@ -119,5 +128,36 @@ internal class OahuReader(message: ByteBuffer) {
         }
         input.position(input.position() + length)
         return value
+    }
+
+    fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
+        if (readFlag("presence-invalid", "presence-invalid")) read(this) else null
+
+    fun <T> readList(read: (OahuReader) -> T): List<T> {
+        val start = input.position()
+        val count = readCount()
+        // Every item occupies at least one byte. Check the bound before allocating.
+        if (count > remaining) {
+            input.position(start)
+            throw OahuFormatException("list-count-exceeds-bytes", start)
+        }
+        return buildList(count) {
+            repeat(count) {
+                val before = remaining
+                add(read(this@OahuReader))
+                check(remaining < before) { "A list item must consume at least one byte." }
+            }
+        }
+    }
+
+    /** One level for each record or union, including a record with no fields. */
+    fun <T> nested(read: () -> T): T {
+        if (depth == MAX_NESTING_DEPTH) throw OahuFormatException("too-deep", input.position())
+        depth++
+        try {
+            return read()
+        } finally {
+            depth--
+        }
     }
 }

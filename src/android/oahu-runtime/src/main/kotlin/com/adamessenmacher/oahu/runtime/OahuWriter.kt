@@ -11,6 +11,7 @@ internal class OahuEncodingException(val reason: String) : IllegalArgumentExcept
 /** Writes one message. Only a successful encode gives the caller the completed bytes. */
 internal class OahuWriter private constructor() {
     private val output = ByteArrayOutputStream()
+    private var depth = 0
 
     fun writeVarUInt(value: ULong) {
         var bits = value
@@ -24,6 +25,11 @@ internal class OahuWriter private constructor() {
     fun writeCount(value: Int) {
         if (value < 0) throw OahuEncodingException("negative-count")
         writeVarUInt(value.toULong())
+    }
+
+    fun writeIndex(index: Int, count: Int) {
+        require(index in 0 until count) { "Invalid index $index for $count cases." }
+        writeCount(index)
     }
 
     fun writeBool(value: Boolean) = output.write(if (value) 1 else 0)
@@ -65,6 +71,31 @@ internal class OahuWriter private constructor() {
             output.write(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining())
         } else {
             while (bytes.hasRemaining()) output.write(bytes.get().toInt())
+        }
+    }
+
+    fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) {
+        writeBool(value != null)
+        if (value != null) write(this, value)
+    }
+
+    fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) {
+        val count = items.size
+        writeCount(count)
+        for (index in 0 until count) {
+            val before = output.size()
+            write(this, items[index])
+            check(output.size() > before) { "A list item must occupy at least one byte." }
+        }
+    }
+
+    fun nested(write: () -> Unit) {
+        if (depth == MAX_NESTING_DEPTH) throw OahuEncodingException("too-deep")
+        depth++
+        try {
+            write()
+        } finally {
+            depth--
         }
     }
 
