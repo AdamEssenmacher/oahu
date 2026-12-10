@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Reflection.Metadata;
 using System.Threading;
@@ -178,7 +179,7 @@ internal static class ExporterLookup
         var source = openIsSource ? closed ?? open : registered;
         var target = openIsSource ? registered : closed ?? open;
         var conversion = compilation.ClassifyConversion(source, target);
-        if (conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference))
+        if (IsIdentityOrImplicitReference(conversion))
             return true;
         if (closed is not null)
             return false;
@@ -198,7 +199,7 @@ internal static class ExporterLookup
             if (element.IsValueType || !actual.IsReferenceType)
             {
                 var bindings = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(arguments, SymbolEqualityComparer.Default);
-                return CanMatch(element, actual, compilation, bindings) && NewBindingsSatisfyConstraints(bindings);
+                return MatchConstraintArgument(element, actual, compilation, bindings) && NewBindingsSatisfyConstraints(bindings);
             }
 
             return CanConvertOpenType(element, actual, openIsSource, compilation, arguments);
@@ -223,7 +224,7 @@ internal static class ExporterLookup
             var actual = openIsSource ? namedTarget : candidate;
             // Bind exact positions first. Each implemented interface gets its own possible substitution.
             var bindings = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(arguments, SymbolEqualityComparer.Default);
-            if (pattern.ContainingType is { } outer && !CanMatch(outer, actual.ContainingType!, compilation, bindings))
+            if (pattern.ContainingType is { } outer && !MatchConstraintArgument(outer, actual.ContainingType!, compilation, bindings))
                 return false;
 
             bool IsExact(int i) => (pattern.TypeParameters[i].Variance == VarianceKind.None && source is not IArrayTypeSymbol) ||
@@ -231,7 +232,7 @@ internal static class ExporterLookup
 
             for (var i = 0; i < pattern.Arity; i++)
             {
-                if (IsExact(i) && !CanMatch(pattern.TypeArguments[i], actual.TypeArguments[i], compilation, bindings))
+                if (IsExact(i) && !MatchConstraintArgument(pattern.TypeArguments[i], actual.TypeArguments[i], compilation, bindings))
                     return false;
             }
 
@@ -253,10 +254,24 @@ internal static class ExporterLookup
             bindings.All(pair => arguments.ContainsKey(pair.Key) || SatisfiesConstraints(pair.Key, pair.Value, compilation, bindings));
     }
 
+    // Constraint arguments use C# identity, including function-pointer conventions and ref kinds.
+    private static bool MatchConstraintArgument(ITypeSymbol open, ITypeSymbol registered, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments) =>
+        CanMatch(open, registered, compilation, arguments) &&
+        CloseConstraint(open, compilation, arguments) is { } closed &&
+        compilation.ClassifyConversion(closed, registered).IsIdentity;
+
+    private static bool IsIdentityOrImplicitReference(Conversion conversion) =>
+        conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference);
+
     private static bool ConvertsToBound(ITypeSymbol argument, ITypeSymbol bound, Compilation compilation)
     {
+        // A constrained call can use an interface implemented by a ref struct without boxing the instance.
+        if (argument.IsRefLikeType && bound.TypeKind == TypeKind.Interface)
+            return argument.AllInterfaces.Any(type => IsIdentityOrImplicitReference(compilation.ClassifyConversion(type, bound)));
+
         var conversion = compilation.ClassifyConversion(argument, bound);
-        return conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference) ||
+        return IsIdentityOrImplicitReference(conversion) ||
             (conversion.IsBoxing && (argument.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T ||
                 bound.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType));
     }
@@ -294,8 +309,8 @@ internal static class ExporterLookup
             return CloseConstraint(pointer.PointedAtType, compilation, arguments) is { } target
                 ? compilation.CreatePointerTypeSymbol(target) : null;
 
-        if (type is IFunctionPointerTypeSymbol)
-            return null;
+        if (type is IFunctionPointerTypeSymbol pointerType)
+            return CloseFunctionPointer(pointerType, compilation, arguments);
 
         if (type is not INamedTypeSymbol { IsGenericType: true } named)
             return type;
@@ -324,6 +339,31 @@ internal static class ExporterLookup
             closed[i] = part;
         }
         return definition.Construct(closed);
+    }
+
+    private static IFunctionPointerTypeSymbol? CloseFunctionPointer(IFunctionPointerTypeSymbol pointer, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        var signature = pointer.Signature;
+        if (CloseConstraint(signature.ReturnType, compilation, arguments) is not { } returnType)
+            return null;
+
+        var comparer = SymbolEqualityComparer.IncludeNullability;
+        var changed = !comparer.Equals(returnType, signature.ReturnType);
+        var parameterTypes = ImmutableArray.CreateBuilder<ITypeSymbol>(signature.Parameters.Length);
+        foreach (var parameter in signature.Parameters)
+        {
+            if (CloseConstraint(parameter.Type, compilation, arguments) is not { } parameterType)
+                return null;
+
+            changed |= !comparer.Equals(parameterType, parameter.Type);
+            parameterTypes.Add(parameterType);
+        }
+
+        return changed
+            ? compilation.CreateFunctionPointerTypeSymbol(returnType, signature.RefKind, parameterTypes.MoveToImmutable(),
+                [.. signature.Parameters.Select(parameter => parameter.RefKind)], signature.CallingConvention, signature.UnmanagedCallingConventionTypes)
+            : pointer;
     }
 
     private static bool IsEmitted(AttributeData attribute, CancellationToken cancellationToken)

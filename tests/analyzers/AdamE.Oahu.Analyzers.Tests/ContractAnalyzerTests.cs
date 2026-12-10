@@ -315,6 +315,39 @@ public sealed class ContractAnalyzerTests
             "WrongReturn<T>", "ByRefReturn<T>", "ByValue<T>", "Arity<T>", "Managed<T>");
     }
 
+    [Fact]
+    public async Task Exporter_lookup_checks_CSharp_identity_in_function_pointer_constraints()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public interface IHas<T, U> { }
+            public unsafe class Screen : IHas<delegate* unmanaged[Stdcall]<ref int, int>[], int> { }
+            public class Box<T, U> { }
+            public class Factory : OahuExporterRegistrationAttribute<Box<Screen, int>>
+            {
+                public override OahuExporter CreateExporter(Box<Screen, int> model) => throw new System.NotImplementedException();
+            }
+            public unsafe class Host
+            {
+                public OahuExporter ClosedMatch<T>(Box<T, int> model)
+                    where T : IHas<delegate* unmanaged[Stdcall]<ref int, int>[], int> => OahuExporter.Create(model);
+                public OahuExporter ClosedMismatch<T>(Box<T, int> model)
+                    where T : IHas<delegate* unmanaged[Cdecl]<ref int, int>[], int> => OahuExporter.Create(model);
+                public OahuExporter BoundMatch<T, U>(Box<T, U> model)
+                    where T : IHas<delegate* unmanaged[Stdcall]<ref U, U>[], int> => OahuExporter.Create(model);
+                public OahuExporter BoundMismatch<T, U>(Box<T, U> model)
+                    where T : IHas<delegate* unmanaged[Stdcall]<out U, U>[], int> => OahuExporter.Create(model);
+                public OahuExporter OpenMatch<T, U>(Box<T, int> model)
+                    where T : IHas<delegate* unmanaged[Stdcall]<ref U, U>[], U> => OahuExporter.Create(model);
+                public OahuExporter OpenMismatch<T, U>(Box<T, int> model)
+                    where T : IHas<delegate* unmanaged[Cdecl]<ref U, U>[], U> => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
+            "unmanaged[Cdecl]<ref int, int>", "unmanaged[Stdcall]<out U, U>", "unmanaged[Cdecl]<ref U, U>");
+    }
+
     [Theory]
     [InlineData("unmanaged[Stdcall]<int>", false)]
     [InlineData("unmanaged[Stdcall]<long>", true)]
@@ -433,6 +466,51 @@ public sealed class ContractAnalyzerTests
             }
             """);
         await AssertLookupWarnings(compilation, "Ordinary<T>");
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_checks_interface_constraints_on_ref_structs_without_boxing()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            [assembly: InterfaceFactory]
+            [assembly: ObjectFactory]
+            public interface IView<out T> { }
+            public interface IScreen : IView<string> { }
+            public ref struct Screen : IScreen { }
+            public class Box<T> where T : allows ref struct { }
+            public class Pair<T, U, V> where T : allows ref struct { }
+            public class Factory : OahuExporterRegistrationAttribute<Box<Screen>>
+            {
+                public override OahuExporter CreateExporter(Box<Screen> model) => throw new NotImplementedException();
+            }
+            public class InterfaceFactory : OahuExporterRegistrationAttribute<Pair<Screen, IView<object>, string>>
+            {
+                public override OahuExporter CreateExporter(Pair<Screen, IView<object>, string> model) => throw new NotImplementedException();
+            }
+            public class ObjectFactory : OahuExporterRegistrationAttribute<Pair<Screen, object, object>>
+            {
+                public override OahuExporter CreateExporter(Pair<Screen, object, object> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Direct<T>(Box<T> model) where T : IScreen, allows ref struct => OahuExporter.Create(model);
+                public OahuExporter Variant<T>(Box<T> model) where T : IView<object>, allows ref struct => OahuExporter.Create(model);
+                public OahuExporter Unrelated<T>(Box<T> model) where T : IDisposable, allows ref struct => OahuExporter.Create(model);
+                public OahuExporter ViaParameter<T, U>(Pair<T, U, string> model) where T : U, allows ref struct => OahuExporter.Create(model);
+                public OahuExporter Boxing<T, U>(Pair<T, U, object> model) where T : U, allows ref struct => OahuExporter.Create(model);
+
+                public void CheckSpecializations()
+                {
+                    _ = Direct(new Box<Screen>());
+                    _ = Variant(new Box<Screen>());
+                    _ = ViaParameter(new Pair<Screen, IView<object>, string>());
+                }
+            }
+            """);
+        await AssertLookupWarnings(compilation, "Unrelated<T>", "Boxing<T, U>");
     }
 
     [Fact]
