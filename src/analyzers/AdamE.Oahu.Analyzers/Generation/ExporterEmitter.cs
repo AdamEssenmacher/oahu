@@ -16,6 +16,9 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    private const string NoInlining =
+        "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
+
     private static readonly string Version =
         typeof(ExporterEmitter).Assembly.GetName().Version?.ToString() ?? "0.0.0.0";
 
@@ -312,12 +315,33 @@ internal static class ExporterEmitter
 
     private static void RecordReader(Code code, ValueCode values, NamedTypeModel record)
     {
-        code.Line($"public static {record.QualifiedName} {ValueCode.ReaderName(record)}(ref {ValueCode.Reader} reader)");
+        var type = record.QualifiedName;
+        var storage = FieldStorage(code, values, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
+        var method = ValueCode.ReaderName(record);
+        code.Line($"public static {type} {method}(ref {ValueCode.Reader} reader)");
         code.Open();
+        if (record.IsValueType)
+        {
+            // An inline field can be decoded directly into its parent's storage, even when it contains another
+            // nested read. Only callers that require a value by return (such as a list item reader) need a local.
+            code.Line($"{method}(ref reader, out {type} value);");
+            code.Line("return value;");
+            code.Close();
+            code.Line();
+            code.Line(NoInlining);
+            code.Line($"private static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
+            code.Open();
+        }
+
         code.Line("reader.EnterNested();");
-        code.Lines(Construct($"{record.QualifiedName} value = ", values, record.QualifiedName, record.Fields));
+        var destination = record.IsValueType ? "value" : type + " value";
+        if (storage is null)
+            code.Lines(Construct(destination + " = ", values, type, record.Fields));
+        else
+            code.Line($"{storage}(ref reader, out {destination});");
         code.Line("reader.ExitNested();");
-        code.Line("return value;");
+        if (!record.IsValueType)
+            code.Line("return value;");
         code.Close();
     }
 
@@ -379,6 +403,13 @@ internal static class ExporterEmitter
 
     private static void UnionReader(Code code, ValueCode values, NamedTypeModel union)
     {
+        var storage = new string?[union.Cases.Length];
+        for (var index = 0; index < union.Cases.Length; index++)
+        {
+            var @case = union.Cases[index];
+            storage[index] = FieldStorage(code, values, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
+        }
+
         code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line("reader.EnterNested();");
@@ -411,7 +442,15 @@ internal static class ExporterEmitter
             code.Line();
             code.Line($"static {@case.QualifiedName} ReadCase{Number(index)}(ref {ValueCode.Reader} reader)");
             code.Open();
-            code.Lines(Construct("return ", values, @case.QualifiedName, @case.Fields));
+            if (storage[index] is { } caseStorage)
+            {
+                code.Line($"{caseStorage}(ref reader, out {@case.QualifiedName} result);");
+                code.Line("return result;");
+            }
+            else
+            {
+                code.Lines(Construct("return ", values, @case.QualifiedName, @case.Fields));
+            }
             code.Close();
         }
 
@@ -461,6 +500,78 @@ internal static class ExporterEmitter
         code.Line("    throw new global::System.Diagnostics.UnreachableException();");
         code.Close();
         code.Close();
+    }
+
+    // Keep a bounded number of ordinary constructor arguments on the stack. A contract record struct's layout
+    // can be wider than its wire fields suggest, so even one such argument can require separate storage.
+    private static string? FieldStorage(
+        Code code, ValueCode values, string name, string type, EquatableArray<FieldModel> fields, bool inlineResult = false)
+    {
+        bool InlineRecord(ValueTypeModel field) =>
+            field.Kind == ValueKind.Named && values.Named(field) is { Kind: NamedKind.Record, IsValueType: true };
+
+        bool Descends(ValueTypeModel field) =>
+            field.Kind == ValueKind.List || (field.Kind == ValueKind.Named && values.Named(field).Kind != NamedKind.Enum);
+
+        const int MaxInlineArguments = 8;
+        var needsStorage = fields.Any(field => InlineRecord(field.Type)) ||
+            ((inlineResult || fields.Length > MaxInlineArguments) && fields.Any(field => Descends(field.Type)));
+        if (!needsStorage)
+            return null;
+
+        // A call-local box keeps the codec stateless. Name the tuple slots by position, so a field's name
+        // cannot conflict with another slot or a member of ValueTuple. The one-field case needs no tuple.
+        string Slot(int i) => fields.Length == 1 ? "slots" : "slots.Field" + Number(i);
+
+        var types = new List<string>();
+        var arguments = new List<string>();
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var field = fields[i].Type;
+            var slot = Slot(i);
+            var nullableInline = field.IsNullable && InlineRecord(field);
+            var slotType = nullableInline ? $"(bool Present, {values.Named(field).QualifiedName} Value)" : values.TypeName(field);
+            types.Add(fields.Length == 1 ? slotType : $"{slotType} Field{Number(i)}");
+            arguments.Add(nullableInline ? $"{slot}.Present ? {slot}.Value : default({values.TypeName(field)})" : slot);
+        }
+
+        var slots = fields.Length == 1 ? types[0] : $"({string.Join(", ", types)})";
+        code.Line($"private static void {name}(ref {ValueCode.Reader} reader, out {type} value)");
+        code.Open();
+        code.Line($"ref {slots} slots = ref new global::System.Runtime.CompilerServices.StrongBox<{slots}>().Value;");
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var field = fields[i].Type;
+            var slot = Slot(i);
+            if (!InlineRecord(field))
+            {
+                code.Line($"{slot} = {values.Read(field, "reader", new Names())};");
+                continue;
+            }
+
+            var method = ValueCode.ReaderCall(values.Named(field));
+            if (field.IsNullable)
+            {
+                code.Line($"{slot}.Present = reader.ReadPresence();");
+                code.Line($"if ({slot}.Present)");
+                code.Line($"    {method}(ref reader, out {slot}.Value);");
+            }
+            else
+            {
+                code.Line($"{method}(ref reader, out {slot});");
+            }
+        }
+
+        code.Line("Build(ref slots, out value);");
+        code.Line();
+        // Only the completed record needs the constructor's outgoing argument space. Keep it out of the frame
+        // that reads the fields, including when the JIT would otherwise inline this method.
+        code.Line(NoInlining);
+        code.Line($"static void Build(ref {slots} slots, out {type} result) =>");
+        code.Line($"    result = new {type}({string.Join(", ", arguments)});");
+        code.Close();
+        code.Line();
+        return name;
     }
 
     // A record or a case made from its fields, each read in order as an argument of its constructor. C# evaluates a
