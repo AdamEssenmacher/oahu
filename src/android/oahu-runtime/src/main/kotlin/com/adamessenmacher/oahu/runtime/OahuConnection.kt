@@ -42,11 +42,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         check(!isClosed) { "Cannot subscribe after the screen closed." }
         val host = checkNotNull(port.get()) { "The screen no longer has a port." }
         check(stream !in subscriptions) {
-            if (subscriptions[stream] == null) {
-                "Stream $stream is pending detach. If unsubscribe failed, retry it before subscribing again."
-            } else {
-                "Stream $stream already has a subscription."
-            }
+            if (subscriptions[stream] == null) pendingDetach(stream) else "Stream $stream already has a subscription."
         }
 
         // Replay can call back into any member, end this subscription or close the screen.
@@ -87,6 +83,9 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         detach(stream, port.get())
     }
 
+    private fun pendingDetach(stream: Int) =
+        "Stream $stream is pending detach. If unsubscribe failed, retry it before subscribing again."
+
     private fun detach(stream: Int, host: OahuPort?) {
         if (!detaching.add(stream)) return
         subscriptions[stream] = null
@@ -101,7 +100,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
-        val isActive = checkNotNull(subscriptions[stream]).isActive
+        val subscription = checkNotNull(subscriptions[stream]) {
+            if (stream in subscriptions) pendingDetach(stream) else "Stream $stream has no subscription to bind an edit to."
+        }
+        val isActive = subscription.isActive
         return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
     }
 

@@ -120,6 +120,10 @@ class OahuConnectionTest {
         val reserved = assertThrows(IllegalStateException::class.java) { connection.subscribe(4, { Unit }) {} }
         assertTrue(reserved.message.orEmpty().contains("4"))
         assertTrue(reserved.message.orEmpty().contains("unsubscribe"))
+        val reservedEdit = assertThrows(IllegalStateException::class.java) { connection.bindEdit<Int>(4, 5) { _, _ -> } }
+        assertEquals(reserved.message, reservedEdit.message)
+        val unknownEdit = assertThrows(IllegalStateException::class.java) { connection.bindEdit<Int>(6, 5) { _, _ -> } }
+        assertTrue(unknownEdit.message.orEmpty().contains("6"))
         port.send(4)
         edit(1)
         connection.unsubscribe(4)
