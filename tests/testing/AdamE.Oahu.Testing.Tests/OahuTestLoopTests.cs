@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using Xunit;
 
@@ -1207,13 +1208,19 @@ public sealed class OahuTestLoopTests
     [Fact]
     public void Recovery_lets_go_of_the_abandoned_test_loop_from_the_context_of_its_runs()
     {
-        var (abandoned, context) = AbandonANewTestLoop();
-        Assert.True(IsAliveAfterCollecting(abandoned));
+        // Give the loop its own thread so a failed recovery cannot leave it registered on the test runner's thread.
+        var failure = OnOtherThread(() =>
+        {
+            var (abandoned, context) = AbandonANewTestLoop();
+            Assert.True(IsAliveAfterCollecting(abandoned));
 
-        using var next = new OahuTestLoop();
-        Assert.False(IsAliveAfterCollecting(abandoned));
-        GC.KeepAlive(context);
-        next.Finish();
+            using var next = new OahuTestLoop();
+            Assert.False(IsAliveAfterCollecting(abandoned));
+            GC.KeepAlive(context);
+            next.Finish();
+        });
+        if (failure is not null)
+            ExceptionDispatchInfo.Throw(failure);
     }
 
     [Fact]
