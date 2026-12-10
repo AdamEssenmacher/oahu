@@ -278,7 +278,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var fieldCodecs = new FieldCodecs(compilation, options);
+        var exporterSignature = new ExporterSignature(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
@@ -293,7 +293,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in ExporterOmissions(contract, model, types, values, fieldCodecs, options, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, model, types, values, exporterSignature, options, cancellationToken))
                     Add(contract, problem);
             }
 
@@ -363,7 +363,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        FieldCodecs fieldCodecs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
@@ -372,12 +372,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var signature = FieldCodecs.Recorded(exporter, FieldCodecs.Signature);
+        var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
         var original = signature.Length > 0 && signature != built ? ContractSignature.Parse(signature).Model : null;
         var reported = new ReportedWireParts();
-        foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, fieldCodecs, options,
+        foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,
             original, inputs, reported, cancellationToken))
             yield return problem;
 
@@ -391,7 +391,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             built = reported.RemainingSignature(model, cancellationToken);
         }
 
-        if (remaining != built && fieldCodecs.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken))
+        if (remaining != built && exporterSignature.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken))
         {
             var generatedLines = remaining.Split('\n');
             var builtLines = built.Split('\n');
@@ -410,14 +410,18 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     private static IEnumerable<ModelProblem> ExplainExporterOmissions(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        FieldCodecs fieldCodecs, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, ReportedWireParts reported, CancellationToken cancellationToken)
+        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, ReportedWireParts reported, CancellationToken cancellationToken)
     {
-        FieldCodecs.FieldChange[] fieldErrors = [];
+        ExporterSignature.FieldChange[] fieldErrors = [];
+        var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
         if (original is not null)
         {
-            if (FieldCodecs.HasFields(original) || !exporter.GetMembers(ExporterEmitter.ClassesWithoutBase).IsEmpty)
+            foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
+                rowErrors.Add(problem.Symbol, problem);
+
+            if (ExporterSignature.HasFields(original) || !exporter.GetMembers(ExporterEmitter.ClassesWithoutBase).IsEmpty)
             {
-                fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
+                fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
                 foreach (var change in fieldErrors)
                 {
                     reported.Uses.Add(change.WireUse);
@@ -425,14 +429,14 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs),
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs),
                 reported, cancellationToken))
                 yield return problem;
         }
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
         var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-        if (entries is null && parts is null)
+        if (entries is null && parts is null && rowErrors.Count == 0)
             yield break;
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says.
@@ -461,7 +465,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     // Rebind in the current project with only the other inputs the generator saw (including
                     // post-initialization sources). If source edits now make the case visible, regeneration
                     // will include it. A case that still needs ordinary generator output remains an error.
-                    inputCompilation ??= fieldCodecs.InputsFor(inputs).Compilation;
+                    inputCompilation ??= exporterSignature.InputsFor(inputs).Compilation;
                     var rebound = inputCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
                     if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
                         continue;
@@ -476,7 +480,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        if (parts is null || PartsRead.Read(parts) is not { } read)
+        var read = parts is null ? null : PartsRead.Read(parts);
+        if (read is null && rowErrors.Count == 0)
             yield break;
 
         var reportedFields = fieldErrors.ToLookup(change => change.Field.ContainingType, change => change.Field.Name, SymbolEqualityComparer.Default);
@@ -486,7 +491,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             // A type is the one the generator read when it has the same name in C#: another of the same name on the wire
             // is a type the contract uses after an edit, which the generator has not read.
-            if (!read.TryGetValue(type.QualifiedName, out var seen))
+            if (read is null || !read.TryGetValue(type.QualifiedName, out var seen))
                 continue;
 
             // The partial interfaces that have more declarations than the generator read and make the type a row, when
@@ -506,7 +511,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
+
+            // A row-identity difference means the generator's inputs still give the exporter's row identity, so something
+            // it did not see made the type a row. The unseen parts are credited with IOahuKeyed only when a grown partial
+            // interface makes it a row or one of the type's own unseen parts lists it. Otherwise an interface or alias
+            // that another generator supplies did, and the row-identity diagnostic names that while this one names the rest.
+            var rowChanged = rowErrors.ContainsKey(use.Type);
+            var partsMadeRow = rowChanged && keyed is not null && !seen.IsKeyed && type.IsKeyed &&
+                (through.Count > 0 || (own && exporterSignature.UnseenPartListsRow(exporter, use.Type, keyed, cancellationToken)));
+            var compared = rowChanged && !partsMadeRow ? seen with { IsKeyed = type.IsKeyed } : seen;
+            if (PartsRead.Unseen(compared, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
             if (type.IsKeyed && !seen.IsKeyed)
@@ -516,6 +530,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 foreach (var field in type.Fields.Where(field => !seen.Fields.Contains(field)))
                     reported.Uses.Add($"{type.Name}.{field.Name}");
             }
+            if (partsMadeRow)
+                rowErrors.Remove(use.Type);
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
             var interfaces = PartsRead.List(through);
@@ -533,18 +549,24 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "post-initialization output, which every generator sees.",
                 [use.Use]);
         }
+
+        foreach (var problem in rowErrors.Values)
+        {
+            reported.Rows.Add(problem.Symbol.Name);
+            yield return problem;
+        }
     }
 
     // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
     // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
-        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, FieldCodecs fieldCodecs,
+        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, ExporterSignature exporterSignature,
         HashSet<string> inputs, ReportedWireParts reported, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
         var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
-            !use.Type.DeclaringSyntaxReferences.Any(part => fieldCodecs.IsInput(part.SyntaxTree, inputs)))
+            !use.Type.DeclaringSyntaxReferences.Any(part => exporterSignature.IsInput(part.SyntaxTree, inputs)))
             .ToDictionary(use => use.Type.Name, use => use.Type, System.StringComparer.Ordinal);
         if (candidates.Count == 0)
             yield break;
@@ -570,7 +592,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!candidates.Keys.Any(rebound.ContainsKey))
             yield break;
 
-        var tokenOnly = FieldCodecs.RecordedSet(FieldCodecs.Recorded(exporter, FieldCodecs.TokenOnlyMethods));
+        var tokenOnly = ExporterSignature.RecordedSet(ExporterSignature.Recorded(exporter, ExporterSignature.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
         foreach (var (type, memberName, field) in ChangedWireUses(model, original, rebound, tokenOnly, candidates, reported, cancellationToken))

@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -103,11 +104,19 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (names, _) => FormatAliases(names));
 
-        // Text edits replace trees but usually preserve their paths. Keep the paths as a value so a change
-        // to source text alone can reuse the fingerprints of the last input list.
-        var inputPaths = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
-            .Select(static (pair, cancellation) => InputPaths(pair.Left, pair.Right, cancellation));
-        var inputFiles = inputPaths.Select(static (paths, cancellation) => InputFiles(paths, cancellation))
+        // Project the resolver separately so an edit can reuse the marker and path of each unchanged tree.
+        // CSharpCompilation already owns this immutable array, including empty and post-initialization trees.
+        var pathOptions = context.CompilationProvider.Select(static (compilation, _) => compilation.Options.SourceReferenceResolver)
+            .Combine(context.AnalyzerConfigOptionsProvider);
+        var inputPaths = context.CompilationProvider.SelectMany(static (compilation, _) => ((CSharpCompilation)compilation).SyntaxTrees)
+            .Combine(pathOptions)
+            .SelectMany(static (pair, cancellation) =>
+            {
+                var (tree, (resolver, options)) = pair;
+                return options.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _)
+                    ? ImmutableArray<string>.Empty : ImmutableArray.Create(GeneratorInputs.InputPath(resolver, tree));
+            });
+        var inputFiles = inputPaths.Collect().Select(static (paths, cancellation) => InputFiles(paths, cancellation))
             .WithTrackingName(InputFileHashesStep);
 
         ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
@@ -161,7 +170,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         {
             cancellation.ThrowIfCancellationRequested();
             if (!options.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _))
-                paths.Add(GeneratorInputs.InputPath(compilation, tree));
+                paths.Add(GeneratorInputs.InputPath(compilation.Options.SourceReferenceResolver, tree));
         }
         return new EquatableArray<string>(paths.ToImmutable());
     }
@@ -185,7 +194,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
 
     internal static ContractModel WithInputs(ContractModel model, string aliases, string inputs) =>
-        model with { GlobalAliases = FieldCodecs.HasFields(model) ? aliases : "", InputFiles = inputs };
+        model with { GlobalAliases = ExporterSignature.HasFields(model) ? aliases : "", InputFiles = inputs };
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
     // only their text goes on. A failure in the reading is that contract's error, and the others are read.

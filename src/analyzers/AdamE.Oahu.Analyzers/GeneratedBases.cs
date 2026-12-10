@@ -24,7 +24,7 @@ internal sealed class GeneratedBases
 
     internal bool IsEmpty => _bases.Count == 0;
 
-    internal static GeneratedBases Read(Compilation compilation, string? names, FieldCodecs fieldCodecs,
+    internal static GeneratedBases Read(Compilation compilation, string? names, ExporterSignature exporterSignature,
         HashSet<string> inputs, CancellationToken cancellationToken)
     {
         var result = new GeneratedBases(compilation, cancellationToken);
@@ -44,7 +44,7 @@ internal sealed class GeneratedBases
                 if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { Types.Count: > 0 } list } ||
                     !SymbolEqualityComparer.Default.Equals(parent, lookup.Model(part.SyntaxTree).GetTypeInfo(list.Types[0].Type, cancellationToken).Type))
                     continue;
-                if (fieldCodecs.IsInput(part.SyntaxTree, inputs))
+                if (exporterSignature.IsInput(part.SyntaxTree, inputs))
                 {
                     remove.Clear();
                     break;
@@ -74,8 +74,8 @@ internal sealed class GeneratedBases
             var comparison = Without(needed);
             if (comparison.Assembly.GetTypeByMetadataName(holderName) is { } holder &&
                 ContractValues.Create(comparison) is { } values &&
-                FieldCodecs.PreviousParameter(holder, previousField, values, _cancellationToken) is { } field &&
-                FieldCodecs.SameBinding(field.Type, previousField.Type))
+                ExporterSignature.PreviousParameter(holder, previousField, values, _cancellationToken) is { } field &&
+                ExporterSignature.SameBinding(field.Type, previousField.Type))
                 continue;
             needed.Insert(i, candidate);
         }
