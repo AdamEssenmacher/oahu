@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.runtime
 
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CharacterCodingException
@@ -19,6 +20,8 @@ internal class OahuFormatException(val reason: String, val offset: Int) :
  */
 internal class OahuReader(message: ByteBuffer) {
     private val input = message.slice().order(ByteOrder.LITTLE_ENDIAN)
+    // Use the Buffer descriptors also available on older Android runtimes.
+    private val cursor: Buffer get() = input
     private var depth = 0
 
     val remaining: Int get() = input.remaining()
@@ -35,7 +38,7 @@ internal class OahuReader(message: ByteBuffer) {
             val byte = input.get(start + index).toInt() and 0xff
             value = value or ((byte and 0x7f).toULong() shl (7 * index))
             if (byte < 0x80) {
-                input.position(start + index + 1)
+                cursor.position(start + index + 1)
                 return value
             }
         }
@@ -45,7 +48,7 @@ internal class OahuReader(message: ByteBuffer) {
         val last = input.get(start + 9).toInt() and 0xff
         if (last >= 0x80) throw OahuFormatException("varuint-too-long", start)
         if (last > 1) throw OahuFormatException("varuint-overflow", start)
-        input.position(start + 10)
+        cursor.position(start + 10)
         return value or (last.toULong() shl 63)
     }
 
@@ -53,7 +56,7 @@ internal class OahuReader(message: ByteBuffer) {
         val start = input.position()
         val value = readVarUInt()
         if (value > max) {
-            input.position(start)
+            cursor.position(start)
             throw OahuFormatException(reason, start)
         }
         return value.toInt()
@@ -81,7 +84,7 @@ internal class OahuReader(message: ByteBuffer) {
         if (remaining == 0) throw OahuFormatException(truncated, start)
         val byte = input.get(start).toInt()
         if (byte != 0 && byte != 1) throw OahuFormatException(invalid, start)
-        input.position(start + 1)
+        cursor.position(start + 1)
         return byte == 1
     }
 
@@ -96,7 +99,7 @@ internal class OahuReader(message: ByteBuffer) {
         val start = input.position()
         val milliseconds = readLong()
         if (milliseconds !in instantMilliseconds) {
-            input.position(start)
+            cursor.position(start)
             throw OahuFormatException("instant-range", start)
         }
         return Instant.ofEpochMilli(milliseconds)
@@ -115,18 +118,19 @@ internal class OahuReader(message: ByteBuffer) {
         val start = input.position()
         val length = readCount()
         if (length > remaining) {
-            input.position(start)
+            cursor.position(start)
             throw OahuFormatException("string-length-exceeds-bytes", start)
         }
         // A decoder reports malformed sequences. The String constructor would silently repair them.
-        val bytes = input.slice().limit(length)
+        val bytes = input.slice()
+        (bytes as Buffer).limit(length)
         val value = try {
             Charsets.UTF_8.newDecoder().decode(bytes).toString()
         } catch (_: CharacterCodingException) {
-            input.position(start)
+            cursor.position(start)
             throw OahuFormatException("string-utf8", start)
         }
-        input.position(input.position() + length)
+        cursor.position(input.position() + length)
         return value
     }
 
@@ -146,7 +150,7 @@ internal class OahuReader(message: ByteBuffer) {
             batch -> "batch-count-exceeds-bytes"
             else -> "list-count-exceeds-bytes"
         }
-        input.position(start)
+        cursor.position(start)
         throw OahuFormatException(reason, start)
     }
 
