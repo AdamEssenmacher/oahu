@@ -138,17 +138,19 @@ internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
     }
 
     // The host's fault sink sees the failure first. In an app it ends the process there; a sink that returns does not
-    // keep the screen running.
+    // keep the screen running. The end names the port and the failure's type: EndProcess would read the message only
+    // of an Oahu exception, and the failure's own message may run app code or carry app values.
     private void Fail(Exception failure)
     {
+        var type = failure.GetType();
+        var message = "The Android port failed with " + (type.FullName ?? type.Name) + ".";
         try
         {
-            var type = failure.GetType();
-            _exporter?.ReportFault("The Android port failed with " + (type.FullName ?? type.Name) + ".", failure);
+            _exporter?.ReportFault(message, failure);
         }
         finally
         {
-            OahuLoop.EndProcess(failure);
+            Environment.FailFast(message);
         }
     }
 
