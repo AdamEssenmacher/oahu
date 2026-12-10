@@ -946,6 +946,13 @@ public abstract class OahuExporter : IDisposable
         if (!_subscriptions.TryGetValue(stream, out var subscription) || subscription.Source is not { } source)
             return null;
 
+        if (editable is null)
+        {
+            throw new OahuFaultException(
+                $"Edits of stream {Number(stream)} used different objects during one delivery. " +
+                "Every edit must use the editable the stream forwards when delivery finishes.");
+        }
+
         if (!ReferenceEquals(source, editable))
         {
             throw new OahuFaultException(

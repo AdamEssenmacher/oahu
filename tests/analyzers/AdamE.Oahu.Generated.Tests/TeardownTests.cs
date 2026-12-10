@@ -87,6 +87,7 @@ public sealed class TeardownTests
 
     [Theory]
     [InlineData(0, true)]
+    [InlineData(0, false)]
     [InlineData(2, true)]
     [InlineData(2, false)]
     public void Pending_edits_check_identity_against_the_final_subscription_with_verification_off(
@@ -119,10 +120,17 @@ public sealed class TeardownTests
 
         Assert.Equal("first", first.Current.Text);
         Assert.Equal(laterEdits == 0 ? "no draft" : "second", second.Current.Text);
-        if (keepSubscription)
-            Assert.Contains("different object", Assert.IsType<OahuFaultException>(thrown).Message);
-        else
+        if (!keepSubscription)
+        {
             Assert.Null(thrown);
+            return;
+        }
+
+        var fault = Assert.IsType<OahuFaultException>(thrown);
+        if (laterEdits == 0)
+            Assert.Contains("The edit of stream 2 was given a different object", fault.Message);
+        else
+            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
     }
 
     [Theory]
