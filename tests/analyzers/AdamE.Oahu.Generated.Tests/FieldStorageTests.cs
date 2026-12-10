@@ -121,7 +121,8 @@ public sealed class FieldStorageTests
         writer.ExitNested();
     }
 
-    // The nine fields of StoredNine and of StoredShape.Row, in wire order.
+    // Write StoredNine and StoredShape.Row in wire order. Keep the first and last strings distinct so the test
+    // catches a reader that swaps them.
     private static void Nine(OahuWriter writer, string first, string last, bool present)
     {
         writer.WriteString(first);
