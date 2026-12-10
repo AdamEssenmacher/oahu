@@ -4,6 +4,10 @@ The smoke activity creates a managed exporter on the Android UI thread and passe
 
 The Android binding builds the Kotlin runtime with the Gradle wrapper. It generates managed bindings from the two interfaces in the ABI package and includes the full runtime JAR in the app. For each message the managed sink pins the bytes and passes a read-only direct buffer to Kotlin for the duration of the callback. Member calls read the remaining bytes of the supplied buffer and preserve its position. The port reports a native fault synchronously through the exporter's own loop, and reports a null sink or argument buffer there as well. The test supplies a recording fault sink to inspect the diagnostic.
 
+## Automated emulator check
+
+CI builds the x86-64 Debug APK and runs it on an API 28 emulator. To use the same result check locally, set `ANDROID_SERIAL` to a dedicated test emulator and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch, fails on `FAIL`, and prints the crash log if the activity does not report a result within 60 seconds.
+
 ## Run on an ARM64 emulator
 
 Use the .NET 11 SDK with the Android workload, its Android SDK platform, JDK 21, and a running ARM64 emulator at API 28 or later. From the repository root, substitute your emulator serial for `emulator-5554`.
@@ -16,5 +20,3 @@ adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
 Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` confirms that all checks completed. The activity logs `FAIL` for a caught exception and finishes without drawing a window. A fatal bridge error can terminate the process before either entry appears. If the process exits without a result, treat the run as failed and inspect the crash log with `adb -s emulator-5554 logcat -b crash -d`. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
-
-CI builds the x86-64 Debug APK and runs it on an API 28 emulator. To use the same result check locally, set `ANDROID_SERIAL` to a dedicated test emulator and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch, fails on `FAIL`, and prints the crash log if the activity does not report a result within 60 seconds.
