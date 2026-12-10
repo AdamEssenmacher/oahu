@@ -2045,6 +2045,72 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Forwarding_adapters_preserve_depth_between_derivations()
+    {
+        var source = new StateSource<int>(0);
+        IOahuState<int> last = source;
+        for (var depth = 1; depth <= StateWatch.MaxDepth; depth++)
+            last = OahuState.Derive(new Adapter<int>(last), static value => value + 1);
+
+        var limit = new Adapter<int>(new Adapter<int>(last));
+        Assert.Equal(StateWatch.MaxDepth, last.Current);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(limit, x => x));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, limit, (a, b) => b));
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(source, source, limit, (a, b, c) => c));
+        Assert.Throws<InvalidOperationException>(() =>
+            OahuState.Derive(source, source, source, limit, (a, b, c, d) => d));
+    }
+
+    [Fact]
+    public void A_forwarding_adapter_preserves_caching_and_delivery_order()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var source = new StateSource<string>("a");
+        IOahuState<object> widened = new Adapter<string>(source);
+        var calls = 0;
+        var derived = OahuState.Derive(widened, value =>
+        {
+            calls++;
+            return value;
+        });
+        var events = new EventSource<int>();
+        using var stateSubscription = derived.Subscribe(new RecordingObserver<object>("state", log));
+        using var eventSubscription = events.Subscribe(new RecordingObserver<int>("event", log));
+        Assert.Equal("a", derived.Current);
+        Assert.Equal(1, calls);
+        log.Clear();
+
+        source.Set("b");
+        events.Publish(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["state:b", "event:1"], log);
+        Assert.Equal("b", derived.Current);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public void A_missing_or_cyclic_backing_state_is_refused_at_construction()
+    {
+        var first = new Adapter<int>(null!);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(first, x => x));
+
+        var second = new Adapter<int>(first);
+        first.BackingState = second;
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(first, x => x));
+    }
+
+    private sealed class Adapter<T>(IOahuState<T> backing) : IOahuStateAdapter<T>
+    {
+        public IOahuState<T> BackingState { get; set; } = backing;
+
+        public T Current => BackingState.Current;
+
+        public IDisposable Subscribe(IObserver<T> observer) => BackingState.Subscribe(observer);
+    }
+
+    [Fact]
     public void An_input_that_is_not_Oahus_own_counts_as_a_source_for_the_depth()
     {
         var input = new HandWrittenState<int>(1);

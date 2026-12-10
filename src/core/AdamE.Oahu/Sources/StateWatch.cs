@@ -306,6 +306,27 @@ internal static class StateWatch
     /// </summary>
     internal const int MaxDepth = 256;
 
+    /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
+    internal static IOahuState<T> ResolveInput<T>(IOahuState<T> input)
+    {
+        HashSet<IOahuState<T>>? visited = null;
+        while (input is IOahuStateAdapter<T> adapter)
+        {
+            var backing = adapter.BackingState
+                ?? throw new InvalidOperationException("A state adapter must have a backing state.");
+            if (backing is IOahuStateAdapter<T>)
+            {
+                visited ??= new(ReferenceEqualityComparer.Instance);
+                if (!visited.Add(input))
+                    throw new InvalidOperationException("A state adapter's backing states form a cycle.");
+            }
+
+            input = backing;
+        }
+
+        return input;
+    }
+
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
     internal static int DepthOver<T>(IOahuState<T> input) => input is IOahuWatchedState watched ? watched.Depth + 1 : 1;
 
