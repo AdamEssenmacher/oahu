@@ -841,6 +841,7 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
                 "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
@@ -933,14 +934,21 @@ public sealed partial class ContractModelTests
         var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
         var model = FromSource(source);
 
-        foreach (var again in Readings(source))
-        {
-            Assert.NotSame(model, again);
-            Assert.True(model.Equals(again));
-            Assert.Equal(model.GetHashCode(), again.GetHashCode());
-        }
+        var readings = Readings(source);
+        Assert.Empty(model.ReferencedTypes);
+        AssertSameReading(model, readings[0]);
+        var overReference = model with { ReferencedTypes = model.Types.Select(type => type.Name).ToImmutableArray() };
+        foreach (var again in readings.Skip(1))
+            AssertSameReading(overReference, again);
 
         Assert.False(model.Equals(FromSource(Base)));
+
+        static void AssertSameReading(ContractModel expected, ContractModel again)
+        {
+            Assert.NotSame(expected, again);
+            Assert.Equal(expected, again);
+            Assert.Equal(expected.GetHashCode(), again.GetHashCode());
+        }
     }
 
     [Fact]
