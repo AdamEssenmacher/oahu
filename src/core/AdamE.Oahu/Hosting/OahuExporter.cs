@@ -142,6 +142,12 @@ public abstract class OahuExporter : IDisposable
     /// <param name="message">The native connection's diagnostic, without application values.</param>
     public void ReportFault(string message) => _loop.RaiseTraced(message ?? "The native screen reported a fault.");
 
+    /// <summary>Reports a terminal platform fault and preserves its original exception for the host's fatal sink.</summary>
+    /// <param name="message">The platform port's diagnostic, without application values.</param>
+    /// <param name="cause">The exception caught by the port.</param>
+    public void ReportFault(string message, Exception cause) =>
+        _loop.RaiseTraced(message ?? "The native screen reported a fault.", cause);
+
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;
 

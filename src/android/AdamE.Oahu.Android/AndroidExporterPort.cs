@@ -121,7 +121,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
         try
         {
             var type = failure.GetType();
-            exporter.ReportFault("The Android port failed with " + (type.FullName ?? type.Name) + ".");
+            exporter.ReportFault("The Android port failed with " + (type.FullName ?? type.Name) + ".", failure);
         }
         finally
         {

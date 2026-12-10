@@ -17,8 +17,8 @@ public sealed class ProbeActivity : Activity
             VerifyCalls();
             VerifyRejectedBatch();
             VerifyReadOnlyMessages();
-            VerifyNullFault(static port => port.Connect(null!), "null sink");
-            VerifyNullFault(static port => port.Run(0, null!), "null argument buffer");
+            VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
+            VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)

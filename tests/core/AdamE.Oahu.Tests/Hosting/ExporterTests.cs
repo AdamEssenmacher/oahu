@@ -652,6 +652,21 @@ public sealed class ExporterTests
     }
 
     [Fact]
+    public void A_platform_fault_delivers_the_original_exception_to_the_host()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var cause = new InvalidOperationException("Buffer access failed.");
+
+        screen.Exporter.ReportFault("The platform port failed.", cause);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("The platform port failed.", fault.Message);
+        Assert.Same(cause, fault.InnerException);
+        Assert.NotNull(host.Sink.TraceWhenReported(fault));
+    }
+
+    [Fact]
     public void A_call_on_another_thread_is_a_fault_and_does_nothing()
     {
         using var host = new LoopHarness();

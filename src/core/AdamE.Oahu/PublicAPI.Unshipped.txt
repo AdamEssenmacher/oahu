@@ -28,6 +28,7 @@ AdamE.Oahu.Hosting.OahuExporter.Forward<T>(int stream, System.IObservable<T>! so
 AdamE.Oahu.Hosting.OahuExporter.ForwardList<T>(int stream, AdamE.Oahu.IOahuKeyedList<T>! list, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.OahuExporter(string! contractName, ulong contractHash) -> void
 AdamE.Oahu.Hosting.OahuExporter.ReportFault(string! message) -> void
+AdamE.Oahu.Hosting.OahuExporter.ReportFault(string! message, System.Exception! cause) -> void
 AdamE.Oahu.Hosting.OahuExporter.Run(int member, System.ReadOnlySpan<byte> argument) -> void
 AdamE.Oahu.Hosting.OahuExporter.Subscribe(int stream) -> void
 AdamE.Oahu.Hosting.OahuExporter.Unsubscribe(int stream) -> void
