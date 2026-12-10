@@ -134,7 +134,7 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var (model, problems, _, _, _) = BuildWithTypes(contract, values, cancellationToken);
+        var (model, problems, _, _, _) = BuildWithTypes(contract, values, recordCaseCandidates: true, cancellationToken);
         return (model, problems);
     }
 
@@ -146,10 +146,10 @@ internal sealed partial class ContractModelBuilder
     /// model for that the compiler reports, each a symbol in whose declaration the compiler reports it: with no problem,
     /// the compiler's errors there give the cause, and nothing of the analyzer's does. Unfound names the types the rules
     /// met that cannot be found and that the compiler reports, each once, in the order they were met. Only an
-    /// exporter needs to record candidate case bases. The analyzer reads that exporter's record of them.
+    /// exporter needs to record candidate case bases, so each caller says whether to. The analyzer reads the exporter's record of them.
     /// </summary>
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) BuildWithTypes(
-        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default, bool recordCaseCandidates = true)
+        INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
         {

@@ -285,7 +285,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken, recordCaseCandidates: false);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
