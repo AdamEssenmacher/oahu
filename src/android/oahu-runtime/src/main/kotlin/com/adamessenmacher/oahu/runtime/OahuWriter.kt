@@ -186,7 +186,7 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
             if (!state) return PreviewMessage(encode(write), emptyList())
             val fields = mutableListOf<PreviewField>()
             val writer = OahuWriter(fields)
-            return PreviewMessage(writer.encodeMessage(write), fields)
+            return PreviewMessage(writer.encodeMessage(write), fields.toList())
         }
 
         fun encode(write: (OahuWriter) -> Unit): ByteArray = OahuWriter().encodeMessage(write)

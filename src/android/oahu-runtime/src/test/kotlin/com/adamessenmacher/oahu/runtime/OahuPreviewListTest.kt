@@ -23,6 +23,19 @@ class OahuPreviewListTest {
         preview.publish(0) { it.writeBatch(ops.toList(), Row::key, write) }
 
     @Test
+    fun failedFirstSeedCanBeRetriedWithCorrectedCodecs() {
+        assertThrows(IllegalStateException::class.java) {
+            preview.setList(0, listOf(a), Row::key, read) { _, _ -> error("invalid writer") }
+        }
+        seed(listOf(b))
+        val screen = OahuConnection(preview)
+        val visible = screen.subscribeKeyedList(0, Row::key, read)
+        assertEquals(listOf(b), visible.value)
+        change(ListOp.Insert(1, c))
+        assertEquals(listOf(b, c), visible.value)
+    }
+
+    @Test
     fun replayReflectsDeltasMadeBeforeDuringAndBetweenSubscriptions() {
         val input = mutableListOf(a)
         seed(input)

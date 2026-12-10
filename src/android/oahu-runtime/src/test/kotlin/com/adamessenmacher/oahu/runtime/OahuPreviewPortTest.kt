@@ -18,6 +18,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OahuPreviewPortTest {
+    @Test
+    fun unobservedEventsSkipTheirWriterAndLetTheMethodFinish() {
+        val port = OahuPreviewPort()
+        port.setState(0) { it.writeInt(0) }
+        val screen = OahuConnection(port)
+        val state = screen.subscribeState(0, OahuReader::readInt)
+        var calls = 0
+        var writes = 0
+        port.onMethod(2) { {
+            calls++
+            port.publish(1) {
+                writes++
+                check(calls == 2) { "Only the second call has an event subscriber." }
+                it.writeInt(calls)
+            }
+            port.setState(0) { it.writeInt(calls) }
+        } }
+
+        screen.call(2)
+        assertEquals(1, state.value)
+        val events = mutableListOf<Int>()
+        screen.subscribe(1, OahuReader::readInt) { events += it }
+        screen.call(2)
+        screen.unsubscribe(1)
+        screen.call(2)
+        assertEquals(3, state.value)
+        assertEquals(listOf(2), events)
+        assertEquals(1, writes)
+        assertTrue(port.reportedFailures.isEmpty())
+    }
+
+    @Test
+    fun retainedWriterCannotChangeEqualityOfThePublishedState() {
+        val port = OahuPreviewPort()
+        lateinit var original: OahuWriter
+        port.setState(0) { original = it; it.writeInt(1) }
+        val screen = OahuConnection(port)
+        val seen = mutableListOf<Int>()
+        screen.subscribe(0, OahuReader::readInt) { seen += it }
+        original.writeDouble(0.0)
+        port.setState(0) { it.writeInt(1) }
+        port.setState(0) { it.writeInt(2) }
+        assertEquals(listOf(1, 2), seen)
+    }
+
     @Test(timeout = 5_000)
     fun screenEditsAndAnnouncesThroughTheProductionConnection() = runBlocking {
         val preview = OahuPreviewPort()

@@ -36,10 +36,10 @@ internal class OahuPreviewPort : OahuPort {
     val liveSubscriptions: Int get() = observers.size
     val reportedFault: String? get() = fault.get()
 
-    fun setState(stream: Int, write: (OahuWriter) -> Unit) {
-        checkOpen()
-        require(streams.getOrPut(stream) { PreviewState() } is PreviewState) { "Stream $stream is not state." }
-        publish(stream, write)
+    fun setState(stream: Int, write: (OahuWriter) -> Unit) = turn {
+        val source = streams[stream] ?: PreviewState()
+        require(source is PreviewState) { "Stream $stream is not state." }
+        publish(stream, source, write)
     }
 
     /** Supply both row codecs so later encoded deltas also update the rows used for replay. */
@@ -49,27 +49,32 @@ internal class OahuPreviewPort : OahuPort {
         keyOf: (T) -> String,
         readRow: (OahuReader) -> T,
         writeRow: (OahuWriter, T) -> Unit,
-    ) {
-        checkOpen()
-        require(streams.getOrPut(stream) { PreviewRows(keyOf, readRow, writeRow) } is PreviewRows<*>) {
-            "Stream $stream is not a list."
-        }
-        publish(stream) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
+    ) = turn {
+        val source = streams[stream] ?: PreviewRows(keyOf, readRow, writeRow)
+        require(source is PreviewRows<*>) { "Stream $stream is not a list." }
+        publish(stream, source) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
     }
 
     /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
     fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {
+        val source = streams.getOrPut(stream) { PreviewEvents() }
+        publish(stream, source, write)
+    }
+
+    private fun publish(stream: Int, source: PreviewStream, write: (OahuWriter) -> Unit) {
         val subscribed = stream in observers
+        if (source is PreviewEvents && !subscribed) return
         publishingStream = stream
         val added = try {
-            val message = OahuWriter.encodePreview(streams[stream] is PreviewState, write)
+            val message = OahuWriter.encodePreview(source is PreviewState, write)
             throwIfFaulted() // A writer may catch a refused call and finish the message.
-            val source = streams.getOrPut(stream) { PreviewEvents() }
             source.publish(message, subscribed)
         } finally {
             publishingStream = null
             throwIfFaulted() // Row readers and key accessors also run during publication.
-        } ?: return@turn
+        } ?: return
+        // A failed first seed leaves the stream available for corrected codecs.
+        streams[stream] = source
         if (phase == Phase.Replay || phase == Phase.Drain) {
             listOperations += added
             if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
