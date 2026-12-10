@@ -112,6 +112,8 @@ public sealed class ScreenOwnershipTests
             OtherThread.Run(() => host.Loop.RaiseFault(fault));
 
         host.Dispatcher.RunPosted();
+        // After shutdown, Dispose can finish a close the dispatcher missed.
+        Assert.Contains("close", log);
         screen.Dispose();
 
         string[] expected = end == "running" ? ["method returns", "close", "ordinary"] : ["method returns", "close"];
