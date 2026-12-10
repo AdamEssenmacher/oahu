@@ -85,9 +85,13 @@ internal static class ExporterEmitter
         }
 
         var signature = model.Signature;
-        if (FieldCodecs.HasValues(model))
+        if (FieldCodecs.NeedsSignature(model))
         {
             code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
+            var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
+            if (tokenOnly.Length > 0)
+                code.Line($"private const string {FieldCodecs.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
             if (model.InputFiles.Length > 0)
                 code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)

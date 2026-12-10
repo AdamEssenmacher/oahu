@@ -458,7 +458,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
             yield break;
 
-        var changed = ChangedWireUses(model, original, rebound, cancellationToken);
+        var tokenOnly = FieldCodecs.RecordedNames(exporter, FieldCodecs.TokenOnlyMethods);
+        // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
+        tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
+        var changed = ChangedWireUses(model, original, rebound, tokenOnly, cancellationToken);
         foreach (var use in candidates)
         {
             if (!changed.TryGetValue(use.Type.Name, out var at))
@@ -467,6 +470,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var codecType = rebound[use.Type.Name];
             var binding = codecType switch
             {
+                _ when tokenOnly.Contains(at.Member) && at.Field is null => $"was written to pass the screen's cancellation token to {at.Member}, but the built method takes {use.Type.ToDisplayString()} as a wire value",
                 _ when at.Field is not null => $"was written for a different wire type at {at.Field}, which now uses {use.Type.ToDisplayString()}",
                 null => $"has no codec for {use.Type.ToDisplayString()}",
                 _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
@@ -484,7 +488,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
     // partial record. It cannot make its stream the location for a stale codec used on another stream.
     private static Dictionary<string, (string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
-        Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, CancellationToken cancellationToken)
     {
         var before = original.Types.ToDictionary(type => type.Name);
         var after = model.Types.ToDictionary(type => type.Name);
@@ -492,10 +496,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var locations = new Dictionary<string, (string Member, string? Field)>(System.StringComparer.Ordinal);
         var originalValues = Values(original).ToDictionary(item => item.Member, item => item.Type);
         var visited = new HashSet<string>(System.StringComparer.Ordinal);
-        var pending = new Queue<(ValueTypeModel Before, ValueTypeModel After, string? Field)>();
+        var pending = new Queue<(ValueTypeModel? Before, ValueTypeModel After, string? Field)>();
         foreach (var (member, value) in Values(model))
         {
-            if (!originalValues.TryGetValue(member, out var oldValue))
+            // A screen token has no wire value. If it rebound, the new payload still belongs to an existing parameter.
+            if (!originalValues.TryGetValue(member, out var oldValue) && !tokenOnly.Contains(member))
                 continue;
 
             pending.Enqueue((oldValue, value, null));
@@ -596,11 +601,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static string? NamedItem(ValueTypeModel value)
+    private static string? NamedItem(ValueTypeModel? value)
     {
-        while (value.Kind == ValueKind.List)
-            value = value.Item!;
-        return value.Name;
+        while (value?.Kind == ValueKind.List)
+            value = value.Item;
+        return value?.Name;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

@@ -782,6 +782,76 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
+    private const string NestedToken = "namespace App; public partial class Outer { public sealed record CancellationToken(int X); }";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_screen_token_that_becomes_a_generated_record_is_reported_on_the_parameter(bool withStream)
+    {
+        var stream = withStream ? "IOahuState<int> Count { get; }" : "";
+        var contract = $$"""
+            using AdamE.Oahu;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace App;
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { Task Apply(CancellationToken item); {{stream}} }
+            }
+            public static class Extensions
+            {
+                public static Task Apply(this Outer.IScreen screen, CancellationToken item) => Task.CompletedTask;
+            }
+            """;
+
+        var generated = await Run([contract], new Writes(NestedToken));
+        var source = await Run([contract, NestedToken]);
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Empty(source.Compiler);
+        Assert.Empty(source.Generator);
+        Assert.Empty(source.Analyzer);
+        Assert.Contains("CallTask(argument, _viewModel.Apply)", generated.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadCancellationToken", generated.Exporter, StringComparison.Ordinal);
+        Assert.Contains("CallTask<global::App.Outer.CancellationToken>", source.Exporter, StringComparison.Ordinal);
+        Assert.Contains("Codec.ReadCancellationToken", source.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Contains("cancellation token to Apply", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData("", "CancellationToken item")]
+    [InlineData("System.Threading.CancellationToken token", "CancellationToken item, System.Threading.CancellationToken token")]
+    public async Task Adding_a_wire_parameter_in_an_editor_edit_is_not_a_rebound_screen_token(string original, string editedParameters)
+    {
+        var extensionParameter = original.Length == 0 ? "" : ", " + original;
+        var contract = $$"""
+            using AdamE.Oahu;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace App;
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { Task Apply({{original}}); Task Refresh(System.Threading.CancellationToken token); }
+            }
+            public static class Extensions { public static Task Apply(this Outer.IScreen screen{{extensionParameter}}) => Task.CompletedTask; }
+            """;
+        var before = await Run([contract], new Writes(NestedToken));
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+        var tree = before.ProjectSources.Single();
+        var edit = contract.Replace($"Task Apply({original});", $"Task Apply({editedParameters});", StringComparison.Ordinal);
+        var edited = CSharpSyntaxTree.ParseText(edit, (CSharpParseOptions)tree.Options, tree.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(tree, edited);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, [edited]));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

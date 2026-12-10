@@ -117,7 +117,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => FieldCodecs.HasValues(pair.Left) ? pair.Left with
+            .Select(static (pair, _) => FieldCodecs.NeedsSignature(pair.Left) ? pair.Left with
             {
                 GlobalAliases = FieldCodecs.HasFields(pair.Left) ? pair.Right.Left : "",
                 InputFiles = pair.Right.Right

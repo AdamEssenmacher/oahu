@@ -17,6 +17,7 @@ internal static class FieldCodecs
 {
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
+    internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
     internal const string InputFiles = "OahuInputFiles";
 
     // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
@@ -26,8 +27,8 @@ internal static class FieldCodecs
         return ContractSignature.HashText(ContractSignature.Hash(path));
     }
 
-    internal static bool HasValues(ContractModel model) =>
-        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null);
+    internal static bool NeedsSignature(ContractModel model) =>
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken);
 
     internal static HashSet<string> RecordedNames(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
