@@ -136,12 +136,12 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU006` | A contract declares no type inside it. |
 | `OAHU007` | A contract is one declaration: not partial, and extending no interface. |
 | `OAHU008` | A contract declares streams and methods only: no other property, indexer, C# event or static member. |
-| `OAHU009` | A stream is a get-only property, never nullable itself, nor its row, that does not return by reference. |
+| `OAHU009` | A stream is a get-only property, never nullable itself, nor its row, that does not return by reference. The property and its getter return cannot be marked `[MaybeNull]`. |
 | `OAHU010` | A contract's member has no default implementation. |
 | `OAHU011` | A contract's member is public, internal or protected internal. |
-| `OAHU012` | A method returns `void` or `Task`. |
+| `OAHU012` | A method returns `void` or a non-nullable `Task`. A `Task` return cannot be marked `[return: MaybeNull]`. |
 | `OAHU013` | A method takes one value at most. |
-| `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. |
+| `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. A method taking several tokens receives one diagnostic on the method. |
 | `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |
 | `OAHU016` | A method's value parameter is not optional. |
 | `OAHU017` | A method is not generic. |
@@ -176,6 +176,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU046` | Generated C# can name each record, union and enum a contract uses: its name under `global::` or under one extern alias of the project's references binds to it, where the generated file declares the aliases, beside every exporter of the project. |
 | `OAHU047` | Oahu's generator reads every part of a partial record or union a contract uses: no part that another source generator writes in its ordinary output gives the type a field or `IOahuKeyed` that the exporter was written without, and no part of a partial interface it implements gives it `IOahuKeyed`. An unseen global using alias that changes a field’s wire type, or an alias or interface that changes row identity, is also reported. |
 | `OAHU048` | A zero-byte record requires at most 256 record constructions, counting itself and each nested field occurrence. |
+| `OAHU051` | The exporter generator discovers the contract interface and its attribute during a build. |
 
 ### Rules that only source shows
 
