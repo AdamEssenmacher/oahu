@@ -197,8 +197,8 @@ internal static class StateWatch
         }
         finally
         {
-            // Taking a state's inputs already marked it busy. If creating or growing the list threw, this
-            // innermost state never entered the list and still owns its input watches.
+            // Taking a state's inputs marks it busy. It stays pending until the list holds it, even if
+            // ReleaseInput throws after handing it back. Abandon it before unwinding its parents.
             pending?.Abandoned();
 
             // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
