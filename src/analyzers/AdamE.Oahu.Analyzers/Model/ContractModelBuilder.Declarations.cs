@@ -370,6 +370,12 @@ internal sealed partial class ContractModelBuilder
             : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
                 .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
+        if (taken.FirstOrDefault(input => input.Name == "Key") is { } rowKey &&
+            rowKey.Type.SpecialType == SpecialType.System_String && rowKey.Type.NullableAnnotation != NullableAnnotation.Annotated &&
+            HasAllowNull(rowKey.GetAttributes()) && IsKeyed(record))
+            Problem(ContractRules.Rows, rowKey, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
             Problem(ContractRules.OnePrimaryConstructor, input,
@@ -697,6 +703,15 @@ internal sealed partial class ContractModelBuilder
             _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
                 ? union
                 : type;
+        if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty)
+        {
+            if (MayReturnNull(keyProperty))
+                Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
+            if (HasAllowNull(keyProperty.GetAttributes()) ||
+                (keyProperty.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes())))
+                Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key accepts null. A row's key is a string, never null.");
+        }
+
         if (accepted && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
             // An implementation is reported where it is declared, in words that name no row. However many rows have it,
