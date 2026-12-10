@@ -363,6 +363,24 @@ class OahuPreviewPortTest {
         assertEquals(0, preview.liveSubscriptions)
     }
 
+    @Test(timeout = 5_000)
+    fun unsubscribeAfterAPreviewFaultCompletesItsCollectors() = runBlocking {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val events = screen.subscribeEvents(8, OahuReader::readBool)
+        val seen = mutableListOf<Boolean>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { events.toList(seen) }
+        preview.publish(8) { it.writeBool(true) }
+        assertThrows(IllegalStateException::class.java) { preview.publish(8) { it.writeInt(7) } }
+        assertTrue(screen.isClosed)
+        screen.unsubscribe(8)
+        collector.join()
+        assertEquals(listOf(true), seen)
+        assertTrue(events.toList().isEmpty())
+        screen.close()
+        assertEquals(0, preview.liveSubscriptions)
+    }
+
     @Test
     fun outerTurnStopsFeedbackWithoutOverflowingTheStack() {
         val preview = OahuPreviewPort()

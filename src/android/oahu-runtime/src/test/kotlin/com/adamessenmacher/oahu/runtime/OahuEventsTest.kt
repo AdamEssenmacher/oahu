@@ -108,6 +108,23 @@ class OahuEventsTest {
     }
 
     @Test(timeout = 5_000)
+    fun unsubscribeAfterFaultCompletesCollectorsWithoutCallingThePort() = runBlocking {
+        val events = screen.subscribeEvents(1, OahuReader::readInt)
+        val seen = mutableListOf<Int>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { events.toList(seen) }
+        send(4)
+        port.send(1) { it.writeInt(5); it.writeBool(true) }
+        assertTrue(port.faults.single().contains("leftover-bytes"))
+        screen.unsubscribe(1)
+        collector.join()
+        assertEquals(listOf(4), seen)
+        assertTrue(events.toList().isEmpty())
+        assertEquals(setOf(1), port.active)
+        assertTrue(port.ended.isEmpty())
+        screen.close()
+    }
+
+    @Test(timeout = 5_000)
     fun nullAndDuplicateOccurrencesRemainDistinct() = runBlocking {
         val events = screen.subscribeEvents(1) { it.readNullable(OahuReader::readString) }
         repeat(2) { port.send(1) { it.writeNullable(null, OahuWriter::writeString) } }

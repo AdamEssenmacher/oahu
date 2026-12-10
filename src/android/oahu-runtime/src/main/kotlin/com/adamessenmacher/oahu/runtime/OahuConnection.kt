@@ -85,7 +85,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     fun unsubscribe(stream: Int) {
         checkOwner()
-        if (isClosed) return
+        if (isClosed) {
+            // A faulted screen stops calling the port, but its collectors still end here.
+            subscriptions[stream]?.let {
+                subscriptions[stream] = null
+                it.finish()
+            }
+            return
+        }
         preview?.checkOutsideValueCode()
         if (stream !in subscriptions) return
         detach(stream, port.get())
