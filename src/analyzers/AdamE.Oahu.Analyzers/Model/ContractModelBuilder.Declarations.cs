@@ -610,10 +610,30 @@ internal sealed partial class ContractModelBuilder
             // to another constructor.
             var passed = arguments?.Select((argument, index) =>
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
+            var destinations = new HashSet<string>(StringComparer.Ordinal);
+            string? extra = null;
+            if (passed is not null)
+            {
+                foreach (var (argument, to) in passed)
+                {
+                    if (to is null || !names.Contains(to))
+                        extra = $"passes the extra argument '{argument}' to {union.Name}, whose primary constructor has no corresponding parameter";
+                    else if (!destinations.Add(to))
+                        extra = $"passes the argument '{argument}' to parameter {to} of {union.Name} a second time";
+
+                    if (extra is not null)
+                        break;
+                }
+            }
+
+            if (extra is not null)
+            {
+                Problem(ContractRules.DerivedRecords, @case, $"Case {union.Name}.{@case.Name} {extra}.");
+                continue;
+            }
+
             var passes = passed is not null &&
-                passed.All(each => each.To is { } to && names.Contains(to)) &&
-                passed.Select(each => each.To).Distinct(StringComparer.Ordinal).Count() == passed.Length &&
-                taken.All(name => passed.Any(each => each.To == name)) &&
+                taken.All(destinations.Contains) &&
                 passed.Where(each => taken.Contains(each.To)).All(each =>
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&

@@ -1308,6 +1308,29 @@ public sealed class OneProblemPerCauseTests
             messages);
     }
 
+    [Theory]
+    [InlineData("int A, int B", "A, 0", "passes the extra argument '0' to Shape")]
+    [InlineData("int A, int B", "B: 0, A: A", "passes the extra argument 'B: 0' to Shape")]
+    [InlineData("int B, long A", "A, A: A", "passes the argument 'A: A' to parameter A of Shape a second time")]
+    public async Task A_case_that_calls_an_overload_is_told_which_argument_does_not_forward_a_union_parameter(
+        string overload, string arguments, string reason)
+    {
+        var compilation = Compile(Head + $$"""
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A)
+            {
+                protected Shape({{overload}}) : this(0) { }
+                public sealed record Round(int A) : Shape({{arguments}});
+            }
+            """);
+
+        Assert.Empty(Errors(compilation));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("OAHU027", diagnostic.Id);
+        Assert.Contains(reason, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder, string user = "Holder")
     {
         var (_, contract, types, expected) = Unreferenced.Single(row => row.What == what);
