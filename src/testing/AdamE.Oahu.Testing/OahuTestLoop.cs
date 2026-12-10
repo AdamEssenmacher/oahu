@@ -38,6 +38,10 @@ public sealed class OahuTestLoop : IDisposable
         "the next test loop created there outside one of its runs will dispose it. Keep the test method synchronous, " +
         "and give its async code to Run(Func<Task>).";
 
+    private const string ObservedMessage =
+        " The inner exception is what the test loop observed and the test never saw: the loop's first fault, a " +
+        "failure nobody took, or an AggregateException of them, the fault first.";
+
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
     // this record is weak and the next successful constructor replaces it.
@@ -57,8 +61,15 @@ public sealed class OahuTestLoop : IDisposable
     // A Dispose on another thread was refused while this test loop was live.
     private bool _abandoned;
 
+    // Set once, by whichever reports the loop's first fault to the test first: a run it escapes, Finish, or a Dispose
+    // refused on another thread, which carries it. Any thread, so that a fault reaches the test once.
+    private int _faultReported;
+
+    // What the host queues when the loop faults, so that the run that reaches it throws the first fault. One instance,
+    // so that Finish can tell it from work the test posted.
+    private readonly Action _throwFirstFault;
+
     // The test loop's thread only.
-    private bool _faultThrown;
     private bool _ended;
     private bool _running;
 
@@ -74,6 +85,7 @@ public sealed class OahuTestLoop : IDisposable
     /// </exception>
     public OahuTestLoop()
     {
+        _throwFirstFault = ThrowFirstFault;
         var previous = CurrentOnThread;
         if (previous is not null && previous.IsAbandonedHere)
             previous.End();
@@ -217,10 +229,13 @@ public sealed class OahuTestLoop : IDisposable
     public IReadOnlyList<Exception> TakeFailures() => _host.TakeFailures();
 
     /// <summary>
-    /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run threw it, or
-    /// throws if a failure was never taken, or if work was still queued. It runs no queued work.
+    /// Ends the test loop, as <see cref="Dispose"/> does, then throws the loop's first fault if no run or refusal
+    /// reported it, or throws if a failure was never taken, or if work was still queued. It runs no queued work.
     /// </summary>
-    /// <exception cref="OahuFaultException">The loop faulted, and no run threw its first fault.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The loop faulted, and neither a run nor a <see cref="Dispose"/> refused on another thread reported its first
+    /// fault.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// A failure was recorded and <see cref="TakeFailures"/> never took it: the failure is the inner exception, or an
     /// <see cref="AggregateException"/> of them if there were several. Or work was queued and never run; or it was
@@ -236,7 +251,9 @@ public sealed class OahuTestLoop : IDisposable
         bool left;
         lock (_gate)
         {
-            left = _queue.Count > 0;
+            // The first fault's own work is not work the test posted. It is left only once something else reported the
+            // fault: a Dispose refused on another thread.
+            left = _queue.Any(action => !ReferenceEquals(action, _throwFirstFault));
 
             // Under the same lock, so that a post from another thread is either checked here or dropped as one after
             // the end.
@@ -245,7 +262,7 @@ public sealed class OahuTestLoop : IDisposable
 
         End();
 
-        if (!_faultThrown && Loop.GetFirstFault() is { } first)
+        if (Loop.GetFirstFault() is { } first && ReportsFirstFault())
             throw first;
 
         var failures = TakeFailures();
@@ -281,7 +298,9 @@ public sealed class OahuTestLoop : IDisposable
     /// dispose this instance explicitly on its creating thread outside a run.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// Called on another thread, or inside a run, on a test loop that has not ended.
+    /// Called on another thread, or inside a run, on a test loop that has not ended. Refused on another thread, its
+    /// inner exception is what the test loop observed and the test never saw, which it takes: the loop's first fault
+    /// if nothing reported it, a failure nobody took, or an <see cref="AggregateException"/> of them, the fault first.
     /// </exception>
     public void Dispose()
     {
@@ -293,7 +312,7 @@ public sealed class OahuTestLoop : IDisposable
         if (!IsOnThread)
         {
             if (!DisposeElsewhere())
-                throw new InvalidOperationException(AbandonedMessage);
+                throw Abandoned();
 
             _host.Detach();
             return;
@@ -385,7 +404,7 @@ public sealed class OahuTestLoop : IDisposable
         catch (OahuFaultException fault) when (Loop.IsFirstFaultDiagnostic(fault))
         {
             // The first fault reached the test, whether the host or the test itself threw the diagnostic.
-            _faultThrown = true;
+            Interlocked.Exchange(ref _faultReported, 1);
             Drop();
             // The run has ended even if it never reached the posted fault. Dispose the loop on its own thread, which
             // frees the thread for another loop.
@@ -468,6 +487,28 @@ public sealed class OahuTestLoop : IDisposable
 
     private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
 
+    // Claims the loop's first fault for the caller to report, unless something reported it already.
+    private bool ReportsFirstFault() => Interlocked.CompareExchange(ref _faultReported, 1, 0) == 0;
+
+    // The refusal of a Dispose on another thread. It is the last the test sees of a test loop it abandons, so it
+    // carries what the test loop observed and the test never saw: the loop's first fault if nothing reported it, then
+    // the failures nobody took. It takes them, so that the test loop reports each once: a later Finish on the test
+    // loop's thread does not throw them again, and a failure taken by a run or TakeFailures meanwhile is not here.
+    private InvalidOperationException Abandoned()
+    {
+        var observed = new List<Exception>();
+        if (Loop.GetFirstFault() is { } first && ReportsFirstFault())
+            observed.Add(first);
+        observed.AddRange(_host.TakeFailures());
+
+        return observed.Count switch
+        {
+            0 => new InvalidOperationException(AbandonedMessage),
+            1 => new InvalidOperationException(AbandonedMessage + ObservedMessage, observed[0]),
+            _ => new InvalidOperationException(AbandonedMessage + ObservedMessage, new AggregateException(observed)),
+        };
+    }
+
     private void Enqueue(Action action)
     {
         lock (_gate)
@@ -522,7 +563,7 @@ public sealed class OahuTestLoop : IDisposable
         public void HandleFatalFault(Exception cause)
         {
             var testLoop = _owner;
-            testLoop?.Enqueue(testLoop.ThrowFirstFault);
+            testLoop?.Enqueue(testLoop._throwFirstFault);
         }
 
         // Recorded also after the end: a test may still take it.

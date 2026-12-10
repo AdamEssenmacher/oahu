@@ -127,6 +127,191 @@ public sealed class OahuTestLoopFailureTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
+    // An async test that resumed on another thread has its dispose refused there, and that refusal is what fails the
+    // test. It carries what the test loop observed and the test never saw: the first fault, the failures nobody took,
+    // or both, the fault first.
+    [Theory]
+    [InlineData("a fault")]
+    [InlineData("a failure")]
+    [InlineData("a fault and two failures")]
+    public void A_dispose_refused_on_another_thread_carries_what_the_test_never_saw(string observed)
+    {
+        var test = new OahuTestLoop();
+        var screen = new Screen();
+        if (observed.Contains("failure", StringComparison.Ordinal))
+            test.Run(() => screen.Run(Fails));
+        if (observed.Contains("two failures", StringComparison.Ordinal))
+            test.Run(() => screen.Run(Fails));
+        if (observed.Contains("fault", StringComparison.Ordinal))
+            RaiseFaultOnAWorker(test, screen);
+
+        var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
+
+        Assert.Contains("The inner exception is what the test loop observed", refusal.Message);
+        switch (observed)
+        {
+            case "a fault":
+                Assert.True(test.Loop.IsFirstFaultDiagnostic(refusal.InnerException as OahuFaultException));
+                break;
+            case "a failure":
+                Assert.Equal("Save broke.", refusal.InnerException!.Message);
+                break;
+            default:
+                var all = Assert.IsType<AggregateException>(refusal.InnerException).InnerExceptions;
+                Assert.Equal(3, all.Count);
+                Assert.True(test.Loop.IsFirstFaultDiagnostic(all[0] as OahuFaultException));
+                Assert.All(all.Skip(1), failure => Assert.Equal("Save broke.", failure.Message));
+                break;
+        }
+
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // With nothing observed, or with the failures taken, the refusal carries nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_refusal_carries_nothing_the_test_saw_or_took(bool failureTaken)
+    {
+        var test = new OahuTestLoop();
+        var screen = new Screen();
+        if (failureTaken)
+        {
+            test.Run(() => screen.Run(Fails));
+            Assert.Single(test.TakeFailures());
+        }
+
+        var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
+
+        Assert.Null(refusal.InnerException);
+        Assert.DoesNotContain("The inner exception", refusal.Message);
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
+    // The refusal reports what it carries: the test loop's own thread, which can still finish the test loop, does not
+    // report it again. Finish throws neither the fault nor the failure, and does not count the fault's own queued work
+    // as work the test posted.
+    [Fact]
+    public void What_a_refusal_carried_is_not_reported_again_on_the_test_loop_s_thread()
+    {
+        var test = new OahuTestLoop();
+        var screen = new Screen();
+        test.Run(() => screen.Run(Fails));
+        RaiseFaultOnAWorker(test, screen);
+        var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
+        Assert.IsType<AggregateException>(refusal.InnerException);
+
+        Assert.Empty(test.TakeFailures());
+        test.Finish();
+        test.Dispose();
+    }
+
+    // Posted work the test never ran still fails Finish after a refusal: only the fault's own work is not counted.
+    [Fact]
+    public void After_a_refusal_Finish_still_reports_work_the_test_posted_and_never_ran()
+    {
+        var test = new OahuTestLoop();
+        var screen = new Screen();
+        SynchronizationContext? context = null;
+        test.Run(() => context = SynchronizationContext.Current);
+        RaiseFaultOnAWorker(test, screen);
+        context!.Post(_ => { }, null);
+        Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
+
+        var error = Assert.Throws<InvalidOperationException>(test.Finish);
+        Assert.StartsWith("Work was posted to the test loop and never run.", error.Message);
+    }
+
+    // A refusal and the test loop's own thread taking the failures at the same time each get some of them, and
+    // together all of them, each once.
+    [Fact]
+    public void A_refusal_racing_TakeFailures_reports_each_failure_once()
+    {
+        for (var round = 0; round < 200; round++)
+        {
+            var test = new OahuTestLoop();
+            var screen = new Screen();
+            for (var i = 0; i < 4; i++)
+                test.Run(() => screen.Run(Fails));
+            var failures = new List<Exception>();
+            Exception? refusal = null;
+            using var start = new Barrier(2);
+
+            var worker = new Thread(() =>
+            {
+                start.SignalAndWait(TestContext.Current.CancellationToken);
+                refusal = Record.Exception(test.Dispose);
+            });
+            worker.Start();
+            start.SignalAndWait(TestContext.Current.CancellationToken);
+            failures.AddRange(test.TakeFailures());
+            worker.Join();
+
+            var carried = Assert.IsType<InvalidOperationException>(refusal).InnerException switch
+            {
+                null => [],
+                AggregateException several => several.InnerExceptions,
+                var one => [one],
+            };
+            failures.AddRange(carried);
+            Assert.Equal(4, failures.Count);
+            Assert.Equal(4, failures.Distinct().Count());
+            test.Finish();
+        }
+    }
+
+    // A refusal and Finish on the test loop's thread at the same time: the first fault is reported by one of them, once.
+    [Fact]
+    public void A_refusal_racing_Finish_reports_the_first_fault_once()
+    {
+        for (var round = 0; round < 200; round++)
+        {
+            var test = new OahuTestLoop();
+            var screen = new Screen();
+            RaiseFaultOnAWorker(test, screen);
+            Exception? refusal = null;
+            using var start = new Barrier(2);
+
+            var worker = new Thread(() =>
+            {
+                start.SignalAndWait(TestContext.Current.CancellationToken);
+                refusal = Record.Exception(test.Dispose);
+            });
+            worker.Start();
+            start.SignalAndWait(TestContext.Current.CancellationToken);
+            var finished = Record.Exception(test.Finish);
+            worker.Join();
+
+            var reports = (finished is OahuFaultException ? 1 : 0) + (refusal?.InnerException is OahuFaultException ? 1 : 0);
+            Assert.Equal(1, reports);
+        }
+    }
+
+    // After Finish or Dispose, the test that owned the test loop is over. A fault raised then is thrown only to the
+    // code that raised it: the test loop reports it to no one, and the thread's next test loop starts clean.
+    [Theory]
+    [InlineData("Finish")]
+    [InlineData("Dispose")]
+    public void A_fault_raised_after_the_test_loop_ended_is_thrown_only_to_the_code_that_raised_it(string ends)
+    {
+        var test = new OahuTestLoop();
+        var screen = new Screen();
+        test.Run(() => screen.ViewModel.Count.Set(1));
+        if (ends == "Finish")
+            test.Finish();
+        else
+            test.Dispose();
+
+        Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
+
+        Assert.Throws<ObjectDisposedException>(test.Finish);
+        Assert.Null(Record.Exception(test.Dispose));
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     [Fact]
     public void Dispose_does_not_check_failures()
     {
@@ -153,6 +338,36 @@ public sealed class OahuTestLoopFailureTests
 
         Assert.Single(taken!);
         test.Finish();
+    }
+
+    // A source bound to the test loop, by a set in a run, is set on another thread: a fault, which is thrown to the
+    // worker too.
+    private static void RaiseFaultOnAWorker(OahuTestLoop test, Screen screen)
+    {
+        test.Run(() => screen.ViewModel.Count.Set(screen.ViewModel.Count.Current + 1));
+        Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.
+    /// </summary>
+    private static Exception? OnAWorker(Action action)
+    {
+        Exception? thrown = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception exception)
+            {
+                thrown = exception;
+            }
+        });
+        thread.Start();
+        thread.Join();
+        return thrown;
     }
 
     private sealed class Screen
