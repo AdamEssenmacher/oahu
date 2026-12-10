@@ -242,8 +242,8 @@ internal static class ExporterEmitter
     // the exporter's own.
     private static void Codecs(Code code, ValueCode values, ContractModel model)
     {
-        var written = CodecUsage.Reached(model, reading: false, CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
-        var read = CodecUsage.Reached(model, reading: true, CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        var written = CodecUsage.Reached(CodecUsage.Roots(model, reading: false), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        var read = CodecUsage.Reached(CodecUsage.Roots(model, reading: true), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
 
         if (written.Count == 0 && read.Count == 0)
             return;

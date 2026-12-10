@@ -117,6 +117,11 @@ internal sealed partial class ContractModelBuilder
 
     private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Arity)> _referencedRecords = [];
 
+    // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
+    // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
+    // is reported before that reason, as a field's is.
+    private readonly List<ValueTypeModel> _decoded = [];
+
     // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
     // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
@@ -355,10 +360,9 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
-        var model = new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
+        MeetDecodedConstructors();
+        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
-        MeetDecodedConstructors(model);
-        return model;
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -552,6 +556,8 @@ internal sealed partial class ContractModelBuilder
         }
 
         var value = MemberValue(of, property, unitAllowed: kind == StreamKind.Events);
+        if (kind == StreamKind.Editable && value is not null)
+            _decoded.Add(value);
 
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
         // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
@@ -719,6 +725,7 @@ internal sealed partial class ContractModelBuilder
         var types = values.Select(parameter => MemberValue(parameter.Type, parameter, unitAllowed: false)).ToArray();
         if (types.Any(type => type is null))
             kept = false;
+        _decoded.AddRange(types.OfType<ValueTypeModel>());
 
         var value = values.Length == 1 && types[0] is { } only ? new ParameterModel(values[0].Name, only) : null;
 
@@ -1109,13 +1116,13 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
-    private void MeetDecodedConstructors(ContractModel model)
+    private void MeetDecodedConstructors()
     {
         if (_referencedRecords.Count == 0)
             return;
 
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
-        CodecUsage.Reached<INamedTypeSymbol>(model, reading: true,
+        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
             value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
             symbol => _types[symbol]!, SymbolEqualityComparer.Default, CheckConstructors, _cancellationToken);
 

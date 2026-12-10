@@ -249,6 +249,37 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A member refused for another reason still has values the exporter would build once it is fixed, so a constructor's
+    // type that cannot be read is the contract's one problem, as a field's type is: the other reason waits for it.
+    private static readonly (string What, string Contract, string Use)[] RefusedMembers =
+    [
+        ("a method that takes two values", "void Save(Holder value, int other);", "value"),
+        ("a method with an optional value", "void Save(Holder? value = null);", "value"),
+        ("an editable that returns by reference", "ref IOahuEditable<Holder> Value { get; }", "Value"),
+    ];
+
+    public static TheoryData<string, bool> OverRefusedMembers => new(RefusedMembers.SelectMany(row => new[] { (row.What, true), (row.What, false) }));
+
+    [Theory]
+    [MemberData(nameof(OverRefusedMembers))]
+    public async Task A_constructor_of_a_refused_member_s_value_is_read_before_the_other_problem(string what, bool compiled)
+    {
+        var (_, contract, use) = RefusedMembers.Single(row => row.What == what);
+        const string types = "public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } }";
+        var detail = Library("Detail", DetailTypes);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { " + contract + " }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+        var complete = Compile(Head + "[OahuContract] public interface IScreen { " + contract + " }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail), detail);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([$"OAHU045 {use}"], await Diagnostics(compilation));
+        Assert.DoesNotContain("OAHU045", string.Join(" ", await Diagnostics(complete)), StringComparison.Ordinal);
+        Assert.NotEmpty(await Diagnostics(complete));
+        await NoModelWithoutADiagnostic(compilation);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     [Fact]
     public async Task A_constructor_the_call_can_bind_is_named_with_its_assembly()
     {

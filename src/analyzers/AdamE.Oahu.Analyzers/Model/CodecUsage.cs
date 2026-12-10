@@ -7,25 +7,32 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// <summary>The first stream or method value requiring each codec. Analysis uses bound symbols and emission uses the validated wire names.</summary>
 internal static class CodecUsage
 {
-    internal static HashSet<T> Reached<T>(ContractModel model, bool reading,
-        Func<ValueTypeModel, T?> resolve, Func<T, NamedTypeModel> declaration, IEqualityComparer<T> comparer,
-        Action<T, ValueTypeModel>? onFirstUse = null, CancellationToken cancellationToken = default) where T : class
+    // The values a model's exporter writes, every stream's, or reads, each editable's edit and each value a method takes.
+    internal static IEnumerable<ValueTypeModel> Roots(ContractModel model, bool reading)
     {
-        var reached = new HashSet<T>(comparer);
-        var pending = new Stack<ValueTypeModel>();
         foreach (var stream in model.Streams)
         {
             if (!reading || stream.Kind == StreamKind.Editable)
-                Visit(stream.Type);
+                yield return stream.Type;
         }
         if (reading)
         {
             foreach (var member in model.Members)
             {
                 if (member.Value is { } parameter)
-                    Visit(parameter.Type);
+                    yield return parameter.Type;
             }
         }
+    }
+
+    internal static HashSet<T> Reached<T>(IEnumerable<ValueTypeModel> roots,
+        Func<ValueTypeModel, T?> resolve, Func<T, NamedTypeModel> declaration, IEqualityComparer<T> comparer,
+        Action<T, ValueTypeModel>? onFirstUse = null, CancellationToken cancellationToken = default) where T : class
+    {
+        var reached = new HashSet<T>(comparer);
+        var pending = new Stack<ValueTypeModel>();
+        foreach (var root in roots)
+            Visit(root);
         return reached;
 
         void Visit(ValueTypeModel root)
