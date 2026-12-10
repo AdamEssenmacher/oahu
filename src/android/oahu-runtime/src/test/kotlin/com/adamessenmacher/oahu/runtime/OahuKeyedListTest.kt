@@ -33,13 +33,14 @@ class OahuKeyedListTest {
 
     private fun subscribe(
         vararg rows: Row,
+        keyOf: (Row) -> String = Row::key,
         onBatch: (List<ListOp<Row>>, List<Row>) -> Unit = { _, _ -> },
     ): StateFlow<List<Row>> {
         port.replay = {
             val inserts = rows.mapIndexed { index, row -> ListOp.Insert(index, row) }
             send(ListOp.Clear, *inserts.toTypedArray())
         }
-        return connection.subscribeKeyedList(4, Row::key, ::readRow, onBatch)
+        return connection.subscribeKeyedList(4, keyOf, ::readRow, onBatch)
     }
 
     @Test
@@ -203,6 +204,44 @@ class OahuKeyedListTest {
         send(ListOp.Move(5, 0), ListOp.Move(2, 2))
         assertEquals(listOf(distinct.last()) + distinct.dropLast(1), rows.value)
         assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun prependsKeepTheirOrderAndAFailingRunReportsItsLogicalSize() {
+        val rows = subscribe(Row("x"), Row("y"))
+        val original = rows.value
+        send(ListOp.Insert(0, Row("a")), ListOp.Insert(1, Row("b")), ListOp.Move(3, 2))
+        val accepted = rows.value
+        assertEquals(listOf(Row("a"), Row("b"), Row("y"), Row("x")), accepted)
+        assertEquals(listOf(Row("x"), Row("y")), original)
+
+        send(ListOp.Insert(0, Row("c")), ListOp.Insert(1, Row("d")), ListOp.Insert(2, Row("x")))
+        assertSame(accepted, rows.value)
+        val diagnostic = port.faults.single()
+        assertTrue(diagnostic, diagnostic.contains("position 2"))
+        assertTrue(diagnostic, diagnostic.contains("list size 6"))
+        assertTrue(diagnostic, diagnostic.contains("repeats an existing key"))
+    }
+
+    @Test
+    fun replacingOneRowReadsOnlyTheOldAndNewKeysAtAnyListSize() {
+        for (size in listOf(64, 8192)) {
+            val initial = List(size) { Row("row$it") }
+            val keyReads = mutableListOf<Row>()
+            val rows = subscribe(*initial.toTypedArray(), keyOf = { row ->
+                keyReads.add(row)
+                row.key
+            })
+            val original = rows.value
+            keyReads.clear()
+            val update = Row("row1", "updated")
+            send(ListOp.Replace(1, update))
+            assertEquals(2, keyReads.size)
+            assertEquals(setOf(update, initial[1]), keyReads.toSet())
+            assertEquals(initial, original)
+            assertEquals(initial.toMutableList().apply { set(1, update) }, rows.value)
+            connection.unsubscribe(4)
+        }
     }
 
     @Test
