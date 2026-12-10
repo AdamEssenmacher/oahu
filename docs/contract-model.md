@@ -137,7 +137,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU009` | A stream is a get-only property, never nullable itself, nor its row, that does not return by reference. The property and its getter return cannot be marked `[MaybeNull]`. |
 | `OAHU010` | A contract's member has no default implementation. |
 | `OAHU011` | A contract's member is public, internal or protected internal. |
-| `OAHU012` | A method returns `void` or a non-nullable `Task`, including when return attributes are present. |
+| `OAHU012` | A method returns `void` or a non-nullable `Task`. A `Task` return cannot be marked `[return: MaybeNull]`. |
 | `OAHU013` | A method takes one value at most. |
 | `OAHU014` | A method's `CancellationToken` is its last parameter and its only token, with no default value, on a `Task` method. A value may come before it. |
 | `OAHU015` | A method's parameter has no modifier: not `ref`, `out`, `in`, `ref readonly` or `params`; and a method takes no `__arglist`. |

@@ -487,14 +487,15 @@ internal sealed partial class ContractModelBuilder
             (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
         var maybeNull = HasMaybeNull(property.GetAttributes()) ||
             (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
-        if (property.Type.NullableAnnotation == NullableAnnotation.Annotated || maybeNull)
+        var nullableStream = property.Type.NullableAnnotation == NullableAnnotation.Annotated;
+        if (nullableStream || maybeNull)
         {
             // A row and OahuUnit are never nullable, and a value that is nullable already cannot be made so. Such a
             // stream is not told to make its value nullable.
             Problem(ContractRules.StreamShape, property,
                 $"Stream {property.Name} is nullable. A stream is never null: " +
                 (maybeNull
-                    ? "remove [MaybeNull] and declare a non-nullable stream."
+                    ? "remove [MaybeNull]" + (nullableStream ? " and the `?` on the stream." : ".")
                     : kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
                     ? $"write {property.Type.Name}<T>, without the `?`."
                     : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));

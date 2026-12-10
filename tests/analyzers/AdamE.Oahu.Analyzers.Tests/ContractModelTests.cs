@@ -288,6 +288,14 @@ public sealed partial class ContractModelTests
         { "void Refresh(__arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
         { "Task Refresh(Query query, __arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
         { "IOahuState<int>? Count { get; }", "OAHU009", "Stream Count is nullable." },
+        {
+            "[System.Diagnostics.CodeAnalysis.MaybeNull] IOahuState<string?>? Count { get; }", "OAHU009",
+            "Stream Count is nullable. A stream is never null: remove [MaybeNull] and the `?` on the stream."
+        },
+        {
+            "IOahuState<string?> Count { [return: System.Diagnostics.CodeAnalysis.MaybeNull] get; }", "OAHU009",
+            "Stream Count is nullable. A stream is never null: remove [MaybeNull]."
+        },
         { "IOahuEvents<Person?>? Count { get; }", "OAHU009", "Stream Count is nullable." },
         { "event System.Action Changed;", "OAHU008", "Changed is not a stream or a method." },
         { "event System.Action Changed { add { } remove { } }", "OAHU008", "Changed is not a stream or a method." },
