@@ -13,7 +13,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val owner = Thread.currentThread()
     private val port = WeakReference(host)
-    private val subscriptions = linkedMapOf<Int, Subscription<*>>()
+    // A null handler reserves the stream until the port confirms detach by returning.
+    private val subscriptions = linkedMapOf<Int, Subscription<*>?>()
+    private val detaching = mutableSetOf<Int>()
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
 
@@ -47,7 +49,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             host.subscribe(stream)
         } catch (failure: Throwable) {
             if (subscriptions[stream] === subscription) subscriptions.remove(stream)
-            if (hasReplay != null && stream !in subscriptions) closeAfterFailedOpen(failure)
+            if (hasReplay != null && subscriptions[stream] == null) closeAfterFailedOpen(failure)
             throw failure
         }
 
@@ -74,13 +76,24 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     fun unsubscribe(stream: Int) {
         checkOwner()
-        if (isClosed || subscriptions.remove(stream) == null) return
-        port.get()?.unsubscribe(stream)
+        if (isClosed || stream !in subscriptions) return
+        detach(stream, port.get())
+    }
+
+    private fun detach(stream: Int, host: OahuPort?) {
+        if (!detaching.add(stream)) return
+        subscriptions[stream] = null
+        try {
+            host?.unsubscribe(stream)
+            subscriptions.remove(stream)
+        } finally {
+            detaching.remove(stream)
+        }
     }
 
     fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
-        val isActive = subscriptions.getValue(stream).isActive
+        val isActive = checkNotNull(subscriptions[stream]).isActive
         return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
     }
 
@@ -111,7 +124,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
         val subscription = subscriptions[stream]
         if (subscription == null) {
-            fault(host, "Received a message for unsubscribed stream $stream.")
+            if (stream !in subscriptions) fault(host, "Received a message for unsubscribed stream $stream.")
             return
         }
         try {
@@ -155,22 +168,26 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     override fun close() {
         checkOwner()
-        if (closed) return
+        // A reentrant close leaves the current pass in charge. A later close retries failed detaches.
+        if (closed && (subscriptions.isEmpty() || detaching.isNotEmpty())) return
         closed = true
         val host = port.get()
-        port.clear()
-        val streams = subscriptions.keys.toList()
-        subscriptions.clear()
-        if (faulted.get() || host == null) return
+        if (faulted.get() || host == null) {
+            subscriptions.clear()
+            port.clear()
+            return
+        }
 
+        subscriptions.replaceAll { _, _ -> null }
         var first: Throwable? = null
-        for (stream in streams) {
+        for (stream in subscriptions.keys.toList()) {
             try {
-                host.unsubscribe(stream)
+                detach(stream, host)
             } catch (failure: Throwable) {
                 if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
             }
         }
+        if (subscriptions.isEmpty()) port.clear()
         if (first != null) throw first
     }
 
