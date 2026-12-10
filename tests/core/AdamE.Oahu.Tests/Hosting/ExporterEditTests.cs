@@ -1341,6 +1341,7 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
+    [Trait("EditSettlement", "BothModes")]
     [InlineData(true)]
     [InlineData(false)]
     public void An_edit_cannot_hide_an_earlier_value_type_when_the_stream_is_subscribed_at_settlement(bool subscribed)
