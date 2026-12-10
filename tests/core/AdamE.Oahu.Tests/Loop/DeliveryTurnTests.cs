@@ -95,6 +95,64 @@ public sealed class DeliveryTurnTests
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
+    // A worker faults the loop inside TryPost, then its post is refused. If registering the second release
+    // drops held sources, let the refusal reach the loop during that drop. Otherwise finish the post as soon
+    // as the release is registered. Either way the second release must wait for the first and the settlement.
+    [Fact]
+    public void A_post_refused_during_a_faulted_turn_cannot_reorder_its_releases()
+    {
+        using var host = new LoopHarness();
+        using var faulted = new ManualResetEventSlim();
+        using var refuse = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(10);
+        var log = new List<string>();
+        var fault = new InvalidOperationException("The worker faulted.");
+        var worker = new Thread(() => host.Loop.Post(static () => { })) { IsBackground = true };
+        var waitedForRefusal = false;
+        var joinTimedOut = false;
+        Action finishPost = () =>
+        {
+            refuse.Set();
+            if (!worker.Join(timeout))
+                joinTimedOut = true;
+        };
+
+        host.Loop.Post(() =>
+        {
+            void Settlement() => log.Add("settlement");
+            host.Loop.WhenDelivered(Settlement, Settlement);
+            host.Loop.AfterDelivery(() => log.Add("first"));
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Dispatcher.BeforePost = () =>
+            {
+                host.Loop.RaiseFault(fault);
+                faulted.Set();
+                waitedForRefusal = refuse.Wait(timeout);
+            };
+            worker.Start();
+            try
+            {
+                if (!faulted.Wait(timeout, TestContext.Current.CancellationToken))
+                    return;
+                host.Loop.DropOnEnd(finishPost);
+                host.Loop.AfterDelivery(() => log.Add("second"));
+            }
+            finally
+            {
+                finishPost();
+            }
+        });
+
+        host.Dispatcher.RunPosted();
+
+        Assert.False(joinTimedOut);
+        Assert.True(waitedForRefusal);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(["settlement", "first", "second"], log);
+        GC.KeepAlive(finishPost);
+    }
+
     [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]
