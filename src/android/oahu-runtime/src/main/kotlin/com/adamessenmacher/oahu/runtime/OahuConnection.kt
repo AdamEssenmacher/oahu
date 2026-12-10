@@ -19,7 +19,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
 
-    val isClosed: Boolean get() = closed || faulted.get()
+    val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
 
     init {
         host.connect(this)

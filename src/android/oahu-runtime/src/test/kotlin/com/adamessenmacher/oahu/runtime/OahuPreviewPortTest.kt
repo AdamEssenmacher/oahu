@@ -182,7 +182,7 @@ class OahuPreviewPortTest {
     }
 
     @Test
-    fun methodConsumesOnlyTheBorrowedSliceAndChecksAllBytesBeforeActing() {
+    fun methodConsumesOnlyTheBorrowedSliceAndRecordsAnIndependentCopy() {
         val preview = OahuPreviewPort()
         OahuConnection(preview)
         val seen = mutableListOf<Boolean>()
@@ -197,11 +197,80 @@ class OahuPreviewPortTest {
         val saved = preview.calls
         buffer.put(1, 0)
         buffer.limit(3)
-        assertThrows(OahuFormatException::class.java) { preview.run(4, buffer) }
         preview.run(7, buffer)
         assertEquals(listOf(true), seen)
         assertEquals(listOf(1.toByte()), saved.single().arguments)
-        assertEquals(listOf(4, 4, 7), preview.calls.map { it.member })
+        assertEquals(listOf(4, 7), preview.calls.map { it.member })
+    }
+
+    @Test
+    fun methodFailureReturnsToTheObserverAndTheDrainContinues() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val failure = IllegalArgumentException("method failed")
+        val seen = mutableListOf<Int>()
+        screen.subscribe(0, OahuReader::readInt) {
+            if (it == 1) screen.call(2)
+            seen += it
+        }
+        preview.onMethod(2) { { throw failure } }
+        preview.onMethod(3) { {
+            preview.publish(0) { it.writeInt(1) }
+            preview.publish(0) { it.writeInt(2) }
+        } }
+
+        screen.call(3)
+        assertEquals(listOf(1, 2), seen)
+        assertEquals(listOf(failure), preview.reportedFailures)
+        assertNull(preview.reportedFault)
+        assertFalse(screen.isClosed)
+    }
+
+    @Test
+    fun malformedMethodArgumentStopsThePreviewBeforeTheAction() {
+        for ((bytes, detail) in listOf(byteArrayOf(2) to "bool-invalid", byteArrayOf(1, 0) to "leftover-bytes")) {
+            val preview = OahuPreviewPort()
+            val screen = OahuConnection(preview)
+            var calls = 0
+            preview.onMethod(4) { reader ->
+                reader.readBool()
+                return@onMethod { calls++ }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) { preview.run(4, ByteBuffer.wrap(bytes)) }
+            assertEquals(preview.reportedFault, failure.message)
+            assertTrue(failure.message!!.contains("Member 4"))
+            assertTrue(failure.message!!.contains(detail))
+            assertTrue(screen.isClosed)
+            screen.call(4) { it.writeBool(true) }
+            assertEquals(0, calls)
+            assertEquals(listOf(4), preview.calls.map { it.member })
+            assertTrue(preview.reportedFailures.isEmpty())
+        }
+    }
+
+    @Test
+    fun aReaderCannotReenterAndRecoverByCatchingTheFault() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val ran = mutableListOf<Int>()
+        preview.onMethod(1) { reader ->
+            reader.readBool()
+            assertThrows(IllegalStateException::class.java) { screen.call(2) }
+            return@onMethod { ran += 1 }
+        }
+        preview.onMethod(2) { { ran += 2 } }
+        // A method action may call another member. Even catching its fault cannot resume the preview.
+        preview.onMethod(3) { {
+            assertThrows(IllegalStateException::class.java) { screen.call(1) { it.writeBool(true) } }
+        } }
+
+        val failure = assertThrows(IllegalStateException::class.java) { screen.call(3) }
+        assertEquals("Cannot enter the preview port while decoding member 1.", failure.message)
+        assertEquals(preview.reportedFault, failure.message)
+        assertTrue(ran.isEmpty())
+        assertTrue(preview.reportedFailures.isEmpty())
+        assertEquals(listOf(3, 1), preview.calls.map { it.member })
+        assertTrue(screen.isClosed)
     }
 
     @Test

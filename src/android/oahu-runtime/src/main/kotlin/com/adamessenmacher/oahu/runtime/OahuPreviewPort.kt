@@ -20,14 +20,17 @@ internal class OahuPreviewPort : OahuPort {
     private val queued = linkedSetOf<Int>()
     private val methods = mutableMapOf<Int, (OahuReader) -> () -> Unit>()
     private val history = mutableListOf<Call>()
+    private val failures = mutableListOf<Exception>()
     private val fault = AtomicReference<String?>()
     private var sink: OahuSink? = null
     private var closed = false
     private var phase = Phase.Idle
+    private var readingMember: Int? = null
     private var deliveries = 0
     private var listOperations = 0L
 
     val calls: List<Call> get() = history.toList()
+    val reportedFailures: List<Exception> get() = failures.toList()
     val liveSubscriptions: Int get() = observers.size
     val reportedFault: String? get() = fault.get()
 
@@ -119,11 +122,30 @@ internal class OahuPreviewPort : OahuPort {
         val bytes = ByteArray(argument.remaining())
         argument.duplicate().get(bytes)
         history += Call(member, buildList(bytes.size) { bytes.forEach { add(it) } })
-        methods[member]?.let { read ->
+        val read = methods[member] ?: return@turn
+        val action = readAction(member, bytes, read)
+        checkOpen() // A reader can catch a refused call and still return an action.
+        try {
+            action()
+        } catch (failure: Exception) {
+            throwIfFaulted()
+            failures += failure
+        }
+        throwIfFaulted() // The action may have caught a terminal fault from a nested call.
+    }
+
+    private fun readAction(member: Int, bytes: ByteArray, read: (OahuReader) -> () -> Unit): () -> Unit {
+        readingMember = member
+        try {
             val reader = OahuReader(ByteBuffer.wrap(bytes))
             val action = read(reader)
             reader.expectEnd()
-            action()
+            return action
+        } catch (failure: Exception) {
+            val detail = if (failure is OahuFormatException) failure.message else failure.javaClass.name
+            stop("Member $member failed during argument decoding: $detail")
+        } finally {
+            readingMember = null
         }
     }
 
@@ -132,7 +154,7 @@ internal class OahuPreviewPort : OahuPort {
 
     private fun stop(message: String): Nothing {
         reportFault(message)
-        throw IllegalStateException(message)
+        throw IllegalStateException(fault.get())
     }
 
     private fun deliver(observer: Observer, bytes: ByteArray) {
@@ -148,7 +170,7 @@ internal class OahuPreviewPort : OahuPort {
         } finally {
             phase = previous
         }
-        fault.get()?.let { throw IllegalStateException(it) }
+        throwIfFaulted()
     }
 
     private fun turn(action: () -> Unit) {
@@ -194,7 +216,12 @@ internal class OahuPreviewPort : OahuPort {
 
     private fun checkOpen() {
         checkOwner()
+        throwIfFaulted()
         check(!closed) { "The preview screen is closed." }
+        readingMember?.let { stop("Cannot enter the preview port while decoding member $it.") }
+    }
+
+    private fun throwIfFaulted() {
         fault.get()?.let { throw IllegalStateException(it) }
     }
 
