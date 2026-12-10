@@ -2177,6 +2177,18 @@ public sealed class DerivedStateTests
         Assert.Equal(["draft", "published"], observer.Values);
     }
 
+    [Fact]
+    public void Each_widened_adapter_of_the_same_type_supplies_its_own_backing()
+    {
+        IOahuState<object> first = new Adapter<string>(new StateSource<string>("first"));
+        IOahuState<object> missing = new Adapter<string>(null!);
+        IOahuState<object> second = new Adapter<string>(new StateSource<string>("second"));
+
+        Assert.Equal("first", OahuState.Derive(first, static value => value).Current);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(missing, static value => value));
+        Assert.Equal("second", OahuState.Derive(second, static value => value).Current);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

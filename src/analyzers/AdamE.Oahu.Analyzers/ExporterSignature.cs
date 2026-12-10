@@ -19,6 +19,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -192,7 +193,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     /// </summary>
     internal bool UnseenPartListsRow(INamedTypeSymbol exporter, INamedTypeSymbol type, INamedTypeSymbol keyed, CancellationToken cancellationToken)
     {
-        var inputs = RecordedSet(GeneratorInputs.Read(exporter));
+        var inputs = InputFiles(GeneratorInputs.Read(exporter));
         foreach (var reference in type.DeclaringSyntaxReferences)
         {
             if (GeneratorInputs.IsInput(compilation, reference.SyntaxTree, inputs, options) ||
@@ -300,7 +301,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), RecordedSet(inputs), cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), InputFiles(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }
@@ -311,11 +312,21 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
-            var previous = GeneratorInputs.Current(compilation, options, RecordedSet(inputs));
+            var previous = GeneratorInputs.Current(compilation, options, InputFiles(inputs));
             comparison = (previous, ContractValues.Create(previous));
             _generatorInputs.Add(inputs, comparison);
         }
         return comparison;
+    }
+
+    internal HashSet<string> InputFiles(string snapshot)
+    {
+        if (!_inputFiles.TryGetValue(snapshot, out var files))
+        {
+            files = GeneratorInputs.Parse(snapshot);
+            _inputFiles.Add(snapshot, files);
+        }
+        return files;
     }
 
     internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);

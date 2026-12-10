@@ -22,6 +22,16 @@ internal sealed partial class ContractModelBuilder
         CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
 
+        // A record's base is a record, so a record that is not a case and derives from one breaks OAHU027, whatever the
+        // base holds, and a field may be the base's own. One that cannot be read is then the reason given, OAHU045, in
+        // place of what the rules would conclude without it. A record the compilation compiles is the compiler's to
+        // report, or the analyzer's on the final compilation, where another generator's base can be read.
+        if (kind != NamedKind.Enum && !_values.Compiles(type) && type.BaseType is { TypeKind: TypeKind.Error } unreadableBase)
+        {
+            MeetDeclaration(unreadableBase, type, baseUse: BaseUse.Record);
+            return;
+        }
+
         // The other rules of a record or a union whose fields cannot be read wait until they can be.
         if (kind != NamedKind.Enum && _values.Unreadable(type, _cancellationToken) is { } unreadable)
         {
@@ -385,23 +395,24 @@ internal sealed partial class ContractModelBuilder
                 "generated code passes it as it is.");
         }
 
-        // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
-        // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. What a referenced record's other constructors take is not read: which of them
-        // the exporter needs is a question of its own. A constructor the project declares is not read either: a type its
-        // parameter names that cannot be found is the compiler's error there. A module linked into the contract's
-        // assembly is the assembly's but was compiled on its own, and its record shows no fields here, so what its
-        // constructors take is read: a type one of them names that cannot be found is then the reason given.
-        if (!record.IsAbstract)
+        // A linked module can expose fields only as constructor parameters. Other referenced signatures
+        // matter only if the exporter constructs this record or this case of its union.
+        if (!record.IsAbstract && !_values.Compiles(record))
         {
-            foreach (var constructor in record.InstanceConstructors.Where(constructor => _values.Declares(constructor) &&
-                !_values.Compiles(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            if (_values.Declares(record))
             {
-                foreach (var input in constructor.Parameters)
+                foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
                 {
-                    foreach (var unfound in UnfoundIn(input.Type))
-                        _unfound.Add(new Unfound(unfound, input, input));
+                    foreach (var input in constructor.Parameters)
+                    {
+                        foreach (var unfound in UnfoundIn(input.Type))
+                            _unfound.Add(new Unfound(unfound, input, input));
+                    }
                 }
+            }
+            else
+            {
+                _referencedRecords.Add((union ?? record, record, positional.Length));
             }
         }
 
