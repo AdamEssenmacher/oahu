@@ -307,8 +307,6 @@ internal sealed class DerivedState<T>
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
-        // No stack check here, as none where a change is collected: this carries no value and stops at an input that
-        // is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
         var loop = BindAndCheckThread();
         stream?.CheckLoop(loop);
         // A direct subscription can already be watching inputs bound to an earlier loop on this thread.
@@ -318,6 +316,10 @@ internal sealed class DerivedState<T>
 
     private void CheckInputWatchThreads(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
+        // A screen checks ownership before WatchInputs and descends even through already-watched states.
+        if (stream.HasValue)
+            StateWatch.EnsureStack();
+
         foreach (var input in _builtInInputs)
         {
             if (checkedInputs.Add(input))
