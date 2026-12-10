@@ -38,17 +38,17 @@ public sealed class OahuTestLoop : IDisposable
         "test loop, which disposes it there. Keep the test method synchronous, and give its async code to " +
         "Run(Func<Task>).";
 
-    private const string AlreadyHasALoopMessage =
-        "This thread already has an Oahu loop that is not disposed, so it cannot have a test loop: a test loop that " +
-        "is still in use, one that was never disposed, or a loop the test created itself. Dispose it on this thread " +
-        "first. A test loop whose Dispose was refused on another thread is the one this thread's next test loop " +
-        "disposes.";
+    private const string NotDisposedMessage =
+        "This thread's test loop has not been disposed, so the thread cannot have another: dispose it on this thread " +
+        "first. A test loop whose Dispose was refused on another thread is the exception: the thread's next test loop " +
+        "disposes it, unless that one is created inside one of its runs.";
 
     // The test loop of each thread, from its creation until its loop is disposed. Only a test's teardown disposes a
     // test loop, so one whose Dispose was refused on another thread is over, and the thread's next test loop finishes
-    // its end there, on its own thread.
+    // its end there, on its own thread. Weak: while the test loop's loop is the thread's, the loop holds the test loop
+    // through its host, and once a test disposes that loop directly, nothing here keeps the test loop or its queue.
     [ThreadStatic]
-    private static OahuTestLoop? t_current;
+    private static WeakReference<OahuTestLoop>? t_current;
 
     // Guards _queue, _over, _disposedElsewhere and _abandoned, and is pulsed when work is queued. No user code runs,
     // and nothing is thrown, under it.
@@ -78,11 +78,12 @@ public sealed class OahuTestLoop : IDisposable
     /// thread, unless this is called inside one of its runs.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// The calling thread already has a loop that is not disposed, other than such a test loop.
+    /// The calling thread already has a loop that is not disposed, other than such a test loop, or is creating one.
     /// </exception>
     public OahuTestLoop()
     {
-        if (t_current is { } previous && previous.IsAbandonedHere)
+        var previous = CurrentOnThread;
+        if (previous is not null && previous.IsAbandonedHere)
             previous.End();
 
         _host = new Host(this);
@@ -90,13 +91,19 @@ public sealed class OahuTestLoop : IDisposable
         {
             Loop = new OahuLoop(_host, _host, _host);
         }
-        catch (InvalidOperationException alreadyHasALoop)
+        catch (InvalidOperationException alreadyHasALoop) when (CurrentOnThread is not null)
         {
-            throw new InvalidOperationException(AlreadyHasALoopMessage, alreadyHasALoop);
+            // The thread's test loop is still its loop. Any other loop, or one the thread is still creating, keeps the
+            // loop's own message, which names both.
+            throw new InvalidOperationException(NotDisposedMessage, alreadyHasALoop);
         }
 
-        t_current = this;
+        t_current = new WeakReference<OahuTestLoop>(this);
     }
+
+    // The thread's test loop, if its record is alive.
+    private static OahuTestLoop? CurrentOnThread =>
+        t_current is not null && t_current.TryGetTarget(out var current) ? current : null;
 
     /// <summary>The loop of the test loop's thread, which sources on that thread bind to.</summary>
     public OahuLoop Loop { get; }
@@ -357,7 +364,7 @@ public sealed class OahuTestLoop : IDisposable
     // Disposes the loop on the test loop's thread, which frees the thread for another test loop.
     private void DisposeLoop()
     {
-        if (ReferenceEquals(t_current, this))
+        if (ReferenceEquals(CurrentOnThread, this))
             t_current = null;
         Loop.Dispose();
     }
