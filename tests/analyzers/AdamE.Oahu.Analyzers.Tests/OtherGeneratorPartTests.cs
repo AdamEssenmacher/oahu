@@ -428,6 +428,60 @@ public sealed class OtherGeneratorPartTests
         await AssertReboundParameters(contract, original, generated);
     }
 
+    [Fact]
+    public async Task A_shared_child_codec_is_reported_on_each_independently_rebound_parameter()
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Old;
+            using static Old.Types;
+            namespace App;
+            public partial class Holder
+            {
+                public sealed record Detail(Child Part);
+                [OahuContract] public interface IScreen
+                {
+            #if SUPPRESS_APPLY
+            #pragma warning disable OAHU047
+            #endif
+                    void Apply(Types.Detail item);
+            #pragma warning restore OAHU047
+                    void Save(Child other);
+                }
+            }
+            public static class Extensions
+            {
+                public static void Apply(this Holder.IScreen screen, Old.Types.Detail item) { }
+                public static void Save(this Holder.IScreen screen, Old.Types.Child other) { }
+            }
+            """;
+        const string original = """
+            namespace Old;
+            public static class Types { public sealed record Detail(Child Part); public sealed record Child(int Value); }
+            """;
+        const string generated = """
+            global using Types = App.Holder;
+            namespace App;
+            public partial class Holder { public sealed record Child(string Value); }
+            """;
+        await AssertReboundParameters(contract, original, generated);
+
+        var onlyApply = contract.Replace("void Save(Child other);", "", StringComparison.Ordinal);
+        var singleUse = await Run([onlyApply, original], new Writes(generated));
+        Assert.Empty(singleUse.Compiler);
+        var alias = Assert.Single(singleUse.Analyzer);
+        Assert.Contains("type Child = record {Value: int} for App.Holder.IScreen.Apply parameter item",
+            alias.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var suppressed = await Run(["#define SUPPRESS_APPLY\n" + contract, original], new Writes(generated));
+        Assert.Empty(suppressed.Compiler);
+        Assert.Empty(suppressed.Generator);
+        Assert.NotNull(Dispatch(suppressed.Output, "Save").ReducedFrom);
+        var error = Assert.Single(suppressed.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("other", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     private static async Task AssertReboundParameters(string contract, string original, string generated)
     {
         var late = await Run([contract, original], new Writes(generated));

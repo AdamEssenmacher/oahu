@@ -30,7 +30,10 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     internal static string Recorded(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
-    internal IEnumerable<ModelProblem> Changed(
+    // The named definition quoted by a codec diagnostic can be several fields below its contract member.
+    internal readonly record struct Change(ModelProblem Problem, string? Definition = null);
+
+    internal IEnumerable<Change> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         string inputs, CancellationToken cancellationToken)
     {
@@ -97,9 +100,9 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 {
                     var row = type.IsKeyed ? "keyed" : "unkeyed";
                     var previous = original.IsKeyed ? "keyed" : "unkeyed";
-                    yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                    yield return new Change(new ModelProblem(ContractRules.UnseenParts, use.Type,
                         $"The exporter treats {use.Type.ToDisplayString()} as {previous}, but the built contract treats it as {row}. " +
-                        "Regenerate the exporter after a source edit. If another generator supplies the interface or alias that changes its row identity, use project source or post-initialization output.", [use.Use]);
+                        "Regenerate the exporter after a source edit. If another generator supplies the interface or alias that changes its row identity, use project source or post-initialization output.", [use.Use]));
                 }
             }
 
@@ -124,7 +127,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             }
         }
 
-        IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
+        IEnumerable<Change> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
         {
             if (oldFields.IsEmpty || fields.IsEmpty ||
                 withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
@@ -145,7 +148,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             }
         }
 
-        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel? old, ValueTypeModel? now, string name, ISymbol use)
+        Change? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel? old, ValueTypeModel? now, string name, ISymbol use)
         {
             if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                 ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
@@ -159,10 +162,10 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
                 return null;
 
-            return new ModelProblem(ContractRules.UnseenParts, current,
+            return new Change(new ModelProblem(ContractRules.UnseenParts, current,
                 $"The exporter uses {difference.Old} for {name}, but the built contract uses " +
                 $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                "use project source or post-initialization output so Oahu sees the same aliases.", [use]);
+                "use project source or post-initialization output so Oahu sees the same aliases.", [use]), difference.Definition);
         }
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
@@ -255,16 +258,16 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     // A named field keeps its wire name when an alias selects another record of the same name. Compare every
     // definition its codec reaches, visiting recursive types once. The first difference gives the diagnostic its text.
-    private static (string Old, string New)? Difference(ValueTypeModel? old, Dictionary<string, NamedTypeModel> before,
+    private static (string Old, string New, string? Definition)? Difference(ValueTypeModel? old, Dictionary<string, NamedTypeModel> before,
         ValueTypeModel? now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
     {
         const string token = "the screen's cancellation token";
         if (old is null)
-            return now is null ? null : (token, ContractSignature.Type(now));
+            return now is null ? null : (token, ContractSignature.Type(now), null);
         if (now is null)
-            return (ContractSignature.Type(old), token);
+            return (ContractSignature.Type(old), token, null);
         if (old != now)
-            return (ContractSignature.Type(old), ContractSignature.Type(now));
+            return (ContractSignature.Type(old), ContractSignature.Type(now), null);
 
         var pending = new Stack<ValueTypeModel>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -282,7 +285,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             var previous = ContractSignature.Line(before[name]);
             var current = ContractSignature.Line(type);
             if (previous != current)
-                return (previous, current);
+                return (previous, current, name);
 
             foreach (var field in type.Fields.Concat(type.Cases.SelectMany(each => each.Fields)))
                 pending.Push(field.Type);
