@@ -148,6 +148,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ListDepthRule = new(
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ReferencedTypesRule = new(
+        ContractRules.ReferencedTypes, "Every type a contract's rules read can be read", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -203,6 +206,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseNamesRule,
         NativeNamesRule,
         ListDepthRule,
+        ReferencedTypesRule,
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
@@ -260,6 +264,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        var fieldCodecs = new FieldCodecs(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
@@ -267,13 +272,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (model, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -334,16 +339,23 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
-        if (!model.Types.Any(PartsRead.Read))
+        if (model.Types.IsEmpty)
             yield break;
 
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
             type.GetAttributes().Any(GeneratedByOahu));
-        if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
+        if (exporter is null)
+            yield break;
+
+        var fieldErrors = fieldCodecs.Changed(exporter, contract, model, types, values, cancellationToken).ToArray();
+        foreach (var problem in fieldErrors)
+            yield return problem;
+
+        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
             PartsRead.Read(text) is not { } read)
         {
             yield break;
@@ -351,6 +363,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        var reportedFields = fieldErrors.ToLookup(problem => problem.Symbol.ContainingType, problem => problem.Symbol.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -377,7 +390,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";

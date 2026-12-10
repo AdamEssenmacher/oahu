@@ -6,6 +6,7 @@ using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -201,6 +202,19 @@ public sealed class ExporterGeneratorTests
         }
         """;
 
+    [Theory]
+    [InlineData("ReadPoint", false)]
+    [InlineData("ReadSize", true)]
+    public void Only_a_struct_reader_that_descends_requires_its_own_frame(string name, bool needsFrame)
+    {
+        var run = Generated.Run(StructShapes);
+        var codec = run.Output.GetTypeByMetadataName("App.Screens.StructShapesExporter+Codec")!;
+        var destinationReader = Assert.Single(codec.GetMembers(name).OfType<IMethodSymbol>(),
+            method => method.Parameters.Length == 2 && method.Parameters[1].RefKind == RefKind.Out);
+
+        Assert.Equal(needsFrame, destinationReader.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
+    }
+
     // Types of the app's own with the names generated code would otherwise reach for.
     internal const string NamesOfTheApps = """
         namespace App.Screens
@@ -310,7 +324,10 @@ public sealed class ExporterGeneratorTests
         Assert.True(reported.IsEmpty, Generated.Lines(reported));
         var text = Assert.Single(run.Files).Text;
         Assert.Contains("new global::App.Swapped(\n", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Name:", text, StringComparison.Ordinal);
+        var tree = Assert.Single(run.GeneratedTrees);
+        var arguments = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
+            .SelectMany(creation => creation.ArgumentList!.Arguments);
+        Assert.All(arguments, argument => Assert.Null(argument.NameColon));
         AssertCompilesClean(run);
     }
 
@@ -349,7 +366,7 @@ public sealed class ExporterGeneratorTests
 
         Assert.Empty(run.Files);
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(" The contract has 2 problems, and gets its exporter when they are fixed. ", text, StringComparison.Ordinal);
+        Assert.Contains(" The contract has 2 problems. ", text, StringComparison.Ordinal);
         Assert.Contains(
             " Problem 1 of 2: OAHU028 on constructor App.Reading.Reading(long) at Source0.cs(17,12): Reading has the " +
             "constructor App.Reading.Reading(long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
@@ -859,6 +876,33 @@ public sealed class ExporterGeneratorTests
     private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
 
     [Fact]
+    public void Text_edits_reuse_unmarked_file_hashes_and_renames_change_the_exporter_metadata()
+    {
+        const string contract = Usings + "namespace A; [OahuContract] public interface IOne { void Take(Row row); }";
+        const string row = "namespace A; public sealed record Row(int X);";
+        var marked = Generated.Run(contract, row, Two);
+        var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        Assert.Contains(FieldCodecs.FileId(first.Input.SyntaxTrees[1].FilePath),
+            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+
+        var original = first.Input.SyntaxTrees[1];
+        var edited = Parse(row + " // edit", original);
+        var second = Generated.Run(first.Input.ReplaceSyntaxTree(original, edited), first.Driver);
+        Assert.Equal(IncrementalStepRunReason.Cached, Assert.Single(second.Reasons(ExporterGenerator.InputFileHashesStep)));
+        Assert.Equal(first.Files, second.Files);
+
+        var renamed = edited.WithFilePath("Moved.cs");
+        var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
+        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
+        Assert.Contains(FieldCodecs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(FieldCodecs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+
+        var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
+        Assert.DoesNotContain(FieldCodecs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_edit_in_another_file_runs_no_output_again()
     {
         var first = Generated.Run(One, Two, "namespace C; public static class Helper { public static int Value => 1; }");
@@ -1051,6 +1095,7 @@ internal sealed record Generated(
     {
         driver ??= CSharpGeneratorDriver.Create(
             [new ExporterGenerator().AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(

@@ -42,7 +42,6 @@ public sealed class ExporterEditTests
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
     [Fact]
-    [Trait("EditSettlement", "BothModes")]
     public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
     {
         using var host = new LoopHarness();
@@ -76,6 +75,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void An_edit_made_in_nested_screen_creation_is_checked_when_outermost_creation_returns()
     {
         using var host = new LoopHarness();
@@ -343,6 +343,7 @@ public sealed class ExporterEditTests
 
     [Theory]
     [MemberData(nameof(LateDeliveries))]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void An_editable_whose_value_has_not_reached_the_screen_once_the_call_delivered_is_a_fault(Delivery delivery)
     {
         using var host = new LoopHarness();
@@ -362,7 +363,6 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    [Trait("EditSettlement", "BothModes")]
     public void An_edit_rereads_Current_only_for_verification_and_releases_the_previous_value_by_default()
     {
         using var host = new LoopHarness();
@@ -396,6 +396,7 @@ public sealed class ExporterEditTests
     private static WeakReference WeakCurrent(CustomEditable<Touchy> editable) => new(editable.Current);
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void The_settlement_is_checked_after_an_edit_that_threw_too()
     {
         using var host = new LoopHarness();
@@ -460,7 +461,28 @@ public sealed class ExporterEditTests
         Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
     }
 
+    // Disposing the child after the worker faults the loop drops the check registered by the earlier edit.
     [Fact]
+    public void Disposing_a_child_after_a_worker_faults_the_loop_releases_it_inside_the_parent_callback()
+    {
+        using var host = new LoopHarness();
+        var parent = new Screen(connect: false);
+        bool? kept = null;
+        var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+        {
+            var child = EditThenFaultAndDispose(host);
+            kept = IsAliveAfterCollecting(child);
+            return parent.Sink;
+        });
+
+        Assert.Same(parent.Sink, parent.Exporter.CreateScreen(provider));
+        Assert.False(kept);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
     {
         using var host = new LoopHarness();
@@ -485,6 +507,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void An_edit_the_screen_makes_while_it_receives_a_message_is_delivered_later_in_the_turn_and_checked_after_it()
     {
         using var host = new LoopHarness();
@@ -550,7 +573,7 @@ public sealed class ExporterEditTests
 
     [Theory]
     [InlineData(EditTitle)]
-    [InlineData(EditTouchies)]
+    [InlineData(EditTouchies, Traits = ["EditSettlement", "RequiresVerification"])]
     public void An_edit_the_screen_makes_while_it_receives_a_message_sent_outside_any_turn_is_checked_after_the_turn_that_delivers_it(
         int member)
     {
@@ -584,6 +607,65 @@ public sealed class ExporterEditTests
             // Never delivered: the turn's end still checks it.
             Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_outermost_subscribe_checks_an_edit_made_in_a_turn_pumped_by_its_replay()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.Exporter.Subscribe(Ratio);
+        var faultsAfterTurn = -1;
+        var editedDuringTurn = false;
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream == Title)
+            {
+                screen.ViewModel.Ratio.Set(2.0);
+                host.Dispatcher.RunPosted();
+                faultsAfterTurn = host.Sink.Faults.Count;
+            }
+            else if (stream == Ratio)
+            {
+                editedDuringTurn = host.Loop.IsTurnRunning;
+                screen.Exporter.Run(EditCustom, IntBytes(5));
+            }
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.True(editedDuringTurn);
+        Assert.Equal(1, screen.ViewModel.Custom.Edits);
+        Assert.Equal(0, faultsAfterTurn);
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void Another_native_call_checks_an_edit_from_a_standalone_message_before_the_posted_turn_runs()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream == Custom)
+                screen.Exporter.Run(EditTouchies, IntBytes(3));
+        };
+
+        screen.ViewModel.Custom.Edit(9);
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.True(host.Dispatcher.PostedCount > 0);
+        screen.Exporter.Subscribe(Title);
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+        Assert.Empty(host.Failures.Failures);
     }
 
     [Fact]
@@ -631,9 +713,9 @@ public sealed class ExporterEditTests
         "a loop the edit disposes",
         "a loop a worker stops during the edit",
         "a loop the edit faults",
-        "a loop the editable's Current disposes as it is checked",
-        "a loop a worker stops as it is checked",
-        "a loop the editable's Current faults as it is checked",
+        new TheoryDataRow<string>("a loop the editable's Current disposes as it is checked").WithTrait("EditSettlement", "RequiresVerification"),
+        new TheoryDataRow<string>("a loop a worker stops as it is checked").WithTrait("EditSettlement", "RequiresVerification"),
+        new TheoryDataRow<string>("a loop the editable's Current faults as it is checked").WithTrait("EditSettlement", "RequiresVerification"),
     ];
 
     [Theory]
@@ -687,9 +769,54 @@ public sealed class ExporterEditTests
         Assert.All(host.Sink.Faults, fault => Assert.Equal("A fault.", fault.Message));
     }
 
+    // Disposing an owned exporter only requests the deferred close, so the exporter's teardown has not begun when the
+    // check runs: it reads Current, and still finds a value that did not settle.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void The_check_still_runs_when_the_edit_disposes_an_owned_exporter(bool settles)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var closed = 0;
+        var owner = screen.Exporter.CreateOwnedScreen(new TestScreenProvider(() => screen.Exporter.ContractHash,
+            exporter =>
+            {
+                exporter.Connect(screen.Sink);
+                return new object();
+            }), _ => closed++);
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = settles ? Delivery.AtOnce : Delivery.Never;
+        screen.ViewModel.Custom.Edited = screen.Exporter.Dispose;
+        var reads = 0;
+        screen.ViewModel.Custom.Reading = () => reads++;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(1, reads);
+        Assert.Equal(0, closed);
+        if (settles)
+        {
+            Assert.Empty(host.Sink.Faults);
+        }
+        else
+        {
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.StartsWith(LateMessage, fault.Message);
+        }
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, closed);
+        owner.Dispose();
+        Assert.Equal(1, closed);
+        Assert.Empty(host.Failures.Failures);
+    }
+
     [Theory]
     [InlineData("disposes the loop")]
     [InlineData("faults the loop")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_comparison_that_ends_the_loop_reports_no_mismatch(string what)
     {
         using var host = new LoopHarness();
@@ -736,6 +863,7 @@ public sealed class ExporterEditTests
 
     [Theory]
     [MemberData(nameof(PumpedDeliveries))]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_late_delivery_that_the_run_loop_reaches_during_the_check_waits_until_it_has_ended(
         string exit, Delivery delivery)
     {
@@ -780,6 +908,7 @@ public sealed class ExporterEditTests
     [Theory]
     [InlineData("the outermost call")]
     [InlineData("the turn")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void Work_the_run_loop_reaches_during_the_check_runs_after_it(string exit)
     {
         using var host = new LoopHarness();
@@ -811,6 +940,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_dispatcher_that_refuses_the_turn_for_what_the_check_queued_stops_the_loop()
     {
         using var host = new LoopHarness();
@@ -840,6 +970,7 @@ public sealed class ExporterEditTests
     [Theory]
     [InlineData("the outermost call")]
     [InlineData("the turn")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_change_the_editables_code_makes_during_the_check_is_delivered_in_a_later_turn(string exit)
     {
         using var host = new LoopHarness();
@@ -882,6 +1013,7 @@ public sealed class ExporterEditTests
 
     [Theory]
     [MemberData(nameof(CallsFromTheCheck))]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_call_into_the_exporter_from_the_check_of_a_settlement_is_a_fault_and_does_nothing(string site, string entry)
     {
         using var host = new LoopHarness();
@@ -949,6 +1081,7 @@ public sealed class ExporterEditTests
     [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_loop_that_ends_during_the_check_of_one_editable_has_the_next_editable_read_nothing(string ends)
     {
         using var host = new LoopHarness();
@@ -989,6 +1122,7 @@ public sealed class ExporterEditTests
     [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_loop_that_ends_as_an_editables_current_is_read_has_that_value_compared_with_nothing(string ends)
     {
         using var host = new LoopHarness();
@@ -1020,6 +1154,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_fault_in_the_settlement_read_skips_the_comparison()
     {
         using var host = new LoopHarness();
@@ -1067,6 +1202,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void A_fault_in_one_settlement_check_stops_the_remaining_checks()
     {
         using var host = new LoopHarness();
@@ -1092,6 +1228,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void Each_calls_edits_are_checked_after_that_call()
     {
         using var host = new LoopHarness();
@@ -1141,6 +1278,7 @@ public sealed class ExporterEditTests
     [Theory]
     [InlineData("Current")]
     [InlineData("Equals")]
+    [Trait("EditSettlement", "RequiresVerification")]
     public void What_the_editables_code_throws_during_the_check_is_a_fault(string what)
     {
         using var host = new LoopHarness();
@@ -1251,7 +1389,6 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    [Trait("EditSettlement", "BothModes")]
     public void A_stream_subscribed_during_the_edit_that_forwards_another_object_is_a_fault_when_the_edit_is_checked()
     {
         using var host = new LoopHarness();
@@ -1360,7 +1497,7 @@ public sealed class ExporterEditTests
 
     // The stream an edit names is written into a fault as every number of Oahu's is: without the app's culture.
     [Theory]
-    [InlineData("settles late")]
+    [InlineData("settles late", Traits = ["EditSettlement", "RequiresVerification"])]
     [InlineData("is given another object")]
     [InlineData("is forwarded as another type")]
     [InlineData("has no editable")]
@@ -1414,6 +1551,20 @@ public sealed class ExporterEditTests
 
         Assert.Equal(5, screen.ViewModel.Custom.Current);
         AssertNothingWentWrong(host);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference EditThenFaultAndDispose(LoopHarness host)
+    {
+        var child = new Screen();
+        child.Exporter.Run(EditCustom, IntBytes(4));
+        Assert.Equal(1, child.ViewModel.Custom.Edits);
+        Assert.True(host.Loop.TakesWork);
+
+        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        Assert.True(host.Loop.IsFaulted);
+        child.Exporter.Dispose();
+        return new WeakReference(child.Exporter);
     }
 
     // Makes an edit whose check runs at the exit named: the end of the outermost native call, or the end of the delivery
