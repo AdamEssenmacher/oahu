@@ -448,9 +448,15 @@ internal sealed class ContractValues
 
     // The priority a method's [OverloadResolutionPriority] gives it, or 0 without one. Of the methods that could take a
     // call, the compiler looks only at those of the highest priority.
-    internal static int Priority(IMethodSymbol method) =>
-        method.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() ==
-            "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute")?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+    internal static int Priority(IMethodSymbol method)
+    {
+        var attribute = method.GetAttributes().FirstOrDefault(candidate =>
+            candidate.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute" &&
+            candidate.AttributeConstructor is { Parameters.Length: 1 } constructor &&
+            constructor.Parameters[0] is { Type.SpecialType: SpecialType.System_Int32, RefKind: RefKind.None });
+        return attribute is { ConstructorArguments.Length: 1 } &&
+            attribute.ConstructorArguments[0] is { Kind: TypedConstantKind.Primitive, Value: int priority } ? priority : 0;
+    }
 
     // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
     // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.
