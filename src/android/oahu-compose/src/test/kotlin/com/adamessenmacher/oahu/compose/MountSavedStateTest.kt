@@ -3,10 +3,12 @@ package com.adamessenmacher.oahu.compose
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -103,8 +105,25 @@ class MountSavedStateTest {
 
     @Test
     fun registrationSelectsTheContentAndDestinationSelectsItsState() {
-        val original = counter("original")
-        val replacement = counter("replacement")
+        val effects = mutableListOf<String>()
+        val clicks = mutableListOf<String>()
+        fun screen(label: String) = OahuComposeScreen(ui.activity, {}) {
+            var count by rememberSaveable { mutableIntStateOf(0) }
+            DisposableEffect(Unit) {
+                effects += "enter $label"
+                onDispose { effects += "leave $label" }
+            }
+            val onClick: () -> Unit = remember {
+                {
+                    clicks += label
+                    count++
+                }
+            }
+            BasicText("$label $count", Modifier.clickable(onClick = onClick))
+        }
+
+        val original = screen("original")
+        val replacement = screen("replacement")
         var id by mutableLongStateOf(ui.runOnIdle { OahuMounts.register(original) })
         var destination by mutableStateOf("detail-1")
         ui.setContent { OahuMount(id, destinationKey = destination) }
@@ -113,8 +132,13 @@ class MountSavedStateTest {
             id = OahuMounts.register(replacement)
             original.close()
         }
-        ui.onNodeWithText("replacement 1").assertExists()
-        ui.runOnIdle { destination = "detail-2" }
+        ui.onNodeWithText("replacement 1").performClick()
+        ui.onNodeWithText("replacement 2").assertExists()
+        ui.runOnIdle {
+            assertEquals(listOf("original", "replacement"), clicks)
+            assertEquals(listOf("enter original", "leave original", "enter replacement"), effects)
+            destination = "detail-2"
+        }
         ui.onNodeWithText("replacement 0").assertExists()
         ui.runOnIdle { destination = "detail-1" }
         ui.onNodeWithText("replacement 0").assertExists()

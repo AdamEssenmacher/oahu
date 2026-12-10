@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.compose
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
@@ -37,5 +38,12 @@ public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
         holder.removeState(previousKey)
         previousKey = stateKey
     }
-    holder.SaveableStateProvider(stateKey) { entry.content() }
+    // The holder saves a provider's values when it leaves composition. Let the old
+    // registration leave before the replacement consumes the same destination's values.
+    var activeId by remember(stateKey) { mutableLongStateOf(id) }
+    if (activeId == id) {
+        holder.SaveableStateProvider(stateKey) { entry.content() }
+    } else {
+        SideEffect { activeId = id }
+    }
 }
