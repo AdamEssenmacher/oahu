@@ -1083,7 +1083,7 @@ public sealed class OtherGeneratorPartTests
         if (!markInputs)
             Assert.Equal(Location.None, error.Location);
         else
-            Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+            Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
     [Theory]
@@ -1109,7 +1109,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("type Detail = record {X: int, Y: int}", StringComparison.Ordinal));
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
         if (suppressOther)
             Assert.Single(run.Analyzer);
         else
@@ -1147,6 +1147,87 @@ public sealed class OtherGeneratorPartTests
         """;
 
     private const string OuterBase = "namespace App; public partial class Outer : Parent { }";
+
+    public static TheoryData<bool, bool, Output, string?> FieldCoverageCases
+    {
+        get
+        {
+            var cases = new TheoryData<bool, bool, Output, string?>();
+            foreach (var shared in new[] { true, false })
+            {
+                foreach (var handwritten in new[] { true, false })
+                {
+                    foreach (var suppressed in new string?[] { null, "First", "Second" })
+                        cases.Add(shared, handwritten, Output.Ordinary, suppressed);
+                    cases.Add(shared, handwritten, Output.Initialization, null);
+                }
+            }
+            return cases;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(FieldCoverageCases))]
+    public async Task Each_stream_keeps_its_own_generated_base_diagnostic(bool shared, bool handwritten, Output output, string? suppressed)
+    {
+        var declarations = shared ? InheritedDetail : InheritedDetail.Replace("record Shape(Detail Item);",
+            "record Shape(Detail Item); public sealed record Other(Detail Item);", StringComparison.Ordinal);
+        var contract = Contract(WithSuppression("IOahuState<Outer.Shape> First { get; }", suppressed == "First") +
+            WithSuppression($"IOahuState<Outer.{(shared ? "Shape" : "Other")}> Second {{ get; }}", suppressed == "Second") +
+            "IOahuState<int> Unaffected { get; }");
+        var run = handwritten
+            ? await Run([contract, declarations], new Writes(OuterBase, output))
+            : await Run([contract], new Writes(OuterBase, output, initialization: declarations));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        if (output == Output.Initialization)
+        {
+            Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+            return;
+        }
+
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var expected = handwritten ? (shared ? new[] { "Outer" } : ["Outer", "Outer"]) :
+            new[] { "First", "Second" }.Where(member => member != suppressed).ToArray();
+        AssertLocations(run, expected);
+        Assert.All(run.Analyzer, diagnostic => Assert.Contains("Outer : Parent", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("First")]
+    [InlineData("Second")]
+    [InlineData("Apply")]
+    public async Task Every_use_gets_an_unexplained_signature_difference(string? suppressed)
+    {
+        var declarations = AliasedDetail.Replace("public static implicit operator Fallback.Detail",
+            "public static implicit operator Detail(Fallback.Detail value) => new(value.X, 0); public static implicit operator Fallback.Detail", StringComparison.Ordinal);
+        var contract = Contract(WithSuppression("IOahuState<Outer.Shape> First { get; }", suppressed == "First") +
+            WithSuppression("IOahuState<Outer.Shape> Second { get; }", suppressed == "Second") +
+            WithSuppression("void Apply(Outer.Shape item);", suppressed == "Apply") + "IOahuState<int> Unaffected { get; }");
+        var run = await Run([contract, declarations], new Writes(AliasedBase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        AssertLocations(run, new[] { "First", "Second", "Apply" }.Where(name => name != suppressed)
+            .Select(name => name == "Apply" ? "item" : name));
+        Assert.All(run.Analyzer, diagnostic => Assert.Contains("type Detail = record {X: int, Y: int}", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
+    private static string WithSuppression(string declaration, bool suppressed) => suppressed
+        ? $"\n#pragma warning disable OAHU047\n{declaration}\n#pragma warning restore OAHU047\n" : declaration + "\n";
+
+    private static void AssertLocations(Ran run, IEnumerable<string> expected)
+    {
+        Assert.All(run.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+        var actual = run.Analyzer.Select(diagnostic =>
+            diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+        Assert.Equal(expected.Order(StringComparer.Ordinal), actual.Order(StringComparer.Ordinal));
+    }
 
     [Theory]
     [InlineData(Output.Ordinary)]

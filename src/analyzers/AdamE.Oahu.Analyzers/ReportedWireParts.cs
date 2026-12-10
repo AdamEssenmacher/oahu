@@ -14,13 +14,11 @@ internal sealed class ReportedWireParts
     internal HashSet<string> Uses { get; } = new(StringComparer.Ordinal);
     internal HashSet<string> Cases { get; } = new(StringComparer.Ordinal);
     internal HashSet<string> Rows { get; } = new(StringComparer.Ordinal);
-    internal bool IsEmpty => Uses.Count == 0 && Cases.Count == 0 && Rows.Count == 0;
 
-    internal string RemainingSignature(ContractModel model, CancellationToken cancellationToken)
+    internal string RemainingSignature(ContractModel model, Dictionary<string, NamedTypeModel> definitions, CancellationToken cancellationToken)
     {
         var streams = model.Streams.Where(stream => !Uses.Contains(stream.Name)).ToImmutableArray();
         var members = model.Members.Where(member => !Uses.Contains(member.Name)).ToImmutableArray();
-        var definitions = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var pending = new Stack<string>();
         var remaining = new SortedDictionary<string, NamedTypeModel>(StringComparer.Ordinal);
         foreach (var stream in streams)

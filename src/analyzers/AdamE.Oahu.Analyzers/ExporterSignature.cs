@@ -32,7 +32,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
 
-    internal sealed record FieldChange(IParameterSymbol Field, ModelProblem Problem, string WireUse);
+    internal sealed record FieldChange(IParameterSymbol Field, ISymbol Declaration, string Message, string WireUse, string? Holder);
 
     internal IEnumerable<FieldChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
@@ -75,7 +75,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var method = contract.GetMembers(member.Name).OfType<IMethodSymbol>().Single(each => each.MethodKind == MethodKind.Ordinary);
                     var parameter = method.Parameters[0];
                     var former = PreviousParameter(previousContract, parameter, previousValues, cancellationToken);
-                    if (former is not null && CompareParameter(parameter, former, oldValue.Type, value.Type, parameter, method.Name, method.Name) is { } change)
+                    if (former is not null && CompareParameter(parameter, former, oldValue.Type, value.Type, method.Name, method.Name, null) is { } change)
                         yield return change;
                 }
             }
@@ -87,7 +87,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
                     continue;
 
-                foreach (var problem in Fields(use.Type, use.Use, type.Name, original.Fields, type.Fields))
+                foreach (var problem in Fields(use.Type, type.Name, type.Name, original.Fields, type.Fields))
                     yield return problem;
 
                 if (type.Cases.IsEmpty)
@@ -99,13 +99,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 {
                     if (cases.TryGetValue(each.Name, out var oldCase))
                     {
-                        foreach (var problem in Fields(symbols[each.Name], use.Use, $"{type.Name}.{each.Name}", oldCase.Fields, each.Fields))
+                        foreach (var problem in Fields(symbols[each.Name], type.Name, $"{type.Name}.{each.Name}", oldCase.Fields, each.Fields))
                             yield return problem;
                     }
                 }
             }
 
-            IEnumerable<FieldChange> Fields(INamedTypeSymbol holder, ISymbol use, string wireOwner, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
+            IEnumerable<FieldChange> Fields(INamedTypeSymbol holder, string rootType, string wireOwner, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
             {
                 if (oldFields.IsEmpty || fields.IsEmpty ||
                     previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
@@ -121,13 +121,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     if (!byName.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                         continue;
 
-                    if (CompareParameter(parameters[i], rebound[i], old.Type, field.Type, use, holder.ToDisplayString(), $"{wireOwner}.{field.Name}") is { } change)
+                    if (CompareParameter(parameters[i], rebound[i], old.Type, field.Type, holder.ToDisplayString(), $"{wireOwner}.{field.Name}", rootType) is { } change)
                         yield return change;
                 }
             }
 
             FieldChange? CompareParameter(IParameterSymbol parameter, IParameterSymbol former, ValueTypeModel oldType, ValueTypeModel now,
-                ISymbol use, string owner, string wireUse)
+                string owner, string wireUse, string? rootType)
             {
                 if (SameBinding(former.Type, parameter.Type) || Difference(oldType, before, now, built, cancellationToken) is not { } difference)
                     return null;
@@ -147,13 +147,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var message = $"The exporter of {model.NativeName} was written for {former.Type.ToDisplayString()} at {owner}.{parameter.Name}, " +
                         $"but the built contract uses {parameter.Type.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
                         $"Declare the base {(responsible.Count == 1 ? "class" : "classes")} ({declarations}) in source or post-initialization output so Oahu sees the same field type.";
-                    return new FieldChange(parameter, new ModelProblem(ContractRules.UnseenParts, responsible[0], message, [use]), wireUse);
+                    return new FieldChange(parameter, responsible[0], message, wireUse, rootType);
                 }
 
-                return new FieldChange(parameter, new ModelProblem(ContractRules.UnseenParts, parameter,
+                return new FieldChange(parameter, parameter,
                     $"The exporter uses {difference.Old} for {owner}.{parameter.Name}, but the built contract uses " +
                     $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                    "use project source or post-initialization output so Oahu sees the same aliases.", [use]), wireUse);
+                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType);
             }
         }
 

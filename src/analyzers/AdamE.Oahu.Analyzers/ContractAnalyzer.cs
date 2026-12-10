@@ -335,7 +335,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
     // in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
-    // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
+    // parameter that reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
     // and their paths and text can look like source, so a file that is not marked is not taken for the project's, even
     // where nothing is marked, as where the analyzer runs without the package's props. With neither, the error is the
     // project's, with no location, which no #pragma suppresses.
@@ -376,41 +376,63 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
         var original = signature.Length > 0 && signature != built ? ContractSignature.Parse(signature).Model : null;
-        var reported = new ReportedWireParts();
+        var comparison = new WireComparison(contract, original ?? model, model, cancellationToken);
+        var explained = false;
         foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,
-            original, inputs, reported, cancellationToken))
+            original, inputs, comparison, cancellationToken))
+        {
+            explained = true;
             yield return problem;
+        }
 
         if (signature.Length == 0 || signature == built)
             yield break;
 
-        var remaining = signature;
-        if (original is not null && !reported.IsEmpty)
+        // Every member retains its own uncovered differences, including when another member
+        // reaches the same field. Rebuild the exporter at most once to distinguish pending edits.
+        bool? sameExporter = null;
+        if (original is not null)
         {
-            remaining = reported.RemainingSignature(original, cancellationToken);
-            built = reported.RemainingSignature(model, cancellationToken);
+            foreach (var member in comparison.Members.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var was = member.Reported.RemainingSignature(member.Before, comparison.Before, cancellationToken);
+                var now = member.Reported.RemainingSignature(member.After, comparison.After, cancellationToken);
+                if (was == now)
+                    continue;
+                if (!IsCurrent())
+                    yield break;
+                explained = true;
+                yield return Difference(member.Location, was, now);
+            }
         }
 
-        if (remaining != built && exporterSignature.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken))
+        // A contract-wide difference (for example type ordering) may have no individual member.
+        if (!explained && IsCurrent())
+            yield return Difference(contract, signature, built);
+
+        bool IsCurrent() => sameExporter ??= exporterSignature.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken);
+
+        ModelProblem Difference(ISymbol location, string previous, string current)
         {
-            var generatedLines = remaining.Split('\n');
-            var builtLines = built.Split('\n');
+            var generatedLines = previous.Split('\n');
+            var builtLines = current.Split('\n');
             var line = 0;
             while (line < generatedLines.Length && line < builtLines.Length && generatedLines[line] == builtLines[line])
                 line++;
             var was = line < generatedLines.Length ? generatedLines[line] : "(end of contract)";
             var now = line < builtLines.Length ? builtLines[line] : "(end of contract)";
-            yield return new ModelProblem(ContractRules.UnseenParts, contract,
+            return new ModelProblem(ContractRules.UnseenParts, location,
                 $"The exporter of {model.NativeName} and the built contract have different wire signatures. " +
                 $"After accounting for reported omissions, the first difference is '{was}' in the exporter and '{now}' in the built contract. " +
                 "Regenerate after a source edit. If another generator changes the contract, move its declaration to project source or post-initialization output.",
-                [contract]);
+                [location]);
         }
     }
 
     private static IEnumerable<ModelProblem> ExplainExporterOmissions(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, ReportedWireParts reported, CancellationToken cancellationToken)
+        ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, WireComparison comparison, CancellationToken cancellationToken)
     {
         ExporterSignature.FieldChange[] fieldErrors = [];
         var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
@@ -424,13 +446,18 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
                 foreach (var change in fieldErrors)
                 {
-                    reported.Uses.Add(change.WireUse);
-                    yield return change.Problem;
+                    IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
+                        ? comparison.OwnersOf(holder) : [comparison.Members[change.WireUse]];
+                    foreach (var member in owners)
+                    {
+                        member.Reported.Uses.Add(change.WireUse);
+                        yield return new ModelProblem(ContractRules.UnseenParts, change.Declaration, change.Message, [member.Location]);
+                    }
                 }
             }
 
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs),
-                reported, cancellationToken))
+            foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs),
+                comparison, cancellationToken))
                 yield return problem;
         }
 
@@ -470,12 +497,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
                         continue;
 
-                    reported.Cases.Add($"{union.Name}.{@case.Name}");
-                    yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
-                        $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                        "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
-                        "If the case is still missing, name the union directly in the case's base list " +
-                        "or make the base name available in source or generator post-initialization output.", [use.Use]);
+                    foreach (var member in comparison.OwnersOf(union.Name))
+                    {
+                        member.Reported.Cases.Add($"{union.Name}.{@case.Name}");
+                        yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
+                            $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
+                            "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
+                            "If the case is still missing, name the union directly in the case's base list " +
+                            "or make the base name available in source or generator post-initialization output.", [member.Location]);
+                    }
                 }
             }
         }
@@ -523,46 +553,51 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (PartsRead.Unseen(compared, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
-            if (type.IsKeyed && !seen.IsKeyed)
-                reported.Rows.Add(type.Name);
-            if (own)
-            {
-                foreach (var field in type.Fields.Where(field => !seen.Fields.Contains(field)))
-                    reported.Uses.Add($"{type.Name}.{field.Name}");
-            }
             if (partsMadeRow)
                 rowErrors.Remove(use.Type);
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
             var interfaces = PartsRead.List(through);
-            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
-                (own, through.Count) switch
-                {
-                    (_, 0) => $"{kind} {type.Name} has a part another source generator writes.",
-                    (false, 1) => $"{kind} {type.Name} is a row through {interfaces}, which has a part another source generator writes.",
-                    (false, _) => $"{kind} {type.Name} is a row through {interfaces}, which have parts another source generator writes.",
-                    (true, 1) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which has one too.",
-                    (true, _) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which have parts too.",
-                } +
+            var message = (own, through.Count) switch
+            {
+                (_, 0) => $"{kind} {type.Name} has a part another source generator writes.",
+                (false, 1) => $"{kind} {type.Name} is a row through {interfaces}, which has a part another source generator writes.",
+                (false, _) => $"{kind} {type.Name} is a row through {interfaces}, which have parts another source generator writes.",
+                (true, 1) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which has one too.",
+                (true, _) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which have parts too.",
+            } +
                 $" No generator sees what another writes in its ordinary output, so Oahu's generator read {type.Name} without it, and its exporter was " +
                 $"written without {unseen}. Declare that part in source, or have that generator write it in its " +
-                "post-initialization output, which every generator sees.",
-                [use.Use]);
+                "post-initialization output, which every generator sees.";
+            foreach (var member in comparison.OwnersOf(type.Name))
+            {
+                if (type.IsKeyed && !compared.IsKeyed)
+                    member.Reported.Rows.Add(type.Name);
+                if (own)
+                {
+                    foreach (var field in type.Fields.Where(field => !seen.Fields.Contains(field)))
+                        member.Reported.Uses.Add($"{type.Name}.{field.Name}");
+                }
+                yield return new ModelProblem(ContractRules.UnseenParts, use.Type, message, [member.Location]);
+            }
         }
 
         foreach (var problem in rowErrors.Values)
         {
-            reported.Rows.Add(problem.Symbol.Name);
-            yield return problem;
+            foreach (var member in comparison.OwnersOf(problem.Symbol.Name))
+            {
+                member.Reported.Rows.Add(problem.Symbol.Name);
+                yield return problem with { Uses = [member.Location] };
+            }
         }
     }
 
     // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
     // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
-        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
+        INamedTypeSymbol exporter, ContractModel model,
         ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, ExporterSignature exporterSignature,
-        HashSet<string> inputs, ReportedWireParts reported, CancellationToken cancellationToken)
+        HashSet<string> inputs, WireComparison comparison, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
         var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
@@ -595,7 +630,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var tokenOnly = ExporterSignature.RecordedSet(ExporterSignature.Recorded(exporter, ExporterSignature.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
-        foreach (var (type, memberName, field) in ChangedWireUses(model, original, rebound, tokenOnly, candidates, reported, cancellationToken))
+        foreach (var (type, memberName, field) in ChangedWireUses(model, comparison, rebound, tokenOnly, candidates, cancellationToken))
         {
             var codecType = rebound[type.Name];
             var binding = codecType switch
@@ -606,8 +641,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 _ when SymbolEqualityComparer.Default.Equals(codecType, type) => $"was written for {type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
                 _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {type.ToDisplayString()}",
             };
-            var member = contract.GetMembers(memberName).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
-            var location = member is IMethodSymbol method ? method.Parameters[0] : member;
+            var location = comparison.Members[memberName].Location;
             yield return new ModelProblem(ContractRules.UnseenParts, type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
                 "Declare the nested type in source, or have its generator write it in " +
@@ -617,65 +651,25 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
     // partial record. It cannot make its stream the location for a stale codec used on another stream.
-    private static IEnumerable<(INamedTypeSymbol Type, string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
-        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates, ReportedWireParts reported, CancellationToken cancellationToken)
+    private static IEnumerable<(INamedTypeSymbol Type, string Member, string? Field)> ChangedWireUses(ContractModel model, WireComparison comparison,
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates, CancellationToken cancellationToken)
     {
-        var before = original.Types.ToDictionary(type => type.Name);
-        var after = model.Types.ToDictionary(type => type.Name);
-        var changed = ChangedDefinitions(model, before, rebound, cancellationToken);
-        // Earlier diagnostics already explain these fields. A nested-type diagnostic on one member
-        // still leaves the same field eligible for a diagnostic on another member.
-        var alreadyExplained = new HashSet<string>(reported.Uses, System.StringComparer.Ordinal);
-        var originalValues = Values(original).ToDictionary(item => item.Member, item => item.Type);
-        foreach (var (member, value) in Values(model))
+        var changed = ChangedDefinitions(model, comparison.Before, rebound, cancellationToken);
+        foreach (var member in comparison.Members.Values)
         {
-            // A screen token has no wire value. If it rebound, the new payload still belongs to an existing parameter.
-            if (!originalValues.TryGetValue(member, out var oldValue) && !tokenOnly.Contains(member))
+            if (member.Before.Streams.IsEmpty && member.Before.Members.FirstOrDefault()?.Value is null && !tokenOnly.Contains(member.Name))
                 continue;
 
-            var visited = new HashSet<string>(System.StringComparer.Ordinal);
             var reportedTypes = new HashSet<string>(System.StringComparer.Ordinal);
-            var pending = new Queue<(ValueTypeModel? Before, ValueTypeModel After, string? Field)>();
-            pending.Enqueue((oldValue, value, null));
-            while (pending.Count > 0)
+            foreach (var edge in comparison.Edges(member, member.Reported.Uses))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var edge = pending.Dequeue();
-                var path = edge.Field ?? member;
-                if (alreadyExplained.Contains(path) || NamedItem(edge.After) is not { } name)
+                if (WireComparison.NamedItem(edge.After) is not { } name || !candidates.TryGetValue(name, out var type) ||
+                    !rebound.ContainsKey(name) || (edge.Before == edge.After && !changed.Contains(name)))
                     continue;
 
-                if (candidates.TryGetValue(name, out var type) && rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)))
-                {
-                    reported.Uses.Add(path);
-                    if (reportedTypes.Add(name))
-                        yield return (type, member, edge.Before != edge.After ? edge.Field : null);
-                }
-
-                // Where the wire names diverge, the old exporter follows a different codec from here on.
-                if (NamedItem(edge.Before) != name || !visited.Add(name))
-                    continue;
-
-                var fields = WireFields(before[name]).ToDictionary(item => (item.Case, item.Field.Name), item => item.Field.Type);
-                foreach (var (caseName, field) in WireFields(after[name]))
-                {
-                    if (fields.TryGetValue((caseName, field.Name), out var oldType))
-                    {
-                        var owner = caseName is null ? name : $"{name}.{caseName}";
-                        pending.Enqueue((oldType, field.Type, $"{owner}.{field.Name}"));
-                    }
-                }
-            }
-        }
-
-        static IEnumerable<(string Member, ValueTypeModel Type)> Values(ContractModel contract)
-        {
-            foreach (var stream in contract.Streams)
-                yield return (stream.Name, stream.Type);
-            foreach (var member in contract.Members)
-            {
-                if (member.Value is { } parameter)
-                    yield return (member.Name, parameter.Type);
+                member.Reported.Uses.Add(edge.Field ?? member.Name);
+                if (reportedTypes.Add(name))
+                    yield return (type, member.Name, edge.Before != edge.After ? edge.Field : null);
             }
         }
     }
@@ -699,9 +693,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            foreach (var (_, field) in WireFields(type))
+            foreach (var (_, field) in WireComparison.Fields(type))
             {
-                if (NamedItem(field.Type) is not { } child || !rebound.ContainsKey(child))
+                if (WireComparison.NamedItem(field.Type) is not { } child || !rebound.ContainsKey(child))
                     continue;
 
                 if (!parents.TryGetValue(child, out var list))
@@ -724,24 +718,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
 
         return changed;
-    }
-
-    private static IEnumerable<(string? Case, FieldModel Field)> WireFields(NamedTypeModel type)
-    {
-        foreach (var field in type.Fields)
-            yield return (null, field);
-        foreach (var @case in type.Cases)
-        {
-            foreach (var field in @case.Fields)
-                yield return (@case.Name, field);
-        }
-    }
-
-    private static string? NamedItem(ValueTypeModel? value)
-    {
-        while (value?.Kind == ValueKind.List)
-            value = value.Item;
-        return value?.Name;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
