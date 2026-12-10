@@ -22,10 +22,15 @@ jobs:
     name: Build and test the Kotlin runtime
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Exercise Ant path separators and dollar escaping in signature and dependency paths.
+      GRADLE_USER_HOME: '${{ github.workspace }}/gradle-cache;api28-$$'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Exercise the same characters in the runtime JAR path.
+          path: 'checkout;api28-$$'
 
       # Cache the Gradle distribution and dependencies to reduce repeat downloads from Maven Central.
       # Runs on main write the cache; pull requests only read it. The open-source provider, not the default
@@ -35,8 +40,25 @@ jobs:
           cache-provider: basic
 
       - name: Build and run the wire conformance tests on the JVM
-        working-directory: src/android
-        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
+        working-directory: 'checkout;api28-$$/src/android'
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon --build-cache :oahu-runtime:build
+
+      - name: Verify the unchanged Android API check is up to date
+        working-directory: 'checkout;api28-$$/src/android'
+        shell: bash
+        run: |
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --console=plain :oahu-runtime:animalsnifferMain | tee "$RUNNER_TEMP/api-check.log"
+          grep -Fx '> Task :oahu-runtime:animalsnifferMain UP-TO-DATE' "$RUNNER_TEMP/api-check.log"
+
+      - name: Verify the Android API check is cached across checkouts
+        working-directory: 'checkout;api28-$$'
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/relocated"
+          git archive HEAD src/android | tar -x -C "$RUNNER_TEMP/relocated"
+          cd "$RUNNER_TEMP/relocated/src/android"
+          JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --offline --no-daemon --build-cache --console=plain :oahu-runtime:animalsnifferMain | tee "$RUNNER_TEMP/relocated-check.log"
+          grep -Fx '> Task :oahu-runtime:animalsnifferMain FROM-CACHE' "$RUNNER_TEMP/relocated-check.log"
 
   android:
     name: Build the Android JNI smoke APK
