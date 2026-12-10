@@ -475,6 +475,57 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("System.Nullable<Models.Detail>", "writer.WritePresence(true)", false)]
+    [InlineData("AdamE.Oahu.OahuList<Models.Detail>", "writer.WriteList<global::Models.Detail>", true)]
+    [InlineData("Models.Legacy", "writer.WriteInt(value.Version)", false)]
+    public async Task A_rebinding_that_changes_only_the_field_using_the_record_is_reported_at_that_stream(string alias, string staleWrite, bool union)
+    {
+        // Both streams end up using Outer.Detail. Only the second stream changes its field's wire type.
+        var contract = Contract("IOahuState<Outer.Compatible> First { get; } IOahuState<Outer.Shape> Second { get; }");
+        const string models = """
+            namespace Models;
+            public readonly record struct Detail(int X);
+            public sealed record Legacy(int Version, Detail Part);
+            """;
+        const string compatible = """
+            using Models;
+            namespace App;
+            public partial class Outer { public sealed record Compatible(Detail Item); }
+            """;
+        var declaration = union
+            ? "public abstract record Shape { public sealed record Selected(Detail Item) : Shape; public sealed record Other(int Item) : Shape; }"
+            : "public sealed record Shape(Detail Item);";
+        var shape = $"using Detail = {alias};\nnamespace App; public partial class Outer {{ {declaration} }}";
+        const string added = """
+            namespace App;
+            public partial class Outer
+            {
+                public sealed record Detail(int X)
+                {
+                    public static implicit operator Models.Detail(Detail d) => new(d.X);
+                    public static implicit operator AdamE.Oahu.OahuList<Models.Detail>(Detail d) => [new(d.X)];
+                    public static implicit operator Models.Legacy(Detail d) => new(1, new(d.X));
+                }
+            }
+            """;
+
+        var generated = await Run([contract, models, compatible, shape], new Writes(added));
+        var inSource = await Run([contract, models, compatible, shape, added]);
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Generator);
+        Assert.Contains(staleWrite, generated.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(staleWrite, inSource.Exporter, StringComparison.Ordinal);
+        Assert.Empty(inSource.Analyzer);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains(union ? "Shape.Selected.Item" : "Shape.Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     [Fact]
     public async Task A_nested_record_added_in_project_source_before_generators_run_again_is_not_reported()
     {

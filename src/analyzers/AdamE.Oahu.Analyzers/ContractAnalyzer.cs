@@ -441,14 +441,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             yield break;
 
         var changed = ChangedWireDefinitions(model, codecs, rebound, cancellationToken);
+        var uses = types.ToDictionary(use => use.Type.Name, use => use.Use, System.StringComparer.Ordinal);
         foreach (var use in candidates)
         {
-            if (!changed.Contains(use.Type.Name))
+            if (!changed.TryGetValue(use.Type.Name, out var at))
                 continue;
 
             var codecType = rebound[use.Type.Name];
             var binding = codecType switch
             {
+                _ when at.Field is not null => $"was written for a different wire type at {at.Field}, which now uses {use.Type.ToDisplayString()}",
                 null => $"has no codec for {use.Type.ToDisplayString()}",
                 _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
                 _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
@@ -456,47 +458,64 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
                 "Declare the nested type in source, or have its generator write it in " +
-                "post-initialization output so Oahu's generator sees it.", [use.Use]);
+                "post-initialization output so Oahu's generator sees it.", [uses[at.Owner]]);
         }
     }
 
     // A rebound type changes the wire if its own line differs, or if a field with the same wire name now
     // reaches a different type whose definition differs. A field still bound to the original type cannot
     // attribute that type's independent changes to its parent. Walk back to parents once, including in cycles.
-    private static HashSet<string> ChangedWireDefinitions(ContractModel model, INamedTypeSymbol? codecs,
+    private static Dictionary<string, (string Owner, string? Field)> ChangedWireDefinitions(ContractModel model, INamedTypeSymbol? codecs,
         Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
     {
-        var definitions = new HashSet<string>(System.StringComparer.Ordinal);
+        var definitions = new Dictionary<string, (string Line, NamedTypeModel Type)>(System.StringComparer.Ordinal);
         if (codecs?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is { } declaration)
         {
             foreach (var trivia in declaration.GetLeadingTrivia())
             {
                 var text = trivia.ToString();
-                if (text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
-                    definitions.Add(text.Substring(ExporterEmitter.WireDefinitionPrefix.Length));
+                if (!text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
+                    continue;
+                var line = text.Substring(ExporterEmitter.WireDefinitionPrefix.Length);
+                if (ContractSignature.ParseLine(line) is { } type)
+                    definitions[type.Name] = (line, type);
             }
         }
 
         var changed = new HashSet<string>(System.StringComparer.Ordinal);
+        var locations = new Dictionary<string, (string Owner, string? Field)>(System.StringComparer.Ordinal);
         var parents = new Dictionary<string, List<string>>(System.StringComparer.Ordinal);
         foreach (var type in model.Types)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var hasDefinition = definitions.TryGetValue(type.Name, out var before);
+            var sameLine = hasDefinition && ContractSignature.Line(type) == before.Line;
             if (!rebound.TryGetValue(type.Name, out var codecType))
-                continue;
+            {
+                // The containing type still binds to its codec, but one of its fields can have lost a nullable,
+                // list or named wrapper. Attribute that change to this use, even if another stream reaches the
+                // same nested type through a field whose wire type stayed the same.
+                if (hasDefinition && !sameLine)
+                {
+                    foreach (var (child, field) in ChangedFieldTypes(type, before.Type))
+                    {
+                        if (rebound.ContainsKey(child) && !locations.ContainsKey(child))
+                            locations.Add(child, (type.Name, field));
+                    }
+                }
 
-            if (codecType is null || (definitions.Count > 0 && !definitions.Contains(ContractSignature.Line(type))))
+                continue;
+            }
+
+            if (codecType is null || (definitions.Count > 0 && !sameLine))
             {
                 changed.Add(type.Name);
                 continue;
             }
 
-            foreach (var field in type.Fields.Concat(type.Cases.SelectMany(@case => @case.Fields)))
+            foreach (var (_, field) in WireFields(type))
             {
-                var value = field.Type;
-                while (value.Kind == ValueKind.List)
-                    value = value.Item!;
-                if (value.Name is not { } child || !rebound.ContainsKey(child))
+                if (NamedItem(field.Type) is not { } child || !rebound.ContainsKey(child))
                     continue;
 
                 if (!parents.TryGetValue(child, out var list))
@@ -518,7 +537,41 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        return changed;
+        // A changed definition affects every use. Report it at the first stream or parameter reaching the type.
+        foreach (var name in changed)
+            locations[name] = (name, null);
+        return locations;
+    }
+
+    private static IEnumerable<(string Child, string Field)> ChangedFieldTypes(NamedTypeModel type, NamedTypeModel before)
+    {
+        var oldFields = WireFields(before).ToDictionary(item => (item.Case, item.Field.Name), item => item.Field.Type);
+        foreach (var (caseName, field) in WireFields(type))
+        {
+            if (oldFields.TryGetValue((caseName, field.Name), out var oldType) && oldType != field.Type && NamedItem(field.Type) is { } child)
+            {
+                var owner = caseName is null ? type.Name : $"{type.Name}.{caseName}";
+                yield return (child, $"{owner}.{field.Name}");
+            }
+        }
+    }
+
+    private static IEnumerable<(string? Case, FieldModel Field)> WireFields(NamedTypeModel type)
+    {
+        foreach (var field in type.Fields)
+            yield return (null, field);
+        foreach (var @case in type.Cases)
+        {
+            foreach (var field in @case.Fields)
+                yield return (@case.Name, field);
+        }
+    }
+
+    private static string? NamedItem(ValueTypeModel value)
+    {
+        while (value.Kind == ValueKind.List)
+            value = value.Item!;
+        return value.Name;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
