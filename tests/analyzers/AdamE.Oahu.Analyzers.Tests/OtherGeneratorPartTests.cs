@@ -1026,11 +1026,16 @@ public sealed class OtherGeneratorPartTests
 
     private const string NestedToken = "namespace App; public partial class Outer { public sealed record CancellationToken(int X); }";
 
+    private const string TopLevelToken = "namespace App; public sealed record CancellationToken(int X);";
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_screen_token_that_becomes_a_generated_record_is_reported_on_the_parameter(bool withStream)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task A_screen_token_that_becomes_a_generated_record_is_reported_on_the_parameter(bool withStream, bool nested)
     {
+        var token = nested ? NestedToken : TopLevelToken;
         var stream = withStream ? "IOahuState<int> Count { get; }" : "";
         var contract = $$"""
             using AdamE.Oahu;
@@ -1043,12 +1048,12 @@ public sealed class OtherGeneratorPartTests
             }
             public static class Extensions
             {
-                public static Task Apply(this Outer.IScreen screen, CancellationToken item) => Task.CompletedTask;
+                public static Task Apply(this Outer.IScreen screen, System.Threading.CancellationToken item) => Task.CompletedTask;
             }
             """;
 
-        var generated = await Run([contract], new Writes(NestedToken));
-        var source = await Run([contract, NestedToken]);
+        var generated = await Run([contract], new Writes(token));
+        var source = await Run([contract, token]);
         Assert.Empty(generated.Compiler);
         Assert.Empty(generated.Generator);
         Assert.Empty(source.Compiler);
@@ -1056,7 +1061,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(source.Analyzer);
         Assert.Contains("CallTask(argument, _viewModel.Apply)", generated.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("ReadCancellationToken", generated.Exporter, StringComparison.Ordinal);
-        Assert.Contains("CallTask<global::App.Outer.CancellationToken>", source.Exporter, StringComparison.Ordinal);
+        Assert.Contains(nested ? "CallTask<global::App.Outer.CancellationToken>" : "CallTask<global::App.CancellationToken>", source.Exporter, StringComparison.Ordinal);
         Assert.Contains("Codec.ReadCancellationToken", source.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(generated.Analyzer);
         Assert.Contains("cancellation token to Apply", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
