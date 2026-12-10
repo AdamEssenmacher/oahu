@@ -374,13 +374,6 @@ internal sealed class ContractValues
             : ImmutableArray<IParameterSymbol>.Empty;
     }
 
-    // Referenced records describe their fields with Deconstruct's out parameters.
-    internal static bool TakesPositionalFields(IMethodSymbol constructor, ImmutableArray<IParameterSymbol> positional) =>
-        constructor.Parameters.Length == positional.Length &&
-        constructor.Parameters.Zip(positional, (input, field) => input.Name == field.Name &&
-            input.RefKind is RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter &&
-            SymbolEqualityComparer.IncludeNullability.Equals(input.Type, field.Type)).All(same => same);
-
     // Why the fields of a record the compilation does not declare cannot be read, or null when they can. Those of a
     // record it declares always can.
     internal string? Unreadable(INamedTypeSymbol record, CancellationToken cancellationToken)
@@ -506,10 +499,6 @@ internal sealed class ContractValues
         // Compare the written target. Its binding can legitimately change when another generator adds a type.
         internal string Entry => Alias is null ? Declaration : Declaration + "=" + TokenText(Alias.NamespaceOrType);
     }
-
-    // In source the positional parameter is the declaration of the property the compiler supplies.
-    internal static bool DeclaredByParameter(IPropertySymbol property, CancellationToken cancellationToken) =>
-        property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(cancellationToken) is ParameterSyntax);
 
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a

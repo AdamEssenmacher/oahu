@@ -39,7 +39,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         string inputs, bool sameSignature, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
-        var conversions = WriterConversions.Find(compilation, codecs, types, values, cancellationToken);
+        var conversions = WriterConversions.Find(compilation, codecs, types, cancellationToken);
         if (sameSignature && conversions.Count == 0)
             yield break;
 
@@ -177,7 +177,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
                 return new Change(new ModelProblem(ContractRules.ConvertedField, current,
                     $"The writer for {name} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
-                    $"The wire definitions match, but the conversion can change the value. If another generator supplies {alias}, " +
+                    $"The wire definitions match. The conversion can change the value or throw. If another generator supplies {alias}, " +
                     "use project source or post-initialization output so Oahu sees the same aliases.", [use]));
             }
 
