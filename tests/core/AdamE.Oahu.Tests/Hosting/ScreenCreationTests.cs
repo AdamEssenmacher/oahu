@@ -173,30 +173,29 @@ public sealed class ScreenCreationTests
         Assert.Throws<InvalidOperationException>(() => unconnected.CreateScreen(UnusedProvider));
     }
 
-    // Inside an outer native call, a provider's hash read ends the loop, so the creation fails after the claim. The
-    // claim's release runs there and then, as the loop has ended: the loop keeps nothing of the exporter until the
-    // outer call ends.
+    // Inside an outer native call, a provider's hash read ends the loop, so the creation fails after the claim. Once
+    // the outer call has returned, the loop holds nothing of the exporter. Whether it lets go sooner is the loop's to
+    // decide: until then the claim may still guard the exporter against the code in the outer call.
     [Theory]
     [InlineData("the hash read disposes the loop")]
     [InlineData("a worker stops the loop during the hash read")]
     [InlineData("a worker faults the loop during the hash read")]
-    public void A_creation_that_fails_after_the_loop_ended_inside_another_native_call_leaves_the_loop_holding_nothing_of_the_exporter(
+    public void A_creation_that_fails_after_the_loop_ended_inside_another_native_call_leaves_the_loop_holding_nothing_of_the_exporter_once_that_call_returns(
         string ends)
     {
         using var host = new LoopHarness();
         using var parent = new Exporter(1);
-        bool? keptInTheCall = null;
+        WeakReference? child = null;
         var provider = new TestScreenProvider(() => 1, _ =>
         {
-            var child = FailToCreate(host, ends);
+            child = FailToCreate(host, ends);
             Assert.False(host.Loop.TakesWork);
-            keptInTheCall = IsAliveAfterCollecting(child);
             return new object();
         });
 
         parent.CreateScreen(provider);
 
-        Assert.False(keptInTheCall);
+        Assert.False(IsAliveAfterCollecting(child!));
         Assert.Equal(ends.Contains("faults", StringComparison.Ordinal) ? 1 : 0, host.Sink.Faults.Count);
     }
 

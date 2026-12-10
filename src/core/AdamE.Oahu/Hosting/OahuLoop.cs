@@ -659,29 +659,10 @@ public sealed class OahuLoop : IDisposable
     /// Releases core state after the delivery and all its settlement callbacks, or when that delivery is dropped.
     /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
     /// </summary>
-    /// <remarks>
-    /// A loop that has ended drops what else it holds. Where that leaves no delivery to wait for, it runs
-    /// <paramref name="release"/> at once, before this returns, after the releases given before it: on a loop that is
-    /// disposed or stopped, and on one that is only faulted with no run in progress. Otherwise a loop disposed during a
-    /// native call, which its thread has let go, would keep the release, and what it belongs to, until the outermost
-    /// native call ended. A run in progress on a loop that is only faulted still delivers its queue, so the release
-    /// waits for the end of that run, as the ones given before it do: what it releases guards the delivery.
-    /// </remarks>
-    /// <param name="release">What runs once the delivery has reached the screen, or has been dropped.</param>
     internal void AfterDelivery(Action release)
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
         Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
-        if (!TakesWork)
-        {
-            DropWork();
-            if (!RunGoesOn)
-            {
-                release();
-                return;
-            }
-        }
-
         (_afterDelivery ??= []).Add(release);
     }
 
@@ -963,10 +944,6 @@ public sealed class OahuLoop : IDisposable
         DropWork();
     }
 
-    // On a loop that has ended: whether a run is in progress that still delivers its queue, as a run on a loop that is
-    // only faulted does.
-    private bool RunGoesOn => _turnRunning && !Is(Disposed | Stopped);
-
     // The loop's thread only. A worker can stop or fault it at any time, including while a source is checking a batch.
     internal bool DropWorkIfEnded()
     {
@@ -987,7 +964,7 @@ public sealed class OahuLoop : IDisposable
     private void DropWork()
     {
         _waiting.Clear();
-        if (!RunGoesOn)
+        if (!_turnRunning || Is(Disposed | Stopped))
         {
             DropEntries();
 

@@ -37,13 +37,14 @@ public sealed class DeliveryTurnTests
             Assert.Equal(["first", "second", "released", "next release"], log);
     }
 
-    // A release given to a loop that has ended runs before AfterDelivery returns, after the loop has dropped what it
-    // held, as an action given to WhenDelivered is dropped then. Nothing is left for the outermost call to release.
+    // A release given to a loop that has ended, inside a native call, has run by the time the outermost native call
+    // ends, after the action the loop dropped, and each release runs once: nothing more runs afterwards. When it runs
+    // before then is the loop's to decide, as what it releases may still guard the code in the native call.
     [Theory]
     [InlineData("disposed")]
     [InlineData("stopped")]
     [InlineData("faulted")]
-    public void A_release_given_to_a_loop_that_has_ended_runs_at_once_after_what_the_loop_held(string ended)
+    public void A_release_given_to_a_loop_that_has_ended_has_run_once_the_outermost_native_call_ends(string ended)
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -55,7 +56,6 @@ public sealed class DeliveryTurnTests
         {
             case "disposed":
                 host.Loop.Dispose();
-                log.Clear();
                 break;
             case "stopped":
                 host.StopOnAWorker();
@@ -66,13 +66,12 @@ public sealed class DeliveryTurnTests
         }
 
         host.Loop.AfterDelivery(() => log.Add("second release"));
-
-        string[] expected = ended == "disposed" ? ["second release"] : ["dropped", "first release", "second release"];
-        Assert.Equal(expected, log);
         host.Loop.ExitNativeCall(inner);
         host.Loop.ExitNativeCall(outermost);
+
+        Assert.Equal(["dropped", "first release", "second release"], log);
         host.Dispatcher.RunPosted();
-        Assert.Equal(expected, log);
+        Assert.Equal(["dropped", "first release", "second release"], log);
     }
 
     // A run on a loop that faults during it still delivers its queue, so a release given then waits for the end of that
