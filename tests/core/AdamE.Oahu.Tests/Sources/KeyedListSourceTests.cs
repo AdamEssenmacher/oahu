@@ -858,7 +858,7 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_batch()
+    public void A_throwing_observer_stops_delivery_to_the_remaining_observers()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
@@ -876,7 +876,7 @@ public sealed class KeyedListSourceTests
 
         Assert.Null(escaped);
         Assert.Equal([fault], host.Sink.Faults);
-        Assert.Equal([A], Held(second));
+        Assert.Empty(Held(second));
     }
 
     [Fact]

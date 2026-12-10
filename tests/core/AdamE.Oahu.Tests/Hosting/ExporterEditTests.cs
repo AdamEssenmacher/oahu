@@ -867,7 +867,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_fault_raised_as_an_editables_current_is_read_does_not_stop_the_comparison_and_reports_no_mismatch()
+    public void A_fault_in_the_settlement_read_skips_the_comparison()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -890,9 +890,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
-        // A faulted loop goes on, as a turn does. 6 is not the value last sent, but nothing is delivered after a
-        // fault either, so no late settlement is reported.
-        Assert.Equal(1, compared);
+        Assert.Equal(0, compared);
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
@@ -916,7 +914,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
+    public void A_fault_in_one_settlement_check_stops_the_remaining_checks()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -937,9 +935,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.Equal(2, host.Sink.Faults.Count);
-        Assert.Contains(host.Sink.Faults, fault => fault.Message == "Broke during the check.");
-        Assert.Contains(host.Sink.Faults, fault => fault.Message.StartsWith("The edit of stream 4 returned", StringComparison.Ordinal));
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]

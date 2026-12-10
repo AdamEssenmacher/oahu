@@ -219,10 +219,8 @@ public sealed class LoopShutdownTests
         Assert.Equal(0, host.Sink.EndsLeft);
     }
 
-    // A fault during a run, which only a test's sink lets go on, leaves that run to deliver what was already queued and
-    // to run what waits for its delivery. A lookup inside the run drops what sources hold, and keeps those.
     [Fact]
-    public void A_lookup_inside_a_run_that_faulted_keeps_what_the_run_still_delivers_and_drops_what_sources_hold()
+    public void A_lookup_inside_a_faulted_run_finds_its_queue_and_held_occurrences_dropped()
     {
         using var host = new LoopHarness();
         var holding = new EventSource<int>(hold: 1);
@@ -243,9 +241,9 @@ public sealed class LoopShutdownTests
         host.Sink.TakeEnd();
 
         Assert.True(host.Loop.IsFaulted);
-        Assert.Equal(1, queuedAfterLookup);
+        Assert.Equal(0, queuedAfterLookup);
         Assert.Equal(0, heldAfterLookup);
-        Assert.Equal(["faults", "queued before", "delivered"], _log);
+        Assert.Equal(["faults", "dropped"], _log);
         Assert.Equal(0, host.Loop.QueuedCount);
         Assert.Equal(0, host.Sink.EndsLeft);
     }
