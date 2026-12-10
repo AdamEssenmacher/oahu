@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val owner = Thread.currentThread()
     private val port = WeakReference(host)
+    // A native preview has no managed host to keep the exporter alive.
+    private var preview = host as? OahuPreviewPort
     private val subscriptions = linkedMapOf<Int, Subscription<*>>()
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
@@ -127,8 +129,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         port.clear()
         val ending = subscriptions.values.toList()
         subscriptions.clear()
+        preview?.disconnect()
+        preview = null
         ending.forEach { it.finish() }
-        if (faulted.get() || host == null) return
+        if (host is OahuPreviewPort || faulted.get() || host == null) return
 
         var first: Throwable? = null
         for (subscription in ending) {

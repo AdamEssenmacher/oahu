@@ -1,0 +1,201 @@
+package com.adamessenmacher.oahu.runtime
+
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OahuPreviewPortTest {
+    @Test(timeout = 5_000)
+    fun screenEditsAndAnnouncesThroughTheProductionConnection() = runBlocking {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeString("draft") }
+        preview.onEdit(2, 0, OahuReader::readString, OahuWriter::writeString) { it.trim() }
+        preview.onMethod(3) { reader ->
+            val message = reader.readString()
+            return@onMethod { repeat(2) { preview.publish(1) { it.writeString(message) } } }
+        }
+        preview.publish(1) { it.writeString("before screen") }
+        val screen = OahuConnection(preview)
+        val name = screen.subscribeEditable(0, 2, OahuReader::readString, OahuWriter::writeString)
+        val announcements = screen.subscribeEvents(1, OahuReader::readString)
+        name.set("  changed ")
+        assertEquals("changed", name.value)
+        preview.onEdit(2, 0, OahuReader::readString, OahuWriter::writeString) { name.value }
+        name.set("refused")
+        assertEquals("changed", name.value)
+        screen.call(3) { it.writeString(name.value) }
+        assertEquals(listOf("changed", "changed"), announcements.take(2).toList())
+        assertEquals(listOf(2, 2, 3), preview.calls.map { it.member })
+        assertEquals(2, preview.liveSubscriptions)
+        screen.close()
+        assertTrue(announcements.toList().isEmpty())
+        assertEquals(0, preview.liveSubscriptions)
+    }
+
+    @Test
+    fun outerCallDeliversStreamsInOrderAndCoalescesCurrentValues() {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeInt(10) }
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<String>()
+        screen.subscribe(0, OahuReader::readInt) { seen += "state $it" }
+        screen.subscribe(1, OahuReader::readInt) { seen += "event $it" }
+        preview.onMethod(2) {
+            {
+                // A no-op does not put the state ahead of the event in this turn.
+                preview.publish(0) { it.writeInt(10) }
+                preview.publish(1) { it.writeInt(1) }
+                preview.publish(0) { it.writeInt(11) }
+                preview.publish(1) { it.writeInt(1) }
+                preview.publish(0) { it.writeInt(12) }
+                assertEquals(listOf("state 10"), seen)
+            }
+        }
+        screen.call(2)
+        val expected = listOf("state 10", "event 1", "event 1", "state 12")
+        assertEquals(expected, seen)
+        preview.onMethod(2) {
+            {
+                preview.publish(0) { it.writeInt(11) }
+                preview.publish(0) { it.writeInt(12) }
+            }
+        }
+        screen.call(2)
+        assertEquals(expected, seen)
+    }
+
+    @Test
+    fun nestedMemberDuringReplaySettlesAfterTheObserverReturns() {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeInt(1) }
+        preview.onMethod(2) { { preview.publish(0) { it.writeInt(2) } } }
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<Int>()
+        screen.subscribe(0, OahuReader::readInt) { value ->
+            seen += value
+            if (value == 1) {
+                screen.call(2)
+                assertEquals(listOf(1), seen)
+            }
+        }
+        assertEquals(listOf(1, 2), seen)
+        screen.unsubscribe(0)
+        assertEquals(2, screen.subscribeState(0, OahuReader::readInt).value)
+    }
+
+    @Test
+    fun replacingAnObserverSkipsStaleEventsIncludingTheRemainingBatch() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<Int>()
+        screen.subscribe(1, OahuReader::readInt) {
+            seen += it
+            screen.unsubscribe(1)
+            screen.subscribe(1, OahuReader::readInt) { next -> seen += -next }
+            preview.publish(1) { writer -> writer.writeInt(3) }
+        }
+        preview.onMethod(4) {
+            {
+                preview.publish(1) { it.writeInt(1) }
+                preview.publish(1) { it.writeInt(2) }
+            }
+        }
+        screen.call(4)
+        assertEquals(listOf(1, -3), seen)
+    }
+
+    @Test(timeout = 5_000)
+    fun inlineCollectorCanStopWhileAnotherKeepsReceiving() = runBlocking {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val events = screen.subscribeEvents(0, OahuReader::readInt)
+        val a = launch(Dispatchers.Unconfined) { assertEquals(1, events.first()) }
+        val b = launch(Dispatchers.Unconfined) { assertEquals(listOf(1, 2), events.take(2).toList()) }
+        preview.publish(0) { it.writeInt(1) }
+        preview.publish(0) { it.writeInt(2) }
+        a.join()
+        b.join()
+    }
+
+    @Test
+    fun methodConsumesOnlyTheBorrowedSliceAndChecksAllBytesBeforeActing() {
+        val preview = OahuPreviewPort()
+        OahuConnection(preview)
+        val seen = mutableListOf<Boolean>()
+        preview.onMethod(4) { reader ->
+            val arg = reader.readBool()
+            return@onMethod { seen += arg }
+        }
+        val buffer = ByteBuffer.allocateDirect(4).put(byteArrayOf(7, 1, 0, 8)).flip().position(1).limit(2)
+        preview.run(4, buffer)
+        assertEquals(1, buffer.position())
+        assertEquals(2, buffer.limit())
+        val saved = preview.calls
+        buffer.put(1, 0)
+        buffer.limit(3)
+        assertThrows(OahuFormatException::class.java) { preview.run(4, buffer) }
+        preview.run(7, buffer)
+        assertEquals(listOf(true), seen)
+        assertEquals(listOf(1.toByte()), saved.single().arguments)
+        assertEquals(listOf(4, 4, 7), preview.calls.map { it.member })
+    }
+
+    @Test
+    fun faultIsReportedInsideDeliveryAndAClosedPreviewReleasesTheScreen() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        screen.subscribe(8, OahuReader::readBool) { error("should not deliver") }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            preview.publish(8) { it.writeInt(7) }
+        }
+        assertTrue(screen.isClosed)
+        assertEquals(preview.reportedFault, failure.message)
+        assertTrue(failure.message!!.contains("Stream 8"))
+        assertTrue(failure.message!!.contains("bool-invalid"))
+        screen.close()
+        screen.close()
+        assertEquals(0, preview.liveSubscriptions)
+    }
+
+    @Test
+    fun outerTurnStopsFeedbackWithoutOverflowingTheStack() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        var seen = 0
+        screen.subscribe(1, { Unit }) {
+            seen++
+            preview.publish(1) {}
+        }
+        val failure = assertThrows(IllegalStateException::class.java) { preview.publish(1) {} }
+        assertEquals(100, seen)
+        assertEquals(preview.reportedFault, failure.message)
+        assertTrue(failure.message!!.contains("feedback"))
+        screen.close()
+    }
+
+    @Test
+    fun wrongThreadCannotMutateThePreviewAndAnotherScreenCannotAttach() {
+        val preview = OahuPreviewPort()
+        val failure = AtomicReference<Throwable?>()
+        Thread { failure.set(runCatching { preview.setState(0) { it.writeInt(5) } }.exceptionOrNull()) }
+            .also { it.start(); it.join() }
+        assertTrue(failure.get() is IllegalStateException)
+        val screen = OahuConnection(preview)
+        assertThrows(IllegalStateException::class.java) { OahuConnection(preview) }
+        preview.setState(0) { it.writeInt(1) }
+        assertEquals(1, screen.subscribeState(0, OahuReader::readInt).value)
+        assertFalse(screen.isClosed)
+        assertNull(preview.reportedFault)
+    }
+}

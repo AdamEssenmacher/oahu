@@ -18,7 +18,7 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
  * Validate against the working list after each preceding operation. No mutation can reach the
  * previously published snapshot, including when an operation or the row key accessor fails.
  */
-private fun <T : Any> applyBatch(
+internal fun <T : Any> applyBatch(
     previous: List<T>?,
     operations: List<ListOp<T>>,
     keyOf: (T) -> String,

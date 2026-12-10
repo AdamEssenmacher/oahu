@@ -121,6 +121,33 @@ The [keyed-list adapter](../src/android/oahu-runtime/src/main/kotlin/com/adamess
 
 If an operation fails, the port receives the stream number, the zero-based position of the operation, the list size after the preceding operations and the reason. For example, if a one-row list receives an insert at index 1 followed by a remove at index 2, the report names position 1 and size 2. The screen still holds its original row. The connection reports the fault inside the sink call and accepts no more messages.
 
+#### Collecting events in Kotlin
+
+The screen can subscribe to an event stream while constructing its model and expose the result of [`subscribeEvents`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuEvents.kt) as a `Flow<T>`. A UI effect often starts collecting a little later. The first collector receives the newest 64 occurrences that arrived after the screen subscribed, in order. Each later collector starts with the next occurrence. If all collectors leave, events during that gap are dropped so returning to the screen does not repeat an old announcement.
+
+Every active collector has its own buffer for the newest 64 unread occurrences. Equal payloads are separate occurrences. A slow collector can lose its oldest unread events without delaying other collectors or blocking the UI thread. Unsubscribing or closing the screen lets active collectors finish reading their buffers, discards events still waiting for a first collector, and completes future collections immediately. This native buffer is independent of the exporter's optional [hold before its first subscription](contracts.md#holding-events-for-the-first-observer).
+
+#### Previewing a Kotlin screen without .NET
+
+The [preview port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuPreviewPort.kt) plays the exporter for one screen on its UI thread. A preview seeds state and rows, configures member handlers, and constructs the same connection its model will use on a device. The connection keeps this Kotlin port alive until close. No Android SDK, emulator or managed exporter is needed for a JVM test.
+
+For example, the following test setup trims edits before publishing the accepted name back to the model.
+
+```kotlin
+val port = OahuPreviewPort()
+port.setState(0) { it.writeString("Draft") }
+port.onEdit(2, 0, OahuReader::readString, OahuWriter::writeString) { it.trim() }
+OahuConnection(port).use { screen ->
+    val name = screen.subscribeEditable(0, 2, OahuReader::readString, OahuWriter::writeString)
+    name.set("  Revised  ")
+    check(name.value == "Revised")
+}
+```
+
+State and lists replay immediately. A list replay reflects all valid updates, including deltas published while nobody was subscribed. Event streams have no replay at the port. A method handler decodes its arguments and returns an action. The port checks for trailing bytes before running that action. Each call is recorded with a copy of its argument bytes.
+
+The outermost call settles changes before returning. Streams deliver in order of first change, a state delivers its latest value, a list combines operations into a batch, and events keep every occurrence. Changes made by an observer wait until its delivery returns. A preview fault is recorded inside the sink call and raised to the preview driver after the sink returns.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.

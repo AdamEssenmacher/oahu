@@ -1,0 +1,189 @@
+package com.adamessenmacher.oahu.runtime
+
+import com.adamessenmacher.oahu.abi.OahuPort
+import com.adamessenmacher.oahu.abi.OahuSink
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
+
+/** An in-process exporter for a single screen. Configure on the UI thread before connecting. */
+internal class OahuPreviewPort : OahuPort {
+    data class Call(val member: Int, val arguments: List<Byte>)
+
+    // A new identity on every subscribe keeps a pending event from reaching a replacement observer.
+    private class Observer(val stream: Int, val source: PreviewStream)
+
+    private val owner = Thread.currentThread()
+    private val streams = mutableMapOf<Int, PreviewStream>()
+    private val observers = mutableMapOf<Int, Observer>()
+    private val queued = linkedSetOf<Observer>()
+    private val methods = mutableMapOf<Int, (OahuReader) -> () -> Unit>()
+    private val history = mutableListOf<Call>()
+    private val fault = AtomicReference<String?>()
+    private var sink: OahuSink? = null
+    private var closed = false
+    private var inTurn = false
+    private var deliveries = 0
+    private var listOperations = 0L
+
+    val calls: List<Call> get() = history.toList()
+    val liveSubscriptions: Int get() = observers.size
+    val reportedFault: String? get() = fault.get()
+
+    fun setState(stream: Int, write: (OahuWriter) -> Unit) {
+        checkOpen()
+        require(streams.getOrPut(stream) { PreviewState() } is PreviewState) { "Stream $stream is not state." }
+        publish(stream, write)
+    }
+
+    /** Supply both row codecs so later encoded deltas also update the rows used for replay. */
+    fun <T : Any> setList(
+        stream: Int,
+        items: List<T>,
+        keyOf: (T) -> String,
+        readRow: (OahuReader) -> T,
+        writeRow: (OahuWriter, T) -> Unit,
+    ) {
+        checkOpen()
+        require(streams.getOrPut(stream) { PreviewRows(keyOf, readRow, writeRow) } is PreviewRows<*>) {
+            "Stream $stream is not a list."
+        }
+        publish(stream) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
+    }
+
+    /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
+    fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {
+        val bytes = OahuWriter.encode(write)
+        checkOpen()
+        val source = streams.getOrPut(stream) { PreviewEvents() }
+        val observer = observers[stream]
+        val added = source.publish(bytes, observer != null) ?: return@turn
+        listOperations += added
+        if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
+        if (observer != null) queued += observer
+    }
+
+    /** Decode arguments now and return the action to take once the entire message has been checked. */
+    fun onMethod(member: Int, read: (OahuReader) -> () -> Unit) {
+        checkOpen()
+        methods[member] = read
+    }
+
+    /** Accept by default. A handler may normalize the proposal or return the current value to refuse it. */
+    fun <T> onEdit(
+        member: Int,
+        stream: Int,
+        read: (OahuReader) -> T,
+        write: (OahuWriter, T) -> Unit,
+        settle: (T) -> T = { it },
+    ) = onMethod(member) { reader ->
+        val proposal = read(reader)
+        return@onMethod { setState(stream) { write(it, settle(proposal)) } }
+    }
+
+    override fun connect(sink: OahuSink) {
+        checkOpen()
+        check(this.sink == null) { "A preview port belongs to one screen." }
+        this.sink = sink
+    }
+
+    override fun subscribe(stream: Int) = turn {
+        check(sink != null && stream !in observers) { "Stream $stream cannot subscribe." }
+        val source = streams.getOrPut(stream) { PreviewEvents() }
+        val observer = Observer(stream, source)
+        observers[stream] = observer
+        try {
+            source.replay()?.let { deliver(observer, it) }
+        } catch (failure: Throwable) {
+            if (observers[stream] === observer) detach(observer)
+            throw failure
+        }
+    }
+
+    override fun unsubscribe(stream: Int) {
+        checkOwner()
+        observers[stream]?.let(::detach)
+    }
+
+    private fun detach(observer: Observer) {
+        observers.remove(observer.stream)
+        queued.remove(observer)
+        observer.source.discardPending()
+    }
+
+    override fun run(member: Int, argument: ByteBuffer) = turn {
+        check(sink != null) { "Connect the screen before calling a member." }
+        val bytes = ByteArray(argument.remaining())
+        argument.duplicate().get(bytes)
+        history += Call(member, buildList(bytes.size) { bytes.forEach { add(it) } })
+        methods[member]?.let { read ->
+            val reader = OahuReader(ByteBuffer.wrap(bytes))
+            val action = read(reader)
+            reader.expectEnd()
+            action()
+        }
+    }
+
+    // A preview has no managed fatal handler. Record the first fault without unwinding the sink.
+    override fun reportFault(message: String) { fault.compareAndSet(null, message) }
+
+    private fun stop(message: String): Nothing {
+        reportFault(message)
+        throw IllegalStateException(message)
+    }
+
+    private fun deliver(observer: Observer, bytes: ByteArray) {
+        if (observers[observer.stream] !== observer) return
+        if (++deliveries > MAX_PER_TURN) stop("Preview exceeded the delivery limit on stream ${observer.stream}.")
+        sink?.receive(observer.stream, ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+        fault.get()?.let { throw IllegalStateException(it) }
+    }
+
+    private fun turn(action: () -> Unit) {
+        checkOpen()
+        if (inTurn) return action()
+        inTurn = true
+        deliveries = 0
+        listOperations = 0
+        try {
+            try {
+                action()
+            } finally {
+                // An action can change state before throwing. Settle those changes in this turn too.
+                var rounds = 0
+                while (queued.isNotEmpty() && !closed && fault.get() == null) {
+                    if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first().stream}.")
+                    for (observer in queued.toList()) {
+                        if (!queued.remove(observer)) continue
+                        val messages = observer.source.takePending()
+                        for (bytes in messages) deliver(observer, bytes)
+                    }
+                }
+            }
+        } finally {
+            inTurn = false
+        }
+    }
+
+    /** Called by the owning connection, including after a preview fault. */
+    fun disconnect() {
+        checkOwner()
+        closed = true
+        sink = null
+        queued.clear()
+        observers.clear()
+        streams.clear()
+        methods.clear()
+    }
+
+    private fun checkOwner() = check(Thread.currentThread() === owner) { "Use the preview port on its UI thread." }
+
+    private fun checkOpen() {
+        checkOwner()
+        check(!closed) { "The preview screen is closed." }
+        fault.get()?.let { throw IllegalStateException(it) }
+    }
+
+    private companion object {
+        const val MAX_PER_TURN = 1_000_000
+    }
+}
