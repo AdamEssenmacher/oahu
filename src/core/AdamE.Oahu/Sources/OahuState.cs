@@ -118,8 +118,9 @@ public static class OahuState
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The derived state would be more than 256 deep, its value or an input's is a struct larger than 4 KiB,
-    /// or an adapter has a missing or cyclic backing state.
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
     {
@@ -143,8 +144,9 @@ public static class OahuState
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The derived state would be more than 256 deep, its value or an input's is a struct larger than 4 KiB,
-    /// or an adapter has a missing or cyclic backing state.
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
@@ -176,8 +178,9 @@ public static class OahuState
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The derived state would be more than 256 deep, its value or an input's is a struct larger than 4 KiB,
-    /// or an adapter has a missing or cyclic backing state.
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
@@ -215,8 +218,9 @@ public static class OahuState
     /// <returns>The derived state.</returns>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The derived state would be more than 256 deep, its value or an input's is a struct larger than 4 KiB,
-    /// or an adapter has a missing or cyclic backing state.
+    /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
         IOahuState<T1> first,
