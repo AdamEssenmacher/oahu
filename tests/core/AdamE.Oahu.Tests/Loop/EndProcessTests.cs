@@ -163,6 +163,16 @@ public sealed class EndProcessTests
             "System.InvalidOperationException as it handled it.");
     }
 
+    [Theory]
+    [MemberData(nameof(Runtimes))]
+    public void A_widened_forwarding_adapter_caches_the_derived_value_until_the_source_changes(string runtime)
+    {
+        var (exitCode, output, error) = RunProbe(runtime, "a widened forwarding adapter");
+
+        Assert.True(exitCode == 0, error);
+        Assert.Equal(["draft draft 1", "published published 2"], output);
+    }
+
     // How the end of the app names a fault that is not Oahu's own: by its type alone.
     private static string Named(string type) => "An Oahu fault ended the app: " + type + ".";
 

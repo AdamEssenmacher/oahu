@@ -124,10 +124,12 @@ internal static class PartsRead
     /// saved, read as many, and is not reported. A union's cases are not compared: a case another part declares or adds
     /// to breaks the rule on a union's cases, which reads every part, and then the contract has no model to compare.
     /// </summary>
-    internal static string? Unseen(NamedTypeModel read, NamedTypeModel now, bool ownGrown, bool rowThroughGrown)
+    internal static string? Unseen(NamedTypeModel read, NamedTypeModel now, bool ownGrown, bool rowThroughGrown,
+        IEnumerable<string>? reportedFields = null)
     {
         var row = now.IsKeyed && !read.IsKeyed && (ownGrown || rowThroughGrown) ? "IOahuKeyed, which makes it a row" : null;
-        var fields = ownGrown ? now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name).ToList() : [];
+        var fields = ownGrown ? now.Fields.Where(field => !read.Fields.Contains(field)).Select(field => field.Name)
+            .Except(reportedFields ?? [], StringComparer.Ordinal).ToList() : [];
         var named = fields.Count == 0 ? null : $"its {(fields.Count == 1 ? "field" : "fields")} {List(fields)}";
         return (row, named) switch
         {

@@ -337,7 +337,7 @@ public sealed class OneProblemPerCauseTests
             None, ["OAHU023 More"], ["OAHU023 Shape"]),
     ];
 
-    // Three causes the review filed under the rule.
+    // Four causes the review filed under the rule.
     private static readonly Row[] Filed =
     [
         new("a misspelled token beside a value",
@@ -346,6 +346,9 @@ public sealed class OneProblemPerCauseTests
         new("a token with no name",
             "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(System.Threading.CancellationToken); }", null,
             ["CS1001"], None, null),
+        new("a token with no name beside a second token",
+            "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(System.Threading.CancellationToken, System.Threading.CancellationToken second); }", null,
+            ["CS1001"], ["OAHU014 Save"], null),
         new("a generic record that two streams use",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<Box<int>> First { get; }\n    IOahuState<Box<string>> Second { get; }\n}",
             "public sealed record Box<T>(T Item);",

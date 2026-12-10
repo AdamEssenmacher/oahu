@@ -39,6 +39,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step whose output is each contract's model: equal models run nothing after it.</summary>
     internal const string ContractsStep = "Contracts";
 
+    /// <summary>The sorted fingerprints of the unmarked input paths.</summary>
+    internal const string InputFileHashesStep = "InputFileHashes";
+
     // The attribute that makes an interface a contract, as metadata names it.
     private const string Attribute = "AdamE.Oahu.OahuContractAttribute";
 
@@ -90,9 +93,47 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (names, _) => Clashing(names))
             .WithTrackingName(ClashingStep);
 
+        // A global alias already visible to this run cannot be an unseen alias, even if the editor later changes
+        // a field to use it before running generators again. Alias names are identifiers, so spaces separate them.
+        var globalAliases = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is UsingDirectiveSyntax { GlobalKeyword.RawKind: not 0, Alias: not null },
+                static (syntax, _) => ((UsingDirectiveSyntax)syntax.Node).Alias!.Name.Identifier.ValueText)
+            .Collect()
+            .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
+
+        // Text edits replace trees but usually preserve their paths. Keep the paths as a value so a change
+        // to source text alone can reuse the fingerprints of the last input list.
+        var inputPaths = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, cancellation) =>
+            {
+                var paths = ImmutableArray.CreateBuilder<string>();
+                foreach (var tree in pair.Left.SyntaxTrees)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                        paths.Add(FieldCodecs.InputPath(pair.Left, tree));
+                }
+                return new EquatableArray<string>(paths.ToImmutable());
+            });
+        var inputFiles = inputPaths.Select(static (paths, cancellation) =>
+        {
+            var files = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var path in paths)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                files.Add(FieldCodecs.FileId(path));
+            }
+            return string.Join(" ", files);
+        }).WithTrackingName(InputFileHashesStep);
+
+        ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
+
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
+            .Combine(globalAliases.Combine(inputFiles))
+            .Select(static (pair, _) => FieldCodecs.HasFields(pair.Left)
+                ? pair.Left with { GlobalAliases = pair.Right.Left, InputFiles = pair.Right.Right } : pair.Left)
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.

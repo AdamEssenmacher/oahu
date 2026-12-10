@@ -24,14 +24,16 @@ public sealed partial class ContractModelTests
         public readonly record struct Leaf;
         """;
 
-    [Fact]
-    public async Task An_over_budget_record_is_diagnosed_before_the_generator_writes_an_exporter()
+    [Theory]
+    [InlineData("Query", "Query")] // Each Query requires 257 constructions.
+    [InlineData("Group", "Outer")] // Each Group requires 256, so Outer requires 513.
+    public async Task An_over_budget_record_is_diagnosed_before_the_generator_writes_an_exporter(string fieldType, string reportedType)
     {
-        const string source = "using AdamE.Oahu;\n[OahuContract] public interface IScreen { void Take(Outer value); }\n" +
-            "public sealed record Outer(Query Left, Query Right);\n" + OverBudgetRecords;
+        var source = "using AdamE.Oahu;\n[OahuContract] public interface IScreen { void Take(Outer value); }\n" +
+            $"public sealed record Outer({fieldType} Left, {fieldType} Right);\n" + OverBudgetRecords;
         var diagnostic = Assert.Single(await ValueDeclarationTests.Diagnostics(source));
         Assert.Equal("OAHU048", diagnostic.Id);
-        Assert.Equal("Query", diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+        Assert.Equal(reportedType, diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
 
         var run = Generated.Run(source);
         Assert.Empty(run.Files);
@@ -87,7 +89,7 @@ public sealed partial class ContractModelTests
 
         // Base is source alone, so none of its types is of an assembly referenced by an alias: the model is given one,
         // as such a reference gives it.
-        model = model with { ExternAliases = ImmutableArray.Create("Models") };
+        model = model with { ExternAliases = ImmutableArray.Create("Models"), GlobalAliases = "Double", InputFiles = "1234" };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
         Assert.All(MarkedFacts(), fact => Assert.NotEqual(model, Rewrite(model, fact, Emptied)));
@@ -536,6 +538,7 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
+        [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
 

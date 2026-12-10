@@ -160,6 +160,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnseenContractRule = new(
+        ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -210,6 +213,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
+        UnseenContractRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -264,10 +268,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        var fieldCodecs = new FieldCodecs(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
 
+        var discovered = contracts.Length == 0 ? null : ContractDiscovery.Read(compilation, options, cancellationToken);
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
@@ -277,8 +283,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
                     Add(contract, problem);
+            }
+
+            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            {
+                Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
+                    $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
+                    $"{NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name))}. Declare the interface and its [OahuContract] attribute or alias in " +
+                    "project source or in the other generator's post-initialization output.", [contract]));
             }
         }
 
@@ -293,7 +307,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule == ContractRules.UnseenParts
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract
                 ? PlaceUnseenParts(contract, problem, options)
                 : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
@@ -338,16 +352,23 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
-        if (!model.Types.Any(PartsRead.Read))
+        if (model.Types.IsEmpty)
             yield break;
 
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
             type.GetAttributes().Any(GeneratedByOahu));
-        if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
+        if (exporter is null)
+            yield break;
+
+        var fieldErrors = fieldCodecs.Changed(exporter, contract, model, types, values, cancellationToken).ToArray();
+        foreach (var problem in fieldErrors)
+            yield return problem;
+
+        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
             PartsRead.Read(text) is not { } read)
         {
             yield break;
@@ -355,6 +376,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        var reportedFields = fieldErrors.ToLookup(problem => problem.Symbol.ContainingType, problem => problem.Symbol.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -381,7 +403,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
