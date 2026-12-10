@@ -3,11 +3,15 @@ using AdamE.Oahu.Hosting;
 namespace AdamE.Oahu.Generated.Tests;
 
 /// <summary>A sink that keeps every message it receives, as a native screen's would read them.</summary>
-internal sealed class RecordingSink : IOahuSink
+internal sealed class RecordingSink(Action<int>? onReceive = null) : IOahuSink
 {
     public List<(int Stream, byte[] Bytes)> Messages { get; } = [];
 
-    public void Receive(int stream, ReadOnlySpan<byte> message) => Messages.Add((stream, message.ToArray()));
+    public void Receive(int stream, ReadOnlySpan<byte> message)
+    {
+        Messages.Add((stream, message.ToArray()));
+        onReceive?.Invoke(stream);
+    }
 
     /// <summary>The messages of one stream, in the order they came.</summary>
     public List<byte[]> Of(int stream) =>

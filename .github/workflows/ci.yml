@@ -18,6 +18,19 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  kotlin:
+    name: Build and test the Kotlin runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and run the wire conformance tests on the JVM
+        working-directory: src/android
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
+
   build:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -61,6 +74,19 @@ jobs:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
 
+      - name: Test core edits with production defaults
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        env:
+          OAHU_TEST_PRODUCTION_DEFAULTS: '1'
+        run: |
+          tests=tests/core/AdamE.Oahu.Tests/bin/Release/net11.0
+          defaults="$RUNNER_TEMP/oahu-default-edits"
+          config=AdamE.Oahu.Tests.runtimeconfig.json
+          cp -R "$tests" "$defaults"
+          jq -e '.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"] == true' "$tests/$config"
+          jq 'del(.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"])' "$tests/$config" > "$defaults/$config"
+          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-trait EditSettlement=BothModes
+
       # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
       # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
       # compilation off every method is compiled that second way from its first call. It runs whenever the build it
@@ -82,6 +108,11 @@ jobs:
       - name: Test the core with the Debug build
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
+
+      # Keep Swift in the required macOS check and run it even if a .NET step failed.
+      - name: Test Swift runtime
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
 
   format-and-pack:
     name: Format and pack
@@ -130,6 +161,8 @@ jobs:
                   missing_ids.discard(package_id)
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
+                  if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
+                      errors.append(f"No contract analyzer source metadata in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 

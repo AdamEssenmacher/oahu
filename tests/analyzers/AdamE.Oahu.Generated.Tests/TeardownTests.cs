@@ -62,6 +62,118 @@ public sealed class TeardownTests
 
     private static readonly int[] s_streams = [Title, Body, Draft, Lines, Notices, Summary, Extras];
 
+    [Fact]
+    public void A_generated_exporter_delivers_an_edit_without_reading_the_editable_back_by_default()
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        exporter.Connect(screen.Sink);
+        exporter.Subscribe(Body);
+        exporter.Subscribe(Draft);
+        var reads = screen.ViewModel.DraftSource.Reads;
+
+        exporter.Run(EditBody, Bytes("queued"));
+        Assert.Equal([Bytes("no body"), Bytes("queued")], screen.Sink.Of(Body));
+
+        exporter.Run(EditDraft, Bytes("edited"));
+
+        Assert.Equal([Bytes("no draft"), Bytes("edited")], screen.Sink.Of(Draft));
+        Assert.Equal(reads, screen.ViewModel.DraftSource.Reads);
+        loop.RunPosted();
+        exporter.Dispose();
+        loop.Finish();
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(0, false)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public void Pending_edits_check_identity_against_the_final_subscription_with_verification_off(
+        int laterEdits, bool keepSubscription)
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        var first = screen.ViewModel.DraftSource;
+        var second = new CustomEditable();
+        first.DuringEdit = () =>
+        {
+            screen.ViewModel.Draft = second;
+            exporter.Subscribe(Draft);
+        };
+
+        exporter.Connect(new RecordingSink(stream =>
+        {
+            if (stream != Title)
+                return;
+            exporter.Run(EditDraft, Bytes("first"));
+            for (var i = 0; i < laterEdits; i++)
+                exporter.Run(EditDraft, Bytes("second"));
+            if (!keepSubscription)
+                exporter.Unsubscribe(Draft);
+        }));
+
+        exporter.Subscribe(Title);
+        var thrown = Record.Exception(loop.Finish);
+
+        Assert.Equal("first", first.Current.Text);
+        Assert.Equal(laterEdits == 0 ? "no draft" : "second", second.Current.Text);
+        if (!keepSubscription)
+        {
+            Assert.Null(thrown);
+            return;
+        }
+
+        var fault = Assert.IsType<OahuFaultException>(thrown);
+        if (laterEdits == 0)
+            Assert.Contains("The edit of stream 2 was given a different object", fault.Message);
+        else
+            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Resubscribing_between_edits_in_one_delivery_requires_the_same_editable(bool replaceEditable)
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        var first = new EditableSource<TeardownPage>(new TeardownPage("original"));
+        var second = replaceEditable ? new EditableSource<TeardownPage>(new TeardownPage("replacement")) : first;
+        screen.ViewModel.Draft = first;
+        exporter.Connect(new RecordingSink(stream =>
+        {
+            if (stream != Title)
+                return;
+
+            exporter.Run(EditDraft, Bytes("first edit"));
+            exporter.Unsubscribe(Draft);
+            screen.ViewModel.Draft = second;
+            exporter.Subscribe(Draft);
+            exporter.Run(EditDraft, Bytes("second edit"));
+        }));
+        exporter.Subscribe(Draft);
+
+        exporter.Subscribe(Title);
+        var thrown = Record.Exception(loop.RunPosted);
+        loop.Finish();
+
+        Assert.Equal("second edit", second.Current.Text);
+        if (replaceEditable)
+        {
+            Assert.Equal("first edit", first.Current.Text);
+            var fault = Assert.IsType<OahuFaultException>(thrown);
+            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
+        }
+        else
+        {
+            Assert.Null(thrown);
+        }
+    }
+
     [Theory]
     [InlineData("the screen is disposed, and nothing is kept")]
     [InlineData("the screen is disposed, and its exporter is kept")]
@@ -379,7 +491,11 @@ public sealed class TeardownTests
 
     private sealed class ViewModel : ITeardownViewModel
     {
-        public ViewModel() => Summary = OahuState.Derive(TitleSource, static title => new TeardownPage(title.Text + ", in short"));
+        public ViewModel()
+        {
+            Draft = DraftSource;
+            Summary = OahuState.Derive(TitleSource, static title => new TeardownPage(title.Text + ", in short"));
+        }
 
         public StateSource<TeardownPage> TitleSource { get; } = new(new TeardownPage("no title"));
 
@@ -403,7 +519,7 @@ public sealed class TeardownTests
 
         public IOahuEditable<TeardownPage> Body => BodySource;
 
-        public IOahuEditable<TeardownPage> Draft => DraftSource;
+        public IOahuEditable<TeardownPage> Draft { get; set; }
 
         public IOahuKeyedList<TeardownLine> Lines => LinesSource;
 
@@ -434,11 +550,20 @@ public sealed class TeardownTests
         /// <summary>Each observer it was given, for as long as something else holds it.</summary>
         public List<WeakReference> Seen { get; } = [];
 
-        public TeardownPage Current { get; private set; } = new("no draft");
+        public Action? DuringEdit { get; set; }
+
+        public int Reads { get; private set; }
+
+        public TeardownPage Current
+        {
+            get { Reads++; return field; }
+            private set;
+        } = new("no draft");
 
         public void Edit(TeardownPage value)
         {
             Current = value;
+            DuringEdit?.Invoke();
             foreach (var observer in _observers.ToArray())
                 observer.OnNext(value);
         }

@@ -241,7 +241,7 @@ public sealed class EventSourceTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_occurrence()
+    public void A_throwing_observer_stops_delivery_to_the_remaining_observers()
     {
         using var host = new LoopHarness();
         var source = new EventSource<int>();
@@ -253,13 +253,13 @@ public sealed class EventSourceTests
         var escaped = Record.Exception(host.Dispatcher.RunNext);
 
         Assert.Null(escaped);
-        Assert.Equal(["first:1", "second:1"], _log);
+        Assert.Equal(["first:1"], _log);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.True(host.Loop.IsFaulted);
     }
 
     [Fact]
-    public void A_fault_from_an_observer_followed_by_a_nested_run_loop_unwinds_nothing_and_the_others_receive_the_occurrence()
+    public void A_throwing_observer_stops_before_an_observer_that_would_pump_the_dispatcher()
     {
         using var host = new LoopHarness();
         var source = new EventSource<int>();
@@ -272,7 +272,7 @@ public sealed class EventSourceTests
         host.Dispatcher.RunNext();
 
         Assert.Same(fault, host.Sink.TakeEnd());
-        Assert.Equal(["throws:1", "modal:1", "after:1"], _log);
+        Assert.Equal(["throws:1"], _log);
         Assert.False(host.Loop.IsTurnRunning);
     }
 

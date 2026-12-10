@@ -635,15 +635,14 @@ public sealed class DerivedStateTests
         var subscription = derived.Subscribe(new RecordingObserver<int>());
         Assert.Equal(1, input.Observers);
 
-        OtherThread.Run(host.Dispose);
+        host.Dispose();
         if (bindBeforeReplacement)
             new StateSource<int>(0).Set(1);
 
         using var next = new LoopHarness();
 
-        // The old loop's dispatcher has only the drop the worker's Dispose posted.
         Assert.Equal(0, next.Dispatcher.PostedCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal(1, input.Observers);
         Assert.Empty(releaseThreads);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
@@ -654,10 +653,6 @@ public sealed class DerivedStateTests
         Assert.Equal([Environment.CurrentManagedThreadId], releaseThreads);
         Assert.Equal(0, input.Observers);
         Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
-
-        // The old loop's drop, run once a replacement loop has the thread, leaves the replacement alone.
-        host.Dispatcher.RunNext();
-        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
         Assert.Equal(0, next.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(next.Sink.Faults);
@@ -667,14 +662,14 @@ public sealed class DerivedStateTests
     public enum LoopEnding
     {
         OwnerDisposes,
-        WorkerDisposes,
+        WorkerStops,
         DispatcherRefuses,
         Faults,
     }
 
     [Theory]
     [InlineData(LoopEnding.OwnerDisposes)]
-    [InlineData(LoopEnding.WorkerDisposes)]
+    [InlineData(LoopEnding.WorkerStops)]
     [InlineData(LoopEnding.DispatcherRefuses)]
     [InlineData(LoopEnding.Faults)]
     public void A_loop_that_ends_releases_no_watch_and_the_last_observer_leaving_still_does(LoopEnding end)
@@ -694,8 +689,8 @@ public sealed class DerivedStateTests
             case LoopEnding.OwnerDisposes:
                 host.Dispose();
                 break;
-            case LoopEnding.WorkerDisposes:
-                OtherThread.Run(host.Dispose);
+            case LoopEnding.WorkerStops:
+                host.StopOnAWorker();
                 break;
             case LoopEnding.DispatcherRefuses:
                 host.Dispatcher.Mode = PostMode.Refuses;
@@ -818,7 +813,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_faulting_turn_finishes_its_queued_derived_delivery_over_a_custom_input()
+    public void A_fault_drops_queued_derived_delivery_and_leaves_its_subscription_owned()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
@@ -836,8 +831,8 @@ public sealed class DerivedStateTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal([2, 4], observer.Values);
-        Assert.Equal(1, observersDuringDelivery);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(0, observersDuringDelivery);
         Assert.Equal(1, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
@@ -902,14 +897,13 @@ public sealed class DerivedStateTests
         var doubled = OahuState.Derive(input, value => value * 2);
         var observer = new RecordingObserver<int>();
         using var subscription = doubled.Subscribe(observer);
-        OtherThread.Run(host.Dispose);
+        host.Dispose();
         Assert.Equal(1, input.Observers);
 
         OtherThread.Run(() => input.SetAndDeliver(2));
 
-        // Only the drop the worker's Dispose posted.
         Assert.Empty(host.Sink.Faults);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Equal([2], observer.Values);
         Assert.Equal(4, doubled.Current);
         Assert.Equal(1, input.Observers);
@@ -922,7 +916,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_bound_source_change_inside_custom_delivery_after_worker_disposal_drops_the_queued_work()
+    public void A_bound_source_change_inside_custom_delivery_after_a_worker_stopped_the_loop_drops_the_queued_work()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
@@ -939,7 +933,7 @@ public sealed class DerivedStateTests
         using var derivedSubscription = derived.Subscribe(new RecordingObserver<int>());
 
         source.Set(1);
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
         input.SetAndDeliver(2, snapshot: false);
@@ -948,8 +942,8 @@ public sealed class DerivedStateTests
         Assert.Equal([0], observer.Values);
         Assert.Equal(2, input.Observers);
 
-        // The turn the change posted, and the drop the worker's Dispose posted.
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        // The turn the change posted.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         host.Dispatcher.RunPosted();
         Assert.Equal(2, input.Observers);
         Assert.Equal([0], observer.Values);
@@ -957,7 +951,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_custom_input_delivery_drops_queued_work_after_disposal_on_another_thread()
+    public void A_custom_input_delivery_drops_queued_work_after_the_loop_is_stopped_on_another_thread()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
@@ -966,17 +960,17 @@ public sealed class DerivedStateTests
         using var subscription = doubled.Subscribe(observer);
 
         input.SetAndDeliver(2);
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
-        // The turn the change posted, and the drop the worker's Dispose posted.
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        // The turn the change posted.
+        Assert.Equal(1, host.Dispatcher.PostedCount);
 
         input.SetAndDeliver(3, snapshot: false);
 
         Assert.Equal(1, input.Observers);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Equal(2, host.Dispatcher.PostedCount);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
         Assert.Equal([2], observer.Values);
         Assert.Equal(6, doubled.Current);
@@ -1287,7 +1281,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_value()
+    public void A_throwing_observer_stops_delivery_to_the_remaining_observers()
     {
         using var host = new LoopHarness();
         var count = new StateSource<int>(1);
@@ -1305,7 +1299,7 @@ public sealed class DerivedStateTests
         host.Dispatcher.RunNext();
 
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Equal([2, 4], observer.Values);
+        Assert.Equal([2], observer.Values);
     }
 
     [Fact]
@@ -1353,7 +1347,29 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_derived_delivery_already_queued_runs_after_an_earlier_entry_faults()
+    public void A_worker_fault_during_the_derived_read_skips_the_observers_comparison()
+    {
+        using var host = new LoopHarness();
+        var source = new HandWrittenState<int>(0);
+        var fault = new InvalidOperationException("Worker fault");
+        var graph = OahuState.Derive(source, value =>
+        {
+            if (value == 1)
+                OtherThread.Run(() => host.Loop.RaiseFault(fault));
+            return new Touchy(value, Throws: true);
+        });
+        var observer = new RecordingObserver<Touchy>();
+        using var subscription = graph.Subscribe(observer);
+
+        source.SetAndDeliver(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, Assert.Single(observer.Values).Number);
+    }
+
+    [Fact]
+    public void A_queued_derived_delivery_is_dropped_after_an_earlier_entry_faults()
     {
         using var host = new LoopHarness();
         var count = new StateSource<int>(1);
@@ -1373,8 +1389,8 @@ public sealed class DerivedStateTests
 
         Assert.True(host.Loop.IsFaulted);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Equal([2, 4], observer.Values);
-        Assert.True(wasFaultedDuringDelivery);
+        Assert.Equal([2], observer.Values);
+        Assert.False(wasFaultedDuringDelivery);
     }
 
     [Theory]
@@ -1722,70 +1738,6 @@ public sealed class DerivedStateTests
         OtherThread.Run(() => count.Set(4));
 
         Assert.Equal(8, doubled.Current);
-    }
-
-    // Best-effort stress coverage. StateSourcePublicationTests checks how StateSource publishes and reads its version.
-    [Fact]
-    public void A_first_read_racing_an_unbound_set_does_not_keep_a_stale_value_after_the_set()
-    {
-        const int Iterations = 3_000;
-        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        using var race = new Barrier(2);
-        StateSource<int>? count = null;
-        Exception? setterFailure = null;
-        var setter = new Thread(() =>
-        {
-            try
-            {
-                for (var i = 0; i < Iterations; i++)
-                {
-                    race.SignalAndWait(stop.Token);
-                    try
-                    {
-                        count!.Set(4);
-                    }
-                    catch (Exception exception)
-                    {
-                        setterFailure = exception;
-                    }
-
-                    race.SignalAndWait(stop.Token);
-                    if (setterFailure is not null)
-                        return;
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                // Cancellation lets the setter exit if the reader fails before it reaches the barrier.
-            }
-        })
-        {
-            IsBackground = true,
-        };
-        setter.Start();
-
-        try
-        {
-            for (var i = 0; i < Iterations; i++)
-            {
-                count = new StateSource<int>(1);
-                var doubled = OahuState.Derive(count, value => value * 2);
-
-                race.SignalAndWait(stop.Token);
-                _ = doubled.Current;
-                race.SignalAndWait(stop.Token);
-
-                if (setterFailure is not null)
-                    ExceptionDispatchInfo.Throw(setterFailure);
-
-                Assert.Equal(8, doubled.Current);
-            }
-        }
-        finally
-        {
-            stop.Cancel();
-            setter.Join();
-        }
     }
 
     [Fact]
@@ -2464,9 +2416,9 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_release_goes_on_after_a_worker_disposes_the_loop_and_leaves_other_watches_alone()
+    public void A_release_goes_on_after_a_worker_stops_the_loop_and_leaves_other_watches_alone()
     {
-        // The first input ends the loop from another thread during disposal. Releasing the second still detaches
+        // The first input stops the loop from another thread during disposal. Releasing the second still detaches
         // its own watch, and the watches of a state that still has an observer are left alone.
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
@@ -2478,7 +2430,7 @@ public sealed class DerivedStateTests
         using var subscription = outer.Subscribe(new RecordingObserver<int>());
         using var kept = elsewhere.Subscribe(new RecordingObserver<int>());
 
-        ending.Disposing = () => OtherThread.Run(host.Dispose);
+        ending.Disposing = host.StopOnAWorker;
         subscription.Dispose();
 
         Assert.Equal(0, source.WatcherCount);
@@ -2653,290 +2605,186 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void Reads_on_another_thread_never_change_what_the_writing_thread_reads()
+    public void A_failing_outer_read_keeps_the_result_stored_by_a_nested_read()
     {
-        var source = new StateSource<int>(0);
-        var boxed = OahuState.Derive(source, value => new Boxed(value));
-        var doubled = OahuState.Derive(source, value => value * 2);
-        var both = OahuState.Derive(boxed, doubled, (box, twice) => (Box: box, Twice: twice));
-        var above = OahuState.Derive(both, pair => pair.Box.Number + pair.Twice);
-
-        // The other thread only reads, which is not checked and may give it stale values. It ignores what it reads.
-        var stop = false;
-        Exception? readerFailure = null;
-        var reader = new Thread(() =>
+        using var host = new LoopHarness();
+        var input = new StateSource<int>(0);
+        var computations = 0;
+        Action? computing = null;
+        var graph = OahuState.Derive(input, value =>
         {
-            try
-            {
-                while (!Volatile.Read(ref stop))
-                {
-                    GC.KeepAlive(above.Current);
-                    GC.KeepAlive(both.Current);
-                    GC.KeepAlive(boxed.Current);
-                }
-            }
-            catch (Exception exception)
-            {
-                readerFailure = exception;
-            }
+            computations++;
+            computing?.Invoke();
+            return value;
         });
-        reader.Start();
-        try
-        {
-            // This thread sets and reads, as the loop's thread does. Each read must give the value just set.
-            for (var value = 1; value <= 200_000; value++)
-            {
-                source.Set(value);
-                var (box, twice) = both.Current;
-                if (box is null || box.Number != value || twice != value * 2 || above.Current != value * 3)
-                    Assert.Fail($"After a set of {value}: box {box?.Number.ToString() ?? "null"}, twice {twice}.");
-            }
-        }
-        finally
-        {
-            Volatile.Write(ref stop, true);
-            reader.Join();
-        }
+        Assert.Equal(0, graph.Current);
 
-        Assert.Null(readerFailure);
+        var failure = new InvalidOperationException("Outer computation failed.");
+        input.Set(1);
+        computing = () =>
+        {
+            computing = null;
+            input.Set(2);
+            Assert.Equal(2, graph.Current);
+            throw failure;
+        };
+
+        Assert.Same(failure, Assert.Throws<InvalidOperationException>(() => graph.Current));
+        Assert.Equal(2, graph.Current);
+        Assert.Equal(3, computations);
     }
 
     [Fact]
-    public void A_read_on_another_thread_that_waits_in_a_values_Equals_cannot_deadlock_with_a_read_under_that_lock()
+    public void Neither_owner_can_read_a_graph_over_inputs_bound_on_different_threads()
     {
-        var token = TestContext.Current.CancellationToken;
-        var source = new StateSource<int>(1);
-        var guarded = OahuState.Derive(source, value => new Guarded(value / 10));
-        Assert.Equal(0, guarded.Current.Number);
-        source.Set(2);
+        using var first = new LoopHarness();
+        var left = new StateSource<int>(1);
+        var right = new StateSource<int>(2);
+        using var leftSubscription = left.Subscribe(new RecordingObserver<int>());
+        var graph = OahuState.Derive(left, right, (a, b) => a + b);
+        Assert.Equal(3, graph.Current);
 
-        using var holding = new ManualResetEventSlim();
-        Guarded.Waiting.Reset();
-        var read = -1;
+        OtherThread.Run(() =>
+        {
+            using var second = new LoopHarness();
+            using var rightSubscription = right.Subscribe(new RecordingObserver<int>());
+            Assert.Throws<InvalidOperationException>(() => graph.Current);
+            Assert.Empty(second.Sink.Faults);
+        });
 
-        // One thread holds the lock the value's Equals takes, as code that guards the value would, and reads Current
-        // once the other thread is waiting for that lock inside Equals.
-        var holder = new Thread(() =>
-        {
-            lock (Guarded.Gate)
-            {
-                holding.Set();
-                Guarded.Waiting.Wait(token);
-                read = guarded.Current.Number;
-            }
-        })
-        {
-            IsBackground = true,
-        };
-
-        // The other thread reads after the change: the new value is compared with the kept one.
-        var reader = new Thread(() =>
-        {
-            holding.Wait(token);
-            GC.KeepAlive(guarded.Current);
-        })
-        {
-            IsBackground = true,
-        };
-        holder.Start();
-        reader.Start();
-
-        // If the reader held the state's lock while it waited in Equals, the holder would wait for the reader and the
-        // reader for the holder.
-        Assert.True(holder.Join(TimeSpan.FromSeconds(30)), "The two reads deadlocked.");
-        Assert.True(reader.Join(TimeSpan.FromSeconds(30)), "The reader never finished.");
-        Assert.Equal(0, read);
-        Assert.Equal(0, guarded.Current.Number);
+        Assert.Throws<InvalidOperationException>(() => graph.Current);
+        Assert.Empty(first.Sink.Faults);
     }
 
     [Fact]
-    public void A_slow_computation_does_not_replace_a_value_stored_after_it_started()
+    public void First_replay_keeps_the_newer_value_when_equality_reenters_the_graph()
     {
-        var token = TestContext.Current.CancellationToken;
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
-        using var paused = new ManualResetEventSlim();
-        using var resume = new ManualResetEventSlim();
-        Thread? slow = null;
-        var calls = 0;
-
-        // The value for 1 cannot be compared with any other, so that a comparison with it would show.
-        var touchy = OahuState.Derive(source, value =>
-        {
-            Interlocked.Increment(ref calls);
-            if (ReferenceEquals(Thread.CurrentThread, slow))
-            {
-                paused.Set();
-                resume.Wait(token);
-            }
-
-            return new Touchy(value, Throws: value == 1);
-        });
-        var observer = new RecordingObserver<Touchy>();
-        using var subscription = touchy.Subscribe(observer);
-
-        // The slow thread starts to compute for a source of 1.
+        Action? duringComparison = null;
+        var graph = OahuState.Derive(source, value => new StateSourceTests.Compared(value, () => duringComparison?.Invoke()));
+        Assert.Equal(0, graph.Current.Value);
         source.Set(1);
-        Touchy? slowRead = null;
-        Exception? slowFailure = null;
-        slow = new Thread(() => slowFailure = Record.Exception(() => slowRead = touchy.Current))
+        duringComparison = () =>
         {
-            IsBackground = true,
+            duringComparison = null;
+            source.Set(2);
+            Assert.Equal(2, graph.Current.Value);
         };
-        slow.Start();
-        paused.Wait(token);
 
-        // Meanwhile the loop's thread sets the source to 2 and reads, which stores the value for 2.
-        source.Set(2);
-        Assert.Equal(2, touchy.Current.Number);
-        var callsBefore = Volatile.Read(ref calls);
+        var observer = new RecordingObserver<StateSourceTests.Compared>();
+        using var subscription = graph.Subscribe(observer);
+        host.Loop.Drain();
 
-        // The slow thread's result, for 1, is discarded. It reads again and is given the kept value, for 2.
-        resume.Set();
-        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
-        Assert.Null(slowFailure);
-        Assert.Equal(2, slowRead!.Number);
-
-        // The delivery gives the kept value: nothing is computed again, and nothing is compared with the result for 1.
-        host.Dispatcher.RunPosted();
-        Assert.Equal(callsBefore, Volatile.Read(ref calls));
-        Assert.Empty(host.Sink.Faults);
-        Assert.Equal([0, 2], observer.Values.Select(static value => value.Number));
-        Assert.Equal(2, touchy.Current.Number);
+        Assert.Equal([2], observer.Values.Select(value => value.Value));
+        Assert.Equal(2, graph.Current.Value);
     }
 
-    [Fact]
-    public void A_result_is_not_stored_if_another_was_stored_while_it_was_being_compared()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_original_reader_rechecks_ownership_after_an_unobserved_input_binds(bool bindBySet)
     {
-        var token = TestContext.Current.CancellationToken;
-        var source = new StateSource<int>(0);
-        using var paused = new ManualResetEventSlim();
-        using var resume = new ManualResetEventSlim();
-        Thread? slow = null;
-        var calls = 0;
-
-        // A value whose Equals pauses on the slow thread: the last moment before a result is stored.
-        var slowToCompare = OahuState.Derive(source, value =>
-        {
-            Interlocked.Increment(ref calls);
-            return new Paused(value, () =>
-            {
-                if (ReferenceEquals(Thread.CurrentThread, slow))
-                {
-                    paused.Set();
-                    resume.Wait(token);
-                }
-            });
-        });
-        Assert.Equal(0, slowToCompare.Current.Number);
-
-        // The slow thread computes for a source of 1 and stops in the comparison with the kept value.
-        source.Set(1);
-        Paused? slowRead = null;
-        slow = new Thread(() => slowRead = slowToCompare.Current)
-        {
-            IsBackground = true,
-        };
-        slow.Start();
-        paused.Wait(token);
-
-        // Meanwhile this thread stores the value for 2.
-        source.Set(2);
-        Assert.Equal(2, slowToCompare.Current.Number);
-        var callsBefore = Volatile.Read(ref calls);
-
-        // The slow thread's result is not stored over it. It reads again and is given the kept value.
-        resume.Set();
-        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
-        Assert.Equal(2, slowRead!.Number);
-        Assert.Equal(2, slowToCompare.Current.Number);
-        Assert.Equal(callsBefore, Volatile.Read(ref calls));
-    }
-
-    /// <summary>A value whose Equals runs what the test gives it first.</summary>
-    private sealed class Paused(int number, Action comparing) : IEquatable<Paused>
-    {
-        public int Number { get; } = number;
-
-        public bool Equals(Paused? other)
-        {
-            comparing();
-            return other is not null && Number == other.Number;
-        }
-
-        public override bool Equals(object? obj) => Equals(obj as Paused);
-
-        public override int GetHashCode() => Number;
-    }
-
-    [Fact]
-    public void A_read_that_fails_does_not_drop_a_value_another_thread_has_stored_since()
-    {
-        var token = TestContext.Current.CancellationToken;
         var source = new StateSource<int>(1);
-        using var paused = new ManualResetEventSlim();
-        using var resume = new ManualResetEventSlim();
-        Thread? slow = null;
-        var calls = 0;
-        var doubled = OahuState.Derive(source, value =>
-        {
-            Interlocked.Increment(ref calls);
-            if (ReferenceEquals(Thread.CurrentThread, slow))
-            {
-                paused.Set();
-                resume.Wait(token);
-                throw new InvalidOperationException("The slow read failed.");
-            }
+        var graph = OahuState.Derive(source, value => value + 1);
+        Assert.Equal(2, graph.Current);
 
+        OtherThread.Run(() =>
+        {
+            using var worker = new LoopHarness();
+            if (bindBySet)
+                source.Set(2);
+            else
+                source.Subscribe(new RecordingObserver<int>()).Dispose();
+        });
+
+        Assert.Throws<InvalidOperationException>(() => graph.Current);
+    }
+
+    [Fact]
+    public void A_formerly_watched_chain_checks_its_owner_once_on_a_cache_hit()
+    {
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(1);
+        var graph = OahuState.Derive(OahuState.Derive(source, value => value + 1), value => value + 1);
+        graph.Subscribe(new RecordingObserver<int>()).Dispose();
+        var checks = 0;
+        host.Dispatcher.CheckingThread = () => checks++;
+        Assert.Equal(3, graph.Current);
+        host.Dispatcher.CheckingThread = null;
+        Assert.Equal(1, checks);
+    }
+
+    [Fact]
+    public void A_worker_can_prepare_an_unbound_graph_before_the_UI_subscribes()
+    {
+        using var host = new LoopHarness();
+        IOahuState<int>? graph = null;
+        StateSource<int>? source = null;
+        OtherThread.Run(() =>
+        {
+            source = new StateSource<int>(1);
+            graph = OahuState.Derive(source, value => 2 * value);
+            Assert.Equal(2, graph.Current);
+            source.Set(3);
+        });
+
+        var observer = new RecordingObserver<int>();
+        using var subscription = graph!.Subscribe(observer);
+        Assert.Equal([6], observer.Values);
+        source!.Set(4);
+        host.Dispatcher.RunNext();
+        Assert.Equal([6, 8], observer.Values);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_worker_cannot_read_a_warm_graph_after_an_input_binds(bool observeGraph)
+    {
+        using var host = new LoopHarness();
+        var source = new EditableSource<int>(1);
+        var calls = 0;
+        var nested = OahuState.Derive(source, value =>
+        {
+            calls++;
             return value * 2;
         });
-        Assert.Equal(2, doubled.Current);
+        var graph = OahuState.Derive(nested, value => value + 1);
+        Assert.Equal(3, graph.Current);
+        var observer = new RecordingObserver<int>();
+        using var subscription = observeGraph ? graph.Subscribe(observer) : source.Subscribe(observer);
 
-        // The slow thread starts to compute for a source of 2, and will fail.
+        OtherThread.Run(() => Assert.Throws<InvalidOperationException>(() => graph.Current));
+        Assert.Equal(1, calls);
+        Assert.Empty(host.Sink.Faults);
         source.Set(2);
-        Exception? failure = null;
-        slow = new Thread(() => failure = Record.Exception(() => doubled.Current))
-        {
-            IsBackground = true,
-        };
-        slow.Start();
-        paused.Wait(token);
-
-        // Meanwhile this thread computes and stores the value.
-        Assert.Equal(4, doubled.Current);
-        var callsBefore = Volatile.Read(ref calls);
-
-        resume.Set();
-        Assert.True(slow.Join(TimeSpan.FromSeconds(30)));
-        Assert.IsType<InvalidOperationException>(failure);
-
-        // The stored value is still kept: reading it runs nothing.
-        Assert.Equal(4, doubled.Current);
-        Assert.Equal(callsBefore, Volatile.Read(ref calls));
+        host.Dispatcher.RunNext();
+        Assert.Equal(5, graph.Current);
+        Assert.Equal(observeGraph ? 5 : 2, observer.Values[^1]);
     }
 
-    /// <summary>A value whose Equals takes a lock, as one that guards what it compares would.</summary>
-    private sealed class Guarded(int number) : IEquatable<Guarded>
+    [Fact]
+    public void A_bound_input_on_a_later_branch_is_checked_before_an_earlier_branch_computes()
     {
-        public static readonly Lock Gate = new();
-
-        public static readonly ManualResetEventSlim Waiting = new();
-
-        public int Number { get; } = number;
-
-        public bool Equals(Guarded? other)
+        using var host = new LoopHarness();
+        var source = new StateSource<int>(2);
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        var calls = 0;
+        var first = OahuState.Derive(new HandWrittenState<int>(3), value =>
         {
-            Waiting.Set();
-            lock (Gate)
-                return other is not null && Number == other.Number;
-        }
+            calls++;
+            return value * 2;
+        });
+        var graph = OahuState.Derive(first, source, (left, right) => left + right);
 
-        public override bool Equals(object? obj) => Equals(obj as Guarded);
+        OtherThread.Run(() => Assert.Throws<InvalidOperationException>(() => graph.Current));
 
-        public override int GetHashCode() => Number;
+        Assert.Equal(0, calls);
+        Assert.Equal(8, graph.Current);
+        Assert.Equal(1, calls);
+        Assert.Empty(host.Sink.Faults);
     }
-
-    private sealed record Boxed(int Number);
 
     [Fact]
     public void A_fault_raised_inside_an_inputs_dispose_does_not_interrupt_the_release()

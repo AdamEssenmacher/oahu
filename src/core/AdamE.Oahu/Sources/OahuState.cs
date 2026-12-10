@@ -73,24 +73,21 @@ namespace AdamE.Oahu;
 /// <see cref="InvalidOperationException"/> and subscribes nothing. Once it is bound, subscribing or disposing a
 /// subscription on another thread is a fault, as for <see cref="StateSource{T}"/>. The first subscribe starts
 /// watching the inputs, which binds each of them as a subscribe to it would, and is refused as that subscribe would
-/// be. Reading <see cref="IOahuState{T}.Current"/> is not checked: on another thread it can give a stale value,
-/// or a torn one for a large struct, as for <see cref="StateSource{T}"/>, and must not be relied on. Such a read
-/// cannot leave the state holding a value that is wrong for its inputs: a derived state that keeps its value guards
-/// it with a lock. Like any read, one that completes stores what it computed, which becomes the kept value that the
-/// next result is compared with, so a read on another thread between two changes can keep a value the loop's
-/// thread alone would never have computed. The lock is held only to read and store the value: the function and a
-/// value's Equals run outside it, so two threads that read at once may each run the function. Only a result
-/// computed from the value that is still kept is stored; a thread that finds another has stored one meanwhile
-/// discards its own and reads again. A source follows its loop, so once a source's
+/// be. A read of <see cref="IOahuState{T}.Current"/> does not bind a state. Before anything in the graph binds,
+/// one thread at a time may set it up and hand it to another thread. Once the state or a built-in input is bound,
+/// reading it off the owning thread throws <see cref="InvalidOperationException"/> before evaluation.
+/// A graph with built-in inputs bound on different threads has no common owner. Reading it throws
+/// <see cref="InvalidOperationException"/> on either thread.
+/// A source follows its loop, so once a source's
 /// loop has stopped, faulted or been disposed, a change of that source still changes what
 /// <see cref="IOahuState{T}.Current"/> computes and delivers nothing, also to a derived state bound to another loop.
 /// Once a derived state's own loop has ended, input changes no longer queue delivery through that state.
 /// Its <see cref="IOahuState{T}.Current"/> still computes from the inputs' current values.
 /// A loop that ends releases no input watch: a derived state stops watching its inputs when its last observer
 /// leaves, whether or not its loop has ended, so whoever made a subscription disposes it.
-/// A new subscription after the loop has ended, to a state with an input that is not Oahu's own, replays the
+/// A new subscription outside a turn after the loop has ended, to a state with an input that is not Oahu's own, replays the
 /// computed value without starting new input watches.
-/// The loop still finishes any deliveries allowed by its usual rules.
+/// A fault during a turn stops the remaining observers and queued deliveries. A fresh subscription outside the turn can replay.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its

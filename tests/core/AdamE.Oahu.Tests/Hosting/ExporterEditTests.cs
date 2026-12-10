@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -41,6 +42,7 @@ public sealed class ExporterEditTests
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
     {
         using var host = new LoopHarness();
@@ -51,6 +53,199 @@ public sealed class ExporterEditTests
 
         Assert.Equal("Plan", screen.ViewModel.Title.Current);
         Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void Edits_made_while_creating_a_screen_reach_its_sink_before_creation_returns()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var provider = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            exporter.Run(EditTitle, StringBytes("Plan"));
+            Assert.Equal([""], screen.Sink.Strings(Title));
+            return screen.Sink;
+        });
+
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(provider));
+        Assert.Equal(["", "Plan"], screen.Sink.Strings(Title));
+        AssertNothingWentWrong(host);
+    }
+
+    [Fact]
+    public void An_edit_made_in_nested_screen_creation_is_checked_when_outermost_creation_returns()
+    {
+        using var host = new LoopHarness();
+        var outer = new Screen(connect: false);
+        var inner = new Screen(connect: false);
+        inner.ViewModel.Custom.Delivers = Delivery.Never;
+        var innerProvider = new TestScreenProvider(() => inner.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(inner.Sink);
+            exporter.Subscribe(Custom);
+            exporter.Run(EditCustom, IntBytes(5));
+            return inner.Sink;
+        });
+        var outerProvider = new TestScreenProvider(() => outer.Exporter.ContractHash, _ =>
+        {
+            inner.Exporter.CreateScreen(innerProvider);
+            Assert.Empty(host.Sink.Faults);
+            return outer.Sink;
+        });
+
+        outer.Exporter.CreateScreen(outerProvider);
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_provider_hash_read_cannot_attach_a_sink_or_call_a_member_and_the_host_can_retry(bool matches)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var premature = new RecordingSink();
+        var provider = new TestScreenProvider(() =>
+        {
+            screen.Exporter.Connect(premature);
+            screen.Exporter.Subscribe(Title);
+            screen.Exporter.Run(EditTitle, StringBytes("Premature"));
+            return matches ? screen.Exporter.ContractHash : 0;
+        }, _ => throw new NotSupportedException());
+
+        var error = Assert.Throws<InvalidOperationException>(() => screen.Exporter.CreateScreen(provider));
+
+        Assert.Empty(premature.Messages);
+        Assert.Equal("", screen.ViewModel.Title.Current);
+        if (matches)
+            Assert.Contains("while the screen provider's contract hash was being read", error.Message, StringComparison.Ordinal);
+        else
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash 0000000000000000.", error.Message);
+
+        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            return screen.Sink;
+        });
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Empty(premature.Messages);
+        AssertNothingWentWrong(host);
+    }
+
+    // The run faults during the hash read, after the read queued a change. A faulted loop drops what is queued, so the
+    // observer that would call into the rejected exporter never hears of the change, and the exporter is left as it was.
+    [Fact]
+    public void A_rejected_hash_read_in_a_run_that_faults_drops_the_queued_change_that_would_call_the_exporter()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var changed = new StateSource<bool>(false);
+        var observer = new RecordingObserver<bool>(then: value =>
+        {
+            if (value)
+                screen.Exporter.Run(EditTitle, StringBytes("Late"));
+        });
+        using var subscription = changed.Subscribe(observer);
+        var rejected = new TestScreenProvider(() =>
+        {
+            changed.Set(true);
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            return screen.Exporter.ContractHash ^ (1UL << 63);
+        }, _ => throw new NotSupportedException());
+        Exception? error = null;
+
+        host.Loop.Post(() => error = Record.Exception(() => screen.Exporter.CreateScreen(rejected)));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(
+            "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.",
+            Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal([false], observer.Values);
+        Assert.Equal("", screen.ViewModel.Title.Current);
+        Assert.Equal("A fault.", host.Sink.Faults[0].Message);
+    }
+
+    [Theory]
+    [InlineData("direct", false)]
+    [InlineData("direct", true)]
+    [InlineData("parent provider", false)]
+    [InlineData("parent provider", true)]
+    [InlineData("posted work", false)]
+    [InlineData("posted work", true)]
+    public void A_rejected_hash_read_keeps_the_exporter_guarded_until_its_queued_observers_finish(string caller, bool getterThrows)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var stale = new RecordingSink();
+        var changed = new StateSource<bool>(false);
+        var observer = new RecordingObserver<bool>(then: value =>
+        {
+            if (value)
+            {
+                screen.Exporter.Connect(stale);
+                screen.Exporter.Subscribe(Title);
+            }
+        });
+        using var subscription = changed.Subscribe(observer);
+        var unreadable = new FormatException();
+        var rejected = new TestScreenProvider(() =>
+        {
+            changed.Set(true);
+            return getterThrows ? throw unreadable : screen.Exporter.ContractHash ^ (1UL << 63);
+        }, _ => throw new NotSupportedException());
+
+        void CreateChild() => screen.Exporter.CreateScreen(rejected);
+
+        Exception? error;
+        if (caller == "parent provider")
+        {
+            var parent = new Screen(connect: false);
+            var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+            {
+                CreateChild();
+                return parent.Sink;
+            });
+            error = Record.Exception(() => parent.Exporter.CreateScreen(provider));
+        }
+        else if (caller == "posted work")
+        {
+            error = null;
+            host.Loop.Post(() =>
+            {
+                error = Record.Exception(CreateChild);
+                Assert.Equal([false], observer.Values);
+            });
+            host.Dispatcher.RunPosted();
+        }
+        else
+        {
+            error = Record.Exception(CreateChild);
+        }
+
+        if (getterThrows)
+            Assert.Same(unreadable, error);
+        else
+            Assert.Equal("Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.", Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.Equal([false, true], observer.Values);
+        Assert.Empty(stale.Messages);
+
+        var current = new TestScreenProvider(() => screen.Exporter.ContractHash, exporter =>
+        {
+            exporter.Connect(screen.Sink);
+            exporter.Subscribe(Title);
+            return screen.Sink;
+        });
+        Assert.Same(screen.Sink, screen.Exporter.CreateScreen(current));
+        Assert.Equal([""], screen.Sink.Strings(Title));
+        Assert.Empty(stale.Messages);
         AssertNothingWentWrong(host);
     }
 
@@ -167,6 +362,40 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
+    public void An_edit_rereads_Current_only_for_verification_and_releases_the_previous_value_by_default()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var editable = screen.ViewModel.Touchies;
+        screen.Exporter.Subscribe(Touchies);
+        var replayed = WeakCurrent(editable);
+        var reads = 0;
+        editable.Reading = () => reads++;
+
+        // Replace the replayed object with a distinct, equal value. The screen needs no further notification.
+        editable.Delivers = Delivery.Never;
+        screen.Exporter.Run(EditTouchies, IntBytes(0));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var verifies = AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
+        var productionDefaults = Environment.GetEnvironmentVariable("OAHU_TEST_PRODUCTION_DEFAULTS") == "1";
+        Assert.Equal(!productionDefaults, verifies);
+        Assert.Equal(productionDefaults ? 0 : 1, reads);
+        if (productionDefaults)
+            Assert.False(replayed.IsAlive);
+        Assert.Equal([0], screen.Sink.Ints(Touchies));
+        AssertNothingWentWrong(host);
+        GC.KeepAlive(screen);
+    }
+
+    // Keep the reference read from Current out of the frame that forces collection.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WeakCurrent(CustomEditable<Touchy> editable) => new(editable.Current);
+
+    [Fact]
     public void The_settlement_is_checked_after_an_edit_that_threw_too()
     {
         using var host = new LoopHarness();
@@ -179,6 +408,30 @@ public sealed class ExporterEditTests
 
         Assert.Single(host.Failures.Failures);
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+    }
+
+    // An edit made inside an outer native call, as one exporter's call into another's is, that ends the loop: the edit
+    // disposes it, which lets it go as the thread's loop, or faults it, or a worker stops or faults it during a second
+    // edit, after the first registered the exporter's check. The loop takes no check, and the loop's thread drops the
+    // one it has when the edit returns, so the loop does not keep the exporter while the outer call is in progress.
+    [Theory]
+    [InlineData("the edit disposes the loop")]
+    [InlineData("the edit faults the loop")]
+    [InlineData("a worker stops the loop during a second edit")]
+    [InlineData("a worker faults the loop during a second edit")]
+    public void An_edit_inside_an_outer_native_call_that_ends_the_loop_keeps_nothing_of_the_exporter(string ends)
+    {
+        using var host = new LoopHarness();
+        host.Loop.EnterNativeCall();
+
+        var exporter = EditThatEnds(host, ends);
+        var kept = IsAliveAfterCollecting(exporter);
+        host.Loop.ExitNativeCall(drain: false);
+
+        Assert.False(kept);
+        Assert.Equal("The edit failed.", Assert.Single(host.Failures.Failures).Message);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
+        Assert.Equal(ends.Contains("faults", StringComparison.Ordinal) ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
     }
 
     [Fact]
@@ -201,7 +454,8 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
         Assert.Equal(2, screen.ViewModel.Custom.Edits);
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
     }
 
     [Fact]
@@ -234,6 +488,38 @@ public sealed class ExporterEditTests
 
         // The title settled. The editable of its own did not, and that is found once the turn has ended.
         Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+    }
+
+    // A worker faults the loop during an edit the screen makes while it receives a message, after an earlier edit in the
+    // same turn registered the exporter's checks. The message's callback goes on, as the active callback on a faulted
+    // loop does, but the edit adds no check: the editable it edited, which nothing else holds, can be collected before the run ends.
+    [Fact]
+    public void An_edit_during_a_run_a_worker_faults_keeps_nothing_of_its_editable_until_the_run_ends()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Title);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.ViewModel.FreshEdited =
+            () => OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        bool? keptInTheRun = null;
+        screen.Sink.OnReceive = (stream, bytes) =>
+        {
+            if (stream != Title || new OahuReader(bytes).ReadString() != "Draft")
+                return;
+
+            screen.Exporter.Run(EditCustom, IntBytes(5));
+            var fresh = EditFresh5(screen);
+            Assert.True(host.Loop.IsFaulted);
+            Assert.True(host.Loop.IsTurnRunning);
+            keptInTheRun = IsAliveAfterCollecting(fresh);
+        };
+
+        screen.ViewModel.Title.Set("Draft");
+        host.Dispatcher.RunPosted();
+
+        Assert.False(keptInTheRun);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
     }
 
     [Theory]
@@ -317,10 +603,10 @@ public sealed class ExporterEditTests
         "a stream the edit unsubscribes",
         "an exporter the edit disposes",
         "a loop the edit disposes",
-        "a loop a worker disposes during the edit",
+        "a loop a worker stops during the edit",
         "a loop the edit faults",
         "a loop the editable's Current disposes as it is checked",
-        "a loop a worker disposes as it is checked",
+        "a loop a worker stops as it is checked",
         "a loop the editable's Current faults as it is checked",
     ];
 
@@ -339,7 +625,7 @@ public sealed class ExporterEditTests
             "a stream the edit unsubscribes" => () => screen.Exporter.Unsubscribe(Custom),
             "an exporter the edit disposes" => screen.Exporter.Dispose,
             "a loop the edit disposes" => host.Loop.Dispose,
-            "a loop a worker disposes during the edit" => () => OtherThread.Run(host.Loop.Dispose),
+            "a loop a worker stops during the edit" => host.StopOnAWorker,
             "a loop the edit faults" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
             _ => () => checking = true,
         };
@@ -358,8 +644,8 @@ public sealed class ExporterEditTests
                 case "a loop the editable's Current disposes as it is checked":
                     host.Loop.Dispose();
                     break;
-                case "a loop a worker disposes as it is checked":
-                    OtherThread.Run(host.Loop.Dispose);
+                case "a loop a worker stops as it is checked":
+                    host.StopOnAWorker();
                     break;
                 case "a loop the editable's Current faults as it is checked":
                     host.Loop.RaiseFault(new InvalidOperationException("A fault."));
@@ -634,7 +920,7 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
-    [InlineData("another thread disposes the loop")]
+    [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
     public void A_loop_that_ends_during_the_check_of_one_editable_has_the_next_editable_read_nothing(string ends)
@@ -674,7 +960,7 @@ public sealed class ExporterEditTests
     }
 
     [Theory]
-    [InlineData("another thread disposes the loop")]
+    [InlineData("another thread stops the loop")]
     [InlineData("the loop's thread disposes the loop")]
     [InlineData("the dispatcher refuses work, which stops the loop")]
     public void A_loop_that_ends_as_an_editables_current_is_read_has_that_value_compared_with_nothing(string ends)
@@ -708,7 +994,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_fault_raised_as_an_editables_current_is_read_does_not_stop_the_comparison_and_reports_no_mismatch()
+    public void A_fault_in_the_settlement_read_skips_the_comparison()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -731,9 +1017,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
-        // A faulted loop goes on, as a turn does. 6 is not the value last sent, but nothing is delivered after a
-        // fault either, so no late settlement is reported.
-        Assert.Equal(1, compared);
+        Assert.Equal(0, compared);
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
@@ -742,8 +1026,8 @@ public sealed class ExporterEditTests
     {
         switch (ends)
         {
-            case "another thread disposes the loop":
-                OtherThread.Run(host.Loop.Dispose);
+            case "another thread stops the loop":
+                host.StopOnAWorker();
                 break;
             case "the loop's thread disposes the loop":
                 host.Loop.Dispose();
@@ -757,7 +1041,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
+    public void A_fault_in_one_settlement_check_stops_the_remaining_checks()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -778,9 +1062,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.Equal(2, host.Sink.Faults.Count);
-        Assert.Contains(host.Sink.Faults, fault => fault.Message == "Broke during the check.");
-        Assert.Contains(host.Sink.Faults, fault => fault.Message.StartsWith("The edit of stream 4 returned", StringComparison.Ordinal));
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]
@@ -943,6 +1225,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void A_stream_subscribed_during_the_edit_that_forwards_another_object_is_a_fault_when_the_edit_is_checked()
     {
         using var host = new LoopHarness();
@@ -956,6 +1239,31 @@ public sealed class ExporterEditTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(OtherObject("5"), fault.Message);
         Assert.Equal(1, screen.ViewModel.FreshEdits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void Edits_of_distinct_objects_fault_when_the_stream_is_subscribed_before_settlement()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream != Title)
+                return;
+
+            // Fresh returns a new editable at each read. Both edits run before the subscription exists.
+            screen.Exporter.Run(EditFresh, IntBytes(5));
+            screen.Exporter.Run(EditFresh, IntBytes(6));
+            screen.Exporter.Subscribe(Fresh);
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.Equal(2, screen.ViewModel.FreshEdits);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("Edits of stream 5 used different objects during one delivery", fault.Message);
+        Assert.Contains("a property that makes a new editable at each read", fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
 
@@ -1153,6 +1461,48 @@ public sealed class ExporterEditTests
         Never,
     }
 
+    // Not inlined, so that nothing on the test's stack refers to the screen once it returns.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference EditThatEnds(LoopHarness host, string ends)
+    {
+        var screen = new Screen();
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        if (ends.EndsWith("a second edit", StringComparison.Ordinal))
+        {
+            // The first edit registers the exporter's check while the loop still takes work.
+            screen.Exporter.Run(EditCustom, IntBytes(4));
+            Assert.True(host.Loop.TakesWork);
+        }
+
+        screen.ViewModel.Custom.ThrowsAfter = new InvalidOperationException("The edit failed.");
+        screen.ViewModel.Custom.Edited = ends switch
+        {
+            "the edit disposes the loop" => host.Loop.Dispose,
+            "the edit faults the loop" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
+            "a worker stops the loop during a second edit" => host.StopOnAWorker,
+            _ => () => OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault."))),
+        };
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+        return new WeakReference(screen.Exporter);
+    }
+
+    // Edits the stream that makes a new editable each time it is read, and returns that editable, held by nothing.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference EditFresh5(Screen screen)
+    {
+        screen.Exporter.Run(EditFresh, IntBytes(5));
+        return screen.ViewModel.LastFresh!;
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
+    }
+
     /// <summary>An editable that is not Oahu's own, which settles and delivers as the test says.</summary>
     private sealed class CustomEditable<T>(T initial) : IOahuEditable<T>
     {
@@ -1325,9 +1675,13 @@ public sealed class ExporterEditTests
                         FreshEdited?.Invoke();
                     },
                 };
+                LastFresh = new WeakReference(made);
                 return made;
             }
         }
+
+        /// <summary>The editable <see cref="Fresh"/> made last, which nothing holds once it is made.</summary>
+        public WeakReference? LastFresh { get; private set; }
 
         public int FreshMade { get; private set; }
 

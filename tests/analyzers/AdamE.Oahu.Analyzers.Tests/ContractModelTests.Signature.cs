@@ -132,7 +132,9 @@ public sealed partial class ContractModelTests
     {
         string => "",
         bool => false,
+        int => 0,
         EquatableArray<string> => default(EquatableArray<string>),
+        EquatableArray<InterfaceParts> => default(EquatableArray<InterfaceParts>),
         _ => throw new InvalidOperationException($"Say what a signature leaves of a {value.GetType()}."),
     };
 
@@ -497,6 +499,7 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
+        [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
 
     // Every rule of the contract model is in one place, and one only: the grammar, which refuses a text that breaks it;

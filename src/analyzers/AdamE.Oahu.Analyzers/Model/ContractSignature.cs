@@ -79,7 +79,7 @@ internal static partial class ContractSignature
         }
 
         foreach (var type in contract.Types)
-            lines.Add($"type {type.Name} = {(type.IsKeyed ? KeyedWord + " " : "")}{Body(type)}");
+            lines.Add(Line(type));
 
         return string.Join("\n", lines);
     }
@@ -112,6 +112,9 @@ internal static partial class ContractSignature
 
         throw new ArgumentOutOfRangeException(nameof(kind), kind, "The signature has no word for this kind of stream.");
     }
+
+    /// <summary>A named type's line of the signature.</summary>
+    internal static string Line(NamedTypeModel type) => $"type {type.Name} = {(type.IsKeyed ? KeyedWord + " " : "")}{Body(type)}";
 
     private static string Body(NamedTypeModel type) => type.Kind switch
     {

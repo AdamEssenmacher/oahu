@@ -32,7 +32,7 @@ namespace AdamE.Oahu;
 /// A new observer receives the current rows at once, during <see cref="IObservable{T}.Subscribe"/>, before that call
 /// returns, as one batch: a <see cref="ListOp{T}.Clear"/>, then an <see cref="ListOp{T}.Insert"/> of each row of
 /// <see cref="Items"/>, in order, at indexes 0, 1, 2 and on. The batch for an empty list is one
-/// <see cref="ListOp{T}.Clear"/>. If the running turn has used all 1,000,000 observer deliveries or exceeded its
+/// <see cref="ListOp{T}.Clear"/>. If the loop has faulted during the running turn, or that turn has used all 1,000,000 observer deliveries or exceeded its
 /// keyed-list operation limit, <see cref="KeyedListSource{T}"/> returns a subscription and skips that replay
 /// permanently. A new subscription after the turn replays the current rows normally.
 /// </para>
@@ -49,8 +49,8 @@ namespace AdamE.Oahu;
 /// It applies throughout the drain and while a built-in source's synchronous replay callback is running before
 /// the drain. An adapter can share this allowance by delegating its changes and subscriptions to a
 /// <see cref="KeyedListSource{T}"/>. If a valid batch would exceed the limit, it still takes effect in
-/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop reports a fault and
-/// drops the remaining deliveries.
+/// <see cref="Items"/> in full. The source does not queue that batch for observers. The loop drops the remaining
+/// deliveries. It reports a limit fault only if it still takes work when it checks after the batch commits.
 /// </para>
 /// <para>
 /// A delivered batch never changes afterwards, contains no <see langword="null"/> operation, and may be one list

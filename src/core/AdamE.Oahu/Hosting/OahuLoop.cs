@@ -29,28 +29,27 @@ namespace AdamE.Oahu.Hosting;
 /// does the same. The entries queued at the start of a round run in that round. A loop still taking work after 100
 /// rounds faults if another entry is pending. A turn can deliver at most 1,000,000 values to observers across all
 /// sources and rounds. On the next attempted delivery, the loop skips that observer and drops the remaining work.
-/// It reports a delivery-limit fault unless it has already been disposed or stopped because the dispatcher refused
-/// work. This limit also applies to a burst queued before the turn starts.
+/// It reports a delivery-limit fault if it still takes work. An earlier fault stops subsequent observer deliveries
+/// before they count toward the limit. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
 /// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop share an allowance of 1,000,000 new
 /// operations queued for observers. It applies throughout the drain and while a built-in source's synchronous
 /// replay callback is running before the drain. Each operation counts once when queued. Operations queued before
 /// the turn or directly by posted work before the drain use none of this allowance. A valid batch that would exceed
-/// the limit still changes the rows.
-/// The source skips queuing that batch, and the loop reports a fault and drops its remaining deliveries.
+/// the limit still changes the rows. The source skips queuing that batch. The loop drops its remaining deliveries
+/// and reports a limit fault if it still takes work.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
 /// <see langword="false"/> from <see cref="IOahuDispatcher.TryPost"/> or throwing from it, has stopped taking work, as
 /// a UI thread does while an app shuts down. The loop then stops: it drops its queue and takes no more work, as if it
 /// were disposed. That is not a fault, and nothing is reported. A stopped loop stays its thread's loop until it is
-/// disposed. The one exception is the drop that <see cref="Dispose"/> posts when it is called on another thread: the
-/// loop has ended already, so a refusal of it stops nothing.
+/// disposed.
 /// </para>
 /// <para>
-/// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws is a fault, and the
-/// turn goes on with the next entry. Other work posted to the loop's thread that throws is a fault too. Asking for a
+/// <b>Faults.</b> A fault is a broken rule of the seam, and it ends the app. An entry that throws faults its loop and ends delivery.
+/// Other work posted to the loop's thread that throws is a fault too. Asking for a
 /// turn off the loop's thread is a fault that also throws an <see cref="OahuFaultException"/> to the caller, and the
 /// sources keep the same rule for their own use. A dispatcher that runs a delivery turn or posted work before
 /// <see cref="IOahuDispatcher.TryPost"/> returns on its own thread, or off its thread, is a fault too, and the turn or
@@ -65,13 +64,12 @@ namespace AdamE.Oahu.Hosting;
 /// process.
 /// </para>
 /// <para>
-/// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. A turn
-/// that faults at any delivery limit drops its remaining entries. For other faults, the running turn continues with
-/// the entries already queued. Afterwards the faulted loop takes no more work and runs no more turns.
+/// A sink that returns from <see cref="IOahuFaultSink.HandleFatalFault"/>, as a test's does, leaves the loop faulted. The current
+/// callback may finish. The turn skips its remaining observers and entries, and no new turn starts.
 /// </para>
 /// <para>
-/// <b>Threads.</b> Create the loop on its thread. Any thread can dispose it, check the thread, post work, report a
-/// fault, or inspect a diagnostic with <see cref="GetFirstFault"/> and <see cref="IsFirstFaultDiagnostic"/>. All
+/// <b>Threads.</b> Create the loop on its thread, and dispose it there. Any thread can check the thread, post work,
+/// report a fault, or inspect a diagnostic with <see cref="GetFirstFault"/> and <see cref="IsFirstFaultDiagnostic"/>. All
 /// other operations run on the loop's thread. When posting work or reporting a fault from another thread, the loop
 /// calls the dispatcher's <see cref="IOahuDispatcher.IsOnThread"/> and <see cref="IOahuDispatcher.TryPost"/> and the
 /// sink's <see cref="IOahuFaultSink.HandleFatalFault"/> as needed. The loop takes no lock of its own on these paths.
@@ -128,8 +126,7 @@ public sealed class OahuLoop : IDisposable
     // The value of each entry in _reported. A static object, so that a reported exception does not keep a loop alive.
     private static readonly object s_reportedMark = new();
 
-    // The loop of the calling thread, if it has one. It may be a loop disposed from another thread, which
-    // ForCurrentThread and the constructor treat as none.
+    // The loop of the calling thread, if it has one. A loop is disposed only on its own thread, which clears this.
     [ThreadStatic]
     private static OahuLoop? t_current;
 
@@ -161,9 +158,6 @@ public sealed class OahuLoop : IDisposable
     // Cached, so that posting a turn allocates no delegate.
     private readonly Action _postedTurn;
 
-    // Cached, so that a worker's Dispose allocates nothing to ask the loop's thread to drop what it holds.
-    private readonly Action _postedDrop;
-
     // Stopped, Faulted and Disposed. Read and written on any thread, with Volatile and Interlocked.
     private int _state;
 
@@ -190,9 +184,18 @@ public sealed class OahuLoop : IDisposable
     // when it drops it, as WhenDelivered says. The loop's thread only.
     private List<(Action Run, Action Dropped)>? _whenDelivered;
 
+    // Core cleanup that must follow every settlement callback for this delivery.
+    private List<Action>? _afterDelivery;
+
+    private bool HasDeliveryActions => _whenDelivered is not null || _afterDelivery is not null;
+
     // How many native calls are in progress on the loop's thread, in either direction: a call the native side makes
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
+
+    // Kept until the outer call and its turn unwind. These are host-owned resources whose cleanup can
+    // still run on a dispatcher serving shutdown after ordinary work has stopped.
+    private List<Action>? _screenCloses;
 
     // True while an exporter runs code that reads or writes a value. The loop's thread only.
     private bool _valueCode;
@@ -201,8 +204,7 @@ public sealed class OahuLoop : IDisposable
     /// <remarks>
     /// <para>
     /// Call it on the thread <paramref name="dispatcher"/> serves. The loop belongs to that thread, and is the
-    /// thread's loop until it is disposed. A loop on this thread that was disposed, even from another thread, no longer
-    /// counts.
+    /// thread's loop until it is disposed, which is done on that thread.
     /// </para>
     /// <para>
     /// The loop calls <paramref name="dispatcher"/>, <paramref name="faultSink"/> and <paramref name="failureSink"/>
@@ -249,7 +251,6 @@ public sealed class OahuLoop : IDisposable
             _faultSink = faultSink;
             _failureSink = failureSink;
             _postedTurn = RunPostedTurn;
-            _postedDrop = RunPostedDrop;
             t_current = this;
         }
         finally
@@ -259,27 +260,18 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// The loop of the calling thread, or <see langword="null"/> when the thread has none. A loop that was disposed,
-    /// even from another thread, is none, and its registration is cleared. A stopped or faulted loop that is not
-    /// disposed is still the thread's loop, and drops what it is given. A lookup that finds the loop ended in any way
-    /// drops what it holds, as the loop's own places do: a stopped loop gets no posted drop.
+    /// The loop of the calling thread, or <see langword="null"/> when the thread has none. A loop that was disposed is
+    /// none: its own thread disposed it, which cleared its registration. A stopped or faulted loop is still the
+    /// thread's loop, and drops what it is given. A lookup that finds the loop ended drops what it holds, as the loop's
+    /// own places do: a worker can stop or fault the loop, and only its thread can drop what it holds.
     /// </summary>
     internal static OahuLoop? ForCurrentThread
     {
         get
         {
             var loop = t_current;
-            if (loop is null)
-                return null;
-
-            if (!loop.Is(Disposed))
-            {
-                loop.DropWorkIfEnded();
-                return loop;
-            }
-
-            loop.Unregister();
-            return null;
+            loop?.DropWorkIfEnded();
+            return loop;
         }
     }
 
@@ -311,6 +303,8 @@ public sealed class OahuLoop : IDisposable
     /// <summary>Whether the caller is on the loop's thread. Any thread.</summary>
     internal bool IsOnThread => _dispatcher.IsOnThread;
 
+    internal bool InNativeCall => _nativeCalls > 0;
+
     /// <summary>
     /// Whether a run of this loop is in progress now: a delivery turn, or posted work and the entries it queues. The
     /// loop's thread only.
@@ -318,14 +312,16 @@ public sealed class OahuLoop : IDisposable
     internal bool IsTurnRunning => _turnRunning;
 
     // On the loop's thread only. Sources stop their current entry when either count exceeds its allowance.
-    internal bool DeliveryLimitExceeded { get; private set; }
+    private bool DeliveryLimitExceeded { get; set; }
+
+    internal bool ObserverDeliveryStopped => DeliveryLimitExceeded || IsFaulted;
 
     internal bool TryBeginObserverDelivery()
     {
         // An immediate replay during Subscribe counts only if it happens inside a turn.
         if (!_turnRunning)
             return true;
-        if (DeliveryLimitExceeded)
+        if (ObserverDeliveryStopped)
             return false;
         if (_observerDeliveries < MaxObserverDeliveries)
         {
@@ -337,10 +333,14 @@ public sealed class OahuLoop : IDisposable
         return false;
     }
 
-    // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop, and subsequent
-    // deliveries follow the turn's usual rules. Nothing an observer throws goes out through this.
+    // Called after TryBeginObserverDelivery succeeds. An observer exception faults the loop here. During a run,
+    // that fault stops the remaining deliveries, including a callback reserved before the fault.
     internal void NotifyObserver<T>(IObserver<T> observer, T value)
     {
+        // A worker can fault the loop while the caller builds a keyed-list batch after reserving delivery.
+        if (_turnRunning && ObserverDeliveryStopped)
+            return;
+
         // A replay callback reached by posted work, or inside a native call, spends the same allowance as the drain
         // that follows it.
         var previous = _countKeyedListOperations;
@@ -377,7 +377,8 @@ public sealed class OahuLoop : IDisposable
     {
         // Mark the limit before reporting: the host can reenter a source while it handles the fault.
         DeliveryLimitExceeded = true;
-        if (!Is(Disposed | Stopped))
+        // A worker can end the loop between the allowance check and this report.
+        if (TakesWork)
             RaiseTraced(message);
     }
 
@@ -395,8 +396,7 @@ public sealed class OahuLoop : IDisposable
     internal bool IsFaulted => Is(Faulted);
 
     /// <summary>
-    /// Whether the loop was disposed or has stopped: it delivers nothing more, and a turn that is running ends after
-    /// the entry it is running. A loop that is only faulted is neither. Any thread.
+    /// Whether the loop was disposed or its dispatcher refused work. Any thread.
     /// </summary>
     internal bool IsDisposedOrStopped => Is(Disposed | Stopped);
 
@@ -408,32 +408,17 @@ public sealed class OahuLoop : IDisposable
     internal Action<string> FailFast { get; set; } = Environment.FailFast;
 
     /// <summary>
-    /// Ends the loop, and frees its thread for another loop.
+    /// Ends the loop, and frees its thread for another loop. The loop's thread only.
     /// </summary>
     /// <remarks>
     /// <para>
-    /// It may be called on any thread. The work still queued is dropped and never runs. Afterwards a turn posted before
-    /// the loop was disposed does nothing when it runs, the loop drops any work it is given, and the thread has no loop
-    /// until another is created on it. A turn running when the loop is disposed stops after the entry it is running. A
-    /// fault raised afterwards, such as one from another thread, is still reported and still ends the app.
-    /// </para>
-    /// <para>
-    /// What the loop holds belongs to its thread, and only that thread can drop it. So the first call on another
-    /// thread posts one drop to the loop's thread through the dispatcher's <see cref="IOahuDispatcher.TryPost"/>, as a
-    /// UI framework posts its own shutdown to its thread. The drop runs in the next pass of the thread's run loop,
-    /// wherever the thread is then, even inside a turn or in a nested run loop: dropping delivers nothing. The thread
-    /// drops sooner if it finds the loop ended first: when the turn running then stops, or when code on the thread
-    /// uses a bound source in an operation that checks its thread, queues or posts work on the loop, runs a turn or
-    /// work posted earlier, or looks for its loop. What Oahu's own sources hold for the loop, such as the occurrences
-    /// an event source holds for its first observer, is dropped with the queue. The next lookup or creation of a loop
-    /// on that thread clears the old registration.
-    /// </para>
-    /// <para>
-    /// A dispatcher that refuses the drop, or throws, has stopped taking work, so nothing more runs on that thread for
-    /// the loop to drop: this ignores it, throws nothing, and does not mark the loop stopped. A dispatcher that runs
-    /// the drop off the loop's thread, or inside <see cref="IOahuDispatcher.TryPost"/> on that thread, breaks the rule
-    /// for all posted work, and it is the same fault as for other posted work run there: off the thread nothing is
-    /// dropped, and inside <see cref="IOahuDispatcher.TryPost"/> the fault's report drops what the loop holds.
+    /// The thread that created the loop disposes it. The work still queued is dropped and never runs, and so is what
+    /// the loop holds: posted work that waits for a run to end, what waits for a delivery to reach the screen, and
+    /// what Oahu's own sources hold for the loop, such as the occurrences an event source holds for its first observer.
+    /// Afterwards a turn posted before the loop was disposed does nothing when it runs, the loop drops any work it is
+    /// given, and the thread has no loop until another is created on it. A turn running when the loop is disposed
+    /// stops after the entry it is running. A fault raised afterwards, such as one from another thread, is still
+    /// reported and still ends the app.
     /// </para>
     /// <para>
     /// A loop that ends releases nothing that an observer holds. A derived state stops watching its inputs when its
@@ -441,34 +426,30 @@ public sealed class OahuLoop : IDisposable
     /// a screen, its exporter does when it is disposed.
     /// </para>
     /// <para>
-    /// Disposing a loop again does nothing and posts nothing, except that the first call on the loop's thread, after
-    /// one on another thread, drops there what that one could not touch. A call on the loop's own thread drops at
-    /// once and posts nothing.
+    /// Disposing a loop again does nothing, on any thread.
     /// </para>
     /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The caller is not on the loop's thread, and the loop is not disposed. Nothing is disposed, and the loop is as it
+    /// was.
+    /// </exception>
     public void Dispose()
     {
-        var before = Interlocked.Or(ref _state, Disposed);
-        if (ReferenceEquals(t_current, this))
-        {
-            Unregister();
-            return;
-        }
-
-        // Off the loop's thread, which alone can drop what the loop holds: the first call asks that thread to, as a
-        // UI framework's shutdown is posted to its own thread. The loop has ended whatever the dispatcher does with
-        // the post, so a refusal or a throw changes nothing, and Dispose throws nothing for it.
-        if ((before & Disposed) != 0)
+        // A loop already disposed has nothing left to change, so disposing it again returns wherever it is called.
+        if (Is(Disposed))
             return;
 
-        try
+        // Before anything changes: on another thread the loop is left as it was, for its own thread to use and dispose.
+        // The thread is the one the loop is registered on, which is what a dispose lets go of. Until it is disposed, a
+        // loop is its creating thread's loop and no other thread's, whatever the dispatcher's IsOnThread says.
+        if (!ReferenceEquals(t_current, this))
         {
-            _dispatcher.TryPost(_postedDrop);
+            throw new InvalidOperationException(
+                "An Oahu loop must be disposed on the thread that created it. Nothing was disposed.");
         }
-        catch (Exception)
-        {
-            // The dispatcher has stopped taking work: nothing more runs on the loop's thread for the loop to drop.
-        }
+
+        Interlocked.Or(ref _state, Disposed);
+        Unregister();
     }
 
     /// <summary>
@@ -476,17 +457,14 @@ public sealed class OahuLoop : IDisposable
     /// </summary>
     /// <remarks>
     /// The entry runs in a later turn, never during this call. Queuing an entry twice runs it twice. On a loop that is
-    /// disposed, stopped or faulted, the entry is dropped and nothing is thrown, and so is the rest of the queue,
-    /// unless a turn running on a loop that is only faulted still finishes it. A dispatcher that refuses the turn stops
-    /// the loop, which drops the entry and the rest of its queue.
+    /// disposed, stopped or faulted, the entry and the rest of the queue are dropped. A dispatcher that refuses the turn stops the loop.
     /// </remarks>
     internal void Enqueue(IOahuLoopEntry entry)
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread before they change anything.");
 
         // Dropped, not thrown: the caller may be a view model that outlived its screen, or a continuation that runs
-        // while the app shuts down, and no observer can be reached. The queue goes too, unless a turn running on a
-        // loop that is only faulted still has to finish it.
+        // while the app shuts down, and no observer can be reached. The queue is dropped as well.
         if (!TakesWork)
         {
             entry.Drop();
@@ -552,7 +530,7 @@ public sealed class OahuLoop : IDisposable
     /// empty and does nothing.
     /// </summary>
     /// <remarks>
-    /// Inside a running turn it does nothing: the running turn goes on until the queue is empty. On a loop that is
+    /// Inside a running turn it does nothing: the running turn continues until its queue is empty or the loop ends. On a loop that is
     /// disposed, stopped or faulted it runs nothing. It never runs posted work.
     /// </remarks>
     /// <exception cref="OahuFaultException">The caller is not on the loop's thread. The fault is reported too.</exception>
@@ -566,12 +544,12 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the start of a native call: one the native side makes into an exporter, or a message an exporter hands
+    /// Marks the start of screen creation, a call from the native side into an exporter, or a message handed
     /// to the native side. The loop's thread only. Each is ended with <see cref="ExitNativeCall"/>.
     /// </summary>
     /// <returns>
-    /// Whether no other native call is in progress, in either direction. Only a call the native side makes passes
-    /// this on to <see cref="ExitNativeCall"/>. Inside a run it changes nothing: a drain does nothing there.
+    /// Whether no other native call is in progress, in either direction. Screen creation and calls from the native
+    /// side pass this to <see cref="ExitNativeCall"/>. A drain during a run leaves delivery to the running turn.
     /// </returns>
     internal bool EnterNativeCall()
     {
@@ -588,11 +566,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Marks the end of a native call. For an outermost call the native side made, runs a delivery turn first, so
-    /// that what the call changed has reached the native side when it returns.
+    /// Ends a native call. When screen creation or a call from the native side is outermost, it runs a delivery
+    /// turn first, so the screen has received the changes when the call returns.
     /// </summary>
     /// <remarks>
-    /// When an outermost call the native side made ends outside a run, the actions given to
+    /// When an outermost call drains outside a run, the actions given to
     /// <see cref="WhenDelivered"/> run after its drain, as the last phase of the delivery. When the last native call
     /// ends outside a run, work the dispatcher reached during it is posted again, to run in a later pass: none of it
     /// ran inside the call. A turn is posted too, if entries are still queued.
@@ -609,9 +587,8 @@ public sealed class OahuLoop : IDisposable
         {
             try
             {
-                // Only after a drain: what a message handed out outside a run led to is delivered by the turn the loop
-                // posts when the message's call ends, and the actions wait for that turn's end.
-                if (drain && !_turnRunning && _whenDelivered is not null)
+                // A standalone outbound message has no enclosing drain. Its delivery actions wait for the next turn.
+                if (drain && !_turnRunning && HasDeliveryActions)
                 {
                     // A run of their own, so that what they let the dispatcher reach waits, as it does inside a turn.
                     // They throw nothing, as WhenDelivered requires. Should one throw all the same, as for want of
@@ -620,7 +597,7 @@ public sealed class OahuLoop : IDisposable
                     _turnRunning = true;
                     try
                     {
-                        RunWhenDelivered();
+                        FinishDelivery(dropped: false);
                     }
                     finally
                     {
@@ -637,10 +614,11 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Runs <paramref name="action"/> on the loop's thread once what is being delivered now has reached the screen:
-    /// when the delivery turn running ends, or, inside a native call, when the outermost one ends, after its drain. A
-    /// message handed out outside a run has no drain, so inside one the action waits for the end of the turn the loop
-    /// posts when the message's call ends. The loop's thread only, inside a turn or a native call.
+    /// Runs <paramref name="action"/> on the loop's thread after delivery. A turn runs its actions at its end if
+    /// no native call is still active. An outermost native call that drains runs them after its drain, including
+    /// actions from any turn pumped inside the call. A standalone outbound message leaves them for the next
+    /// delivery turn, which another native call can drain before the posted turn runs. Called on the loop's
+    /// thread inside a turn or a native call.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -662,6 +640,12 @@ public sealed class OahuLoop : IDisposable
     /// <paramref name="dropped"/> is Oahu's own code, runs none of the app's, and does not throw. An action that
     /// runs looks for itself whether the loop still takes work.
     /// </para>
+    /// <para>
+    /// A loop that has ended adds nothing, as it queues no entry: it calls <paramref name="dropped"/> at once, before
+    /// this returns, in place of keeping the action, and drops what else it holds. Otherwise a loop disposed during a
+    /// native call, which its thread has let go, would keep the action, and what it belongs to, until the outermost
+    /// native call ended.
+    /// </para>
     /// </remarks>
     /// <param name="action">What runs once the delivery has reached the screen.</param>
     /// <param name="dropped">What the loop calls in its place when it ends first.</param>
@@ -669,19 +653,65 @@ public sealed class OahuLoop : IDisposable
     {
         Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
         Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        if (!TakesWork)
+        {
+            dropped();
+            DropWork();
+            return;
+        }
+
         (_whenDelivered ??= []).Add((action, dropped));
     }
 
-    // Runs the actions given to WhenDelivered. The caller has a run in progress.
-    private void RunWhenDelivered()
+    /// <summary>
+    /// Releases core state after the enclosing delivery and its settlement callbacks finish, even if a fault drops
+    /// the remaining work while a callback is running.
+    /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
+    /// </summary>
+    internal void AfterDelivery(Action release)
     {
-        Debug.Assert(_turnRunning, "The actions run before the delivery has ended.");
-        if (_whenDelivered is not { } actions)
+        Debug.Assert(_dispatcher.IsOnThread, "Callers are on the loop's thread.");
+        Debug.Assert(_turnRunning || _nativeCalls > 0, "Something is being delivered, or a native call will drain.");
+        (_afterDelivery ??= []).Add(release);
+    }
+
+    private void FinishDelivery(bool dropped)
+    {
+        if (!HasDeliveryActions)
+            return;
+
+        Debug.Assert(dropped || _turnRunning, "Settlement callbacks run inside delivery.");
+        // Releases registered by a settlement belong to the next delivery.
+        var releases = _afterDelivery;
+        _afterDelivery = null;
+        try
+        {
+            FinishSettlements(dropped);
+        }
+        finally
+        {
+            if (releases is not null)
+            {
+                foreach (var release in releases)
+                    release();
+            }
+        }
+    }
+
+    private void FinishSettlements(bool dropped)
+    {
+        var settlements = _whenDelivered;
+        if (settlements is null)
             return;
 
         _whenDelivered = null;
-        foreach (var (run, _) in actions)
-            run();
+        foreach (var (run, drop) in settlements)
+        {
+            if (dropped || IsFaulted)
+                drop();
+            else
+                run();
+        }
     }
 
     // Once a run or the last native call has ended: posts a turn for entries still queued, as a posted turn that
@@ -690,12 +720,52 @@ public sealed class OahuLoop : IDisposable
     // the dispatcher reached meanwhile. On a loop that has ended, drops them all.
     private void ReleaseDeferred()
     {
+        if (_screenCloses is { } closes)
+            PostScreenCloses(closes);
+
         if (DropWorkIfEnded())
             return;
 
-        if (_queue.Count > 0 || _whenDelivered is not null)
+        if (_queue.Count > 0 || HasDeliveryActions)
             PostTurn();
         PostWaiting();
+    }
+
+    // A native close must wait for a later UI pass, even if the loop stops delivering app work.
+    internal void DeferScreenClose(Action close)
+    {
+        Debug.Assert(_dispatcher.IsOnThread && InNativeCall);
+        (_screenCloses ??= []).Add(close);
+    }
+
+    private void PostScreenCloses(List<Action> closes)
+    {
+        _screenCloses = null;
+        // A refused post leaves ownership with the host for an explicit UI-thread shutdown close.
+        TryPostOnOwner(() => RunScreenCloses(closes));
+    }
+
+    private void RunScreenCloses(List<Action> closes)
+    {
+        if (!_dispatcher.IsOnThread)
+        {
+            RaiseTraced(PostedWorkOffThreadMessage);
+            return;
+        }
+        if (_insideTryPost)
+        {
+            RaiseTraced(PostedWorkRanInsideTryPostMessage);
+            return;
+        }
+        if (InNativeCall || _turnRunning)
+        {
+            // A different call or turn pumped the dispatcher. Its exit posts these again.
+            (_screenCloses ??= []).AddRange(closes);
+            return;
+        }
+
+        foreach (var close in closes)
+            close();
     }
 
     private void PostWaiting()
@@ -928,7 +998,7 @@ public sealed class OahuLoop : IDisposable
         DropWork();
     }
 
-    // The loop's thread only. A worker can end it at any time, including while a source is checking a batch.
+    // The loop's thread only. A worker can stop or fault it at any time, including while a source is checking a batch.
     internal bool DropWorkIfEnded()
     {
         if (TakesWork)
@@ -940,27 +1010,21 @@ public sealed class OahuLoop : IDisposable
 
     // The loop's thread only, on a loop that takes no more work. It is what that thread does wherever it finds the
     // loop ended: it drops the waiting work, the queue and what waits for a delivery to reach the screen, and has
-    // Oahu's own sources drop what they hold for the loop. A run in progress on a loop that is only faulted keeps the
-    // queue, which RunTurn still finishes, and what waits for the end of that run.
+    // Oahu's own sources drop what they hold for the loop.
     //
     // It runs none of the app's code, and no code of a state that is not Oahu's own, so it is safe inside a turn, a
     // source's operation or a source's binding lock.
     private void DropWork()
     {
         _waiting.Clear();
-        if (!_turnRunning || Is(Disposed | Stopped))
-        {
-            DropEntries();
+        DropEntries();
 
-            // No delivery is left to wait for. The actions are an exporter's, and through it a screen's: a loop that
-            // has ended must not keep them, and the exporter must not keep what it held for them.
-            if (_whenDelivered is { } waiting)
-            {
-                _whenDelivered = null;
-                foreach (var (_, dropped) in waiting)
-                    dropped();
-            }
-        }
+        // An active observer or native callback can still call the exporter after its fault sink returns.
+        // Keep its screen claim until the enclosing run or outermost native call finishes.
+        if (_turnRunning || _nativeCalls > 0)
+            FinishSettlements(dropped: true);
+        else
+            FinishDelivery(dropped: true);
 
         if (_dropOnEnd is { } drops)
         {
@@ -1039,30 +1103,6 @@ public sealed class OahuLoop : IDisposable
         RunTurn();
     }
 
-    // The drop a worker's Dispose posts. It drops what the loop holds wherever the loop's thread is: inside a run, value
-    // code or a native call, since dropping delivers nothing. The thread's registration is cleared where it always is,
-    // at the next lookup or creation of a loop there. A dispatcher that runs it where it runs no posted work breaks the
-    // same rule as for other posted work, and it is the same fault: off the loop's thread, where it drops nothing, and
-    // inside the dispatcher's TryPost on the loop's thread, where the fault's report drops it all.
-    private void RunPostedDrop()
-    {
-        if (!_dispatcher.IsOnThread)
-        {
-            RaiseTraced(PostedWorkOffThreadMessage);
-            return;
-        }
-
-        if (_insideTryPost)
-        {
-            // Not run here, as no work of the loop's is. Only a post made as this thread's own loop sets the flag, so
-            // the fault's report drops what the loop holds; a lookup that has let the loop go since dropped it then.
-            RaiseTraced(PostedWorkRanInsideTryPostMessage);
-            return;
-        }
-
-        DropWork();
-    }
-
     // Posts an action to the dispatcher. A dispatcher that refuses it, or throws, has stopped taking work, and so the
     // loop stops. The owner-thread caller drops the queue at the end of its posting path.
     //
@@ -1074,6 +1114,12 @@ public sealed class OahuLoop : IDisposable
         if (!ReferenceEquals(t_current, this))
             return PostToDispatcher(action);
 
+        return TryPostOnOwner(action);
+    }
+
+    // The caller can know it is on the owner thread even after disposal unregistered this loop.
+    private bool TryPostOnOwner(Action action)
+    {
         var outer = _insideTryPost;
         _insideTryPost = true;
         try
@@ -1140,7 +1186,7 @@ public sealed class OahuLoop : IDisposable
     // Raises a fault the loop detected itself, with the stack trace of the call that detected it. Never inlined, so the
     // trace starts at this frame on every runtime and tier, as for ThrowReported.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
+    internal void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
 
     // The frames of the call that broke a rule, from the method that asks: taken, and not made into text, which would
     // read the thread's UI culture before the sink has the fault. Taking them runs none of the app's code and reads no
@@ -1158,9 +1204,8 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // Run the posted work, if any, then the queued entries in rounds. Entries already queued when work throws still
-    // run. A turn limit drops the remaining entries. Disposal or dispatcher refusal stops the turn after
-    // the current entry.
+    // Run the posted work, if any, then the queued entries in rounds. A fault stops the remaining observers and entries.
+    // Disposal or dispatcher refusal stops the turn after the current entry.
     private void RunTurn(Action? work = null)
     {
         _turnRunning = true;
@@ -1193,7 +1238,7 @@ public sealed class OahuLoop : IDisposable
                 IOahuLoopEntry? lastToQueue = null;
                 while (remaining-- > 0)
                 {
-                    if (Is(Disposed | Stopped) || DeliveryLimitExceeded)
+                    if (!TakesWork || DeliveryLimitExceeded)
                         return;
 
                     var entry = _queue.Dequeue();
@@ -1227,7 +1272,7 @@ public sealed class OahuLoop : IDisposable
             try
             {
                 if (_nativeCalls == 0)
-                    RunWhenDelivered();
+                    FinishDelivery(dropped: false);
             }
             finally
             {

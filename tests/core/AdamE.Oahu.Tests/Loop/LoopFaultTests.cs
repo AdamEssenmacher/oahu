@@ -55,9 +55,8 @@ public sealed class LoopFaultTests
         Assert.Same(Assert.Single(host.Sink.Faults), fault);
         Assert.Equal(Environment.CurrentManagedThreadId, host.Sink.ThreadOf(fault));
 
-        // This sink returned, as a test's does. Nothing was posted and nothing is thrown, so the entry that pumps the
-        // run loop meets nothing, and the turn goes on.
-        Assert.Equal(["throws", "modal", "after"], _log);
+        // The sink returned. The queued entry that would pump the dispatcher never starts.
+        Assert.Equal(["throws"], _log);
         Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.False(host.Loop.IsTurnRunning);
         Assert.True(host.Loop.IsFaulted);
@@ -65,14 +64,12 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void An_end_of_the_app_that_a_sink_throws_later_instead_of_ending_the_app_is_a_new_fault_where_Oahu_meets_it()
+    public void A_later_entry_cannot_throw_an_end_posted_by_the_sink()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("throws", _log, ThrowFromAnObserver));
 
-        // A sink must end the app by a call. If one throws the end of the app later, and that reaches code Oahu
-        // called, here the next entry of the turn, it is what any exception from that code is: a fault, handed to the
-        // sink in turn, and never swallowed.
+        // The faulting turn cannot run a later entry, including one that would rethrow its fault.
         ThrownEnd? thrown = null;
         host.Loop.Enqueue(new LoggingEntry("throws the end", _log, () =>
         {
@@ -83,11 +80,10 @@ public sealed class LoopFaultTests
 
         host.Dispatcher.RunNext();
 
-        var first = host.Sink.TakeEnd();
-        Assert.Same(first, thrown!.InnerException);
-        Assert.Same(thrown, host.Sink.TakeEnd());
+        Assert.Same(Assert.Single(host.Sink.Faults), host.Sink.TakeEnd());
+        Assert.Null(thrown);
         Assert.Equal(0, host.Sink.EndsLeft);
-        Assert.Equal(["throws", "throws the end", "after"], _log);
+        Assert.Equal(["throws"], _log);
     }
 
     [Theory]
@@ -108,7 +104,7 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void An_entry_that_throws_is_reported_once_and_the_turn_goes_on()
+    public void An_entry_that_throws_is_reported_once_and_the_turn_stops()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("a", _log));
@@ -117,7 +113,7 @@ public sealed class LoopFaultTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["a", "throws", "b"], _log);
+        Assert.Equal(["a", "throws"], _log);
         var fault = Assert.IsType<InvalidOperationException>(Assert.Single(host.Sink.Faults));
         Assert.Equal("The observer broke.", fault.Message);
     }
@@ -142,13 +138,9 @@ public sealed class LoopFaultTests
     {
         using var host = new LoopHarness();
         var shared = new InvalidOperationException("Shared.");
-        host.Loop.Enqueue(new LoggingEntry("first", _log, () => throw shared));
-        host.Loop.Enqueue(new LoggingEntry("again", _log, () => throw shared));
-        host.Loop.Enqueue(new LoggingEntry("other", _log, ThrowFromAnObserver));
-
-        host.Dispatcher.RunNext();
-
-        Assert.Equal(["first", "again", "other"], _log);
+        host.Loop.RaiseFault(shared);
+        host.Loop.RaiseFault(shared);
+        host.Loop.RaiseFault(new InvalidOperationException("Other."));
         Assert.Equal(2, host.Sink.Faults.Count);
         Assert.Same(shared, host.Sink.TakeEnd());
         Assert.IsType<InvalidOperationException>(host.Sink.TakeEnd());
@@ -716,7 +708,7 @@ public sealed class LoopFaultTests
     }
 
     [Fact]
-    public void A_faulted_loop_finishes_its_turn_then_takes_no_more_work()
+    public void A_faulted_loop_drops_its_queue_and_takes_no_more_work()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("throws", _log, ThrowFromAnObserver));
@@ -726,13 +718,13 @@ public sealed class LoopFaultTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["throws", "queued before", "also before"], _log);
+        Assert.Equal(["throws"], _log);
         Assert.True(host.Loop.IsFaulted);
 
         host.Loop.Enqueue(new LoggingEntry("later", _log));
         host.Loop.Drain();
 
-        Assert.Equal(["throws", "queued before", "also before"], _log);
+        Assert.Equal(["throws"], _log);
         Assert.Single(host.Sink.Faults);
 
         // Nothing is posted: no turn, and the end of the app is not a post.

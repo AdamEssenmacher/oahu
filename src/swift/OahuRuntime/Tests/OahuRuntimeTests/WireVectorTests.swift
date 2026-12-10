@@ -1,0 +1,200 @@
+import Foundation
+import OahuRuntime
+import Testing
+
+private enum Primitive: String, CaseIterable {
+    case varUInt = "varuint"
+    case count, bool, int, long, double
+}
+
+private struct VectorFile: Decodable {
+    // Skip sections whose codecs have not landed yet, without ignoring errors in a supported section.
+    private struct Entry: Decodable {
+        let primitive: Vector?
+
+        init(from decoder: any Decoder) throws {
+            primitive = try Vector(from: decoder)
+        }
+    }
+
+    private let vectors: [Entry]
+
+    static func primitives() throws -> [Vector] {
+        // Always test the same file as the C# codecs, regardless of the test process's working directory.
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let file = directory.appending(path: "../../../../../tests/conformance/wire-format/vectors.json")
+        let all = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+        return all.vectors.compactMap(\.primitive)
+    }
+}
+
+private struct Vector: CustomTestStringConvertible {
+    let name: String
+    let type: Primitive
+    let kind: String
+    let hex: String?
+    let writes: String?
+    let reason: String?
+    let value: Value?
+
+    var testDescription: String { name }
+
+    enum Value: Equatable {
+        case varUInt(UInt64)
+        case count(Int)
+        case bool(Bool)
+        case int(Int32)
+        case long(Int64)
+        // Floating-point equality would equate the two zeros and reject matching NaNs.
+        case doubleBits(UInt64)
+    }
+
+    private enum Keys: CodingKey { case name, type, kind, hex, writes, reason, value }
+
+    init?(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        guard let type = Primitive(rawValue: try fields.decode(String.self, forKey: .type)) else { return nil }
+        self.type = type
+        name = try fields.decode(String.self, forKey: .name)
+        kind = try fields.decode(String.self, forKey: .kind)
+        hex = try fields.decodeIfPresent(String.self, forKey: .hex)
+        writes = try fields.decodeIfPresent(String.self, forKey: .writes)
+        reason = try fields.decodeIfPresent(String.self, forKey: .reason)
+
+        guard kind != "reject" else {
+            value = nil
+            return
+        }
+
+        // The file stores 64-bit integers as decimal strings and double bit patterns as hex strings.
+        func number<T: FixedWidthInteger>(_ type: T.Type, radix: Int = 10) throws -> T {
+            let text = try fields.decode(String.self, forKey: .value)
+            guard let result = T(text, radix: radix) else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .value, in: fields, debugDescription: "Expected a base-\(radix) \(type)"
+                )
+            }
+            return result
+        }
+
+        switch type {
+        case .varUInt: value = .varUInt(try number(UInt64.self))
+        case .count: value = .count(try fields.decode(Int.self, forKey: .value))
+        case .bool: value = .bool(try fields.decode(Bool.self, forKey: .value))
+        case .int: value = .int(try fields.decode(Int32.self, forKey: .value))
+        case .long: value = .long(try number(Int64.self))
+        case .double: value = .doubleBits(try number(UInt64.self, radix: 16))
+        }
+    }
+
+    func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Value {
+        let result: Value
+        switch type {
+        case .varUInt: result = .varUInt(try reader.readVarUInt())
+        case .count: result = .count(try reader.readCount())
+        case .bool: result = .bool(try reader.readBool())
+        case .int: result = .int(try reader.readInt())
+        case .long: result = .long(try reader.readLong())
+        case .double: result = .doubleBits(try reader.readDouble().bitPattern)
+        }
+        try reader.ensureEnd()
+        return result
+    }
+
+    func write() throws -> [UInt8] {
+        var writer = OahuWriter()
+        switch try #require(value) {
+        case .varUInt(let number): writer.writeVarUInt(number)
+        case .count(let count): try writer.writeCount(count)
+        case .bool(let flag): writer.writeBool(flag)
+        case .int(let number): writer.writeInt(number)
+        case .long(let number): writer.writeLong(number)
+        case .doubleBits(let bits): writer.writeDouble(Double(bitPattern: bits))
+        }
+        return writer.withUnsafeBytes { Array($0) }
+    }
+}
+
+private func bytes(_ hex: String) throws -> [UInt8] {
+    try #require(hex.count.isMultiple(of: 2))
+    var bytes: [UInt8] = []
+    var rest = hex[...]
+    while !rest.isEmpty {
+        bytes.append(try #require(UInt8(rest.prefix(2), radix: 16)))
+        rest = rest.dropFirst(2)
+    }
+    return bytes
+}
+
+extension OahuFormatError.Reason {
+    fileprivate var vectorCode: String {
+        switch self {
+        case .truncatedVarUInt: "varuint-truncated"
+        case .varUIntTooLong: "varuint-too-long"
+        case .varUIntOverflow: "varuint-overflow"
+        case .countTooLarge: "count-too-large"
+        case .truncatedBool, .truncatedDouble: "bool-or-double-truncated"
+        case .invalidBool: "bool-invalid"
+        case .intOverflow: "int-overflow"
+        case .leftoverBytes: "leftover-bytes"
+        }
+    }
+}
+
+struct WireVectorTests {
+    @Test func everyPrimitiveHasVectors() throws {
+        let vectors = try VectorFile.primitives()
+        #expect(Set(vectors.map(\.type)) == Set(Primitive.allCases))
+    }
+
+    @Test(arguments: try VectorFile.primitives())
+    private func primitive(_ vector: Vector) throws {
+        switch vector.kind {
+        case "round-trip", "decode-only":
+            let input = try bytes(#require(vector.hex))
+            var reader = OahuReader(input)
+            let actual = try vector.read(&reader)
+            #expect(actual == vector.value)
+            if vector.kind == "round-trip" {
+                #expect(try vector.write() == input)
+            } else if let writes = vector.writes {
+                #expect(try vector.write() == bytes(writes))
+            }
+        case "reject":
+            let input = try bytes(#require(vector.hex))
+            let expectedOffset: Int
+            if vector.reason == "leftover-bytes" {
+                switch vector.type {
+                case .bool: expectedOffset = 1
+                case .double: expectedOffset = 8
+                case .varUInt, .count, .int, .long:
+                    // The first byte with a clear high bit ends even a nonminimal integer.
+                    let last = try #require(input.firstIndex { $0 < 0x80 })
+                    expectedOffset = last + 1
+                }
+            } else {
+                expectedOffset = 0
+            }
+            // Check each failure both as a whole message and after a two-byte field.
+            for prefix: [UInt8] in [[], [0xac, 0x02]] {
+                var reader = OahuReader(prefix + input)
+                if !prefix.isEmpty {
+                    #expect(try reader.readVarUInt() == 300)
+                }
+                do throws(OahuFormatError) {
+                    _ = try vector.read(&reader)
+                    Issue.record("Accepted a malformed message")
+                } catch {
+                    #expect(error.reason.vectorCode == vector.reason)
+                    #expect(error.offset == prefix.count + expectedOffset)
+                    #expect(reader.remaining == input.count - expectedOffset)
+                }
+            }
+        case "refuse":
+            #expect(vector.reason == "negative-count")
+            #expect(throws: OahuWriteError.negativeCount) { try vector.write() }
+        default:
+            Issue.record("Unexpected primitive vector kind \(vector.kind)")
+        }
+    }
+}

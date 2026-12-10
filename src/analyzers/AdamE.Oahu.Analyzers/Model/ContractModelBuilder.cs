@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -380,10 +381,35 @@ internal sealed partial class ContractModelBuilder
         return true;
     }
 
-    // A contract is read where it is declared, so its syntax is there.
-    private bool IsPartial(INamedTypeSymbol type) =>
+    /// <summary>
+    /// Whether another source generator can write a part of the type that Oahu's generator does not see: whether the
+    /// compilation being read declares it, it is not file-local or in a file-local type, and every type it is nested in
+    /// is partial. A type of a referenced project has syntax too, in that project's compilation, where no generator of
+    /// this one writes. A file-local type's parts are all in one file, which no generator writes, and its metadata name
+    /// has its file's path in it. A part of a type nested in one that is not partial is in that type's one declaration,
+    /// which no generator writes either. The builder counts the interfaces this says, and the analyzer names them, and
+    /// compares a type's own declarations only where this says so.
+    /// </summary>
+    internal static bool CanHaveUnseenParts(INamedTypeSymbol type, ContractValues values, CancellationToken cancellationToken)
+    {
+        if (!values.Declares(type) || InFileLocalType(type))
+            return false;
+
+        for (var outer = type.ContainingType; outer is not null; outer = outer.ContainingType)
+        {
+            if (!IsPartial(outer, cancellationToken))
+                return false;
+        }
+
+        return true;
+    }
+
+    // Whether one of the type's declarations is partial. A type of a referenced assembly has no syntax, and is not.
+    private bool IsPartial(INamedTypeSymbol type) => IsPartial(type, _cancellationToken);
+
+    private static bool IsPartial(INamedTypeSymbol type, CancellationToken cancellationToken) =>
         type.DeclaringSyntaxReferences.Length > 1 || type.DeclaringSyntaxReferences.Any(reference =>
-            reference.GetSyntax(_cancellationToken) is TypeDeclarationSyntax declaration &&
+            reference.GetSyntax(cancellationToken) is TypeDeclarationSyntax declaration &&
             declaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.PartialKeyword)));
 
     // The rules every member keeps, whatever it is. Returns whether it keeps them.
@@ -914,7 +940,15 @@ internal sealed partial class ContractModelBuilder
 
         // A record's or a union's fields are read by ReadFields, and here only when nothing is reading yet: a type
         // reached through a field is left on the stack for the ReadFields that is reading that field.
-        _reading.Push(new Reading(type, kind, IsKeyed(type), _values, QualifiedName(type)));
+        // A partial type's own declarations are counted even where none can be unseen, as in a type that is not partial:
+        // the count is what an edit that makes that type partial is compared with. The analyzer compares it only where
+        // another generator can write a part.
+        var parts = _values.Declares(type) && IsPartial(type) ? type.DeclaringSyntaxReferences.Length : 0;
+        var interfaces = type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+            .Where(each => CanHaveUnseenParts(each, _values, _cancellationToken) && IsPartial(each))
+            .Select(each => new InterfaceParts(ExporterGenerator.MetadataName(each), each.DeclaringSyntaxReferences.Length))
+            .OrderBy(each => each.Name, StringComparer.Ordinal).ToImmutableArray();
+        _reading.Push(new Reading(type, kind, IsKeyed(type), parts, interfaces, _values, QualifiedName(type)));
         if (_reading.Count == 1)
             ReadFields();
         return type.Name;
@@ -944,7 +978,8 @@ internal sealed partial class ContractModelBuilder
     // A record or a union part of the way through its fields. A record's fields are its positional parameters, in
     // order, and a union's are those of each of its cases, in order. Its name is the type's in generated C#, and a
     // case is named from it, where it is a member, so a case has a name when its union has.
-    private sealed class Reading(INamedTypeSymbol type, NamedKind kind, bool keyed, ContractValues values, string name)
+    private sealed class Reading(
+        INamedTypeSymbol type, NamedKind kind, bool keyed, int parts, ImmutableArray<InterfaceParts> interfaces, ContractValues values, string name)
     {
         // What has the fields: the record itself, or each of the union's cases that is read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
@@ -989,9 +1024,9 @@ internal sealed partial class ContractModelBuilder
 
         internal NamedTypeModel Model() => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType)
+                keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType);
+                keyed, name, type.IsValueType, parts, interfaces);
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

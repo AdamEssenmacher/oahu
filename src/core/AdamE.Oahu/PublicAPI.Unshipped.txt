@@ -6,6 +6,8 @@ AdamE.Oahu.Hosting.IOahuFailureSink
 AdamE.Oahu.Hosting.IOahuFailureSink.ReportFailure(System.Exception! exception) -> void
 AdamE.Oahu.Hosting.IOahuFaultSink
 AdamE.Oahu.Hosting.IOahuFaultSink.HandleFatalFault(System.Exception! cause) -> void
+AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>
+AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen>.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.IOahuSink
 AdamE.Oahu.Hosting.IOahuSink.Receive(int stream, System.ReadOnlySpan<byte> message) -> void
 AdamE.Oahu.Hosting.OahuExporter
@@ -19,6 +21,8 @@ AdamE.Oahu.Hosting.OahuExporter.CallTask<T>(System.ReadOnlySpan<byte> argument, 
 AdamE.Oahu.Hosting.OahuExporter.Connect(AdamE.Oahu.Hosting.IOahuSink! sink) -> void
 AdamE.Oahu.Hosting.OahuExporter.ContractHash.get -> ulong
 AdamE.Oahu.Hosting.OahuExporter.ContractName.get -> string!
+AdamE.Oahu.Hosting.OahuExporter.CreateOwnedScreen<TScreen>(AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen!>! provider, System.Action<TScreen!>! closeScreen, System.IDisposable? owned = null) -> AdamE.Oahu.Hosting.OahuScreen<TScreen!>!
+AdamE.Oahu.Hosting.OahuExporter.CreateScreen<TScreen>(AdamE.Oahu.Hosting.IOahuScreenProvider<TScreen!>! provider) -> TScreen!
 AdamE.Oahu.Hosting.OahuExporter.Dispose() -> void
 AdamE.Oahu.Hosting.OahuExporter.Forward<T>(int stream, System.IObservable<T>! source, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! write) -> System.IDisposable!
 AdamE.Oahu.Hosting.OahuExporter.ForwardList<T>(int stream, AdamE.Oahu.IOahuKeyedList<T>! list, System.Action<AdamE.Oahu.Wire.OahuWriter!, T>! writeRow) -> System.IDisposable!
@@ -31,6 +35,10 @@ AdamE.Oahu.Hosting.OahuLoop.Dispose() -> void
 AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
+AdamE.Oahu.Hosting.OahuScreen<TScreen>
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.CreateContainer<TController>(System.Func<TScreen!, TController!>! createController, System.Action<TController!>! releaseUnreturnedController) -> TController!
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.Dispose() -> void
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.Handle.get -> TScreen!
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void
 AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void

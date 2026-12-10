@@ -32,6 +32,10 @@ internal sealed class DerivedState<T>
         "A derived state was subscribed to while it was starting or stopping to watch its inputs. An input's own " +
         "Subscribe, and its subscription's Dispose, must not use a derived state computed from that input.";
 
+    private const string AbandonedMessage =
+        "An exception interrupted a derived state while it was releasing its input watches. " +
+        "Observers can miss changes to inputs the state has already stopped watching.";
+
     private static readonly string TooDeepMessage =
         $"A derived state can be at most {StateWatch.MaxDepth} derived states deep, and this one would be deeper. " +
         "Each level of derived states takes stack when the state is read, subscribed to or changed. Compute a long " +
@@ -50,28 +54,16 @@ internal sealed class DerivedState<T>
     // The built-in inputs, in order. All inputs are versioned when _seen is non-null.
     private readonly IOahuWatchedState[] _builtInInputs;
 
-    // The kept value. _seen holds each input's version when it was computed, _checked the process's count of changes
-    // when the inputs were last found unchanged, _version moves when a stored value differs from the one before, and
-    // _generation moves each time the kept value is stored or dropped.
-    //
-    // All of it is read and written under the monitor of _seen, on whatever thread reads Current: reading Current is
-    // not checked, and a read writes here. Without the lock, a read on another thread could leave an old value
-    // beside new versions, and the loop's thread would go on giving that value.
-    //
-    // The lock is held only to read and write these fields. Nothing of the app's runs under it: not the function,
-    // not a value's Equals, not an input being brought up to date. So it cannot be part of a deadlock, whatever
-    // locks that code takes.
-    //
-    // Two threads can therefore compute at once. One rule keeps that safe: a result is stored only if the kept value
-    // has not been stored or dropped since the read took it. Otherwise the result is discarded and the read starts
-    // again from what is kept now. So a computation never replaces one that started after it, and the value a
-    // result was compared with is always the one it replaces.
+    // Last result and input versions, accessed exclusively by the graph's current reader.
     private readonly long[]? _seen;
     private bool _kept;
     private T _value = default!;
     private long _checked;
     private long _version;
-    private long _generation;
+    private long _cacheRevision;
+
+    private long _checkedReadToken;
+    private bool _inputsBound;
 
     // The loop's thread only. Its monitor is also the binding lock, as a state source's is.
     private readonly StateObservers<T> _observers;
@@ -136,6 +128,7 @@ internal sealed class DerivedState<T>
     {
         get
         {
+            CheckReadThread(SourceLoop.ReadToken);
             if (_seen is not null)
                 return UpToDate(out _);
 
@@ -177,113 +170,74 @@ internal sealed class DerivedState<T>
         Span<long> versions = stackalloc long[inputs.Length];
         while (true)
         {
-            // Read before the inputs, so that a change made while this runs is found by the next read.
             var changes = StateWatch.Changes;
-            long generation;
-            lock (seen)
+            if (_kept && _checked == changes)
             {
-                if (_kept && _checked == changes)
-                {
-                    version = _version;
-                    return _value;
-                }
-
-                generation = _generation;
+                version = _version;
+                return _value;
             }
 
-            // From here on, anything that throws leaves nothing kept: the check for stack, an input as it is brought up
-            // to date, the function, or the comparison. The next read then has nothing to compare with, and stores
-            // what it computes.
-            //
-            // That is done in a finally and not in a handler that rethrows. A read goes through this method once for
-            // each level of a graph, and a handler at each level would run on top of the stack the failure left: a
-            // few hundred of them, nested, overflow it.
+            // An input, projection or result comparison can reenter on this same thread.
+            // Only the read that still owns the cache revision may replace it or clear it on failure.
+            var revision = _cacheRevision;
             var settled = false;
             try
             {
-                // Each input brought up to date below is one level deeper, and so is each one the function reads.
                 StateWatch.EnsureStack();
-
-                // Each input is brought up to date here, which is what makes one read compute each state once. The
-                // versions are taken before the function reads the values: a version that is older than its value
-                // only costs another computation.
                 for (var i = 0; i < inputs.Length; i++)
                     versions[i] = inputs[i].CurrentVersion();
 
-                bool had;
-                T previous;
-                lock (seen)
+                if (!_kept || !versions.SequenceEqual(seen))
                 {
-                    // If another thread has stored a value since this read began, this is that value, and the result
-                    // computed below will be discarded for it: the generation is the one this read began with.
-                    had = _kept;
-                    if (had && versions.SequenceEqual(seen))
-                    {
-                        _checked = changes;
-                        version = _version;
-                        settled = true;
-                        return _value;
-                    }
-
-                    previous = _value;
-                }
-
-                // The function and the comparison run with no lock held.
-                var evaluation = new DerivedEvaluation(reuseInputs: false);
-                var value = _compute(ref evaluation);
-
-                // Another thread may have stored a value while this one computed, perhaps from newer inputs. Then
-                // this result is discarded, and the read starts again from what is kept now. Looked at here too, so
-                // that a result that is already out of date is not compared with anything.
-                lock (seen)
-                {
-                    if (_generation != generation)
-                    {
-                        settled = true;
+                    var evaluation = new DerivedEvaluation(reuseInputs: false);
+                    var value = _compute(ref evaluation);
+                    if (revision != _cacheRevision)
                         continue;
-                    }
-                }
-
-                var equal = had && EqualityComparer<T>.Default.Equals(previous, value);
-
-                lock (seen)
-                {
-                    if (_generation != generation)
-                    {
-                        settled = true;
+                    var equal = _kept && EqualityComparer<T>.Default.Equals(_value, value);
+                    if (revision != _cacheRevision)
                         continue;
-                    }
-
-                    // A value equal to the kept one is no change: the states computed from this one keep theirs.
                     if (!equal)
                         _version++;
-                    _generation++;
-                    versions.CopyTo(seen);
                     _value = value;
+                    versions.CopyTo(seen);
                     _kept = true;
-                    _checked = changes;
-                    version = _version;
-                    settled = true;
-                    return value;
+                    _cacheRevision++;
                 }
+
+                _checked = changes;
+                version = _version;
+                settled = true;
+                return _value;
             }
             finally
             {
-                if (!settled)
+                if (!settled && revision == _cacheRevision)
                 {
-                    // Unless another thread has stored a value since: that one is not this read's to drop.
-                    lock (seen)
-                    {
-                        if (_generation == generation)
-                        {
-                            _kept = false;
-                            _value = default!;
-                            _generation++;
-                        }
-                    }
+                    _kept = false;
+                    _value = default!;
+                    _cacheRevision++;
                 }
             }
         }
+    }
+
+    void IOahuWatchedState.CheckReadThread(long readToken) => CheckReadThread(readToken);
+
+    private void CheckReadThread(long readToken)
+    {
+        var owner = Volatile.Read(ref _loop);
+        if (owner is not null)
+        {
+            SourceLoop.CheckDerivedReadThread(owner);
+            if (_inputsBound)
+                return;
+        }
+
+        if (Volatile.Read(ref _checkedReadToken) == readToken)
+            return;
+        foreach (var input in _builtInInputs)
+            input.CheckReadThread(readToken);
+        Volatile.Write(ref _checkedReadToken, readToken);
     }
 
     public IDisposable Subscribe(IObserver<T> observer)
@@ -428,7 +382,7 @@ internal sealed class DerivedState<T>
     private OahuLoop BindAndCheckThread()
     {
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
         if (_switching)
@@ -494,6 +448,9 @@ internal sealed class DerivedState<T>
 
         if (refusal is not null)
             return refusal;
+
+        // Every built-in input was bound successfully. Unsubscribing cannot change its owner.
+        _inputsBound = true;
 
         // An input's Subscribe may have ended the loop.
         if (_hasCustomInputs)
@@ -568,9 +525,33 @@ internal sealed class DerivedState<T>
 
     // The inputs stay as the release left them: those it had finished with are cleared, the others are still watched,
     // and the next release, when the state is again left unused, goes on with them, starting with the one it was at.
-    // Until then the state does not follow an input that was released. Only something nobody expects, such as running
-    // out of memory, gets here.
-    void IOahuReleasing.Abandoned() => _switching = false;
+    // Until then the state does not follow an input that was released, and an observer that subscribes meanwhile is
+    // given values that miss that input's changes. Nothing says so but a fault, so the loop faults, which ends the app.
+    // The fault is made here and not in advance: raising one allocates in any case, as the loop records and reports
+    // it. Clear the busy flag before calling the sink, which can reenter this state.
+    void IOahuReleasing.Abandoned()
+    {
+        _switching = false;
+        var loop = _loop!;
+        try
+        {
+            loop.RaiseTraced(AbandonedMessage);
+        }
+        catch (Exception)
+        {
+            // Memory may be exhausted before the fault can be created or recorded. End the process with a constant
+            // message so this fallback needs no allocation to describe the failure.
+            try
+            {
+                loop.FailFast(AbandonedMessage);
+            }
+            catch (Exception)
+            {
+                // Only a test can replace FailFast with a delegate that throws. StateWatch must finish unwinding the
+                // other states and let the original release exception reach its caller.
+            }
+        }
+    }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {

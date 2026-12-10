@@ -56,6 +56,7 @@ internal static class ContractRules
     internal const string ListDepth = "OAHU044";
     internal const string ReferencedTypes = "OAHU045";
     internal const string QualifiedNames = "OAHU046";
+    internal const string UnseenParts = "OAHU047";
 }
 
 /// <summary>

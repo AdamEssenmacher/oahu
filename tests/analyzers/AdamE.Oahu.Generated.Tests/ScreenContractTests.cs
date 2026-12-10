@@ -1,0 +1,125 @@
+using AdamE.Oahu.Hosting;
+using AdamE.Oahu.Testing;
+using Vectors.Rows;
+using Xunit;
+
+namespace AdamE.Oahu.Generated.Tests;
+
+public sealed class ScreenContractTests
+{
+    // From the states-of-a-record-and-a-row conformance vector, independent of the generated exporter.
+    private const ulong ProviderHash = 0xb27d497f8f652532;
+
+    [Fact]
+    public void Only_the_matching_provider_receives_the_generated_exporter_and_its_replay()
+    {
+        using var loop = new OahuTestLoop();
+        using var exporter = new ItemViewModelExporter(new ViewModel());
+        var stale = new Provider(ProviderHash ^ (1UL << 63));
+        var current = new Provider(ProviderHash);
+
+        var error = Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(stale));
+
+        Assert.Equal("Contract ItemViewModel has exporter hash b27d497f8f652532 and screen provider hash 327d497f8f652532.", error.Message);
+        Assert.Equal(1, stale.HashReads);
+        Assert.Equal(0, stale.Creations);
+        Assert.Empty(stale.Sink.Messages);
+
+        var handle = exporter.CreateScreen(current);
+
+        Assert.Same(current.Sink, handle);
+        Assert.Equal(1, current.HashReads);
+        Assert.Equal(1, current.Creations);
+        var (stream, bytes) = Assert.Single(handle.Messages);
+        Assert.Equal(0, stream);
+        Assert.Equal(new byte[] { 1, (byte)'A' }, bytes);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void Closing_the_owner_detaches_the_generated_exporter_from_the_view_model()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        var exporter = new ItemViewModelExporter(model);
+        var provider = new Provider(ProviderHash);
+        var closed = new List<RecordingSink>();
+        var screen = exporter.CreateOwnedScreen(provider, closed.Add);
+        Assert.Same(provider.Sink, screen.Handle);
+        model.Source.Set(new Item("B"));
+        loop.RunPosted();
+        Assert.Equal(2, provider.Sink.Messages.Count);
+
+        screen.Dispose();
+        model.Source.Set(new Item("C"));
+        loop.RunPosted();
+
+        Assert.Same(provider.Sink, Assert.Single(closed));
+        Assert.Equal(2, provider.Sink.Messages.Count);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void A_container_presents_the_checked_handle_and_uses_the_screen_owners_lifetime()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        var exporter = new ItemViewModelExporter(model);
+        var stale = new Provider(ProviderHash ^ (1UL << 63));
+        var current = new Provider(ProviderHash);
+        var closed = new List<RecordingSink>();
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
+        Assert.Equal(0, stale.Creations);
+
+        var screen = exporter.CreateOwnedScreen(current, closed.Add);
+        var controller = screen.CreateContainer(handle =>
+        {
+            Assert.Single(handle.Messages);
+            model.Source.Set(new Item("B"));
+            return new Controller(handle);
+        }, _ => { });
+
+        Assert.Same(current.Sink, controller.Content);
+        Assert.Equal(2, controller.Content.Messages.Count);
+        screen.Dispose();
+        model.Source.Set(new Item("C"));
+        loop.RunPosted();
+        Assert.Same(controller.Content, Assert.Single(closed));
+        Assert.Equal(2, controller.Content.Messages.Count);
+        Assert.Empty(stale.Sink.Messages);
+        loop.Finish();
+    }
+
+    private sealed record Controller(RecordingSink Content);
+
+    private sealed class ViewModel : IItemViewModel
+    {
+        public StateSource<Item> Source { get; } = new(new Item("A"));
+        public IOahuState<Item> Item => Source;
+        public IOahuState<ItemRow> Row { get; } = new StateSource<ItemRow>(new ItemRow("B"));
+    }
+
+    private sealed class Provider(ulong hash) : IOahuScreenProvider<RecordingSink>
+    {
+        public RecordingSink Sink { get; } = new();
+        public int HashReads { get; private set; }
+        public int Creations { get; private set; }
+
+        public ulong ContractHash
+        {
+            get
+            {
+                HashReads++;
+                return hash;
+            }
+        }
+
+        RecordingSink IOahuScreenProvider<RecordingSink>.CreateScreen(OahuExporter exporter)
+        {
+            Creations++;
+            exporter.Connect(Sink);
+            exporter.Subscribe(0);
+            return Sink;
+        }
+    }
+}

@@ -17,8 +17,8 @@ namespace AdamE.Oahu.Hosting;
 /// </para>
 /// <para>
 /// It belongs to the loop of the thread that creates it, and what it does is done on that thread only:
-/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/> and
-/// <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
+/// <see cref="CreateScreen{TScreen}"/>, <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>,
+/// <see cref="Run"/>, <see cref="Dispose()"/>, and the values its streams deliver. Which contract it is for is not something it does:
 /// <see cref="ContractName"/> and <see cref="ContractHash"/> never change, and may be read on any thread.
 /// </para>
 /// <para>
@@ -29,18 +29,21 @@ namespace AdamE.Oahu.Hosting;
 /// <see cref="IOahuFailureSink"/>, and the app goes on.
 /// </para>
 /// <para>
-/// The code an exporter runs to read or write a value only reads: a method's argument reader, a stream's codec, and
-/// an editable's <see cref="IOahuState{T}.Current"/> and its value's comparison as an edit's settlement is checked.
-/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="Connect"/>,
-/// <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
+/// A method's argument reader and a stream's codec may only read. When <c>AdamE.Oahu.VerifyEditSettlement</c>
+/// is enabled, the same rule applies to the editable's <see cref="IOahuState{T}.Current"/> getter and the value
+/// comparison used to verify settlement.
+/// While one runs, every way into an exporter of the loop is a fault and does nothing: <see cref="CreateScreen{TScreen}"/>,
+/// <see cref="Connect"/>, <see cref="Subscribe"/>, <see cref="Unsubscribe"/>, <see cref="Run"/>, <see cref="Dispose()"/>, and a value a
 /// stream delivers. The sink is not such code, and neither is a method: the native side may call in while it receives
 /// a message, and from a method once its argument has been read.
 /// </para>
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
 /// changed has reached the screen. A call is outermost when no other call across the seam is in progress on the
-/// thread, in either direction, for any exporter, and no delivery turn is running. A call the native side makes while
-/// it is receiving a message is not outermost: what it changes is delivered later in the turn already running.
+/// thread, in either direction, for any exporter, and no delivery turn is running. A call made from a message
+/// callback is nested. The running turn delivers its changes, or the enclosing outermost call drains them.
+/// If a custom source sends a message outside both a turn and an enclosing call, the next delivery turn
+/// delivers the changes. Another native call can drain them before the posted turn runs.
 /// </para>
 /// <para>
 /// After a teardown, what is left of the screen is a husk. A disposed exporter keeps its loop, the source of the
@@ -50,8 +53,8 @@ namespace AdamE.Oahu.Hosting;
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
 /// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
-/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
-/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
+/// loop is held if that thread never does. Another thread ends a loop by raising a fault, or by a post the dispatcher
+/// refuses, such as the one that would observe a method's task that ended there. Only the loop's own thread disposes it.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
@@ -65,6 +68,7 @@ public abstract class OahuExporter : IDisposable
     private IOahuSink? _sink;
     private Subscription? _opening;
     private bool _disposed;
+    private ScreenCreation _screenCreation;
 
     // Where the call from the native side is, and the member it runs, so that a method is called from CallMember, and
     // once. The state moves on before the argument is read and the method runs, and a call the native side makes from
@@ -76,9 +80,14 @@ public abstract class OahuExporter : IDisposable
     // the first such call, so a screen that never makes one allocates nothing.
     private CancellationTokenSource? _closing;
 
-    // The settlement checks of the edits made since the last delivery, by stream: a later edit of a stream replaces
-    // the check of an earlier one. The loop runs them once that delivery has reached the screen.
-    private Dictionary<int, Action>? _settling;
+    // Read once from the test executable's startup configuration (RuntimeHostConfigurationOption).
+    private static readonly bool VerifyEditSettlement =
+        AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
+
+    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits.
+    private Dictionary<int, PendingEdit>? _settling;
+
+    private readonly record struct PendingEdit(object? CommonSource, Action<OahuExporter, int, object?> Check);
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>
@@ -124,6 +133,118 @@ public abstract class OahuExporter : IDisposable
 
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;
+
+    /// <summary>Checks the screen provider's contract and asks it to create this exporter's screen.</summary>
+    /// <remarks>
+    /// The managed host calls this on the exporter's loop thread. A mismatch throws to the host before the provider
+    /// receives the exporter. The host may try another provider if the hash differs or reading it throws.
+    /// While the provider's hash is being read, native calls to this exporter do nothing and creation is refused.
+    /// A failed hash check keeps the exporter guarded until the enclosing delivery and pending edit checks finish.
+    /// The host can then retry with another provider. Once creation begins, the host owns cleanup even if creation throws.
+    /// Outermost creation drains the changes made by the screen and checks editable identity before returning.
+    /// When <c>AdamE.Oahu.VerifyEditSettlement</c> is enabled, it also verifies the settled values.
+    /// </remarks>
+    /// <typeparam name="TScreen">The platform host's screen handle type.</typeparam>
+    /// <param name="provider">The host's adapter for the native screen provider.</param>
+    /// <returns>The handle the provider created.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="provider"/> is null.</exception>
+    /// <exception cref="OahuFaultException">
+    /// The call is off the loop thread, or came from value code or the dispatcher's posting callback.
+    /// The loop also reports the fault.
+    /// </exception>
+    /// <exception cref="ObjectDisposedException">The exporter has been disposed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The hashes differ, the loop has ended, this exporter already has a sink or is in use for a screen,
+    /// a provider's contract check still guards it, a native call reached it during the hash read, or the provider
+    /// returned a null handle.
+    /// </exception>
+    public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
+    {
+        _loop.CheckExporterCall(OffThreadMessage);
+        return CreateScreenCore(provider);
+    }
+
+    private TScreen CreateScreenCore<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+
+        var outermost = _loop.EnterNativeCall();
+        try
+        {
+            CheckScreenLifetime();
+            if (_screenCreation is ScreenCreation.Claimed or ScreenCreation.Closing)
+                throw new InvalidOperationException("This exporter is already in use for a screen.");
+            if (_screenCreation != ScreenCreation.Available)
+                throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
+            if (_sink is not null)
+                throw new InvalidOperationException("This exporter already has a screen's sink.");
+
+            _screenCreation = ScreenCreation.ReadingHash;
+            try
+            {
+                var providerHash = provider.ContractHash;
+                if (providerHash != ContractHash)
+                {
+                    throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                        $"Contract {ContractName} has exporter hash {ContractHash:x16} and screen provider hash {providerHash:x16}."));
+                }
+
+                if (_screenCreation == ScreenCreation.CalledDuringHashRead)
+                    throw new InvalidOperationException("The exporter was called while the screen provider's contract hash was being read.");
+
+                // Reading the provider's hash can run host code, including a close.
+                CheckScreenLifetime();
+            }
+            catch
+            {
+                // A nested call leaves its deliveries to the enclosing call or turn.
+                _loop.AfterDelivery(ReleaseScreenClaim);
+                throw;
+            }
+
+            // Once handed the exporter, even a provider that throws can have installed a sink or retained a port.
+            _screenCreation = ScreenCreation.Claimed;
+            return provider.CreateScreen(this)
+                ?? throw new InvalidOperationException("The screen provider returned a null handle.");
+        }
+        finally
+        {
+            _loop.ExitNativeCall(outermost);
+        }
+    }
+
+    /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
+    /// <remarks>
+    /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
+    /// From then on, dispose the returned owner to close the screen and its exporter.
+    /// If creation fails, the caller still owns the exporter and any resource it supplied.
+    /// </remarks>
+    /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
+    /// <param name="provider">The platform adapter for the native provider.</param>
+    /// <param name="closeScreen">Closes the native handle on the UI thread.</param>
+    /// <param name="owned">An optional resource the host owns for the view model.</param>
+    /// <returns>The screen owner. Dispose it to close the screen.</returns>
+    public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
+        Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
+    {
+        _loop.CheckExporterCall(OffThreadMessage);
+        ArgumentNullException.ThrowIfNull(closeScreen);
+        var handle = CreateScreenCore(provider);
+        return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+    }
+
+    // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
+    // can no longer receive messages once its owner has withdrawn the handle.
+    internal void BeginScreenClose() => _screenCreation = ScreenCreation.Closing;
+
+    private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
+
+    private void CheckScreenLifetime()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_loop.TakesWork)
+            throw new InvalidOperationException("A screen cannot be created after the exporter's loop has ended.");
+    }
 
     /// <summary>Gives the exporter its screen's sink. Called once, before any stream is subscribed.</summary>
     /// <remarks>A second call, a null sink and a call after <see cref="Dispose()"/> are faults.</remarks>
@@ -252,9 +373,9 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// An edit is run as a method is. Its argument is the value it proposes, read completely before
     /// <see cref="IOahuEditable{T}.Edit"/> is called, and bytes that are not that value are a fault that proposes
-    /// nothing. What <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as below. An edit has one outcome more:
-    /// the exporter checks that the editable settled, and an editable that did not is a fault, raised when the check
-    /// runs and apart from any failure of the edit. <see cref="CallEdit{T}"/> says what is checked, and when.
+    /// nothing. What <see cref="IOahuEditable{T}.Edit"/> throws is a failure, as below. With edit verification
+    /// enabled, a settlement mismatch is a fault separate from any failure of the edit. See
+    /// <see cref="CallEdit{T}"/> for the checks and their timing.
     /// </para>
     /// <para>
     /// Whatever the method changes before it returns to this call reaches the screen before an outermost call
@@ -375,6 +496,13 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
+        DisposeCore(_loop.ReportFailure);
+    }
+
+    // The public Dispose reports each cancellation failure as it happens. A screen owner collects them
+    // alongside its other cleanup failures. Subscription faults still follow the loop's fatal path.
+    internal void DisposeCore(Action<Exception> reportFailure)
+    {
         if (_disposed)
             return;
 
@@ -419,7 +547,7 @@ public abstract class OahuExporter : IDisposable
             foreach (var failure in thrown.InnerExceptions)
             {
                 if (failure is not OperationCanceledException)
-                    _loop.ReportFailure(failure);
+                    reportFailure(failure);
             }
         }
         catch (OperationCanceledException)
@@ -439,7 +567,7 @@ public abstract class OahuExporter : IDisposable
             // whole. This is the close's own rule. A method's task that ends after the close reports nothing that
             // replaces its cancellation, since that cancellation is expected, while here a callback threw, which may
             // have been a failure.
-            _loop.ReportFailure(thrown);
+            reportFailure(thrown);
         }
     }
 
@@ -489,7 +617,7 @@ public abstract class OahuExporter : IDisposable
         if (write is null)
             throw NoWriter(stream, nameof(Forward));
 
-        var observer = new ValueObserver<T>(subscription, stream, write, keepsLast: source is IOahuEditable<T>);
+        var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
         return source.Subscribe(observer);
     }
@@ -531,8 +659,8 @@ public abstract class OahuExporter : IDisposable
     /// A member that is an editable's edit goes through <see cref="CallEdit{T}"/>, which is given the editable and its
     /// number as a stream. It does not go through <c>Call</c> with a method that calls
     /// <see cref="IOahuEditable{T}.Edit"/>: that makes the edit too, and checks nothing. Only
-    /// <see cref="CallEdit{T}"/> checks that the editable is the object the stream forwards to the screen, and that
-    /// the edit settled before it returned.
+    /// <see cref="CallEdit{T}"/> checks that the editable is the object the stream forwards to the screen. It also
+    /// checks settlement when <c>AdamE.Oahu.VerifyEditSettlement</c> is enabled.
     /// </para>
     /// </remarks>
     /// <param name="member">The member's number in its contract.</param>
@@ -711,25 +839,25 @@ public abstract class OahuExporter : IDisposable
     /// one is a fault, raised before <see cref="IOahuEditable{T}.Edit"/> is called, so nothing is proposed. So is the
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
-    /// same object at every read. A stream that is not subscribed is not checked, as the exporter has kept nothing to
-    /// compare with. A null <paramref name="editable"/> is a fault that names the stream, as a null stream is for
-    /// <see cref="Forward"/>.
+    /// same object at every read. If the stream has no subscription at entry, the edit can proceed. When delivery
+    /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
+    /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
+    /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
     /// </para>
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
-    /// value, or the value it held. The exporter checks that, as far as it can see it, once what is being delivered
-    /// has reached the screen: at the end of the outermost call from the native side, after its drain, or for an edit
-    /// the screen makes while it receives a message, at the end of the delivery turn running. The check is the last
-    /// part of that delivery, so work the run loop reaches during it waits until it has ended. The value last sent to
+    /// value, or the value it held. When the <c>AdamE.Oahu.VerifyEditSettlement</c> switch is enabled, the exporter
+    /// checks that result at the end of a delivery turn if no native call is still active. An outermost native call
+    /// that drains checks after its drain, before returning. This includes edits made in the initial replay of an
+    /// outermost subscription, even when its callback pumps a turn and the edit is made during that turn.
+    /// Work the run loop reaches during the check waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
     /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
     /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
     /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
     /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec. That code
-    /// can still end the loop, and so can another thread while it runs. Once the loop is disposed or has stopped,
-    /// nothing more of the view model's is read or compared: not the rest of that check, and not the checks of the
-    /// other editables edited in the same delivery. A loop that is only faulted goes on with them, as a turn does.
+    /// can still end the loop, and so can another thread while it runs. Once the loop ends, the exporter skips any remaining comparisons.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The editable's value type.</typeparam>
@@ -762,27 +890,40 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
-        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        // editable until the loop next delivers.
         if (_disposed)
             return;
 
-        var settling = _settling;
-        if (settling is null)
+        // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
+        // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it
+        // has ended. A later edit has the loop drop what it holds if it has ended, which drops the checks registered
+        // then. Either way the exporter is told, and has no checks left.
+        if (_settling is null)
         {
-            _settling = settling = [];
+            _settling = [];
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
+        else
+        {
+            _loop.DropWorkIfEnded();
+        }
 
-        settling[stream] = () => CheckSettled(stream, editable);
+        if (_settling is null)
+            return;
+
+        // A single subscription cannot match two distinct editables. Remember the mismatch until delivery finishes.
+        var commonSource = _settling.TryGetValue(stream, out var previous) && !ReferenceEquals(previous.CommonSource, editable)
+            ? null
+            : editable;
+        _settling[stream] = new PendingEdit(commonSource, static (exporter, number, source) =>
+            exporter.CheckSettled(number, (IOahuEditable<T>?)source));
     }
 
     // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
     // disposed would keep those for good.
     private void DropSettlements() => _settling = null;
 
-    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
-    // throws is a fault, and the others still run.
+    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. A fault ends the remaining checks.
     private void CheckSettlements()
     {
         // None are left when the exporter was disposed since they were given.
@@ -791,17 +932,16 @@ public abstract class OahuExporter : IDisposable
         if (checks is null || _disposed || !_loop.TakesWork)
             return;
 
-        foreach (var check in checks.Values)
+        foreach (var (stream, edit) in checks)
         {
             // The check before this one can have ended the loop, from its value code or by another thread meanwhile.
-            // Nothing is delivered then, so nothing more of the view model's is read. A loop that is only faulted goes
-            // on: a fault from one check does not stop the next.
-            if (_loop.IsDisposedOrStopped)
+            // Nothing is delivered then, so nothing more of the view model's is read.
+            if (!_loop.TakesWork)
                 return;
 
             try
             {
-                check();
+                edit.Check(this, stream, edit.CommonSource);
             }
             catch (Exception fault)
             {
@@ -810,22 +950,21 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    private void CheckSettled<T>(int stream, IOahuEditable<T> editable)
+    private void CheckSettled<T>(int stream, IOahuEditable<T>? editable)
     {
         // Nothing of the view model's runs for a stream that has been sent nothing to compare with. The stream can
         // have been subscribed since the edit, so what it forwards is looked at again.
-        if (EditedSender(stream, editable) is not { HasSent: true } sender)
+        if (EditedSender(stream, editable) is not { HasSent: true } sender || !VerifyEditSettlement)
             return;
+        Debug.Assert(editable is not null, "A subscribed sender matched this editable.");
 
         // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
-        // is still subscribed afterwards. They can still end the loop, and so can another thread. Once the loop is
-        // disposed or has stopped, Current's value is not compared. After a fault it is, and nothing is reported, as
-        // nothing is delivered either.
+        // is still subscribed afterwards. They can still end the loop, and so can another thread. A loop that ends here skips the comparison.
         bool settled;
         using (_loop.EnterValueCode())
         {
             var current = editable.Current;
-            if (_loop.IsDisposedOrStopped)
+            if (!_loop.TakesWork)
                 return;
 
             settled = EqualityComparer<T>.Default.Equals(sender.Last, current);
@@ -844,10 +983,19 @@ public abstract class OahuExporter : IDisposable
     // What sends the stream an edit names, for the check of what the edit settled on. Null when nothing is checked:
     // the stream is not subscribed, or is being opened and has forwarded nothing yet. What a subscribed stream forwards
     // must be the editable itself, as an editable of T.
-    private ValueObserver<T>? EditedSender<T>(int stream, IOahuEditable<T> editable)
+    private ValueObserver<T>? EditedSender<T>(int stream, IOahuEditable<T>? editable)
     {
         if (!_subscriptions.TryGetValue(stream, out var subscription) || subscription.Source is not { } source)
             return null;
+
+        if (editable is null)
+        {
+            throw new OahuFaultException(
+                $"Edits of stream {Number(stream)} used different objects during one delivery. " +
+                "Every edit must use the editable the stream forwards when delivery finishes. A stream's property " +
+                "returns the same object each time it is read: the likely cause is a property that makes a new " +
+                "editable at each read.");
+        }
 
         if (!ReferenceEquals(source, editable))
         {
@@ -858,7 +1006,7 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The same object, forwarded as something else: a state of another type, or a keyed list.
-        if (subscription.Sender is not ValueObserver<T> { KeepsLast: true } sender)
+        if (subscription.Sender is not ValueObserver<T> { IsEditable: true } sender)
         {
             throw new OahuFaultException(
                 $"Stream {Number(stream)} is not an editable of {typeof(T)}, so it is not the one edited.");
@@ -1096,6 +1244,15 @@ public abstract class OahuExporter : IDisposable
             return false;
         }
 
+        // The managed creation call reports premature use after the getter returns. No exception crosses
+        // the native callback, and a mismatch leaves the loop and the exporter available for a retry.
+        if (_screenCreation is ScreenCreation.ReadingHash or ScreenCreation.CalledDuringHashRead)
+        {
+            _screenCreation = ScreenCreation.CalledDuringHashRead;
+            outermost = false;
+            return false;
+        }
+
         outermost = _loop.EnterNativeCall();
         return true;
     }
@@ -1108,7 +1265,7 @@ public abstract class OahuExporter : IDisposable
         {
             // A value delivered while value code runs was delivered by that code, or by something it let in.
             _loop.CheckExporterCall(OffThreadMessage);
-            if (_disposed || subscription.Stopped)
+            if (_disposed || _screenCreation == ScreenCreation.Closing || subscription.Stopped)
                 return;
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
@@ -1162,6 +1319,15 @@ public abstract class OahuExporter : IDisposable
         public void Ended() => loop.Post(Report);
 
         private void Report() => ReportOutcome(loop, task, closing);
+    }
+
+    private enum ScreenCreation
+    {
+        Available,
+        ReadingHash,
+        CalledDuringHashRead,
+        Claimed,
+        Closing,
     }
 
     // Where a call from the native side is, for the methods CallMember calls.
@@ -1276,13 +1442,13 @@ public abstract class OahuExporter : IDisposable
                 error ?? new InvalidOperationException("The stream called OnCompleted.")));
     }
 
-    private sealed class ValueObserver<T>(Subscription subscription, int stream, Action<OahuWriter, T> write, bool keepsLast)
+    private sealed class ValueObserver<T>(Subscription subscription, int stream, Action<OahuWriter, T> write, bool isEditable)
         : IObserver<T>, IEncoder<T>, ISender
     {
         private Action<OahuWriter, T>? _write = write;
 
-        // Whether it keeps the value last sent: for an editable, whose edits are checked against it.
-        public bool KeepsLast => keepsLast;
+        // Whether this stream was forwarded as an editable of T, checked before every edit.
+        public bool IsEditable => isEditable;
 
         public bool HasSent { get; private set; }
 
@@ -1299,7 +1465,7 @@ public abstract class OahuExporter : IDisposable
 
         public void Sending(T value)
         {
-            if (!keepsLast)
+            if (!VerifyEditSettlement || !IsEditable)
                 return;
 
             Last = value;

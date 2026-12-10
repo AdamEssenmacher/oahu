@@ -179,7 +179,9 @@ public sealed partial class ContractModelTests
 
         public enum Mood { Calm, Busy }
 
-        public abstract record Pet
+        public partial interface IMarked { }
+
+        public abstract partial record Pet : IMarked
         {
             public sealed record Cat(string Name) : Pet;
             public sealed record Dog(string Name) : Pet;
@@ -795,7 +797,9 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.IsValueType", "NamedTypeModel.QualifiedName",
+                "InterfaceParts.Name", "InterfaceParts.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
                 .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
@@ -876,7 +880,7 @@ public sealed partial class ContractModelTests
     // An incremental generator keeps the model between runs and generates again only when it changes. So the model
     // holds nothing that does not compare by value: ModelRecords fails on anything that does not.
     [Fact]
-    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(8, ModelRecords().Count);
+    public void Every_fact_of_the_model_compares_by_value() => Assert.Equal(9, ModelRecords().Count);
 
     [Theory]
     [MemberData(nameof(Vectors))]

@@ -26,8 +26,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// What the native model and the exporter do, which is not the implementation's work: the screen does not take an
 /// edited value for itself, and shows only what the view model publishes. The exporter delivers the result of an edit
-/// before the outermost native call returns. An edit the screen makes while it is receiving a message is delivered
-/// later in the delivery turn already running. An edit that changes nothing leaves the screen showing the value it
+/// in the running delivery turn, or in the drain of the outermost native call that encloses it, such as an outermost
+/// subscription or screen creation replaying current values. After a message a custom source sends outside both, it
+/// is delivered in the next delivery turn. An edit that changes nothing leaves the screen showing the value it
 /// already had.
 /// </para>
 /// </remarks>
@@ -60,7 +61,8 @@ public interface IOahuEditable<T> : IOahuState<T>
     /// </para>
     /// <para>
     /// Settling is not delivering. No observer runs while <see cref="Edit"/> is on the stack. The exporter delivers the
-    /// result before the outermost native call returns, and that is not the implementation's work.
+    /// result afterwards, as the remarks on <see cref="IOahuEditable{T}"/> describe, and that is not the
+    /// implementation's work.
     /// </para>
     /// <para>
     /// The result is what <see cref="IOahuState{T}.Current"/> holds when <see cref="Edit"/> returns, so an edit cannot
@@ -76,10 +78,11 @@ public interface IOahuEditable<T> : IOahuState<T>
     /// <para>
     /// An exception thrown by <see cref="Edit"/> is a failure, as one thrown by a method of a contract is: the exporter
     /// reports it to the host, and the app continues. After it throws, <see cref="IOahuState{T}.Current"/> must still be
-    /// a value the implementation could have settled on, because the exporter checks the settlement all the same.
+    /// a value the implementation could have settled on.
     /// </para>
     /// <para>
-    /// The exporter checks the settlement once it has delivered the result: the value it last sent to the screen must
+    /// With the <c>AdamE.Oahu.VerifyEditSettlement</c> switch enabled in the test executable, the exporter checks
+    /// the settlement after delivery. The value it last sent to the screen must
     /// then be equal to <see cref="IOahuState{T}.Current"/>, and if it is not, that is a fault. The check reads
     /// <see cref="IOahuState{T}.Current"/> and compares with the value's own equality, so neither may run a nested run
     /// loop, such as a modal dialog. If one does, work the run loop reaches waits until the check has ended.

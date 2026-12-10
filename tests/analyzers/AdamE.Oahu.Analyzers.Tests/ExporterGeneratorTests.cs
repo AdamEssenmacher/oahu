@@ -971,7 +971,7 @@ public sealed class ExporterGeneratorTests
         CSharpSyntaxTree.ParseText(
             source, (CSharpParseOptions)like.Options, like.FilePath, cancellationToken: TestContext.Current.CancellationToken);
 
-    private static string WithoutVersion(string text)
+    internal static string WithoutVersion(string text)
     {
         const string before = "GeneratedCodeAttribute(\"AdamE.Oahu\", \"";
         var start = text.IndexOf(before, StringComparison.Ordinal) + before.Length;

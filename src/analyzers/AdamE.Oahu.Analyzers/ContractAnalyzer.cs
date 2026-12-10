@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -153,6 +154,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnseenPartsRule = new(
+        ContractRules.UnseenParts, "Oahu's generator sees every part of a type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
         NoSettersRule,
@@ -201,6 +205,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ListDepthRule,
         ReferencedTypesRule,
         QualifiedNamesRule,
+        UnseenPartsRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -218,6 +223,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 return;
 
             var compilation = start.Compilation;
+            var options = start.Options.AnalyzerConfigOptionsProvider;
             var gate = new object();
             Dictionary<ISymbol, List<Diagnostic>>? owned = null;
 
@@ -240,7 +246,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 lock (gate)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    owned ??= Index(compilation, values, cancellationToken);
+                    owned ??= Index(compilation, values, options, cancellationToken);
                     return owned.TryGetValue(type, out var diagnostics) ? diagnostics : [];
                 }
             }
@@ -252,7 +258,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // contract's. A problem of something outside the compilation, in a referenced assembly or project, is on the nearest
     // use of it in the compilation, as the problem's own Place says.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
-        Compilation compilation, ContractValues values, CancellationToken cancellationToken)
+        Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
@@ -261,10 +267,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (_, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
+            if (model is not null)
+            {
+                foreach (var problem in UnseenParts(contract, model, types, values, cancellationToken))
+                    Add(contract, problem);
+            }
         }
 
         // Every contract's native model lands in one generated module, with the types the contracts use, so a name there
@@ -278,7 +289,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Shown(contract, compilation);
+            var (on, location, message) = problem.Rule == ContractRules.UnseenParts
+                ? PlaceUnseenParts(contract, problem, options)
+                : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
             if (!reported.Add((problem.Rule, location, message)))
                 return;
@@ -287,6 +300,116 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 owned.Add(owner, diagnostics = []);
             diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
         }
+    }
+
+    // A generator can disable every warning in its files, so OAHU047 is never placed in one: it is on a declaration of the
+    // type in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
+    // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
+    // and their paths and text can look like source, so a file that is not marked is not taken for the project's, even
+    // where nothing is marked, as where the analyzer runs without the package's props. With neither, the error is the
+    // project's, with no location, which no #pragma suppresses.
+    private static (ISymbol On, Location Location, string Message) PlaceUnseenParts(
+        INamedTypeSymbol contract, ModelProblem problem, AnalyzerConfigOptionsProvider options)
+    {
+        if (InProjectSource(problem.Symbol) is { } declaration)
+            return (problem.Symbol, declaration, problem.Message);
+
+        var use = problem.Uses.Single();
+        if (InProjectSource(use) is { } used)
+            return (use, used, problem.Message);
+
+        return (contract, Location.None, problem.Message);
+
+        Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
+            location.SourceTree is { } tree &&
+            options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
+            bool.TryParse(source, out var marked) && marked);
+    }
+
+    // The parts of the contract's partial types that Oahu's generator did not see, as the exporter it wrote says what it
+    // read. The model is read here from the project as built, with every generator's output. With no exporter, or none
+    // that says what it read, there is nothing to compare: the generator did not run, or gave the contract no exporter.
+    // The exporter is the class the generator writes, as it writes it: of the exporter's name in the contract's
+    // namespace, not file-local, an OahuExporter, and marked as generated by Oahu. A class the project declares of that
+    // name is another, which can be file-local, in a file of its own, beside the exporter.
+    private static IEnumerable<ModelProblem> UnseenParts(
+        INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        CancellationToken cancellationToken)
+    {
+        if (!model.Types.Any(PartsRead.Read))
+            yield break;
+
+        var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
+            !type.IsFileLocal &&
+            type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
+            type.GetAttributes().Any(GeneratedByOahu));
+        if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
+            PartsRead.Read(text) is not { } read)
+        {
+            yield break;
+        }
+
+        // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
+        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        var keyed = values.Keyed;
+
+        foreach (var type in model.Types)
+        {
+            // A type is the one the generator read when it has the same name in C#: another of the same name on the wire
+            // is a type the contract uses after an edit, which the generator has not read.
+            if (!read.TryGetValue(type.QualifiedName, out var seen))
+                continue;
+
+            // The partial interfaces that have more declarations than the generator read and make the type a row, when
+            // the generator read no row: the parts another generator wrote of them can be what makes it one. Only the
+            // interfaces the model counts are matched by name, so a referenced interface of the same name is not one.
+            // Each is named as the error list names a type, so two of one name are told apart.
+            var use = uses[type.Name];
+            var grown = PartsRead.Grown(seen, type);
+            List<string> through = keyed is null || seen.IsKeyed || grown.Count == 0
+                ? []
+                : [.. use.Type.AllInterfaces.Select(each => each.OriginalDefinition).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                    .Where(each => ContractModelBuilder.CanHaveUnseenParts(each, values, cancellationToken) &&
+                        grown.Contains(ExporterGenerator.MetadataName(each)) &&
+                        each.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default))
+                    .Select(each => each.ToDisplayString(SymbolDisplayFormat.CSharpErrorMessageFormat))
+                    .OrderBy(name => name, System.StringComparer.Ordinal)];
+            // A type's own declarations are compared only where another generator can write one: a part added in an edit
+            // where none can is source.
+            var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
+                continue;
+
+            var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
+            var interfaces = PartsRead.List(through);
+            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                (own, through.Count) switch
+                {
+                    (_, 0) => $"{kind} {type.Name} has a part another source generator writes.",
+                    (false, 1) => $"{kind} {type.Name} is a row through {interfaces}, which has a part another source generator writes.",
+                    (false, _) => $"{kind} {type.Name} is a row through {interfaces}, which have parts another source generator writes.",
+                    (true, 1) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which has one too.",
+                    (true, _) => $"{kind} {type.Name} has a part another source generator writes, and is a row through {interfaces}, which have parts too.",
+                } +
+                $" No generator sees what another writes in its ordinary output, so Oahu's generator read {type.Name} without it, and its exporter was " +
+                $"written without {unseen}. Declare that part in source, or have that generator write it in its " +
+                "post-initialization output, which every generator sees.",
+                [use.Use]);
+        }
+    }
+
+    // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
+    // that argument through Values and throws if asked for its scalar Value.
+    private static bool GeneratedByOahu(AttributeData attribute)
+    {
+        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
+            return false;
+
+        var arguments = attribute.ConstructorArguments;
+        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
+            arguments = arguments[0].Values;
+
+        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
     }
 
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
