@@ -1,3 +1,5 @@
+import groovy.xml.MarkupBuilder
+
 plugins {
     kotlin("jvm") version "2.4.0"
 }
@@ -42,18 +44,34 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
     val runtimeJar = tasks.jar.flatMap { it.archiveFile }
     val signature = androidSignature.incoming.files
     val compileClasspath = sourceSets.main.get().compileClasspath
-    val checkDefinition = layout.projectDirectory.file("check-android-api.xml")
+    val checkDefinition = layout.buildDirectory.file("tmp/animalsnifferMain/check.xml")
     val successMarker = layout.buildDirectory.file("verification/animalsnifferMain/passed")
-    inputs.files(runtimeJar, signature, compileClasspath, checkDefinition)
+    inputs.file(runtimeJar).withPropertyName("runtimeJar").withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(signature).withPropertyName("androidSignature").withPathSensitivity(PathSensitivity.NONE)
+    inputs.files(compileClasspath).withPropertyName("dependencies").withNormalizer(ClasspathNormalizer::class.java)
     outputs.file(successMarker)
-    argumentProviders.add(CommandLineArgumentProvider {
-        listOf(
-            "-f", checkDefinition.asFile.absolutePath,
-            "-Dsignature=" + signature.singleFile.absolutePath,
-            "-Dlibrary=" + runtimeJar.get().asFile.absolutePath,
-            "-Dcompile.classpath=" + compileClasspath.asPath,
-        )
-    })
+    outputs.cacheIf { true }
+
+    argumentProviders.add(CommandLineArgumentProvider { listOf("-f", checkDefinition.get().asFile.absolutePath) })
+    doFirst {
+        // Ant's path-list syntax splits valid Unix filenames at semicolons. Give it individual locations.
+        val definition = checkDefinition.get().asFile
+        definition.parentFile.mkdirs()
+        definition.bufferedWriter().use { writer ->
+            MarkupBuilder(writer).withGroovyBuilder {
+                "project"("default" to "check", "xmlns:as" to "antlib:org.codehaus.mojo.animal_sniffer") {
+                    "target"("name" to "check") {
+                        "as:check-signature"("signature" to signature.singleFile.absolutePath) {
+                            "path"("location" to runtimeJar.get().asFile.absolutePath)
+                            "classpath" {
+                                compileClasspath.forEach { "pathelement"("location" to it.absolutePath) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     doLast { successMarker.get().asFile.writeText("passed\n") }
 }
 

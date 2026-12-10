@@ -1,8 +1,0 @@
-<project default="check" xmlns:as="antlib:org.codehaus.mojo.animal_sniffer">
-    <target name="check">
-        <path id="dependencies" path="${compile.classpath}"/>
-        <as:check-signature signature="${signature}" classpathRef="dependencies">
-            <path location="${library}"/>
-        </as:check-signature>
-    </target>
-</project>
