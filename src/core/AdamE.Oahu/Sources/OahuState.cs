@@ -32,7 +32,8 @@ namespace AdamE.Oahu;
 /// <b>Order.</b> Over <see cref="StateSource{T}"/>, <see cref="EditableSource{T}"/> and other derived states, a
 /// derived state's delivery is queued when a source it is computed from changes, at the first such change since its
 /// last delivery. So it takes its place in the order the sources changed: a view model that sets a state and then
-/// publishes an event delivers the derived value before the event. One change queues the source's own delivery
+/// publishes an event delivers the derived value before the event, even when the dispatcher publishes it inside
+/// <see cref="Hosting.IOahuDispatcher.TryPost"/> as it accepts the turn. One change queues the source's own delivery
 /// first, and then every derived state it reaches, each behind the derived states it is computed from, however long
 /// the chain and whichever paths lead to it. A state that was queued already keeps its place, so a derived state
 /// queued by an earlier change of another source delivers ahead of them, with the value current then. Over any other

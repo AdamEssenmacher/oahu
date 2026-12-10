@@ -1,5 +1,12 @@
 namespace AdamE.Oahu;
 
+// An editable can back a read-only state of a wider type. Match that state's covariance
+// so the exporter can check loop ownership for either view of the same source.
+internal interface IOahuExporterEditable<out T>
+{
+    IDisposable SubscribeToExporter(IObserver<T> observer, Hosting.OahuLoop exporterLoop, int stream);
+}
+
 /// <summary>
 /// A state a view model owns that the screen can also change: the source behind an <see cref="IOahuEditable{T}"/> of
 /// a contract, such as the text of a field.
@@ -25,7 +32,7 @@ namespace AdamE.Oahu;
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
-public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
+public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterEditable<T>
 {
     private const string NoLoopMessage =
         "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
@@ -77,9 +84,11 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public void Edit(T value)
     {
-        _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
+        BindForEdit();
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }
+
+    internal Hosting.OahuLoop BindForEdit() => _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous
@@ -96,6 +105,9 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// subscribed.
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
+
+    IDisposable IOahuExporterEditable<T>.SubscribeToExporter(IObserver<T> observer, Hosting.OahuLoop exporterLoop, int stream) =>
+        _state.SubscribeCore(observer, exporterLoop, stream);
 
     void IOahuWatchedState.CheckReadThread(long readToken) =>
         ((IOahuWatchedState)_state).CheckReadThread(readToken);
