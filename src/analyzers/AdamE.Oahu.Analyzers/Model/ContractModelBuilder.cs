@@ -346,8 +346,9 @@ internal sealed partial class ContractModelBuilder
         CheckAcrossTypes();
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
+        var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types));
+            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
