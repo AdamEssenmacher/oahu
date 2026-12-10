@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using AdamE.Oahu.Tests.Loop;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Sources;
@@ -57,6 +58,140 @@ public sealed class StateReleaseTests
             log);
     }
 
+    // A derived state that the exception leaves halfway through its release no longer follows the inputs it had
+    // released, and nothing else would say so: its loop faults. The state is no longer busy, so it can be subscribed to
+    // again.
+    [Fact]
+    public void A_derived_state_whose_release_an_exception_leaves_faults_its_loop_and_is_no_longer_busy()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var thrower = new Releasing("thrower", log, inputs: 1) { Throws = true };
+        var other = new StateSource<int>(2);
+        var derived = OahuState.Derive(new HandsBack(thrower), other, static (first, second) => first + second);
+        var subscription = derived.Subscribe(new RecordingObserver<int>());
+        var observer = new RecordingObserver<int>();
+        IDisposable? again = null;
+        host.Sink.Handling = () => again = derived.Subscribe(observer);
+
+        var thrown = Record.Exception(() => DisposeSubscription(subscription));
+
+        Assert.Equal("Nothing expects this.", Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Equal(["thrower releases input 0", "thrower is told its release was left"], log);
+        Assert.True(host.Loop.IsFaulted);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains(nameof(DisposeSubscription), host.Sink.TraceWhenReported(fault));
+        Assert.Equal(
+            "An exception interrupted a derived state while it was releasing its input watches. Observers can miss " +
+            "changes to inputs the state has already stopped watching.",
+            fault.Message);
+
+        Assert.Equal([3], observer.Values);
+        Assert.NotNull(again);
+        again.Dispose();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void DisposeSubscription(IDisposable subscription) => subscription.Dispose();
+
+    // A subscribe whose second input refuses rolls back the watch of the first, and an exception leaves that release
+    // halfway. The subscribe's caller is given that exception, not the refusal, and the loop faults with the trace of
+    // that subscribe. The state is no longer busy: a later subscribe is refused for the input's thread, not as busy.
+    [Fact]
+    public void A_subscribe_whose_rollback_an_exception_leaves_throws_it_to_the_caller_and_faults_the_loop()
+    {
+        using var foreign = new ForeignLoop();
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var thrower = new Releasing("thrower", log, inputs: 1) { Throws = true };
+        var derived = OahuState.Derive(new HandsBack(thrower), foreign.Source, static (first, second) => first + second);
+        var observer = new RecordingObserver<int>();
+
+        var thrown = Record.Exception(() => SubscribeTo(derived, observer));
+
+        Assert.Equal("Nothing expects this.", Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Equal(["thrower releases input 0", "thrower is told its release was left"], log);
+        Assert.True(host.Loop.IsFaulted);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains(nameof(SubscribeTo), host.Sink.TraceWhenReported(fault));
+        Assert.Equal(
+            "An exception interrupted a derived state while it was releasing its input watches. Observers can miss " +
+            "changes to inputs the state has already stopped watching.",
+            fault.Message);
+        Assert.Single(foreign.Harness.Sink.Faults);
+
+        // The loop has faulted, so the subscribe only checks the threads of the built-in inputs, as a replay does.
+        Assert.Equal(
+            "Read a derived state on the thread that owns its bound inputs and subscriptions.",
+            Assert.IsType<InvalidOperationException>(Record.Exception(() => derived.Subscribe(observer))).Message);
+        Assert.Empty(observer.Values);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IDisposable SubscribeTo(IOahuState<int> state, IObserver<int> observer) => state.Subscribe(observer);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Both_abandoned_states_report_the_fault_and_accept_new_observers_even_if_a_report_throws(bool reportThrows)
+    {
+        var log = new List<string>();
+        var failure = new InvalidOperationException("The release was interrupted.");
+        var thrower = new Releasing("thrower", log, inputs: 1) { Releasing0 = () => throw failure };
+        // Each state is bound to a different loop on this thread, so each report can be identified by its sink.
+        using var first = new LoopHarness();
+        var inner = OahuState.Derive(new HandsBack(thrower), static value => value + 1);
+        var firstObserver = inner.Subscribe(new RecordingObserver<int>());
+        first.Dispose();
+        using var second = new LoopHarness();
+        var outer = OahuState.Derive(inner, static value => value + 1);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+        firstObserver.Dispose();
+
+        first.Sink.Handling = () => log.Add("inner fault");
+        second.Sink.Handling = () => log.Add("outer fault");
+        first.Sink.Throws = reportThrows;
+        first.Loop.FailFast = _ => throw new TimeoutException("The report could not finish.");
+
+        var thrown = Record.Exception(subscription.Dispose);
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(
+            ["thrower releases input 0", "thrower is told its release was left", "inner fault", "outer fault"], log);
+        Assert.IsType<OahuFaultException>(Assert.Single(first.Sink.Faults));
+        Assert.IsType<OahuFaultException>(Assert.Single(second.Sink.Faults));
+        var observer = new RecordingObserver<int>();
+        using var againInner = inner.Subscribe(observer);
+        using var againOuter = outer.Subscribe(observer);
+        Assert.Equal([2, 3], observer.Values);
+    }
+
+    [Fact]
+    public void An_input_disposing_an_abandoned_release_reports_its_exception_and_releases_the_remaining_inputs()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var failure = new InvalidOperationException("The nested release was interrupted.");
+        var thrower = new Releasing("thrower", log, inputs: 1) { Releasing0 = () => throw failure };
+        var inner = OahuState.Derive(new HandsBack(thrower), static value => value);
+        var nested = inner.Subscribe(new RecordingObserver<int>());
+        var outer = OahuState.Derive(
+            new CallsOnDispose(nested.Dispose),
+            new CallsOnDispose(() => log.Add("last input disposed")),
+            static (a, b) => a + b);
+        var subscription = outer.Subscribe(new RecordingObserver<int>());
+        host.Sink.Handling = () => log.Add("fault");
+
+        subscription.Dispose();
+
+        Assert.Collection(host.Sink.Faults,
+            fault => Assert.IsType<OahuFaultException>(fault),
+            fault => Assert.Same(failure, fault));
+        Assert.Equal(
+            ["thrower releases input 0", "thrower is told its release was left", "fault", "fault", "last input disposed"],
+            log);
+    }
+
     // In a method of its own, so that nothing of it is on the test's stack when the collector runs. The first state
     // hands back the second, as a derived state's input that is a derived state does, and the second throws.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -84,6 +219,49 @@ public sealed class StateReleaseTests
             new WeakReference(second),
             new WeakReference(second.Inputs),
         ];
+    }
+
+    // A state that is not Oahu's own, whose subscription hands its release a state to release next, as a watch of
+    // Oahu's own hands back the state it leaves unused. That state throws, so the exception leaves the release with
+    // the derived state over this one in it.
+    private sealed class HandsBack(Releasing next) : IOahuState<int>
+    {
+        public int Current => 1;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            observer.OnNext(Current);
+            return new Subscription(next);
+        }
+
+        private sealed class Subscription(Releasing next) : IOahuWatching
+        {
+            public void Dispose()
+            {
+            }
+
+            public void Release(out IOahuReleasing? state, out IDisposable?[]? inputs)
+            {
+                state = next;
+                inputs = next.Inputs;
+            }
+        }
+    }
+
+    private sealed class CallsOnDispose(Action dispose) : IOahuState<int>
+    {
+        public int Current => 1;
+
+        public IDisposable Subscribe(IObserver<int> observer)
+        {
+            observer.OnNext(Current);
+            return new Subscription(dispose);
+        }
+
+        private sealed class Subscription(Action dispose) : IDisposable
+        {
+            public void Dispose() => dispose();
+        }
     }
 
     private sealed class Releasing(string name, List<string> log, int inputs) : IOahuReleasing

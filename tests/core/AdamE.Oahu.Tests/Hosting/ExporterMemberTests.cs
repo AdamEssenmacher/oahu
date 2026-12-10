@@ -622,7 +622,7 @@ public sealed class ExporterMemberTests
     [Theory]
     [InlineData("disposed")]
     [InlineData("stopped")]
-    [InlineData("disposed from another thread")]
+    [InlineData("stopped from another thread")]
     [InlineData("faulted")]
     public void A_task_that_fails_after_the_loop_has_ended_is_not_reported(string how)
     {
@@ -643,7 +643,7 @@ public sealed class ExporterMemberTests
                 host.Loop.RaiseFault(new InvalidOperationException("A fault."));
                 break;
             default:
-                OtherThread.Run(host.Loop.Dispose);
+                host.StopOnAWorker();
                 break;
         }
 

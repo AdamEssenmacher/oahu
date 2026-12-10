@@ -12,8 +12,34 @@ internal class OahuEncodingException(val reason: String) : IllegalArgumentExcept
 internal class OahuWriter private constructor() {
     private val output = ByteArrayOutputStream()
     private var depth = 0
+    private var readingAccessor = false
+    private var failure: Throwable? = null
 
-    fun writeVarUInt(value: ULong) {
+    // A codec can catch a refusal or callback exception after part of a value has been written.
+    private inline fun writing(block: () -> Unit) {
+        failure?.let { throw it }
+        try {
+            check(!readingAccessor) { "A collection or key accessor cannot write to the message." }
+            block()
+        } catch (error: Throwable) {
+            failure = error
+            throw error
+        }
+    }
+
+    private inline fun <T> readAccessor(read: () -> T): T {
+        failure?.let { throw it }
+        readingAccessor = true
+        try {
+            val result = read()
+            failure?.let { throw it } // The accessor may have caught a refused write.
+            return result
+        } finally {
+            readingAccessor = false
+        }
+    }
+
+    fun writeVarUInt(value: ULong) = writing {
         var bits = value
         while (bits >= 0x80uL) {
             output.write((bits.toInt() and 0x7f) or 0x80)
@@ -22,28 +48,28 @@ internal class OahuWriter private constructor() {
         output.write(bits.toInt())
     }
 
-    fun writeCount(value: Int) {
+    fun writeCount(value: Int) = writing {
         if (value < 0) throw OahuEncodingException("negative-count")
         writeVarUInt(value.toULong())
     }
 
-    fun writeIndex(index: Int, count: Int) {
+    fun writeIndex(index: Int, count: Int) = writing {
         require(index in 0 until count) { "Invalid index $index for $count cases." }
         writeCount(index)
     }
 
-    fun writeBool(value: Boolean) = output.write(if (value) 1 else 0)
+    fun writeBool(value: Boolean) = writing { output.write(if (value) 1 else 0) }
 
     fun writeInt(value: Int) = writeLong(value.toLong())
 
     fun writeLong(value: Long) = writeVarUInt(((value shl 1) xor (value shr 63)).toULong())
 
-    fun writeDouble(value: Double) {
+    fun writeDouble(value: Double) = writing {
         val bits = value.toRawBits()
         for (shift in 0 until 64 step 8) output.write((bits ushr shift).toInt())
     }
 
-    fun writeInstant(value: Instant) {
+    fun writeInstant(value: Instant) = writing {
         // Check seconds first. Instant.MIN and Instant.MAX overflow toEpochMilli().
         if (value.epochSecond !in instantMilliseconds.first / 1000..instantMilliseconds.last / 1000) {
             throw OahuEncodingException("instant-range")
@@ -53,14 +79,14 @@ internal class OahuWriter private constructor() {
 
     fun writeDurationTicks(ticks: Long) = writeLong(ticks)
 
-    fun writeColor(value: OahuColor) {
+    fun writeColor(value: OahuColor) = writing {
         output.write(value.red)
         output.write(value.green)
         output.write(value.blue)
         output.write(value.alpha)
     }
 
-    fun writeString(value: String) {
+    fun writeString(value: String) = writing {
         // Oahu replaces each lone surrogate with U+FFFD. The JVM's default replacement is '?'.
         val bytes = Charsets.UTF_8.newEncoder()
             .onMalformedInput(CodingErrorAction.REPLACE)
@@ -74,15 +100,18 @@ internal class OahuWriter private constructor() {
         }
     }
 
-    fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) {
+    fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) = writing {
         writeBool(value != null)
         if (value != null) write(this, value)
     }
 
-    fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) {
-        val count = items.size
+    fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) = writing {
+        val count = readAccessor { items.size }
         writeCount(count)
-        for (index in 0 until count) writeItem(items[index], write)
+        if (count > 0) {
+            val iterator = readAccessor { items.iterator() }
+            repeat(count) { writeItem(readAccessor { iterator.next() }, write) }
+        }
     }
 
     private fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
@@ -91,20 +120,21 @@ internal class OahuWriter private constructor() {
         check(output.size() > before) { "A list item must occupy at least one byte." }
     }
 
-    fun <T : Any> writeBatch(operations: List<ListOp<T>>, key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) {
-        val count = operations.size
+    fun <T : Any> writeBatch(operations: List<ListOp<T>>, key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = writing {
+        val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
         writeCount(count)
 
         fun row(tag: Int, index: Int, item: T) {
-            if (!key(item).isValidRowKey()) throw OahuEncodingException("row-key")
+            if (!readAccessor { key(item) }.isValidRowKey()) throw OahuEncodingException("row-key")
             output.write(tag)
             writeCount(index)
             writeItem(item, writeRow)
         }
 
-        for (index in 0 until count) {
-            when (val op = operations[index]) {
+        val iterator = readAccessor { operations.iterator() }
+        repeat(count) {
+            when (val op = readAccessor { iterator.next() }) {
                 is ListOp.Insert -> row(0, op.index, op.item)
                 is ListOp.Remove -> {
                     output.write(1)
@@ -121,7 +151,7 @@ internal class OahuWriter private constructor() {
         }
     }
 
-    fun nested(write: () -> Unit) {
+    fun nested(write: () -> Unit) = writing {
         if (depth == MAX_NESTING_DEPTH) throw OahuEncodingException("too-deep")
         depth++
         try {
@@ -135,6 +165,7 @@ internal class OahuWriter private constructor() {
         fun encode(write: (OahuWriter) -> Unit): ByteArray {
             val writer = OahuWriter()
             write(writer)
+            writer.failure?.let { throw it }
             return writer.output.toByteArray()
         }
     }

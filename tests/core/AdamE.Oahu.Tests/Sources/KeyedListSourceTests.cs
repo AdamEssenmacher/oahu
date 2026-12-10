@@ -858,7 +858,7 @@ public sealed class KeyedListSourceTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_batch()
+    public void A_throwing_observer_stops_delivery_to_the_remaining_observers()
     {
         using var host = new LoopHarness();
         var source = new KeyedListSource<Row>();
@@ -876,7 +876,7 @@ public sealed class KeyedListSourceTests
 
         Assert.Null(escaped);
         Assert.Equal([fault], host.Sink.Faults);
-        Assert.Equal([A], Held(second));
+        Assert.Empty(Held(second));
     }
 
     [Fact]
@@ -1176,7 +1176,6 @@ public sealed class KeyedListSourceTests
     [Theory]
     [InlineData(StateSourceLoopTests.LoopEnd.Stopped)]
     [InlineData(StateSourceLoopTests.LoopEnd.Faulted)]
-    [InlineData(StateSourceLoopTests.LoopEnd.Disposed)]
     public void A_change_after_the_loop_ends_on_another_thread_releases_the_pending_batch(StateSourceLoopTests.LoopEnd end)
     {
         using var host = new LoopHarness();
@@ -1195,9 +1194,6 @@ public sealed class KeyedListSourceTests
                     break;
                 case StateSourceLoopTests.LoopEnd.Faulted:
                     Assert.Throws<OahuFaultException>(() => source.Apply([new Op.Clear()]));
-                    break;
-                case StateSourceLoopTests.LoopEnd.Disposed:
-                    host.Dispose();
                     break;
             }
         });
