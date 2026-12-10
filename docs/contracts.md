@@ -32,7 +32,7 @@ The vocabulary is in the `AdamE.Oahu` namespace, the one an app author imports. 
 
 ### The generated exporter
 
-When a C# project references the `AdamE.Oahu` package, the package's generator writes one class for each contract the project declares: the contract's exporter, which sends the view model's streams to the screen and calls the view model's members for it. The class has the contract's native name with `Exporter` after it, so `IDownloadViewModel` gets `DownloadViewModelExporter`. It is in the contract's namespace. It is `public` when the contract and every type the contract is nested in are `public`, and `internal` otherwise. Its constructor takes the view model:
+When a C# project references the `AdamE.Oahu` package, the package's generator writes one class for each contract the project declares: the contract's exporter, which sends the view model's streams to the screen and calls the view model's members for it. The class derives from `AdamE.Oahu.Hosting.OahuExporter`. It has the contract's native name with `Exporter` after it, so `IDownloadViewModel` gets `DownloadViewModelExporter`. It is in the contract's namespace. It is `public` when the contract and every type the contract is nested in are `public`, and `internal` otherwise. Its constructor takes the view model:
 
 ```csharp
 var exporter = new DownloadViewModelExporter(viewModel);
