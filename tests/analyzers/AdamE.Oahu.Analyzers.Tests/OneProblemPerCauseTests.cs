@@ -337,7 +337,7 @@ public sealed partial class OneProblemPerCauseTests
             None, ["OAHU023 More"], ["OAHU023 Shape"]),
     ];
 
-    // Three causes the review filed under the rule.
+    // Four causes the review filed under the rule.
     private static readonly Row[] Filed =
     [
         new("a misspelled token beside a value",
@@ -346,6 +346,9 @@ public sealed partial class OneProblemPerCauseTests
         new("a token with no name",
             "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(System.Threading.CancellationToken); }", null,
             ["CS1001"], None, null),
+        new("a token with no name beside a second token",
+            "[OahuContract] public interface IScreen { System.Threading.Tasks.Task Save(System.Threading.CancellationToken, System.Threading.CancellationToken second); }", null,
+            ["CS1001"], ["OAHU014 Save"], null),
         new("a generic record that two streams use",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<Box<int>> First { get; }\n    IOahuState<Box<string>> Second { get; }\n}",
             "public sealed record Box<T>(T Item);",
@@ -1290,6 +1293,29 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU007 IScreen"], await Diagnostics(compilation));
     }
 
+    [Theory]
+    [InlineData("A", true)]
+    [InlineData("0", false)]
+    public async Task Forwarding_checks_only_read_named_union_parameters(string first, bool forwardsA)
+    {
+        var compilation = Compile(Head + $$"""
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A, int, int)
+            {
+                public sealed record Round(int A) : Shape({{first}}, 0, 0);
+            }
+            """);
+
+        Assert.Contains("CS1001", Errors(compilation));
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        if (forwardsA)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal("Case Shape.Round does not pass each of its own parameters to Shape's of the same name, unchanged: (A).",
+                Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.
     [Fact]
     public async Task A_case_is_asked_to_pass_only_the_fields_it_takes()
@@ -1304,6 +1330,60 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(
             ["Case Shape.Round does not pass each of its own parameters to Shape's of the same name, unchanged: (Size).",
                 "Case Shape.Round has no parameter Circle of type int. A case takes each of its union's parameters, with its name and type."],
+            messages);
+    }
+
+    [Theory]
+    [InlineData("int A, int B", "A, 0", "passes the extra argument '0' to Shape")]
+    [InlineData("int A, int B", "A, new int[]\n{\n 1\n}.Length", "passes the extra argument 'new int[]...' to Shape")]
+    [InlineData("int A, int B", "A, 0 // note\n + 1", "passes the extra argument '0...' to Shape")]
+    [InlineData("int A, int B", "A, 0 /* note */ +\n 1", "passes the extra argument '0 /* note */ +...' to Shape")]
+    [InlineData("int A, string B", "A, @\"x\ny\"", "passes the extra argument '@\"x...' to Shape")]
+    [InlineData("int A, int B", "B: 0, A: A", "passes the extra argument 'B: 0' to Shape")]
+    [InlineData("int B, long A", "A, A: A", "passes 'A: A', which would supply parameter A of Shape's primary constructor a second time")]
+    public async Task A_case_that_calls_an_overload_is_told_which_argument_does_not_forward_a_union_parameter(
+        string overload, string arguments, string reason)
+    {
+        var compilation = Compile(Head + $$"""
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A)
+            {
+                protected Shape({{overload}}) : this(0) { }
+                public sealed record Round(int A) : Shape({{arguments}});
+            }
+            """);
+
+        Assert.Empty(Errors(compilation));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("OAHU027", diagnostic.Id);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(reason, message, StringComparison.Ordinal);
+        Assert.EndsWith("Pass each of its own parameters to Shape's of the same name, unchanged: (A).", message, StringComparison.Ordinal);
+    }
+
+    // The advice names only the parameters the case takes: what it would pass for one it does not take is not known, and
+    // that one is reported on its own.
+    [Fact]
+    public async Task A_case_that_calls_an_overload_is_asked_to_pass_only_the_fields_it_takes()
+    {
+        var compilation = Compile(Head + """
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A, int B)
+            {
+                protected Shape(int A, int B, int C) : this(A, B) { }
+                public sealed record Round(int A) : Shape(A, 0, 1);
+            }
+            """);
+        var messages = (await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken))
+            .Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture)).Order(StringComparer.Ordinal).ToArray();
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(
+            ["Case Shape.Round has no parameter B of type int. A case takes each of its union's parameters, with its name and type.",
+                "Case Shape.Round passes the extra argument '1' to Shape, whose primary constructor has no corresponding parameter. " +
+                "Pass each of its own parameters to Shape's of the same name, unchanged: (A)."],
             messages);
     }
 

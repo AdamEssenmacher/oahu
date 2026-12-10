@@ -50,39 +50,56 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
  * Validate against the working list after each preceding operation. No mutation can reach the
  * previously published snapshot, including when an operation or the row key accessor fails.
  */
-private fun <T : Any> applyBatch(
+internal fun <T : Any> applyBatch(
     previous: List<T>?,
     operations: List<ListOp<T>>,
     keyOf: (T) -> String,
 ): List<T> = buildList {
-    val keys = hashSetOf<String>()
-    if (previous != null && operations.first() !== ListOp.Clear) {
-        addAll(previous)
-        previous.mapTo(keys, keyOf)
+    if (previous != null && operations.first() !== ListOp.Clear) addAll(previous)
+    var keys: MutableSet<String>? = null
+
+    // Stage consecutive interior inserts in wire order and shift the retained suffix once.
+    var insertAt = 0
+    val inserted = ArrayList<T>()
+    fun flushInserts() {
+        if (inserted.isEmpty()) return
+        addAll(insertAt, inserted)
+        inserted.clear()
     }
 
     for ((position, op) in operations.withIndex()) {
-        fun reject(reason: String): Nothing = throw BatchRejection(position, size, reason)
+        if (op !is ListOp.Insert || op.index != insertAt + inserted.size) flushInserts()
+        val workingSize = size + inserted.size
+        fun reject(reason: String): Nothing = throw BatchRejection(position, workingSize, reason)
 
         // A replay is exactly Clear followed by consecutive inserts at the end.
         if (previous == null) {
             if (position == 0 && op !== ListOp.Clear) reject("Replay must start with Clear.")
-            if (position > 0 && (op !is ListOp.Insert || op.index != size)) {
+            if (position > 0 && (op !is ListOp.Insert || op.index != workingSize)) {
                 reject("Replay must insert each row at the end.")
             }
         }
 
         when (op) {
             is ListOp.Insert -> {
-                if (op.index !in 0..size) reject("Insert index ${op.index} is out of range.")
+                if (op.index !in 0..workingSize) reject("Insert index ${op.index} is out of range.")
                 val key = keyOf(op.item)
                 if (!key.isValidRowKey()) reject("Insert has an invalid row key.")
-                if (!keys.add(key)) reject("Insert repeats an existing key.")
-                add(op.index, op.item)
+                // Only insertion needs keys from the whole list. The first insert sees a
+                // complete working list because no earlier rows have been staged yet.
+                val existingKeys = keys ?: mapTo(HashSet(), keyOf).also { keys = it }
+                if (!existingKeys.add(key)) reject("Insert repeats an existing key.")
+                if (op.index == workingSize) {
+                    add(op.item)
+                } else {
+                    if (inserted.isEmpty()) insertAt = op.index
+                    inserted.add(op.item)
+                }
             }
             is ListOp.Remove -> {
                 if (op.index !in indices) reject("Remove index ${op.index} is out of range.")
-                keys.remove(keyOf(removeAt(op.index)))
+                val removed = removeAt(op.index)
+                keys?.remove(keyOf(removed))
             }
             is ListOp.Move -> {
                 if (op.from !in indices) reject("Move source ${op.from} is out of range.")
@@ -96,8 +113,9 @@ private fun <T : Any> applyBatch(
             }
             ListOp.Clear -> {
                 clear()
-                keys.clear()
+                keys?.clear()
             }
         }
     }
+    flushInserts()
 }

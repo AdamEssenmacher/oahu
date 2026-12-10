@@ -54,6 +54,32 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // A state is only written, a member's argument only read, and an editable both.
+    [Theory]
+    [InlineData("IOahuState<T0> Value { get; }", true, false)]
+    [InlineData("void Take(T0 value);", false, true)]
+    [InlineData("IOahuEditable<T0> Value { get; }", true, true)]
+    public void The_exporter_writes_codecs_for_a_deep_chain_on_a_small_stack(string use, bool writes, bool reads)
+    {
+        const int length = 1_500;
+        var source = new System.Text.StringBuilder(Usings +
+            $"[OahuContract] public interface IDeep {{ {use} }}\n");
+        for (var i = 0; i < length; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1}? Next);\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{length}(int End);");
+        var compilation = GeneratorCompilations.Compile(source.ToString());
+        var (model, problems) = ContractModelBuilder.Build(compilation.GetTypeByMetadataName("IDeep")!,
+            ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Empty(problems);
+
+        var text = ContractModelTests.OnASmallStack(() => ExporterEmitter.Emit(model!));
+
+        Assert.Equal(writes, text.Contains("public static void WriteT0(", StringComparison.Ordinal));
+        Assert.Equal(writes, text.Contains("public static void WriteT1500(", StringComparison.Ordinal));
+        Assert.Equal(reads, text.Contains(" ReadT0(ref ", StringComparison.Ordinal));
+        Assert.Equal(reads, text.Contains(" ReadT1500(ref ", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_exporter_passes_its_contracts_native_name_and_hash_to_the_base()
     {
@@ -201,6 +227,19 @@ public sealed class ExporterGeneratorTests
             public readonly record struct Cell(string Key, Point At) : global::AdamE.Oahu.IOahuKeyed;
         }
         """;
+
+    [Theory]
+    [InlineData("ReadPoint", false)]
+    [InlineData("ReadSize", true)]
+    public void Only_a_struct_reader_that_descends_requires_its_own_frame(string name, bool needsFrame)
+    {
+        var run = Generated.Run(StructShapes);
+        var codec = run.Output.GetTypeByMetadataName("App.Screens.StructShapesExporter+Codec")!;
+        var destinationReader = Assert.Single(codec.GetMembers(name).OfType<IMethodSymbol>(),
+            method => method.Parameters.Length == 2 && method.Parameters[1].RefKind == RefKind.Out);
+
+        Assert.Equal(needsFrame, destinationReader.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
+    }
 
     // Types of the app's own with the names generated code would otherwise reach for.
     internal const string NamesOfTheApps = """
@@ -861,6 +900,33 @@ public sealed class ExporterGeneratorTests
     private const string One = Usings + "namespace A;\n[OahuContract] public interface IOne { void Go(); IOahuState<int> Count { get; } }";
 
     private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
+
+    [Fact]
+    public void Text_edits_reuse_unmarked_file_hashes_and_renames_change_the_exporter_metadata()
+    {
+        const string contract = Usings + "namespace A; [OahuContract] public interface IOne { void Take(Row row); }";
+        const string row = "namespace A; public sealed record Row(int X);";
+        var marked = Generated.Run(contract, row, Two);
+        var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath),
+            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+
+        var original = first.Input.SyntaxTrees[1];
+        var edited = Parse(row + " // edit", original);
+        var second = Generated.Run(first.Input.ReplaceSyntaxTree(original, edited), first.Driver);
+        Assert.Equal(IncrementalStepRunReason.Cached, Assert.Single(second.Reasons(ExporterGenerator.InputFileHashesStep)));
+        Assert.Equal(first.Files, second.Files);
+
+        var renamed = edited.WithFilePath("Moved.cs");
+        var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
+        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
+        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+
+        var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
+        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
+            StringComparison.Ordinal);
+    }
 
     [Fact]
     public void An_edit_in_another_file_runs_no_output_again()

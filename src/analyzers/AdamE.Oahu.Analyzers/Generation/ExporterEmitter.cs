@@ -16,6 +16,8 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    internal const string CaseCandidates = "OahuCaseCandidates";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -76,11 +78,13 @@ internal static class ExporterEmitter
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
         var signature = model.Signature;
-        if (FieldCodecs.HasFields(model))
+        var hasFields = FieldCodecs.HasFields(model);
+        if (hasFields || model.InputFiles.Length > 0)
         {
-            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            if (hasFields)
+                code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.InputFiles.Length > 0)
-                code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+                code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
                 code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
@@ -91,6 +95,13 @@ internal static class ExporterEmitter
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
             code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
             code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line();
+        }
+
+        var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
+        if (candidates.Length > 0)
+        {
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
             code.Line();
         }
 
@@ -302,7 +313,9 @@ internal static class ExporterEmitter
             code.Line("return value;");
             code.Close();
             code.Line();
-            code.Line(NoInlining);
+            // Only a reader that descends needs its own stack frame while the nested fields are read.
+            if (storage is not null)
+                code.Line(NoInlining);
             code.Line($"public static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
             code.Open();
         }

@@ -9,9 +9,10 @@ import java.time.Instant
 internal class OahuEncodingException(val reason: String) : IllegalArgumentException(reason)
 
 /** Writes one message. Only a successful encode gives the caller the completed bytes. */
-internal class OahuWriter private constructor() {
+internal class OahuWriter private constructor(private val previewFields: MutableList<PreviewField>? = null) {
     private val output = ByteArrayOutputStream()
     private var depth = 0
+    private var openComposites = 0
     private var readingAccessor = false
     private var failure: Throwable? = null
 
@@ -65,6 +66,11 @@ internal class OahuWriter private constructor() {
     fun writeLong(value: Long) = writeVarUInt(((value shl 1) xor (value shr 63)).toULong())
 
     fun writeDouble(value: Double) = writing {
+        // Only signed zeros and NaNs have equal values with different double encodings.
+        if (previewFields != null && (value == 0.0 || value.isNaN())) {
+            val start = output.size()
+            previewFields.add(PreviewField(start, start + 8, if (value == 0.0) 0.0 else Double.NaN))
+        }
         val bits = value.toRawBits()
         for (shift in 0 until 64 step 8) output.write((bits ushr shift).toInt())
     }
@@ -74,7 +80,13 @@ internal class OahuWriter private constructor() {
         if (value.epochSecond !in instantMilliseconds.first / 1000..instantMilliseconds.last / 1000) {
             throw OahuEncodingException("instant-range")
         }
+        val start = output.size()
         writeLong(value.toEpochMilli())
+        // C# compares instants by 100 ns tick. Keep the ticks the wire drops within the millisecond.
+        val ticks = value.nano / 100
+        if (previewFields != null && ticks % 10_000 != 0) {
+            previewFields.add(PreviewField(start, output.size(), Instant.ofEpochSecond(value.epochSecond, ticks * 100L)))
+        }
     }
 
     fun writeDurationTicks(ticks: Long) = writeLong(ticks)
@@ -92,20 +104,33 @@ internal class OahuWriter private constructor() {
             .onMalformedInput(CodingErrorAction.REPLACE)
             .replaceWith("\uFFFD".toByteArray())
             .encode(CharBuffer.wrap(value))
+        val start = output.size()
         writeCount(bytes.remaining())
         if (bytes.hasArray()) {
             output.write(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining())
         } else {
             while (bytes.hasRemaining()) output.write(bytes.get().toInt())
         }
+        // The wire replaces lone surrogates. Keep the original UTF-16 for preview state equality.
+        if (previewFields != null && value.any(Char::isSurrogate)) {
+            previewFields.add(PreviewField(start, output.size(), value))
+        }
     }
 
-    fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) = writing {
+    // Inline the callbacks so recursive codecs can suspend in callRecursive. A non-local
+    // return from a callback leaves the composite open and encode must refuse its bytes.
+    private inline fun composite(block: () -> Unit) = writing {
+        openComposites++
+        block()
+        openComposites--
+    }
+
+    inline fun <T : Any> writeNullable(value: T?, write: (OahuWriter, T) -> Unit) = composite {
         writeBool(value != null)
         if (value != null) write(this, value)
     }
 
-    fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) = writing {
+    inline fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) = composite {
         val count = readAccessor { items.size }
         writeCount(count)
         if (count > 0) {
@@ -114,28 +139,29 @@ internal class OahuWriter private constructor() {
         }
     }
 
-    private fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
+    private inline fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
         val before = output.size()
         write(this, item)
         check(output.size() > before) { "A list item must occupy at least one byte." }
     }
 
-    fun <T : Any> writeBatch(operations: List<ListOp<T>>, key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = writing {
+    inline fun <T : Any> writeBatch(operations: List<ListOp<T>>, noinline key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) = composite {
         val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
         writeCount(count)
+        writeBatchBody(operations, count, key, writeRow)
+    }
 
-        fun row(tag: Int, index: Int, item: T) {
-            if (!readAccessor { key(item) }.isValidRowKey()) throw OahuEncodingException("row-key")
-            output.write(tag)
-            writeCount(index)
-            writeItem(item, writeRow)
-        }
-
+    inline fun <T : Any> writeBatchBody(
+        operations: List<ListOp<T>>,
+        count: Int,
+        noinline key: (T) -> String,
+        writeRow: (OahuWriter, T) -> Unit,
+    ) = composite {
         val iterator = readAccessor { operations.iterator() }
         repeat(count) {
             when (val op = readAccessor { iterator.next() }) {
-                is ListOp.Insert -> row(0, op.index, op.item)
+                is ListOp.Insert -> writeBatchRow(0, op.index, op.item, key, writeRow)
                 is ListOp.Remove -> {
                     output.write(1)
                     writeCount(op.index)
@@ -145,13 +171,22 @@ internal class OahuWriter private constructor() {
                     writeCount(op.from)
                     writeCount(op.to)
                 }
-                is ListOp.Replace -> row(3, op.index, op.item)
+                is ListOp.Replace -> writeBatchRow(3, op.index, op.item, key, writeRow)
                 ListOp.Clear -> output.write(4)
             }
         }
     }
 
-    fun nested(write: () -> Unit) = writing {
+    private inline fun <T : Any> writeBatchRow(
+        tag: Int, index: Int, item: T, key: (T) -> String, writeRow: (OahuWriter, T) -> Unit,
+    ) {
+        if (!readAccessor { key(item) }.isValidRowKey()) throw OahuEncodingException("row-key")
+        output.write(tag)
+        writeCount(index)
+        writeItem(item, writeRow)
+    }
+
+    inline fun nested(write: () -> Unit) = composite {
         if (depth == MAX_NESTING_DEPTH) throw OahuEncodingException("too-deep")
         depth++
         try {
@@ -161,12 +196,21 @@ internal class OahuWriter private constructor() {
         }
     }
 
+    private fun encodeMessage(write: (OahuWriter) -> Unit): ByteArray {
+        write(this)
+        failure?.let { throw it }
+        check(openComposites == 0) { "A codec left a composite value unfinished." }
+        return output.toByteArray()
+    }
+
     companion object {
-        fun encode(write: (OahuWriter) -> Unit): ByteArray {
-            val writer = OahuWriter()
-            write(writer)
-            writer.failure?.let { throw it }
-            return writer.output.toByteArray()
+        fun encodePreview(state: Boolean, write: (OahuWriter) -> Unit): PreviewMessage {
+            if (!state) return PreviewMessage(encode(write), emptyList())
+            val fields = mutableListOf<PreviewField>()
+            val writer = OahuWriter(fields)
+            return PreviewMessage(writer.encodeMessage(write), fields.toList())
         }
+
+        fun encode(write: (OahuWriter) -> Unit): ByteArray = OahuWriter().encodeMessage(write)
     }
 }

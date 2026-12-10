@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import java.nio.ByteBuffer
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -33,19 +34,16 @@ class RecursiveReaderTest {
 
     private fun <T> FourLists<T>.onlyItem(): T = single().single().single().single()
 
-    private fun <T> decodeOnSmallStack(message: ByteArray, stackKiB: Long, decode: (OahuReader) -> T): T {
-        val read = FutureTask {
-            val reader = OahuReader(ByteBuffer.wrap(message))
-            decode(reader).also { reader.expectEnd() }
-        }
-        Thread(null, read, "Kotlin decoder conformance", stackKiB * 1024).apply {
+    private fun <T> onSmallStack(stackKiB: Long, operation: () -> T): T {
+        val task = FutureTask { operation() }
+        Thread(null, task, "Kotlin codec conformance", stackKiB * 1024).apply {
             isDaemon = true
             start()
         }
         try {
-            return read.get(10, TimeUnit.SECONDS)
+            return task.get(10, TimeUnit.SECONDS)
         } finally {
-            read.cancel(true)
+            task.cancel(true)
         }
     }
 
@@ -66,7 +64,7 @@ class RecursiveReaderTest {
     }
 
     @Test
-    fun vectorCodecReadsTheWholeValueAtTheRecordNestingLimit() {
+    fun vectorCodecRoundTripsTheWholeValueAtTheRecordNestingLimit() {
         val childrenType = "list<".repeat(8) + "Node" + ">".repeat(8)
         val types = JsonParser.parseString(
             """[{"name": "Node", "record": [
@@ -75,8 +73,16 @@ class RecursiveReaderTest {
             ]}]"""
         ).asJsonArray
         val codec = VectorCodec(types)
-        // Plain VectorCodec recursion can fit on a requested 512 KiB stack on JDK 21.
-        var node = decodeOnSmallStack(chain(64), stackKiB = 256) { codec.read(it, "Node") }.asJsonObject
+        val message = chain(64)
+        // A plain-recursion VectorCodec can read this value on a requested 512 KiB stack on JDK 21.
+        // On 256 KiB it overflows while reading and while writing, so keep the stack this small.
+        var node = onSmallStack(stackKiB = 256) {
+            val reader = OahuReader(ByteBuffer.wrap(message))
+            val root = codec.read(reader, "Node")
+            reader.expectEnd()
+            assertArrayEquals(message, OahuWriter.encode { codec.write(it, "Node", root) })
+            root.asJsonObject
+        }
         for (number in 1 until 64) {
             assertEquals(number, node["number"].asInt)
             var child = node["children"]

@@ -7,7 +7,7 @@ namespace AdamE.Oahu.Tests.Sources;
 /// <summary>
 /// <see cref="StateWatch.Release"/> when an exception leaves it. An input's own code that throws does not do that: a
 /// derived state catches it and raises a fault. What is left is what nobody expects, such as running out of memory
-/// while the list of releases grows, and these tests stand in for it with a state that throws.
+/// while the list of releases grows, and these tests interrupt either the insertion or the release of an input.
 /// </summary>
 public sealed class StateReleaseTests
 {
@@ -55,6 +55,128 @@ public sealed class StateReleaseTests
                 "outer releases input 1",
                 "outer is released",
             ],
+            log);
+    }
+
+    [Fact]
+    public void A_child_handed_back_before_an_exception_is_abandoned_before_its_parent()
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1)
+        {
+            Next = child,
+            AfterHandoff = () => throw new InvalidOperationException("Interrupted handoff."),
+        };
+
+        var failure = Assert.Throws<InvalidOperationException>(() => StateWatch.Release(parent, parent.Inputs));
+
+        Assert.Equal("Interrupted handoff.", failure.Message);
+        Assert.Equal(
+            ["parent releases input 0", "child is told its release was left", "parent is told its release was left"],
+            log);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_abandons_the_state_that_was_to_be_inserted(int failAt)
+    {
+        using var host = new LoopHarness();
+        var inner = OahuState.Derive(new StateSource<int>(1), static value => value + 1);
+        var outer = OahuState.Derive(inner, static value => value + 1);
+        var watch = Assert.IsAssignableFrom<IOahuWatching>(outer.Subscribe(new RecordingObserver<int>()));
+        watch.Release(out var root, out var inputs);
+        Assert.Same(outer, root);
+        Assert.NotNull(inputs);
+
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        var thrown = Record.Exception(() => StateWatch.Release(root!, inputs, (releasing, entry) =>
+        {
+            if (releasing.Count == failAt)
+                throw failure;
+
+            releasing.Add(entry);
+        }));
+
+        Assert.Same(failure, thrown);
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal(failAt + 1, host.Sink.Faults.Count);
+        Assert.All(host.Sink.Faults, fault =>
+            Assert.StartsWith("An exception interrupted a derived state", Assert.IsType<OahuFaultException>(fault).Message));
+        var observer = new RecordingObserver<int>();
+        using var againInner = inner.Subscribe(observer);
+        using var againOuter = outer.Subscribe(observer);
+        Assert.Equal([2, 3], observer.Values);
+    }
+
+    // The faults above do not say which state raised them. This pins which states are told, and in what order: the
+    // state that was not inserted first, then those the list holds, innermost first.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_abandons_the_uninserted_state_before_the_states_the_list_holds(int failAt)
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1) { Next = child };
+
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        var thrown = Record.Exception(() => StateWatch.Release(parent, parent.Inputs, (releasing, entry) =>
+        {
+            if (releasing.Count == failAt)
+                throw failure;
+
+            releasing.Add(entry);
+        }));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(
+            failAt == 0
+                ? ["parent is told its release was left"]
+                : ["parent releases input 0", "child is told its release was left", "parent is told its release was left"],
+            log);
+    }
+
+    // A release inside another starts with the outer one's entry on the list. A failed insertion takes off only what
+    // the inner call added, and the outer release goes on with its next input.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_inside_another_release_leaves_the_outer_release_to_finish(int failAt)
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1) { Next = child };
+        var outer = new Releasing("outer", log, inputs: 2);
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        outer.Releasing0 = () =>
+        {
+            // As an input's own Dispose that releases a state of Oahu's, and a derived state that catches what it threw.
+            try
+            {
+                StateWatch.Release(parent, parent.Inputs, (releasing, entry) =>
+                {
+                    // The outer release's entry is first on the list.
+                    if (releasing.Count == 1 + failAt)
+                        throw failure;
+
+                    releasing.Add(entry);
+                });
+            }
+            catch (OutOfMemoryException caught) when (ReferenceEquals(caught, failure))
+            {
+                log.Add("outer caught it");
+            }
+        };
+
+        StateWatch.Release(outer, outer.Inputs);
+
+        List<string> inner = failAt == 0
+            ? ["parent is told its release was left"]
+            : ["parent releases input 0", "child is told its release was left", "parent is told its release was left"];
+        Assert.Equal(
+            ["outer releases input 0", .. inner, "outer caught it", "outer releases input 1", "outer is released"],
             log);
     }
 
@@ -275,6 +397,8 @@ public sealed class StateReleaseTests
 
         public Action? Releasing0 { get; set; }
 
+        public Action? AfterHandoff { get; init; }
+
         public void ReleaseInput(
             IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs)
         {
@@ -290,6 +414,7 @@ public sealed class StateReleaseTests
             Releasing0?.Invoke();
             next = Next;
             nextInputs = Next?.Inputs;
+            AfterHandoff?.Invoke();
         }
 
         public void Released() => log.Add($"{name} is released");

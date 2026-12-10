@@ -54,6 +54,8 @@ AdamE.Oahu.IOahuKeyedList<T>
 AdamE.Oahu.IOahuKeyedList<T>.Items.get -> System.Collections.Generic.IReadOnlyList<T>!
 AdamE.Oahu.IOahuState<T>
 AdamE.Oahu.IOahuState<T>.Current.get -> T
+AdamE.Oahu.IOahuStateAdapter<T>
+AdamE.Oahu.IOahuStateAdapter<T>.BackingState.get -> AdamE.Oahu.IOahuState<T>!
 AdamE.Oahu.ListOp<T>
 AdamE.Oahu.ListOp<T>.Clear
 AdamE.Oahu.ListOp<T>.Clear.Clear() -> void

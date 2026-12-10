@@ -278,9 +278,25 @@ public sealed partial class ContractModelTests
         { "ref Task Refresh();", "OAHU012", "Method Refresh returns by reference." },
         { "ref readonly Task Refresh();", "OAHU012", "Method Refresh returns by reference." },
         { "Task? Refresh();", "OAHU012", "Method Refresh returns System.Threading.Tasks.Task?." },
+        {
+            "[return: System.Diagnostics.CodeAnalysis.MaybeNull] Task Refresh();", "OAHU012",
+            "Method Refresh may return null. A Task method returns a non-nullable Task: remove [MaybeNull]."
+        },
+        {
+            "[return: System.Diagnostics.CodeAnalysis.MaybeNull] Task? Refresh();", "OAHU012",
+            "Method Refresh may return null. A Task method returns a non-nullable Task: remove [MaybeNull] and the `?` on Task."
+        },
         { "void Refresh(__arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
         { "Task Refresh(Query query, __arglist);", "OAHU015", "Method Refresh takes a variable argument list." },
         { "IOahuState<int>? Count { get; }", "OAHU009", "Stream Count is nullable." },
+        {
+            "[System.Diagnostics.CodeAnalysis.MaybeNull] IOahuState<string?>? Count { get; }", "OAHU009",
+            "Stream Count is nullable. A stream is never null: remove [MaybeNull] and the `?` on the stream."
+        },
+        {
+            "IOahuState<string?> Count { [return: System.Diagnostics.CodeAnalysis.MaybeNull] get; }", "OAHU009",
+            "Stream Count is nullable. A stream is never null: remove [MaybeNull]."
+        },
         { "IOahuEvents<Person?>? Count { get; }", "OAHU009", "Stream Count is nullable." },
         { "event System.Action Changed;", "OAHU008", "Changed is not a stream or a method." },
         { "event System.Action Changed { add { } remove { } }", "OAHU008", "Changed is not a stream or a method." },
@@ -309,6 +325,7 @@ public sealed partial class ContractModelTests
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
         { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
         { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
+        { "void Step(CancellationToken first, CancellationToken second = default);", "OAHU014", "Method Step takes more than one token." },
         { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
         { "void Step() { }", "OAHU010", "Method Step has a body." },
         { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
@@ -689,9 +706,11 @@ public sealed partial class ContractModelTests
     {
         const int Length = 1_500;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
+        // A null top value lets the required-field chain fit on the wire while every field remains required.
+        var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
-        var signature = new System.Text.StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+            $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
+        var signature = new System.Text.StringBuilder($"oahu 1 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -704,10 +723,14 @@ public sealed partial class ContractModelTests
         Assert.NotEmpty(chain);
         foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
-            var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
+            var (actual, problems) = OnASmallStack(() =>
+            {
+                var result = Build(compilation, "Deep.IDeep");
+                return (result.Model?.Signature, result.Problems);
+            });
 
             Assert.Empty(problems);
-            Assert.Equal(signature.ToString(), model!.Signature);
+            Assert.Equal(signature.ToString(), actual);
         }
     }
 
@@ -717,7 +740,7 @@ public sealed partial class ContractModelTests
         const int length = 1_500;
         var records = string.Concat(Enumerable.Range(0, length).Select(i => $"public sealed record T{i}(T{i + 1} Next);\n"));
         var compilation = OverCompiledTypes("using AdamE.Oahu;\nnamespace Deep;\n" +
-            "[OahuContract] public interface IDeep { IOahuEditable<T0> Top { get; } }\n" +
+            "[OahuContract] public interface IDeep { IOahuEditable<T0?> Top { get; } }\n" +
             records + $"public sealed record T{length}(int End);");
 
         var text = OnASmallStack(() =>
@@ -819,7 +842,7 @@ public sealed partial class ContractModelTests
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()

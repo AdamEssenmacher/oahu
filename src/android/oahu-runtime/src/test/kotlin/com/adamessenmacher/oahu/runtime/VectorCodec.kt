@@ -82,14 +82,23 @@ internal class VectorCodec(types: JsonArray) {
         }
     }
 
-    fun write(writer: OahuWriter, type: String, value: JsonElement) {
+    private data class WriteValue(val type: String, val value: JsonElement)
+
+    fun write(writer: OahuWriter, type: String, value: JsonElement) =
+        DeepRecursiveFunction<WriteValue, Unit> { (type, value) -> writeValue(writer, type, value) }(WriteValue(type, value))
+
+    private suspend fun DeepRecursiveScope<WriteValue, Unit>.writeValue(
+        writer: OahuWriter,
+        type: String,
+        value: JsonElement,
+    ) {
         if (type.endsWith('?')) {
-            writer.writeNullable(value.takeUnless { it.isJsonNull }) { w, item -> write(w, type.dropLast(1), item) }
+            writer.writeNullable(value.takeUnless { it.isJsonNull }) { _, item -> callRecursive(WriteValue(type.dropLast(1), item)) }
             return
         }
         if (type.startsWith("list<")) {
             val itemType = type.removeSurrounding("list<", ">")
-            writer.writeList(value.asJsonArray.asList()) { w, item -> write(w, itemType, item) }
+            writer.writeList(value.asJsonArray.asList()) { _, item -> callRecursive(WriteValue(itemType, item)) }
             return
         }
         if (type.startsWith("batch<")) {
@@ -99,7 +108,7 @@ internal class VectorCodec(types: JsonArray) {
                 val fields = if (union) row.asJsonObject.entrySet().single().value else row
                 return text(fields.asJsonObject["Key"])
             }
-            writer.writeBatch(value.asJsonArray.map(::operation), ::key) { w, row -> write(w, rowType, row) }
+            writer.writeBatch(value.asJsonArray.map(::operation), ::key) { _, row -> callRecursive(WriteValue(rowType, row)) }
             return
         }
 
@@ -121,11 +130,15 @@ internal class VectorCodec(types: JsonArray) {
         }
     }
 
-    private fun writeDeclared(writer: OahuWriter, declaration: JsonObject, value: JsonElement) {
-        fun fields(items: JsonArray, values: JsonObject) {
+    private suspend fun DeepRecursiveScope<WriteValue, Unit>.writeDeclared(
+        writer: OahuWriter,
+        declaration: JsonObject,
+        value: JsonElement,
+    ) {
+        suspend fun DeepRecursiveScope<WriteValue, Unit>.fields(items: JsonArray, values: JsonObject) {
             for (item in items) {
                 val field = item.asJsonObject
-                write(writer, field["type"].asString, values[field["name"].asString])
+                callRecursive(WriteValue(field["type"].asString, values[field["name"].asString]))
             }
         }
 
