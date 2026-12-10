@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles, strings, instants, durations and colors. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles, strings, instants, durations, colors and nullable values. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -230,6 +230,8 @@ A reader rejects any presence byte other than `00` and `01`, such as `02` or `ff
 A value whose type is not nullable has no presence byte, so the format has no bytes for a null there, and a writer refuses one. In C#, a string, a record class or a union whose type has no `?` can still be null when the program runs. A codec passes each one it reads to `OahuWriter.NotNull`, with where the value is, and writes what the call returns. For a null, the call throws `OahuFaultException` with a message that names the place, such as `PartRow.Name is null. A value whose type has no ? is never null.`
 
 In C#, `OahuWriter.WritePresence` writes the presence byte and `OahuReader.ReadPresence` reads it. After `true`, the caller writes or reads the value itself.
+
+In Swift, call `writePresence(value != nil)` and write the payload with its usual codec when the optional has a value. On read, `try reader.readPresence()` returns whether a payload follows. A missing or invalid flag throws `.invalidPresence` at the flag’s offset and leaves the cursor there. After a valid flag, a payload error identifies the payload’s own offset.
 
 ## Lists
 

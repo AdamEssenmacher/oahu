@@ -31,6 +31,7 @@ private struct VectorFile: Decodable {
 private struct Vector: CustomTestStringConvertible {
     let name: String
     let type: Primitive
+    let isNullable: Bool
     let kind: String
     let hex: String?
     let writes: String?
@@ -40,6 +41,7 @@ private struct Vector: CustomTestStringConvertible {
     var testDescription: String { name }
 
     enum Value: Equatable {
+        case absent
         case varUInt(UInt64)
         case count(Int)
         case bool(Bool)
@@ -60,7 +62,10 @@ private struct Vector: CustomTestStringConvertible {
 
     init?(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Keys.self)
-        guard let type = Primitive(rawValue: try fields.decode(String.self, forKey: .type)) else { return nil }
+        let typeName = try fields.decode(String.self, forKey: .type)
+        isNullable = typeName.hasSuffix("?")
+        let payloadType = isNullable ? String(typeName.dropLast()) : typeName
+        guard let type = Primitive(rawValue: payloadType) else { return nil }
         self.type = type
         name = try fields.decode(String.self, forKey: .name)
         kind = try fields.decode(String.self, forKey: .kind)
@@ -70,6 +75,11 @@ private struct Vector: CustomTestStringConvertible {
 
         guard kind != "reject" else {
             value = nil
+            return
+        }
+
+        if isNullable, try fields.decodeNil(forKey: .value) {
+            value = .absent
             return
         }
 
@@ -110,6 +120,10 @@ private struct Vector: CustomTestStringConvertible {
     }
 
     func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Value {
+        if isNullable, try !reader.readPresence() {
+            try reader.ensureEnd()
+            return .absent
+        }
         let result: Value
         switch type {
         case .varUInt: result = .varUInt(try reader.readVarUInt())
@@ -127,9 +141,31 @@ private struct Vector: CustomTestStringConvertible {
         return result
     }
 
+    func expectedFailureOffset(in input: [UInt8]) throws -> Int {
+        // A valid presence byte is consumed even when its payload fails.
+        let start = isNullable && reason != "presence-invalid" ? 1 : 0
+        guard reason == "leftover-bytes" else { return start }
+        if isNullable && input.first == 0 { return start }
+        switch type {
+        case .bool: return start + 1
+        case .color: return start + 4
+        case .double: return start + 8
+        case .string:
+            let last = try #require(input[start...].firstIndex { $0 < 0x80 })
+            let length = input[start...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
+            return last + 1 + length
+        case .varUInt, .count, .int, .long, .instant, .duration:
+            let last = try #require(input[start...].firstIndex { $0 < 0x80 })
+            return last + 1
+        }
+    }
+
     func write() throws -> [UInt8] {
         var writer = OahuWriter()
-        switch try #require(value) {
+        let value = try #require(value)
+        if isNullable { writer.writePresence(value != .absent) }
+        switch value {
+        case .absent: break
         case .varUInt(let number): writer.writeVarUInt(number)
         case .count(let count): try writer.writeCount(count)
         case .bool(let flag): writer.writeBool(flag)
@@ -159,6 +195,7 @@ private func bytes(_ hex: String) throws -> [UInt8] {
 extension OahuFormatError.Reason {
     fileprivate var vectorCode: String {
         switch self {
+        case .invalidPresence: "presence-invalid"
         case .truncatedColor: "color-truncated"
         case .truncatedVarUInt: "varuint-truncated"
         case .varUIntTooLong: "varuint-too-long"
@@ -196,24 +233,7 @@ struct WireVectorTests {
             }
         case "reject":
             let input = try bytes(#require(vector.hex))
-            let expectedOffset: Int
-            if vector.reason == "leftover-bytes" {
-                switch vector.type {
-                case .bool: expectedOffset = 1
-                case .color: expectedOffset = 4
-                case .double: expectedOffset = 8
-                case .string:
-                    let last = try #require(input.firstIndex { $0 < 0x80 })
-                    let length = input[...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
-                    expectedOffset = last + 1 + length
-                case .varUInt, .count, .int, .long, .instant, .duration:
-                    // The first byte with a clear high bit ends even a nonminimal integer.
-                    let last = try #require(input.firstIndex { $0 < 0x80 })
-                    expectedOffset = last + 1
-                }
-            } else {
-                expectedOffset = 0
-            }
+            let expectedOffset = try vector.expectedFailureOffset(in: input)
             // Check each failure both as a whole message and after a two-byte field.
             for prefix: [UInt8] in [[], [0xac, 0x02]] {
                 var reader = OahuReader(prefix + input)
