@@ -53,16 +53,26 @@ internal static class WriterConversions
             reference.GetSyntax(cancellationToken) is not ConversionOperatorDeclarationSyntax declaration)
             return false;
 
-        var expression = declaration.ExpressionBody?.Expression ??
-            (declaration.Body is { Statements.Count: 1 } body && body.Statements[0] is ReturnStatementSyntax statement ? statement.Expression : null);
-        while (expression is ParenthesizedExpressionSyntax parentheses)
-            expression = parentheses.Expression;
-        if (expression is null || compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(expression, cancellationToken)
-            is not IObjectCreationOperation { Constructor: { } constructor, Initializer: null } creation ||
+        var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
+        if (semantic.GetOperation(declaration, cancellationToken) is not IMethodBodyOperation method ||
+            (method.ExpressionBody ?? method.BlockBody) is not { Operations.Length: 1 } body ||
+            body.Operations[0] is not IReturnOperation { ReturnedValue: { } returned })
+            return false;
+
+        // Roslyn can wrap a target-typed new() in an implicit conversion to the constructed type.
+        if (returned is IConversionOperation targetTyped && targetTyped.GetConversion().IsObjectCreation)
+            returned = targetTyped.Operand;
+        if (returned is not IObjectCreationOperation { Constructor: { } constructor, Initializer: null } creation ||
             !SymbolEqualityComparer.Default.Equals(constructor.ContainingType, result))
             return false;
 
-        var fields = values.PositionalParameters(constructor.ContainingType, cancellationToken);
+        var fields = values.PositionalParameters(result, cancellationToken);
+        // Empty parameter lists cannot distinguish a fieldless record's ordinary constructor from its primary one.
+        if (fields.IsEmpty)
+            return values.Declares(result) && constructor.Parameters.IsEmpty &&
+                (constructor.IsImplicitlyDeclared || constructor.DeclaringSyntaxReferences.Any(syntax =>
+                    syntax.GetSyntax(cancellationToken) is RecordDeclarationSyntax { ParameterList: not null }));
+
         // In source the field symbols identify the primary constructor. Metadata only gives us
         // Deconstruct's parameters, which can also match an overload differing by a ref modifier.
         var positional = values.Declares(result)

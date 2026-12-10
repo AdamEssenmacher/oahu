@@ -194,6 +194,9 @@ public sealed class OtherGeneratorPartTests
     [InlineData("new(0)", true, 0)]
     [InlineData("new(value.Amount)", false, 14)]
     [InlineData("((new Old.Detail(value.Amount)))", false, 14)]
+    [InlineData("checked(new Old.Detail(value.Amount))", false, 14)]
+    [InlineData("new Old.Detail(value.Amount)!", false, 14)]
+    [InlineData("checked(new Old.Detail(0))!", true, 0)]
     [InlineData("(new Old.Detail(System.Math.Abs(value.Amount)))", true, 14)]
     public async Task An_unseen_alias_can_change_the_value_even_when_both_field_types_have_the_same_wire_definition(
         string expression, bool warns, byte staleByte)
@@ -239,6 +242,76 @@ public sealed class OtherGeneratorPartTests
             var item = Activator.CreateInstance(assembly.GetType("New.Detail", throwOnError: true)!, 7);
             return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, item)!;
         });
+    }
+
+    [Theory]
+    [InlineData("public sealed record Detail;", false)]
+    [InlineData("public sealed record Detail();", false)]
+    [InlineData("public sealed record Detail { public Detail() => throw new System.InvalidOperationException(); }", true)]
+    public async Task A_fieldless_copy_depends_on_the_selected_parameterless_constructor(string target, bool throws)
+    {
+        var source = $$"""
+            using Old;
+            namespace Old { {{target}} }
+            namespace New
+            {
+                public sealed record Detail
+                {
+                    public static implicit operator Old.Detail(Detail value) { return new(); }
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        const string alias = "global using Detail = New.Detail;";
+        var late = await Run([Contract(), source], new Writes(alias));
+        Assert.Empty(late.Generator);
+        Assert.Empty(late.Compiler);
+        if (throws)
+        {
+            var exception = Assert.Throws<System.Reflection.TargetInvocationException>(() => Written(late));
+            Assert.IsType<InvalidOperationException>(exception.InnerException);
+            Assert.Equal(ContractRules.ConvertedField, Assert.Single(late.Analyzer).Id);
+        }
+        else
+        {
+            Assert.Empty(Written(late));
+            Assert.Empty(late.Analyzer);
+        }
+
+        var visible = await Run([Contract(), source, alias]);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Analyzer);
+        Assert.Empty(Written(visible));
+
+        static byte[] Written(Ran run) => OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape", assembly =>
+        {
+            var item = Activator.CreateInstance(assembly.GetType("New.Detail", throwOnError: true)!);
+            return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, item)!;
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_referenced_fieldless_constructor_is_opaque(bool asProject)
+    {
+        var library = Library("namespace Old; public sealed record Detail();", asProject).WithAliases(["global"]);
+        const string source = """
+            using Old;
+            namespace New
+            {
+                public sealed record Detail
+                {
+                    public static implicit operator Old.Detail(Detail value) => new();
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"), library);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
     }
 
     [Fact]
