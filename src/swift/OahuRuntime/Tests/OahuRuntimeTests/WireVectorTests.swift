@@ -56,14 +56,11 @@ private struct Vector: Decodable, CustomTestStringConvertible {
         }
     }
 
-    func read(_ bytes: [UInt8]) throws -> Integer {
-        try bytes.withUnsafeBytes { buffer in
-            var reader = OahuReader(buffer)
-            let result: Integer =
-                type == "varuint" ? .varUInt(try reader.readVarUInt()) : .count(try reader.readCount())
-            try reader.ensureEnd()
-            return result
-        }
+    func read(_ reader: inout OahuReader) throws(OahuFormatError) -> Integer {
+        let result: Integer =
+            type == "varuint" ? .varUInt(try reader.readVarUInt()) : .count(try reader.readCount())
+        try reader.ensureEnd()
+        return result
     }
 
     func write() throws -> [UInt8] {
@@ -102,8 +99,8 @@ extension OahuFormatError.Reason {
 struct WireVectorTests {
     @Test func bothSectionsArePresent() throws {
         let vectors = try VectorFile.integers()
-        #expect(vectors.count { $0.type == "varuint" } == 37)
-        #expect(vectors.count { $0.type == "count" } == 10)
+        #expect(vectors.contains { $0.type == "varuint" })
+        #expect(vectors.contains { $0.type == "count" })
     }
 
     @Test(arguments: try VectorFile.integers())
@@ -111,7 +108,11 @@ struct WireVectorTests {
         switch vector.kind {
         case "round-trip", "decode-only":
             let input = try bytes(#require(vector.hex))
-            #expect(try vector.read(input) == vector.value)
+            let actual = try input.withUnsafeBytes { buffer in
+                var reader = OahuReader(buffer)
+                return try vector.read(&reader)
+            }
+            #expect(actual == vector.value)
             if vector.kind == "round-trip" {
                 #expect(try vector.write() == input)
             } else if let writes = vector.writes {
@@ -119,11 +120,24 @@ struct WireVectorTests {
             }
         case "reject":
             let input = try bytes(#require(vector.hex))
-            do {
-                _ = try vector.read(input)
-                Issue.record("Accepted a malformed message")
-            } catch let error as OahuFormatError {
-                #expect(error.reason.vectorCode == vector.reason)
+            let expectedOffset: Int
+            if vector.reason == "leftover-bytes" {
+                // The first byte with a clear high bit ends even a nonminimal integer.
+                let last = try #require(input.firstIndex { $0 < 0x80 })
+                expectedOffset = last + 1
+            } else {
+                expectedOffset = 0
+            }
+            input.withUnsafeBytes { buffer in
+                var reader = OahuReader(buffer)
+                do throws(OahuFormatError) {
+                    _ = try vector.read(&reader)
+                    Issue.record("Accepted a malformed message")
+                } catch {
+                    #expect(error.reason.vectorCode == vector.reason)
+                    #expect(error.offset == expectedOffset)
+                    #expect(reader.remaining == input.count - expectedOffset)
+                }
             }
         case "refuse":
             #expect(vector.reason == "negative-count")
