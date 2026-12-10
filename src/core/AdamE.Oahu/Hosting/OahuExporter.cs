@@ -69,6 +69,7 @@ public abstract class OahuExporter : IDisposable
     private Subscription? _opening;
     private bool _disposed;
     private ScreenCreation _screenCreation;
+    private Action? _requestScreenClose;
 
     // Where the call from the native side is, and the member it runs, so that a method is called from CallMember, and
     // once. The state moves on before the argument is read and the method runs, and a call the native side makes from
@@ -216,7 +217,7 @@ public abstract class OahuExporter : IDisposable
     /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
     /// <remarks>
     /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
-    /// From then on, dispose the returned owner to close the screen and its exporter.
+    /// From then on, disposing either the owner or the exporter requests the same ordered screen close.
     /// If creation fails, the caller still owns the exporter and any resource it supplied.
     /// </remarks>
     /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
@@ -230,7 +231,9 @@ public abstract class OahuExporter : IDisposable
         _loop.CheckExporterCall(OffThreadMessage);
         ArgumentNullException.ThrowIfNull(closeScreen);
         var handle = CreateScreenCore(provider);
-        return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+        var owner = new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+        _requestScreenClose = owner.RequestClose;
+        return owner;
     }
 
     // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
@@ -432,10 +435,16 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    /// <summary>Ends the exporter: every stream still subscribed is unsubscribed, and nothing more reaches the sink.</summary>
+    /// <summary>Requests teardown through the screen owner, or ends a standalone exporter.</summary>
     /// <remarks>
     /// <para>
-    /// The host disposes it after the native screen has closed. Streams that are still subscribed then are ended
+    /// After <see cref="CreateOwnedScreen{TScreen}"/> succeeds, this requests the same ordered teardown as
+    /// disposing the returned owner. A request inside a native call waits for a later UI pass. Cleanup
+    /// failures reach the failure sink together after teardown. The owner also handles a repeated request
+    /// after shutdown if a deferred close still needs to run.
+    /// </para>
+    /// <para>
+    /// For a standalone exporter, the host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
     /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, unless it
     /// was registered to run in a <see cref="SynchronizationContext"/>, as the next paragraph says. A call on another
@@ -497,13 +506,18 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        DisposeCore(_loop.ReportFailure);
+        if (_requestScreenClose is { } requestClose)
+            requestClose();
+        else
+            DisposeCore(_loop.ReportFailure);
     }
 
-    // The public Dispose reports each cancellation failure as it happens. A screen owner collects them
+    // Standalone disposal reports each cancellation failure as it happens. A screen owner collects them
     // alongside its other cleanup failures. Subscription faults still follow the loop's fatal path.
     internal void DisposeCore(Action<Exception> reportFailure)
     {
+        // Keep routing through the owner until its native close callback has returned.
+        _requestScreenClose = null;
         if (_disposed)
             return;
 

@@ -151,6 +151,12 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
             return;
         }
 
+        RequestClose();
+    }
+
+    // Both public disposal paths validate the exporter call before reaching this point.
+    internal void RequestClose()
+    {
         if (_handle is null)
             return;
 
