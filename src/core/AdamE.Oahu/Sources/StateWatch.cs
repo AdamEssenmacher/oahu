@@ -61,7 +61,9 @@ internal interface IOahuReleasing
     /// <param name="index">The one to release.</param>
     /// <param name="next">
     /// The derived state that this left with no observer and no watcher, if the input was a watch or subscription of
-    /// Oahu's own: the state to release next. Null otherwise.
+    /// Oahu's own: the state to release next. Null otherwise. Assign it only once its inputs have been taken, which
+    /// marks it busy: from then on it is the release's to finish, and if this method throws after the assignment, the
+    /// release tells the state that it was left.
     /// </param>
     /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
     void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
