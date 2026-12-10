@@ -49,9 +49,14 @@ class RecursiveReaderTest {
         }
     }
 
+    // The reader inlines these callbacks, so even plain recursion here takes one frame per record
+    // and fits on any thread. This test checks that callRecursive works inside the callbacks.
+    // The VectorCodec test below is the one that checks the stack budget.
     @Test
     fun readsTheWholeValueAtTheRecordNestingLimit() {
-        var node = decodeOnSmallStack(chain(64), stackKiB = 512) { readNode(it) }
+        val reader = OahuReader(ByteBuffer.wrap(chain(64)))
+        var node = readNode(reader)
+        reader.expectEnd()
         for (number in 1 until 64) {
             assertEquals(number, node.number)
             node = node.children.onlyItem().onlyItem()
