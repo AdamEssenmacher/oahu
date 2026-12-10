@@ -60,6 +60,38 @@ public sealed class EventSourceTests
         Assert.Equal([2], late.Values);
     }
 
+    [Theory]
+    [InlineData(128)]
+    [InlineData(256)]
+    public void Queued_occurrences_skip_the_remaining_observers_after_the_first_late_subscription(int count)
+    {
+        using var host = new LoopHarness();
+        var source = new EventSource<int>();
+        var early = new RecordingObserver<int>();
+        source.Subscribe(early);
+        for (var i = 0; i < count; i++)
+            source.Publish(i);
+
+        var late = new RecordingObserver<int>[count];
+        for (var i = 0; i < count; i++)
+        {
+            late[i] = new RecordingObserver<int>();
+            source.Subscribe(late[i]);
+        }
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(Enumerable.Range(0, count), early.Values);
+        Assert.All(late, observer => Assert.Empty(observer.Values));
+        Assert.InRange(source.EligibilityChecks, count, 2L * count);
+
+        source.Publish(count);
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(Enumerable.Range(0, count + 1), early.Values);
+        Assert.All(late, observer => Assert.Equal([count], observer.Values));
+    }
+
     [Fact]
     public void An_observer_subscribed_during_a_delivery_receives_only_what_is_published_after_it_subscribed()
     {

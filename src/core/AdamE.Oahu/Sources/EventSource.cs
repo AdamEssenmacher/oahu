@@ -54,6 +54,9 @@ namespace AdamE.Oahu;
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
 public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
 {
+    private static readonly bool CountEligibilityChecks =
+        AppContext.TryGetSwitch("AdamE.Oahu.CountEventEligibilityChecks", out var enabled) && enabled;
+
     private const string NoLoopMessage =
         "An EventSource was subscribed to on a thread that has no Oahu loop. A source binds to the loop of the thread " +
         "it is first subscribed to or published to on: subscribe on the UI thread.";
@@ -155,6 +158,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         _capacity = hold;
         _held = new Queue<T>();
     }
+
+    /// <summary>The number of subscriptions inspected during delivery when counting is enabled. For tests.</summary>
+    internal long EligibilityChecks { get; private set; }
 
     /// <summary>The number of live subscriptions. The loop's thread only. For tests.</summary>
     internal int ObserverCount => _live;
@@ -414,11 +420,17 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
             {
                 var (number, occurrence) = _pending.Dequeue();
 
-                // A subscription added during the delivery comes after the others, and its Since is too great.
                 for (var i = 0; i < _subscriptions.Count; i++)
                 {
+                    if (CountEligibilityChecks)
+                        EligibilityChecks++;
+
                     var subscription = _subscriptions[i];
-                    if (subscription.Since < number && subscription.Observer is { } observer)
+                    // Subscriptions are appended in nondecreasing Since order, including those added by a callback.
+                    if (subscription.Since >= number)
+                        break;
+
+                    if (subscription.Observer is { } observer)
                     {
                         SourceLoop.Deliver(loop, observer, occurrence);
                         if (loop.ObserverDeliveryStopped)
