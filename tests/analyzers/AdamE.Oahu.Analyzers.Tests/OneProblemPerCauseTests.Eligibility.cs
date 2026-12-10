@@ -108,8 +108,10 @@ public sealed partial class OneProblemPerCauseTests
         ("with an optional parameter", "void Save(Holder value);",
             "public sealed record Holder(int N) { public Holder(int n, Detail? item = null) : this(n) { } }", "value"),
         ("with params", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(params Detail[] items) : this(0) { } }", "value"),
+        ("with params, of fewer parameters than the fields", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(params Detail[] items) : this(0, 0) { } }", "value"),
         ("with params after fewer parameters", "void Save(Holder value);",
-            "public sealed record Holder(int N, int M) { public Holder(int n, params Detail[] items) : this(n, 0) { } }", "value"),
+            "public sealed record Holder(int N, int M, int K) { public Holder(int n, params Detail[] items) : this(n, 0, 0) { } }", "value"),
         ("of a lower priority", "void Save(Holder value);",
             "public sealed record Holder(int N) { [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)] public Holder(Detail item) : this(item.N) { } }", "value"),
         ("of a union's case", "void Save(Shape value);",
@@ -124,6 +126,8 @@ public sealed partial class OneProblemPerCauseTests
     private static readonly (string What, string Contract, string Types)[] NotCalled =
     [
         ("of another arity", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(int n, Detail item) : this(n) { } }"),
+        ("of fewer parameters than the fields", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(Detail item) : this(item.N, 0) { } }"),
         ("that is internal", "void Save(Holder value);", "public sealed record Holder(int N) { internal Holder(Detail item) : this(item.N) { } }"),
         ("that is private", "void Save(Holder value);", "public sealed record Holder(int N) { private Holder(Detail item) : this(item.N) { } }"),
         ("of a record the exporter only writes", "IOahuState<Holder> Value { get; }",
@@ -182,6 +186,24 @@ public sealed partial class OneProblemPerCauseTests
             "for it in the assembly Detail. Reference that assembly from the contract's project, in a version that declares " +
             "the type. Generated code builds Holder by a call this constructor can take, which the compiler binds only " +
             "with the type.",
+            await Message(compilation), StringComparison.Ordinal);
+    }
+
+    // A constructor's own error in a referenced project that does not compile is that project's to fix, as a field's is,
+    // where the project also uses an assembly the contract's project does not reference, so that Roslyn retargets it.
+    [Fact]
+    public async Task A_constructor_the_call_can_bind_with_an_error_of_its_project_is_that_project_s_to_fix()
+    {
+        var detail = Library("Detail", DetailTypes);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            Project("Values", "public sealed record Holder(int N) { public Holder(Missing item) : this(0) { } public Detail? Other => null; }",
+                allowErrors: true, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.EndsWith(
+            ": Missing, which the constructor Holder.Holder(Missing) in Values takes, cannot be found in Values, so the type " +
+            "cannot be read, and Values does not compile." + OwnErrors,
             await Message(compilation), StringComparison.Ordinal);
     }
 

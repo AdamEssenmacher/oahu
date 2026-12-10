@@ -1319,7 +1319,11 @@ public sealed partial class OneProblemPerCauseTests
         await NoModelWithoutADiagnostic(compilation);
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
-        Assert.Matches($", which ({user} uses here|the constructor .+ in {user} takes), cannot be read: the compiler looked for it in the assembly Detail\\.", message);
+        // A linked module's record shows its fields only as its constructors' parameters, which are where it uses the type.
+        var which = user.EndsWith(".netmodule", StringComparison.Ordinal) ? $"{user} uses here" : $"({user} uses here|the constructor .+ in {user} takes)";
+        Assert.Matches($", which {which}, cannot be read: the compiler looked for it in the assembly Detail\\.", message);
+        if (user.EndsWith(".netmodule", StringComparison.Ordinal))
+            Assert.EndsWith("Reference that assembly from the contract's project, in a version that declares the type.", message, StringComparison.Ordinal);
     }
 
     // A contract with no model has a diagnostic of its own to say why: each of its problems, as the analyzer reports it,

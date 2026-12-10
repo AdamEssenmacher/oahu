@@ -393,7 +393,8 @@ internal sealed partial class ContractModelBuilder
         // itself is reported as that. Where the exporter reads the record, the compiler binds that call against every
         // accessible constructor that can take as many arguments, at any [OverloadResolutionPriority], and needs each
         // parameter's type to: one that cannot be found is CS0012 in the generated file, so it is read, once what the
-        // exporter reads is known (MeetDecodedConstructors). A constructor of another arity is not weighed, and a record
+        // exporter reads is known (MeetDecodedConstructors). The one that takes the fields is among them, and its types
+        // are the fields', met already. A constructor of another arity is not weighed, and a record
         // the exporter only writes is built by no call. A constructor the project declares is not read: a type its
         // parameter names that cannot be found is the compiler's error there, and one another generator writes is found
         // by the time the call is bound. A module linked into the contract's assembly is the assembly's but was compiled
@@ -403,7 +404,7 @@ internal sealed partial class ContractModelBuilder
             var linked = _values.Declares(record);
             foreach (var constructor in record.InstanceConstructors.Where(constructor => !_values.Compiles(constructor) &&
                 _values.IsAccessibleToGeneratedCode(constructor, _contract) &&
-                (linked || (CanTake(constructor, positional.Length) && !Takes(constructor)))))
+                (linked || CanTake(constructor, positional.Length))))
             {
                 foreach (var input in constructor.Parameters)
                 {
