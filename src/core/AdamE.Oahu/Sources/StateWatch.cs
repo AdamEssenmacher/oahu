@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -361,8 +362,24 @@ internal static class StateWatch
     internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input, bool atLimit) =>
         input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter, atLimit) : null;
 
-    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    // A runtime type can have one compatible view for one T and several for another.
+    private static class AdapterCaptures<T>
+    {
+        internal static readonly ConditionalWeakTable<Type, Func<IOahuStateAdapter<T>, IStateBacking<T>>?> ByType = new();
+    }
+
     private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter, bool atLimit)
+    {
+        var capture = AdapterCaptures<T>.ByType.GetOrAdd(adapter.GetType(), static (_, instance) => FindCapture(instance), adapter);
+        if (capture is null)
+            return null;
+        if (atLimit)
+            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
+        return capture(adapter);
+    }
+
+    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    private static Func<IOahuStateAdapter<T>, IStateBacking<T>>? FindCapture<T>(IOahuStateAdapter<T> adapter)
     {
         // Current and Subscribe can dispatch to different implementations when several views widen to T.
         // Only unwrap a view when both operations have a single compatible interface.
@@ -387,17 +404,15 @@ internal static class StateWatch
 
         if (declaredAdapter is null)
             return null;
-        if (atLimit)
-            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
-
         if (declaredAdapter == typeof(IOahuStateAdapter<T>))
-            return adapter.CaptureBacking();
+            return static instance => instance.CaptureBacking();
 
         // Bind the same nonvirtual helper on the declared adapter interface so the next hop retains its value type.
         var capture = typeof(IOahuStateAdapter<T>).GetMethod(nameof(adapter.CaptureBacking),
             BindingFlags.NonPublic | BindingFlags.Instance)!;
         var declaredCapture = (MethodInfo)declaredAdapter.GetMemberWithSameMetadataDefinitionAs(capture);
-        return declaredCapture.CreateDelegate<Func<IStateBacking<T>>>(adapter)();
+        var invoker = MethodInvoker.Create(declaredCapture);
+        return instance => (IStateBacking<T>)invoker.Invoke(instance)!;
     }
 
     /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>

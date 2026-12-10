@@ -9,13 +9,11 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace AdamE.Oahu.Analyzers.Generation;
 
 /// <summary>Which contracts the generator found, including any it refused. The build analyzer compares that set with the finished compilation.</summary>
-internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> inputs)
+internal sealed class ContractDiscovery(HashSet<string> names, string inputSnapshot)
 {
     private const string Hint = "Oahu.ContractDiscovery.g.cs";
     private const string Header = "// Oahu contract discovery v1";
     private const string Option = "build_property.OahuCheckContractDiscovery";
-
-    private (Compilation Compilation, ContractValues? Values)? _generatorInputs;
 
     internal static void Register(
         IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<string> contractNames, IncrementalValueProvider<string> inputFiles)
@@ -48,13 +46,12 @@ internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> i
                 continue;
             var names = new HashSet<string>(lines.Skip(2).Select(line => line.ToString())
                 .Where(line => line.StartsWith("// ", StringComparison.Ordinal)).Select(line => line.Substring(3)), StringComparer.Ordinal);
-            var inputs = new HashSet<string>(lines[1].ToString().Substring(3).Split(' '), StringComparer.Ordinal);
-            return new ContractDiscovery(names, inputs);
+            return new ContractDiscovery(names, lines[1].ToString().Substring(3));
         }
         return null;
     }
 
-    internal bool Missed(INamedTypeSymbol contract, Compilation compilation, AnalyzerConfigOptionsProvider options)
+    internal bool Missed(INamedTypeSymbol contract, ExporterSignature exporterSignature)
     {
         var name = ExporterGenerator.MetadataName(contract);
         if (names.Contains(name))
@@ -62,12 +59,7 @@ internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> i
 
         // An edit can introduce a contract between generator runs. If the current project and initialization
         // sources already declare it with its attribute, regenerating can discover it.
-        if (_generatorInputs is null)
-        {
-            var original = GeneratorInputs.Current(compilation, options, inputs);
-            _generatorInputs = (original, ContractValues.Create(original));
-        }
-        var (before, values) = _generatorInputs.Value;
+        var (before, values) = exporterSignature.InputsFor(inputSnapshot);
         return before.Assembly.GetTypeByMetadataName(name) is not { } prior || values is null || !values.IsContract(prior);
     }
 

@@ -42,6 +42,29 @@ struct PrimitiveTests {
         }
     }
 
+    @Test func nullableColorsBetweenFields() throws {
+        let transparentBlack = OahuColor(red: 0, green: 0, blue: 0, alpha: 0)
+        let colors: [OahuColor?] = [nil, transparentBlack, nil]
+        var writer = OahuWriter()
+        writer.writeBool(true)
+        for color in colors {
+            writer.writePresence(color != nil)
+            if let color { writer.writeColor(color) }
+        }
+        writer.writeInt(-65)
+        try writer.withUnsafeBytes { bytes in
+            #expect(bytes.elementsEqual([1, 0, 1, 0, 0, 0, 0, 0, 0x81, 1]))
+            var reader = OahuReader(bytes)
+            #expect(try reader.readBool())
+            for expected in colors {
+                let actual = try reader.readPresence() ? try reader.readColor() : nil
+                #expect(actual == expected)
+            }
+            #expect(try reader.readInt() == -65)
+            try reader.ensureEnd()
+        }
+    }
+
     @Test func onlyZeroAndOneAreBooleans() {
         for byte in UInt8(2)...UInt8.max {
             [byte, 0].withUnsafeBytes { buffer in

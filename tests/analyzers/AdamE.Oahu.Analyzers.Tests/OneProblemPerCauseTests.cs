@@ -16,7 +16,7 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// a referenced assembly as a build gives it. The rows where one rule refuses what another reads are the ones the rule
 /// is for. The rest show one problem per cause where a review could take two for one cause, or one for two causes.
 /// </summary>
-public sealed class OneProblemPerCauseTests
+public sealed partial class OneProblemPerCauseTests
 {
     private const string Head = "using System;\nusing AdamE.Oahu;\n\n";
 
@@ -611,18 +611,17 @@ public sealed class OneProblemPerCauseTests
     public static TheoryData<string> OverAnUnreferencedProject =>
         new(Unreferenced.Select(row => row.What).Where(what => !NotReadInReferences.Any(row => row.What == what)));
 
-    // What a referenced declaration names beyond a value's fields is not read: its constructors, what a record derives
-    // from, and the interfaces a record or case implements, unless a keyed list's row does not implement IOahuKeyed. Which of them the exporter
-    // needs is a question of its own. The contract is read as without them: the exporter is written, or a problem of its
-    // own refuses the contract. Where the call that builds the record could bind a constructor that takes Detail, as one
-    // with an optional parameter, the compiler reports that call in the exporter, CS0012. One of the same arity whose
-    // parameter's type cannot be found leaves the call to the other. Output is the exporter's errors, null for none.
-    // A compiled assembly may show a problem a project's compilation does not: Compiled is that one's diagnostics,
-    // where they differ.
+    // What a referenced declaration names beyond a value's fields is not read where no rule and no call of the exporter
+    // depends on it: a constructor of a record the exporter only writes, or of another arity, and the interfaces a record
+    // or case implements, unless a keyed list's row does not implement IOahuKeyed. A compiled assembly lists every
+    // interface a type implements, inherited ones too, so whether it is a row is read without them. The contract is read
+    // as without them: the exporter is written, or a problem of its own refuses the contract. What the exporter's call
+    // to build a record can bind, and an unreadable base, are read: see OneProblemPerCauseTests.Eligibility. Output is
+    // the exporter's errors, null for none. A compiled assembly may show a problem a project's compilation does not:
+    // Compiled is that one's diagnostics, where they differ.
     private static readonly (string What, string[] Diagnostics, string[]? Output, string[]? Compiled)[] NotReadInReferences =
     [
         ("a constructor's parameter", [], [], null),
-        ("a constructor's parameter, beside one that is optional", [], ["CS0012"], null),
         ("a parameter of a constructor of another arity, which the call that builds the record does not bind", [], [], null),
         ("an interface a record implements", [], [], null),
         ("an interface that an interface a record implements extends", [], [], null),
@@ -1400,7 +1399,11 @@ public sealed class OneProblemPerCauseTests
         await NoModelWithoutADiagnostic(compilation);
         var message = (await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Single().GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains($", which {user} uses here, cannot be read: the compiler looked for it in the assembly Detail.", message, StringComparison.Ordinal);
+        // A linked module's record shows its fields only as its constructors' parameters, which are where it uses the type.
+        var which = user.EndsWith(".netmodule", StringComparison.Ordinal) ? $"{user} uses here" : $"({user} uses here|the constructor .+ in {user} takes)";
+        Assert.Matches($", which {which}, cannot be read: the compiler looked for it in the assembly Detail\\.", message);
+        if (user.EndsWith(".netmodule", StringComparison.Ordinal))
+            Assert.EndsWith("Reference that assembly from the contract's project, in a version that declares the type.", message, StringComparison.Ordinal);
     }
 
     // A contract with no model has a diagnostic of its own to say why: each of its problems, as the analyzer reports it,
@@ -1415,7 +1418,7 @@ public sealed class OneProblemPerCauseTests
         var values = ContractValues.Create(compilation)!;
         foreach (var contract in values.Contracts(TestContext.Current.CancellationToken))
         {
-            var (model, problems, _, left, _) = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+            var (model, problems, _, left, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
             if (model is not null)
                 continue;
 
