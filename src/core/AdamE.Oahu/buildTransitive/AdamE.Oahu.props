@@ -5,7 +5,12 @@
             <OahuProjectSource>true</OahuProjectSource>
         </Compile>
     </ItemDefinitionGroup>
+    <!-- A design-time compilation can contain an inventory from before an edit, while generators await a save. -->
+    <PropertyGroup>
+        <OahuCheckContractDiscovery Condition="'$(DesignTimeBuild)' != 'true'">true</OahuCheckContractDiscovery>
+    </PropertyGroup>
     <ItemGroup>
+        <CompilerVisibleProperty Include="OahuCheckContractDiscovery" />
         <CompilerVisibleItemMetadata Include="Compile" MetadataName="OahuProjectSource" />
     </ItemGroup>
 </Project>
