@@ -23,6 +23,10 @@ public sealed class OtherGeneratorPartTests
 {
     private const string Usings = ExporterGeneratorTests.Usings;
 
+    // The contract hash of IScreen with Shape(string Key), as a row and as a plain record.
+    private const string KeyedHash = "0x1a6199051e6788b9UL";
+    private const string UnkeyedHash = "0xd8aa24237752a29aUL";
+
     private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
         Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
 
@@ -54,11 +58,9 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(atInitialization.Compiler);
         Assert.Empty(inSource.Analyzer);
         Assert.Empty(atInitialization.Analyzer);
-        const string keyedHash = "0x1a6199051e6788b9UL";
-        const string unkeyedHash = "0xd8aa24237752a29aUL";
-        Assert.Contains(finalRow ? keyedHash : unkeyedHash, inSource.Exporter, StringComparison.Ordinal);
-        Assert.Contains(finalRow ? keyedHash : unkeyedHash, atInitialization.Exporter, StringComparison.Ordinal);
-        Assert.Contains(finalRow ? unkeyedHash : keyedHash, before.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, inSource.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, atInitialization.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? UnkeyedHash : KeyedHash, before.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -85,6 +87,43 @@ public sealed class OtherGeneratorPartTests
         var edit = CSharpSyntaxTree.ParseText(source.Replace("Key);", "Key) : IRow;", StringComparison.Ordinal),
             (CSharpParseOptions)tree.Options, tree.FilePath, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(await Analyze(before.Output.ReplaceSyntaxTree(tree, edit), before.ProjectSources));
+    }
+
+    // A generated part of the record is credited with IOahuKeyed only when it lists it. Here the part lists nothing and a
+    // generated interface makes the record a row, so the row-identity diagnostic names the cause, and the part adds
+    // nothing else to report.
+    [Fact]
+    public async Task A_generated_part_that_lists_no_row_interface_leaves_the_row_identity_diagnostic()
+    {
+        var run = await Run([Contract(), "namespace App; public sealed partial record Shape(string Key) : IRow;"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape;"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains(UnkeyedHash, run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // When the part also adds a field, the part's diagnostic names only the field, and the row-identity diagnostic
+    // still names the row. Detail gives the exporter a field of its own, so it carries the signature compared.
+    [Fact]
+    public async Task A_generated_part_with_a_field_and_a_generated_row_interface_are_reported_apart()
+    {
+        var run = await Run(
+            [Contract("IOahuState<Shape> Value { get; } IOahuState<Detail> Other { get; }"),
+                "namespace App; public sealed partial record Shape : IRow; public sealed record Detail(int N);"],
+            new Writes("namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { } public sealed partial record Shape(string Key);"));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        var messages = run.Analyzer.Select(error => error.GetMessage(CultureInfo.InvariantCulture)).OrderBy(text => text, StringComparer.Ordinal).ToArray();
+        Assert.Equal(2, messages.Length);
+        Assert.Contains("its exporter was written without its field Key. ", messages[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("IOahuKeyed", messages[0], StringComparison.Ordinal);
+        Assert.StartsWith("The exporter treats App.Shape as unkeyed, but the built contract treats it as keyed. ", messages[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -251,10 +290,8 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(regenerated.Generator);
         Assert.Empty(regenerated.Compiler);
         Assert.Empty(regenerated.Analyzer);
-        const string keyedHash = "0x1a6199051e6788b9UL";
-        const string unkeyedHash = "0xd8aa24237752a29aUL";
-        Assert.Contains(finalRow ? unkeyedHash : keyedHash, before.Exporter, StringComparison.Ordinal);
-        Assert.Contains(finalRow ? keyedHash : unkeyedHash, regenerated.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? UnkeyedHash : KeyedHash, before.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? KeyedHash : UnkeyedHash, regenerated.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]

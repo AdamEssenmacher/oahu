@@ -391,11 +391,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
+
+            // A row-identity difference means the generator's inputs still give the exporter's row identity, so something
+            // it did not see made the type a row. The unseen parts are credited with IOahuKeyed only when a grown partial
+            // interface makes it a row or one of the type's own unseen parts lists it. Otherwise an interface or alias
+            // that another generator supplies did, and the row-identity diagnostic names that while this one names the rest.
+            var rowChanged = rowErrors.ContainsKey(use.Type);
+            var partsMadeRow = rowChanged && keyed is not null && !seen.IsKeyed && type.IsKeyed &&
+                (through.Count > 0 || (own && ExporterSignature.UnseenPartListsRow(exporter, use.Type, keyed, compilation, options, cancellationToken)));
+            var compared = rowChanged && !partsMadeRow ? seen with { IsKeyed = type.IsKeyed } : seen;
+            if (PartsRead.Unseen(compared, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
-            // Prefer the existing diagnostic when it names the partial declaration that supplied row identity.
-            if (!seen.IsKeyed && type.IsKeyed && (own || through.Count > 0))
+            if (partsMadeRow)
                 rowErrors.Remove(use.Type);
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";

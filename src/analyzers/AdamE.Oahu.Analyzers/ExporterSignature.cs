@@ -37,14 +37,14 @@ internal static class ExporterSignature
             yield break;
 
         var visible = new HashSet<string>((Constant(Aliases) ?? "").Split(' '), StringComparer.Ordinal);
-        var inputs = new HashSet<string>((Constant(InputFiles) ?? "").Split(' '), StringComparer.Ordinal);
+        var inputs = Inputs(exporter);
         var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, inputs, options, cancellationToken);
         var previousValues = withoutAliases == compilation ? values : ContractValues.Create(withoutAliases);
         if (previousValues is null ||
             withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
-        Compilation? generatorInputs = null;
+        (Compilation Compilation, ContractValues? Values)? generatorInputs = null;
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
@@ -59,9 +59,9 @@ internal static class ExporterSignature
             {
                 // Project files known to MSBuild or present at generation keep their current edits here.
                 // A newly added, unmarked project file is indistinguishable from ordinary generator output.
-                var inputsOnly = GeneratorInputs();
+                var (inputsOnly, inputsOnlyValues) = GeneratorInputs();
                 if (inputsOnly.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(use.Type)) is { } inputType &&
-                    ContractValues.Create(inputsOnly)?.Keyed is { } keyed &&
+                    inputsOnlyValues?.Keyed is { } keyed &&
                     inputType.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default) == original.IsKeyed)
                 {
                     var row = type.IsKeyed ? "keyed" : "unkeyed";
@@ -93,7 +93,7 @@ internal static class ExporterSignature
             }
         }
 
-        string? Constant(string name) => exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        string? Constant(string name) => ExporterSignature.Constant(exporter, name);
 
         IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
         {
@@ -132,17 +132,24 @@ internal static class ExporterSignature
             }
         }
 
-        Compilation GeneratorInputs() =>
-            generatorInputs ??= compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
+        // The generator's inputs and their values are built once for the contract, and only when a comparison needs them.
+        (Compilation Compilation, ContractValues? Values) GeneratorInputs()
+        {
+            if (generatorInputs is { } cached)
+                return cached;
+            var inputsOnly = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
+            generatorInputs = (inputsOnly, ContractValues.Create(inputsOnly));
+            return generatorInputs.Value;
+        }
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
         (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
         {
-            var generatorInputs = GeneratorInputs();
+            var (generatorInputs, inputValues) = GeneratorInputs();
             if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
                 generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
-                ContractValues.Create(generatorInputs) is not { } inputValues)
+                inputValues is null)
                 return null;
 
             var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
@@ -150,6 +157,39 @@ internal static class ExporterSignature
                 ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
         }
     }
+
+    /// <summary>
+    /// Whether a declaration of the type that the generator did not see, in neither project source nor its inputs, lists
+    /// a base type that is IOahuKeyed or extends it: then that part, and not an interface or alias another generator
+    /// supplies, is what made the type a row.
+    /// </summary>
+    internal static bool UnseenPartListsRow(
+        INamedTypeSymbol exporter, INamedTypeSymbol type, INamedTypeSymbol keyed, Compilation compilation, AnalyzerConfigOptionsProvider options,
+        CancellationToken cancellationToken)
+    {
+        var inputs = Inputs(exporter);
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (IsInput(compilation, reference.SyntaxTree, inputs, options) ||
+                reference.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { } bases })
+                continue;
+
+            var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
+            foreach (var each in bases.Types)
+            {
+                if (semantic.GetTypeInfo(each.Type, cancellationToken).Type is INamedTypeSymbol named &&
+                    (SymbolEqualityComparer.Default.Equals(named, keyed) || named.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private static string? Constant(INamedTypeSymbol exporter, string name) =>
+        exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+
+    private static HashSet<string> Inputs(INamedTypeSymbol exporter) =>
+        new((Constant(exporter, InputFiles) ?? "").Split(' '), StringComparer.Ordinal);
 
     private static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
