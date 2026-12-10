@@ -128,30 +128,34 @@ public sealed class OahuTestLoopFailureTests
         Assert.Throws<OahuFaultException>(test.Finish);
     }
 
-    // After Finish or Dispose, the test that owned the test loop is over. A fault raised then is thrown only to the
-    // code that raised it: the test loop reports it to no one, and the thread's next test loop starts clean.
     [Theory]
-    [InlineData("Finish")]
-    [InlineData("Dispose")]
-    public void A_fault_raised_after_the_test_loop_ended_is_thrown_only_to_the_code_that_raised_it(string ends) =>
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Wrong_thread_source_and_exporter_calls_fault_only_the_ended_loop(bool finish, bool callExporter) =>
         OnItsOwnThread(() =>
         {
             var test = new OahuTestLoop();
             var screen = new Screen();
             test.Run(() => screen.ViewModel.Count.Set(1));
-            switch (ends)
-            {
-                case "Finish":
-                    test.Finish();
-                    break;
-                case "Dispose":
-                    test.Dispose();
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(ends), ends, "No such ending.");
-            }
+            if (finish)
+                test.Finish();
+            else
+                test.Dispose();
 
-            Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
+            Assert.Null(test.Loop.GetFirstFault());
+            if (callExporter)
+            {
+                Assert.Null(OnAWorker(() => screen.Run(FailsLater)));
+                var fault = Assert.IsType<OahuFaultException>(test.Loop.GetFirstFault()?.InnerException);
+                Assert.StartsWith("An exporter was used on a thread other than its loop's.", fault.Message);
+            }
+            else
+            {
+                var thrown = Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
+                Assert.Equal(thrown.Message, test.Loop.GetFirstFault()?.InnerException?.Message);
+            }
 
             Assert.Throws<ObjectDisposedException>(test.Finish);
             Assert.Null(Record.Exception(test.Dispose));
@@ -277,6 +281,7 @@ public sealed class OahuTestLoopFailureTests
         {
             for (var round = 0; round < 200; round++)
             {
+                TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
                 using var test = new OahuTestLoop();
                 var screen = new Screen();
                 for (var i = 0; i < 4; i++)
@@ -287,11 +292,11 @@ public sealed class OahuTestLoopFailureTests
 
                 var worker = new Thread(() =>
                 {
-                    start.SignalAndWait(TestContext.Current.CancellationToken);
+                    start.SignalAndWait(CancellationToken.None);
                     refusal = Record.Exception(test.Dispose);
                 });
                 worker.Start();
-                start.SignalAndWait(TestContext.Current.CancellationToken);
+                start.SignalAndWait(CancellationToken.None);
                 failures.AddRange(test.TakeFailures());
                 worker.Join();
 
@@ -316,6 +321,7 @@ public sealed class OahuTestLoopFailureTests
         {
             for (var round = 0; round < 200; round++)
             {
+                TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
                 using var test = new OahuTestLoop();
                 var screen = new Screen();
                 RaiseFaultOnAWorker(test, screen);
@@ -324,11 +330,11 @@ public sealed class OahuTestLoopFailureTests
 
                 var worker = new Thread(() =>
                 {
-                    start.SignalAndWait(TestContext.Current.CancellationToken);
+                    start.SignalAndWait(CancellationToken.None);
                     refusal = Record.Exception(test.Dispose);
                 });
                 worker.Start();
-                start.SignalAndWait(TestContext.Current.CancellationToken);
+                start.SignalAndWait(CancellationToken.None);
                 var finished = Record.Exception(test.Finish);
                 worker.Join();
 
