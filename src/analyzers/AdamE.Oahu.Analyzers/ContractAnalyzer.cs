@@ -482,15 +482,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
-    // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
+    // Each reachable record, union or enum needs a named writer or reader. A generated type can replace
+    // the type Oahu saw, leaving a codec for a different type or no codec with the new type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
         ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, FieldCodecs fieldCodecs,
         HashSet<string> inputs, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
-        var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
+        var candidates = types.Where(use => values.Declares(use.Type) &&
             !use.Type.DeclaringSyntaxReferences.Any(part => fieldCodecs.IsInput(part.SyntaxTree, inputs))).ToArray();
         if (candidates.Length == 0)
             yield break;
@@ -538,7 +538,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var location = member is IMethodSymbol method ? method.Parameters[0] : member;
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
-                "Declare the nested type in source, or have its generator write it in " +
+                "Declare the type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [location]);
         }
     }
