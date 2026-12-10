@@ -26,9 +26,9 @@ internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message,
     /// <summary>
     /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
     /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
-    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The analyzer sees the build
-    /// with every generator's output, where such a base is the compiler's error, the one cause: it does not report the
-    /// problem. Empty for every other problem.
+    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The
+    /// analyzer sees the build with every generator's output, where such a base is the compiler's error, the one cause:
+    /// it does not report the problem. Empty for every other problem.
     /// </summary>
     internal ImmutableArray<INamedTypeSymbol> Unbound { get; init; } = [];
 
@@ -1282,9 +1282,8 @@ internal sealed partial class ContractModelBuilder
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
-    // verdict may rest on named: each declared in this compilation's source whose base the compiler cannot bind. Only a
-    // base with no type arguments can name the union, which is not generic, through an alias, so only such a base is
-    // said to be one that another generator may declare.
+    // verdict may rest on named: each declared in this compilation's source whose base the compiler cannot bind, with
+    // what makes one a case, which holds whatever its base is: a mistyped name, or one another generator declares.
     private void UnionProblem(string rule, INamedTypeSymbol union, string message)
     {
         ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
@@ -1295,13 +1294,8 @@ internal sealed partial class ContractModelBuilder
             var each = unbound.Select(nested => $"{union.Name}.{nested.Name}, which derives from {nested.BaseType!.ToDisplayString()}").ToArray();
             var names = one ? each[0] : string.Join(", ", each.Take(each.Length - 1)) + ", and " + each[each.Length - 1];
             message += $" {names}, {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: {(one ? "its base" : "their bases")} " +
-                "cannot be found here.";
-            var aliases = unbound.Where(nested => nested.BaseType!.Arity == 0).Select(nested => nested.BaseType!.ToDisplayString()).ToArray();
-            if (aliases.Length > 0)
-            {
-                message += $" If {string.Join(" or ", aliases)} names the union through another generator's output, declare it in " +
-                    "source or in a generator's post-initialization output, which Oahu's generator sees.";
-            }
+                "cannot be found here. A nested record is a case once its base names the union in source or in a generator's " +
+                "post-initialization output, which Oahu's generator sees.";
         }
 
         _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });

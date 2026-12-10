@@ -172,9 +172,9 @@ public sealed class OtherGeneratorTests
 
     // A union's nested record whose base another generator writes may be a case: an alias of the union, as here. The
     // generator cannot know it, and writes no case for it: the union's known cases never end it, and the generator says
-    // so, naming the record whose base it could not read and how to make it seen, though the analyzer, which sees the
-    // alias, says nothing. A known case that ends the union is enough on its own, and the alias in source is the union,
-    // whose exporter writes each case.
+    // so, naming the record whose base it could not read and where a base that names the union is seen, though the
+    // analyzer, which sees the alias, says nothing. A known case that ends the union is enough on its own, and the alias
+    // in source is the union, whose exporter writes each case.
     [Theory]
     [InlineData("public sealed record End(int N) : RootAlias(N);", true, false)]
     [InlineData("public sealed record End(int N) : Shape(N);", true, true)]
@@ -201,9 +201,9 @@ public sealed class OtherGeneratorTests
             Assert.Empty(oahu.GeneratedSources);
             var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
             Assert.Contains("Problem: OAHU034 on record App.Shape ", text, StringComparison.Ordinal);
-            Assert.Contains(" Shape.End, which derives from RootAlias, is not read as a case: its base cannot be found here. If " +
-                "RootAlias names the union through another generator's output, declare it in source or in a generator's " +
-                "post-initialization output, which Oahu's generator sees.", text, StringComparison.Ordinal);
+            Assert.Contains(" Shape.End, which derives from RootAlias, is not read as a case: its base cannot be found here. A nested " +
+                "record is a case once its base names the union in source or in a generator's post-initialization output, which " +
+                "Oahu's generator sees.", text, StringComparison.Ordinal);
             return;
         }
 
@@ -237,10 +237,9 @@ public sealed class OtherGeneratorTests
             (await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(error => error.Id));
         var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains($" Problem: {rule} on record App.Shape at ", text, StringComparison.Ordinal);
-        var hint = @base.Contains('<', StringComparison.Ordinal) ? "" : $" If {@base} names the union through another generator's output, " +
-            "declare it in source or in a generator's post-initialization output, which Oahu's generator sees.";
-        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: its base cannot be found here.{hint}",
-            text, StringComparison.Ordinal);
+        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: its base cannot be found here. A nested " +
+            "record is a case once its base names the union in source or in a generator's post-initialization output, which Oahu's " +
+            "generator sees.", text, StringComparison.Ordinal);
     }
 
     // A record a case holds is no case, whatever its base: when another generator writes an interface it implements,
