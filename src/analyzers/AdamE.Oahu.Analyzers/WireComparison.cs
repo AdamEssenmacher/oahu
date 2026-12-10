@@ -58,11 +58,35 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
 
     internal IEnumerable<Member> OwnersOf(string type)
     {
-        _owners ??= Members.Values.SelectMany(member => Edges(member)
-            .Where(edge => NamedItem(edge.Before) == NamedItem(edge.After))
-            .Select(edge => NamedItem(edge.After)).OfType<string>().Distinct()
+        // A rebind can move a type to a different path in the same member. Its exporter
+        // still has a codec for that type, and the built member still depends on it.
+        _owners ??= Members.Values.SelectMany(member => Reachable(member.Before, Before)
+            .Intersect(Reachable(member.After, After))
             .Select(name => (name, member))).ToLookup(pair => pair.name, pair => pair.member);
         return _owners[type];
+    }
+
+    private IEnumerable<string> Reachable(ContractModel member, Dictionary<string, NamedTypeModel> definitions)
+    {
+        if (NamedItem(Root(member)) is not { } root)
+            yield break;
+
+        var visited = new HashSet<string>();
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var name = pending.Pop();
+            if (!visited.Add(name))
+                continue;
+            yield return name;
+            foreach (var (_, field) in Fields(definitions[name]))
+            {
+                if (NamedItem(field.Type) is { } child)
+                    pending.Push(child);
+            }
+        }
     }
 
     // Walk fields the old exporter actually followed. A type first reached through an added
@@ -92,10 +116,10 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
                     pending.Enqueue(new Edge(old, field.Type, path));
             }
         }
-
-        static ValueTypeModel? Root(ContractModel model) =>
-            model.Streams.FirstOrDefault()?.Type ?? model.Members.FirstOrDefault()?.Value?.Type;
     }
+
+    private static ValueTypeModel? Root(ContractModel model) =>
+        model.Streams.FirstOrDefault()?.Type ?? model.Members.FirstOrDefault()?.Value?.Type;
 
     internal static IEnumerable<(string Path, FieldModel Field)> Fields(NamedTypeModel type)
     {

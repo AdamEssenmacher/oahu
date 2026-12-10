@@ -275,6 +275,32 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Count)", visible.Exporter, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_omission_on_one_contract_cannot_excuse_a_silent_exporter_on_another()
+    {
+        const string contracts = """
+            using AdamE.Oahu;
+            namespace App;
+            [OahuContract] public interface IOne { IOahuState<First> Value { get; } }
+            [OahuContract] public interface ITwo { IOahuState<Second> Value { get; } }
+            public sealed partial record First;
+            public sealed partial record Second;
+            """;
+        const string fields = "namespace App; public sealed partial record First(int X); public sealed partial record Second(int Y);";
+        var run = await Run([contracts], new Writes(fields));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        AssertLocations(run, ["First", "Second"]);
+
+        // Keep the real diagnostic on First and simulate losing the one on Second.
+        var first = Assert.Single(run.Analyzer, d => d.GetMessage(CultureInfo.InvariantCulture).Contains("field X", StringComparison.Ordinal));
+        var exporters = run.Output.SyntaxTrees.Where(tree => tree.FilePath.EndsWith("Exporter.g.cs", StringComparison.Ordinal))
+            .ToDictionary(tree => Path.GetFileName(tree.FilePath));
+        var error = await Assert.ThrowsAsync<Xunit.Sdk.EqualException>(() =>
+            AssertFreshSignatures(run.Output, exporters, run.ProjectSources, false, [first]));
+        Assert.Contains("Second", error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -2796,6 +2822,53 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("Count", run.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(Output.Ordinary, true)]
+    [InlineData(Output.Ordinary, false)]
+    [InlineData(Output.Initialization, false)]
+    public async Task A_record_keeps_its_field_diagnostic_when_a_method_parameter_becomes_a_wrapper(Output phase, bool aliasInSource)
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Old;
+            namespace App;
+            [OahuContract] public interface IScreen
+            {
+            #pragma warning disable OAHU047
+                void Apply(Selected value);
+            #pragma warning restore OAHU047
+            }
+            """;
+        const string types = """
+            namespace Old { public readonly partial record struct Selected; }
+            namespace App
+            {
+                public sealed record Wrapper(Old.Selected Item);
+                public static class Extensions
+                {
+                    public static void Apply(this IScreen screen, Old.Selected value) { }
+                }
+            }
+            """;
+        const string alias = "global using Selected = App.Wrapper;";
+        const string field = "namespace Old; public readonly partial record struct Selected(int Count);";
+        var run = await Run([contract, types, aliasInSource ? alias : ""], new Writes(aliasInSource ? field : alias + "\n" + field, phase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        if (phase == Output.Initialization)
+        {
+            Assert.Contains("reader.ReadInt()", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+            return;
+        }
+
+        Assert.Contains("new global::Old.Selected();", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("field Count", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Selected", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     // A keyed list takes only rows: a record that is a row only through a part of an interface another generator writes
     // is no row to Oahu's generator, which refuses the list and writes no exporter. The analyzer sees the row.
     [Fact]
@@ -3418,25 +3491,16 @@ public sealed class OtherGeneratorPartTests
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
-        var driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, [], build),
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, [], build),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
+        driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
         var diagnostics = await Analyze(output, marked, build: build, includeSuppressed: true);
-        // Across fresh generator runs, a valid contract must agree with its exporter or have an exporter omission diagnostic.
-        // Include suppressed diagnostics here so each fixture can still check the user's effective result.
-        if (!diagnostics.Any(diagnostic => diagnostic.Id is ContractRules.UnseenParts or ContractRules.UnseenCase) && ContractValues.Create(output) is { } values)
-        {
-            var token = TestContext.Current.CancellationToken;
-            foreach (var contract in values.Contracts(token))
-            {
-                if (ContractModelBuilder.Build(contract, values, token).Model is { } model &&
-                    contract.ContainingNamespace.GetTypeMembers(ExporterEmitter.ClassName(model)).FirstOrDefault(type =>
-                        type.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree))) is { } generated)
-                    Assert.Equal(model.Signature, ExporterSignature.Recorded(generated, ExporterSignature.Signature));
-            }
-        }
+        var exporters = driver.GetRunResult().Results[0].GeneratedSources
+            .Where(source => source.HintName.EndsWith("Exporter.g.cs", StringComparison.Ordinal))
+            .ToDictionary(source => source.HintName, source => source.SyntaxTree);
+        await AssertFreshSignatures(output, exporters, marked, build, diagnostics);
         return new Ran(
             output,
             compilation.SyntaxTrees,
@@ -3446,6 +3510,40 @@ public sealed class OtherGeneratorPartTests
             [.. generator.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))],
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id)],
             [.. diagnostics.Where(diagnostic => !diagnostic.IsSuppressed)]);
+    }
+
+    private static async Task AssertFreshSignatures(Compilation output, Dictionary<string, SyntaxTree> exporters,
+        IEnumerable<SyntaxTree> marked, bool build, IReadOnlyList<Diagnostic> diagnostics)
+    {
+        if (ContractValues.Create(output) is not { } values)
+            return;
+
+        var token = TestContext.Current.CancellationToken;
+        foreach (var contract in values.Contracts(token))
+        {
+            if (ContractModelBuilder.Build(contract, values, token).Model is not { } model ||
+                !exporters.TryGetValue(ExporterEmitter.HintName(model), out var tree))
+                continue;
+            var generated = contract.ContainingNamespace.GetTypeMembers(ExporterEmitter.ClassName(model))
+                .Single(type => type.DeclaringSyntaxReferences.Any(part => part.SyntaxTree == tree));
+            var signature = ExporterSignature.Recorded(generated, ExporterSignature.Signature);
+            if (model.Signature == signature)
+                continue;
+
+            // In a multi-contract fixture, identify this exporter's diagnostics using only its
+            // exporter tree. Require the diagnostic to have been reported in the full run too.
+            var omissions = diagnostics.Where(d => d.Id is ContractRules.UnseenParts or ContractRules.UnseenCase);
+            if (exporters.Count > 1 && omissions.Any())
+            {
+                var isolated = output.RemoveSyntaxTrees(exporters.Values.Where(other => other != tree));
+                var attributed = await Analyze(isolated, marked, build: build, includeSuppressed: true);
+                omissions = omissions.Where(d => attributed.Any(each => each.Id == d.Id && each.Location.Equals(d.Location) &&
+                    each.GetMessage(CultureInfo.InvariantCulture) == d.GetMessage(CultureInfo.InvariantCulture)));
+            }
+
+            if (!omissions.Any())
+                Assert.Equal(model.Signature, signature);
+        }
     }
 
     // A referenced project of these sources under the alias Lib, as a project or as its assembly.
