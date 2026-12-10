@@ -494,6 +494,73 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("App.Shape.Value converts Replacement.Parent to Old.Parent", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("readonly record struct Detail(int Amount);", false)]
+    [InlineData("readonly record struct Detail(int Amount);", true)]
+    [InlineData("sealed record Detail(int Amount) { private Detail(in int Amount) : this(Amount) { } }", false)]
+    [InlineData("sealed record Detail(int Amount) { private Detail(in int Amount) : this(Amount) { } }", true)]
+    public async Task A_direct_copy_into_a_referenced_record_agrees_between_project_and_metadata(string declaration, bool asProject)
+    {
+        var library = Library("namespace Old; public " + declaration, asProject).WithAliases(["global"]);
+        const string source = """
+            using Old;
+            namespace New
+            {
+                public sealed record Detail(int Amount)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new(value.Amount);
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"), library);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+    }
+
+    [Theory]
+    [InlineData("private int Validated { get; }")]
+    [InlineData("private readonly int validated")]
+    public async Task A_copy_runs_the_target_records_instance_initializers_from_other_parts(string member)
+    {
+        const string source = """
+            using Old;
+            namespace Old { public sealed partial record Detail(int Amount); }
+            namespace New
+            {
+                public sealed record Detail(int Amount)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new(value.Amount);
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        var output = $$"""
+            global using Detail = New.Detail;
+            namespace Old { public sealed partial record Detail {
+                {{member}} = Amount < 10 ? throw new System.ArgumentOutOfRangeException() : Amount;
+            } }
+            """;
+        var late = await Run([Contract(), source], new Writes(output));
+        var early = await Run([Contract(), source, output]);
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Analyzer);
+        Assert.Empty(early.Generator);
+        Assert.Equal([0x0E], Written(early));
+        var error = Assert.Throws<System.Reflection.TargetInvocationException>(() => Written(late));
+        Assert.IsType<ArgumentOutOfRangeException>(error.InnerException);
+        Assert.Equal(ContractRules.ConvertedField, Assert.Single(late.Analyzer).Id);
+
+        static byte[] Written(Ran run) => OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape", assembly =>
+        {
+            var item = Activator.CreateInstance(assembly.GetType("New.Detail", throwOnError: true)!, 7);
+            return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, item)!;
+        });
+    }
+
     private const string EquivalentRecords = """
         using Old;
         namespace Old { public sealed record Detail(int Amount); }

@@ -47,8 +47,8 @@ internal static class WriterConversions
     // operator may preserve every value too. Its use is a warning and the build can still proceed.
     private static bool CopiesFields(Compilation compilation, IMethodSymbol conversion, ContractValues values, CancellationToken cancellationToken)
     {
-        if (conversion.Parameters[0].Type is not INamedTypeSymbol { IsRecord: true, IsAbstract: false } ||
-            conversion.ReturnType is not INamedTypeSymbol { IsRecord: true, IsAbstract: false } result ||
+        if (conversion.Parameters[0].Type is not INamedTypeSymbol { IsAbstract: false } sourceType || !values.IsRecord(sourceType, cancellationToken) ||
+            conversion.ReturnType is not INamedTypeSymbol { IsAbstract: false } result || !values.IsRecord(result, cancellationToken) ||
             conversion.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference || !compilation.ContainsSyntaxTree(reference.SyntaxTree) ||
             reference.GetSyntax(cancellationToken) is not ConversionOperatorDeclarationSyntax declaration)
             return false;
@@ -66,25 +66,40 @@ internal static class WriterConversions
             !SymbolEqualityComparer.Default.Equals(constructor.ContainingType, result))
             return false;
 
+        // Construction runs the instance initializers from every partial declaration, even on a fieldless record.
+        var declared = values.Declares(result);
+        if (declared && result.DeclaringSyntaxReferences.Any(reference =>
+            reference.GetSyntax(cancellationToken) is RecordDeclarationSyntax record && record.Members.Any(HasInstanceInitializer)))
+            return false;
+
         var fields = values.PositionalParameters(result, cancellationToken);
         // Empty parameter lists cannot distinguish a fieldless record's ordinary constructor from its primary one.
         if (fields.IsEmpty)
-            return values.Declares(result) && constructor.Parameters.IsEmpty &&
+            return declared && constructor.Parameters.IsEmpty &&
                 (constructor.IsImplicitlyDeclared || constructor.DeclaringSyntaxReferences.Any(syntax =>
                     syntax.GetSyntax(cancellationToken) is RecordDeclarationSyntax { ParameterList: not null }));
 
         // A source record can redeclare a positional property and store a different value. Metadata only gives us
         // Deconstruct's parameters, which can also match an overload differing by a ref modifier.
-        var positional = values.Declares(result)
+        var positional = declared
             ? Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default) &&
                 fields.All(field => result.GetMembers(field.Name).OfType<IPropertySymbol>()
                     .Any(property => ContractValues.DeclaredByParameter(property, cancellationToken)))
             : ContractValues.TakesPositionalFields(constructor, fields) && !result.InstanceConstructors.Any(other =>
-                !SymbolEqualityComparer.Default.Equals(other, constructor) && ContractValues.TakesPositionalFields(other, fields));
+                values.Shows(other) && !SymbolEqualityComparer.Default.Equals(other, constructor) && ContractValues.TakesPositionalFields(other, fields));
         return positional &&
             creation.Arguments.All(argument => argument.Parameter is { RefKind: RefKind.None } parameter &&
                 argument.Value is IPropertyReferenceOperation { Instance: IParameterReferenceOperation source } property &&
                 SymbolEqualityComparer.Default.Equals(source.Parameter, conversion.Parameters[0]) && property.Property.Name == parameter.Name &&
                 argument.InConversion.IsIdentity);
     }
+
+    private static bool HasInstanceInitializer(MemberDeclarationSyntax member) =>
+        !member.Modifiers.Any(SyntaxKind.StaticKeyword) && member switch
+        {
+            PropertyDeclarationSyntax property => property.Initializer is not null,
+            BaseFieldDeclarationSyntax field => !field.Modifiers.Any(SyntaxKind.ConstKeyword) &&
+                field.Declaration.Variables.Any(variable => variable.Initializer is not null),
+            _ => false,
+        };
 }
