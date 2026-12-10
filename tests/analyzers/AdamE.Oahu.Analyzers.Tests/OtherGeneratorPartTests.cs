@@ -1334,6 +1334,63 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_shared_child_still_reports_after_a_parent_field_rebinds()
+    {
+        const string source = """
+            namespace App;
+            public sealed record Amount(int X);
+            public partial class Holder { public sealed record Envelope(Amount Measure); }
+            public sealed record Detail(Holder.Envelope Data);
+            #pragma warning disable OAHU047
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            #pragma warning restore OAHU047
+            public class Parent
+            {
+                public sealed record Detail(Holder.Envelope Data, int Y)
+                {
+                    public static implicit operator global::App.Detail(Detail item) => new(item.Data);
+                }
+            }
+            """;
+        const string added = """
+            namespace App;
+            public partial class Holder
+            {
+                public sealed record Amount(int X, int Z)
+                {
+                    public static implicit operator global::App.Amount(Amount item) => new(item.X);
+                }
+            }
+            """;
+        const string basePart = "public partial class Outer : Parent { }";
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+
+        var visible = await Run([contract, source], new Writes(added + basePart, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var handwrittenBase = await Run([contract, source + basePart], new Writes(added));
+        Assert.Contains("writer.WriteInt(value.Y)", handwrittenBase.Exporter, StringComparison.Ordinal);
+        AssertMissingAmount(handwrittenBase);
+
+        var ordinary = await Run([contract, source], new Writes(added + basePart));
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        AssertMissingAmount(ordinary);
+
+        static void AssertMissingAmount(Ran run)
+        {
+            Assert.Empty(run.Compiler);
+            Assert.Empty(run.Generator);
+            Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
+            AssertLocations(run, ["Value"]);
+            Assert.Contains("App.Holder.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

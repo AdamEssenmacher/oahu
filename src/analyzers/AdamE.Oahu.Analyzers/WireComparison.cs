@@ -103,10 +103,9 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         {
             cancellationToken.ThrowIfCancellationRequested();
             var edge = pending.Dequeue();
-            // A member alias can explain the root binding while a field below it changes independently.
-            if ((edge.Field is not null || member.Alias is null) && member.Reported.Uses.Contains(edge.Field ?? member.Name))
-                continue;
-            yield return edge;
+            // A diagnostic covers this use. Fields visited by both codecs can still rebind independently.
+            if (!member.Reported.Uses.Contains(edge.Field ?? member.Name))
+                yield return edge;
             if (NamedItem(edge.After) is not { } name || NamedItem(edge.Before) != name || !visited.Add(name))
                 continue;
 
