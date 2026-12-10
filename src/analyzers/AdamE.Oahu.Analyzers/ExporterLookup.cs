@@ -43,7 +43,9 @@ internal static class ExporterLookup
                 if (!SymbolEqualityComparer.Default.Equals(type.OriginalDefinition, registration))
                     continue;
 
-                if (CanMatch(inferred, type.TypeArguments[0], compilation, new(SymbolEqualityComparer.Default)) &&
+                var arguments = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+                if (CanMatch(inferred, type.TypeArguments[0], compilation, arguments) &&
+                    arguments.All(pair => SatisfiesConstraints(pair.Key, pair.Value, compilation, arguments)) &&
                     IsEmitted(attribute, cancellationToken))
                     return true;
             }
@@ -59,7 +61,7 @@ internal static class ExporterLookup
     {
         if (inferred is ITypeParameterSymbol parameter)
         {
-            if ((parameter.IsReferenceType && registered.IsValueType) || (parameter.IsValueType && registered.IsReferenceType))
+            if (registered is IPointerTypeSymbol or IFunctionPointerTypeSymbol || registered.SpecialType == SpecialType.System_Void)
                 return false;
 
             if (arguments.TryGetValue(parameter, out var previous))
@@ -76,6 +78,9 @@ internal static class ExporterLookup
             return array.Rank == otherArray.Rank && array.IsSZArray == otherArray.IsSZArray &&
                 CanMatch(array.ElementType, otherArray.ElementType, compilation, arguments);
 
+        if (inferred is IPointerTypeSymbol pointer && registered is IPointerTypeSymbol otherPointer)
+            return CanMatch(pointer.PointedAtType, otherPointer.PointedAtType, compilation, arguments);
+
         if (inferred is not INamedTypeSymbol named || registered is not INamedTypeSymbol other ||
             !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, other.OriginalDefinition))
             return false;
@@ -89,6 +94,80 @@ internal static class ExporterLookup
                 return false;
         }
         return true;
+    }
+
+    private static bool SatisfiesConstraints(ITypeParameterSymbol parameter, ITypeSymbol argument, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        var nullableValue = argument.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
+        if ((parameter.IsReferenceType && !argument.IsReferenceType) ||
+            (parameter.IsValueType && (!argument.IsValueType || nullableValue)) ||
+            (parameter.HasUnmanagedTypeConstraint && !argument.IsUnmanagedType))
+            return false;
+
+        if (parameter.HasConstructorConstraint && !argument.IsValueType &&
+            (argument is not INamedTypeSymbol { IsAbstract: false } named ||
+             !named.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty && ctor.DeclaredAccessibility == Accessibility.Public)))
+            return false;
+
+        foreach (var constraint in parameter.ConstraintTypes)
+        {
+            // A parameter used only in the constraint can still be chosen by the caller.
+            if (CloseConstraint(constraint, compilation, arguments) is not { } bound)
+                continue;
+
+            var conversion = compilation.ClassifyConversion(argument, bound);
+            if (!conversion.IsIdentity && !(conversion.IsImplicit && conversion.IsReference) && !(conversion.IsBoxing && !nullableValue))
+                return false;
+        }
+        return true;
+    }
+
+    // Substitute the arguments from the whole match, including later parameters in constraints such as IComparable<U>.
+    private static ITypeSymbol? CloseConstraint(ITypeSymbol type, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        if (type is ITypeParameterSymbol parameter)
+            return arguments.TryGetValue(parameter, out var argument) ? argument : null;
+
+        if (type is IArrayTypeSymbol array)
+            return CloseConstraint(array.ElementType, compilation, arguments) is { } element
+                ? compilation.CreateArrayTypeSymbol(element, array.Rank) : null;
+
+        if (type is IPointerTypeSymbol pointer)
+            return CloseConstraint(pointer.PointedAtType, compilation, arguments) is { } target
+                ? compilation.CreatePointerTypeSymbol(target) : null;
+
+        if (type is IFunctionPointerTypeSymbol)
+            return null;
+
+        if (type is not INamedTypeSymbol { IsGenericType: true } named)
+            return type;
+
+        var definition = named.ConstructedFrom;
+        if (named.ContainingType is { IsGenericType: true } outer)
+        {
+            if (CloseConstraint(outer, compilation, arguments) is not INamedTypeSymbol containing)
+                return null;
+
+            definition = containing.GetTypeMembers(named.Name, named.Arity)
+                .FirstOrDefault(member => SymbolEqualityComparer.Default.Equals(member.OriginalDefinition, named.OriginalDefinition));
+            if (definition is null)
+                return null;
+        }
+
+        if (named.Arity == 0)
+            return definition;
+
+        var closed = new ITypeSymbol[named.Arity];
+        for (var i = 0; i < closed.Length; i++)
+        {
+            if (CloseConstraint(named.TypeArguments[i], compilation, arguments) is not { } part)
+                return null;
+
+            closed[i] = part;
+        }
+        return definition.Construct(closed);
     }
 
     private static bool IsEmitted(AttributeData attribute, CancellationToken cancellationToken)

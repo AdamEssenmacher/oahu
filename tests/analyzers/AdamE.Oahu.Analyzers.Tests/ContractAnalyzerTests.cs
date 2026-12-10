@@ -126,6 +126,55 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "Create(incompatible)", "Create(closed)", "Create(repeated)");
     }
 
+    [Fact]
+    public async Task Exporter_lookup_checks_the_constraints_of_the_forwarding_method()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.IO;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T, U> { }
+            public class Factory : OahuExporterRegistrationAttribute<Model<string, int>>
+            {
+                public override OahuExporter CreateExporter(Model<string, int> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter StreamOnly<T>(Model<T, int> model) where T : Stream => OahuExporter.Create(model);
+                public OahuExporter Comparable<T>(Model<T, int> model) where T : IComparable<T> => OahuExporter.Create(model);
+                public OahuExporter CrossParameter<T, U>(Model<T, U> model) where T : IComparable<U> => OahuExporter.Create(model);
+                public OahuExporter Unknown<U, T>(Model<T, int> model) where T : IComparable<U> => OahuExporter.Create(model);
+                public OahuExporter Constructible<T>(Model<T, int> model) where T : new() => OahuExporter.Create(model);
+                public OahuExporter Boxed<T>(Model<string, T> model) where T : IComparable => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "StreamOnly<T>", "CrossParameter<T, U>", "Constructible<T>");
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_matches_pointer_elements_in_generic_model_arguments()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public unsafe class Factory : OahuExporterRegistrationAttribute<Model<int*[]>>
+            {
+                public override OahuExporter CreateExporter(Model<int*[]> model) => throw new System.NotImplementedException();
+            }
+            public unsafe class Host
+            {
+                public OahuExporter Forward<T>(Model<T*[]> model) where T : unmanaged => OahuExporter.Create(model);
+                public OahuExporter InvalidArgument<T>(Model<T[]> model) => OahuExporter.Create(model);
+                public OahuExporter WrongElement(Model<long*[]> model) => OahuExporter.Create(model);
+                public OahuExporter WrongDepth<T>(Model<T**[]> model) where T : unmanaged => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
+            "InvalidArgument<T>", "WrongElement(", "WrongDepth<T>");
+    }
+
     [Theory]
     [InlineData("", false, false)]
     [InlineData("", true, true)]
