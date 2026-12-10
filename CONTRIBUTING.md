@@ -37,7 +37,7 @@ xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 
 dotnet publish "$probe" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 ```
 
-For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. If `am start` reports an error, the commands stop there and do not wait on the log.
+For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. If `am start` reports an error, the commands stop there and do not wait on the log. The log wait stops on the success marker or on a crash of the probe's own process, named on the second line of the crash report, so a crash in another app does not end it.
 
 ```sh
 probe=tests/analyzers/RegistrationProbe
@@ -47,7 +47,7 @@ dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:Androi
 adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk"
 since=$(adb shell date '+%m-%d\ %H:%M:%S.000')
 ! adb shell am start -S -n "$package/.Main" 2>&1 | grep -F 'Error' && \
-adb logcat -T "$since" -m 1 -e 'PASS registered ItemViewModel|FATAL EXCEPTION' -s OahuRegistration:I AndroidRuntime:E | \
+adb logcat -T "$since" -m 1 -e "PASS registered ItemViewModel|Process: $package, PID:" -s OahuRegistration:I AndroidRuntime:E | \
     grep -F 'PASS registered ItemViewModel'
 ```
 

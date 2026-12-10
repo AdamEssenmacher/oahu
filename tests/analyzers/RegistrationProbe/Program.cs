@@ -12,8 +12,18 @@ internal static class Program
     {
         using var loop = new OahuTestLoop();
         using var exporter = OahuExporter.Create<IItemViewModel>(new Model());
-        if (exporter.ContractName != "ItemViewModel" || exporter.ContractHash != 0xb27d497f8f652532UL)
-            throw new InvalidOperationException($"Unexpected exporter {exporter.ContractName} {exporter.ContractHash:x16}.");
+        ulong expectedHash = ReadContractHash();
+        if (exporter.ContractName != "ItemViewModel" || exporter.ContractHash != expectedHash)
+            throw new InvalidOperationException(
+                $"Unexpected exporter {exporter.ContractName} {exporter.ContractHash:x16}; expected ItemViewModel {expectedHash:x16}.");
+    }
+
+    private static ulong ReadContractHash()
+    {
+        using var stream = typeof(Program).Assembly.GetManifestResourceStream("ContractHash")
+            ?? throw new InvalidOperationException("The probe has no ContractHash resource.");
+        using var reader = new StreamReader(stream);
+        return ulong.Parse(reader.ReadToEnd().Trim(), System.Globalization.NumberStyles.HexNumber);
     }
 
 #if !ANDROID
