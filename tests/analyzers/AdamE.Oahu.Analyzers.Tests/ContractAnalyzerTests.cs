@@ -152,6 +152,59 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "StreamOnly<T>", "CrossParameter<T, U>", "Constructible<T>");
     }
 
+    [Theory]
+    [InlineData("int", true)]
+    [InlineData("List<string>", false)]
+    [InlineData("IEnumerable<string>", false)]
+    [InlineData("string[]", false)]
+    public async Task Exporter_lookup_checks_the_interface_of_an_open_constraint(string registered, bool warns)
+    {
+        var compilation = Compiled($$"""
+            using System.Collections.Generic;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public class Factory : OahuExporterRegistrationAttribute<Model<{{registered}}>>
+            {
+                public override OahuExporter CreateExporter(Model<{{registered}}> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Forward<T, U>(Model<T> model) where T : IEnumerable<U> => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>"] : []);
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_checks_known_arguments_of_an_open_constraint()
+    {
+        var compilation = Compiled("""
+            using System.Collections.Generic;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public interface IView<in TKey, out TValue, TTag> { }
+            public class Table : Dictionary<string, List<int>>, IView<object, string, int> { }
+            public class Factory : OahuExporterRegistrationAttribute<Model<Table>>
+            {
+                public override OahuExporter CreateExporter(Model<Table> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Match<T, U>(Model<T> m) where T : IDictionary<string, U> => OahuExporter.Create(m);
+                public OahuExporter WrongKey<T, U>(Model<T> m) where T : IDictionary<int, U> => OahuExporter.Create(m);
+                public OahuExporter Entries<T, U>(Model<T> m) where T : IEnumerable<KeyValuePair<string, U>> => OahuExporter.Create(m);
+                public OahuExporter WrongEntries<T, U>(Model<T> m) where T : IEnumerable<KeyValuePair<int, U>> => OahuExporter.Create(m);
+                public OahuExporter Variant<T, U>(Model<T> m) where T : IView<string, object, U> => OahuExporter.Create(m);
+                public OahuExporter WrongVariance<T, U>(Model<T> m) where T : IView<string, System.IO.Stream, U> => OahuExporter.Create(m);
+                public OahuExporter Base<T, U>(Model<T> m) where T : Dictionary<string, U> => OahuExporter.Create(m);
+                public OahuExporter WrongBase<T, U>(Model<T> m) where T : Dictionary<int, U> => OahuExporter.Create(m);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "WrongKey<T, U>", "WrongEntries<T, U>", "WrongVariance<T, U>", "WrongBase<T, U>");
+    }
+
     [Fact]
     public async Task Exporter_lookup_matches_pointer_elements_in_generic_model_arguments()
     {
@@ -199,6 +252,29 @@ public sealed class ContractAnalyzerTests
             """);
         await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
             "WrongReturn<T>", "ByRefReturn<T>", "ByValue<T>", "Arity<T>", "Managed<T>");
+    }
+
+    [Theory]
+    [InlineData("unmanaged[Stdcall]<int>", false)]
+    [InlineData("unmanaged[Stdcall]<long>", true)]
+    [InlineData("<int>", true)]
+    public async Task Exporter_lookup_uses_runtime_identity_for_repeated_arguments(string second, bool warns)
+    {
+        var compilation = Compiled($$"""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Pair<T, U> { }
+            public unsafe class Factory : OahuExporterRegistrationAttribute<Pair<delegate* unmanaged[Cdecl]<int>[], delegate* {{second}}[]>>
+            {
+                public override OahuExporter CreateExporter(Pair<delegate* unmanaged[Cdecl]<int>[], delegate* {{second}}[]> model) =>
+                    throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Forward<T>(Pair<T, T> model) => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)), warns ? ["Forward<T>"] : []);
     }
 
     [Theory]

@@ -58,15 +58,15 @@ internal static class ExporterLookup
     // A type parameter can close over the registered argument. Compare the known parts of the class, including
     // its containing type. C# identity conversions also account for dynamic/object and tuple element names.
     private static bool CanMatch(ITypeSymbol inferred, ITypeSymbol registered, Compilation compilation,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+        Dictionary<ITypeParameterSymbol, ITypeSymbol>? arguments)
     {
-        if (inferred is ITypeParameterSymbol parameter)
+        if (inferred is ITypeParameterSymbol parameter && arguments is not null)
         {
             if (registered is IPointerTypeSymbol or IFunctionPointerTypeSymbol || registered.SpecialType == SpecialType.System_Void)
                 return false;
 
             if (arguments.TryGetValue(parameter, out var previous))
-                return compilation.ClassifyCommonConversion(previous, registered).IsIdentity;
+                return CanMatch(previous, registered, compilation, arguments: null);
 
             arguments.Add(parameter, registered);
             return true;
@@ -101,7 +101,7 @@ internal static class ExporterLookup
     }
 
     private static bool CanMatchSignature(IMethodSymbol signature, IMethodSymbol other, Compilation compilation,
-        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+        Dictionary<ITypeParameterSymbol, ITypeSymbol>? arguments)
     {
         // CLR type identity distinguishes managed/unmanaged and by-value/by-reference. The specific unmanaged
         // calling convention and the C# spelling of a by-reference parameter do not distinguish registrations.
@@ -150,13 +150,67 @@ internal static class ExporterLookup
                 continue;
             }
             if (CloseConstraint(constraint, compilation, arguments) is not { } bound)
-                continue;
+            {
+                if (constraint is INamedTypeSymbol open && !CanSatisfyOpenConstraint(argument, open, compilation, arguments))
+                    return false;
 
-            var conversion = compilation.ClassifyConversion(argument, bound);
-            if (!conversion.IsIdentity && !(conversion.IsImplicit && conversion.IsReference) && !(conversion.IsBoxing && !nullableValue))
+                continue;
+            }
+
+            if (!ConvertsToBound(argument, bound, compilation))
                 return false;
         }
         return true;
+    }
+
+    private static bool CanSatisfyOpenConstraint(ITypeSymbol argument, INamedTypeSymbol constraint, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        for (ITypeSymbol? type = argument; type is not null; type = type.BaseType)
+        {
+            if (type is INamedTypeSymbol named && Matches(named))
+                return true;
+        }
+        return argument.AllInterfaces.Any(Matches);
+
+        bool Matches(INamedTypeSymbol candidate)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, constraint.OriginalDefinition))
+                return false;
+
+            // Each implementation can supply different bindings for parameters absent from the model.
+            var bindings = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(arguments, SymbolEqualityComparer.Default);
+            if (constraint.ContainingType is { } outer && !CanMatch(outer, candidate.ContainingType!, compilation, bindings))
+                return false;
+
+            for (var i = 0; i < constraint.Arity; i++)
+            {
+                // A vector also supports reference conversions to IList<T> and ICollection<T> for a wider T.
+                var invariant = constraint.TypeParameters[i].Variance == VarianceKind.None && argument is not IArrayTypeSymbol;
+                var part = constraint.TypeArguments[i];
+                var actual = candidate.TypeArguments[i];
+                if ((invariant || part.IsValueType || actual.IsValueType) && !CanMatch(part, actual, compilation, bindings))
+                    return false;
+            }
+
+            // Let the compiler check variance for the known arguments. Where a variant argument still depends
+            // on the caller, keep the candidate's argument so this position alone cannot rule out the factory.
+            var bound = candidate;
+            if (constraint.Arity != 0)
+            {
+                var parts = constraint.TypeArguments.Select((part, i) =>
+                    CloseConstraint(part, compilation, bindings) ?? candidate.TypeArguments[i]).ToArray();
+                bound = candidate.ConstructedFrom.Construct(parts);
+            }
+            return ConvertsToBound(argument, bound, compilation);
+        }
+    }
+
+    private static bool ConvertsToBound(ITypeSymbol argument, ITypeSymbol bound, Compilation compilation)
+    {
+        var conversion = compilation.ClassifyConversion(argument, bound);
+        return conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference) ||
+            (conversion.IsBoxing && argument.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T);
     }
 
     private static bool SatisfiesConstructorConstraint(ITypeSymbol argument)
