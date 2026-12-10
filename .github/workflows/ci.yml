@@ -74,6 +74,7 @@ jobs:
 
       # The tests of a fault's real end run this build as well as the CoreCLR one.
       - name: Publish the end-process probe with NativeAOT
+        id: probe
         run: dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release -o artifacts/end-process-probe
 
       - name: Test
@@ -81,10 +82,12 @@ jobs:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
 
-      - name: Test core edits with production defaults
+      - name: Test the core with production defaults
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           OAHU_TEST_PRODUCTION_DEFAULTS: '1'
+          # Only a probe that was published: without one the NativeAOT cases are skipped, and the publish step has failed.
+          OAHU_END_PROCESS_PROBE_NATIVE: ${{ steps.probe.outcome == 'success' && format('{0}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe', github.workspace) || '' }}
         run: |
           tests=tests/core/AdamE.Oahu.Tests/bin/Release/net11.0
           defaults="$RUNNER_TEMP/oahu-default-edits"
@@ -92,7 +95,7 @@ jobs:
           cp -R "$tests" "$defaults"
           jq -e '.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"] == true' "$tests/$config"
           jq 'del(.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"])' "$tests/$config" > "$defaults/$config"
-          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-class AdamE.Oahu.Tests.Hosting.ExporterEditTests --filter-not-trait EditSettlement=RequiresVerification
+          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-not-trait EditSettlement=RequiresVerification
 
       # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
       # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
