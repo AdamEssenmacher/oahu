@@ -1287,7 +1287,7 @@ internal sealed partial class ContractModelBuilder
     private void UnionProblem(string rule, INamedTypeSymbol union, string message)
     {
         ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
-            nested is { TypeKind: TypeKind.Class, BaseType.TypeKind: TypeKind.Error } && _values.Declares(nested))];
+            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Declares(nested))];
         if (unbound.Length > 0)
         {
             var one = unbound.Length == 1;
