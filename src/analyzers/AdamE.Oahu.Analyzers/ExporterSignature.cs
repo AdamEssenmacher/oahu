@@ -12,8 +12,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
-/// <summary>Compares the wire types of fields in the exporter's signature with their types in the built contract.</summary>
-internal static class FieldCodecs
+/// <summary>Compares field codecs and row identity in the exporter's signature with the built contract.</summary>
+internal static class ExporterSignature
 {
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
@@ -39,7 +39,8 @@ internal static class FieldCodecs
         var visible = new HashSet<string>((Constant(Aliases) ?? "").Split(' '), StringComparer.Ordinal);
         var inputs = new HashSet<string>((Constant(InputFiles) ?? "").Split(' '), StringComparer.Ordinal);
         var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, inputs, options, cancellationToken);
-        if (withoutAliases == compilation || ContractValues.Create(withoutAliases) is not { } previousValues ||
+        var previousValues = withoutAliases == compilation ? values : ContractValues.Create(withoutAliases);
+        if (previousValues is null ||
             withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
@@ -52,6 +53,26 @@ internal static class FieldCodecs
             cancellationToken.ThrowIfCancellationRequested();
             var use = uses[type.Name];
             if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
+                continue;
+
+            if (original.IsKeyed != type.IsKeyed)
+            {
+                // Rebind the current source against the inputs the generator saw. A pending project edit that
+                // changes row identity also changes it in these inputs; only ordinary output is absent here.
+                var inputsOnly = GeneratorInputs();
+                if (inputsOnly.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(use.Type)) is { } inputType &&
+                    ContractValues.Create(inputsOnly)?.Keyed is { } keyed &&
+                    inputType.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default) == original.IsKeyed)
+                {
+                    var row = type.IsKeyed ? "keyed" : "unkeyed";
+                    var previous = original.IsKeyed ? "keyed" : "unkeyed";
+                    yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                        $"The exporter treats {use.Type.ToDisplayString()} as {previous}, but the built contract treats it as {row}. " +
+                        "Declare the interface or alias that changes its row identity in project source or post-initialization output.", [use.Use]);
+                }
+            }
+
+            if (withoutAliases == compilation)
                 continue;
 
             foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields))
@@ -111,11 +132,14 @@ internal static class FieldCodecs
             }
         }
 
+        Compilation GeneratorInputs() =>
+            generatorInputs ??= compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
+
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
         (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
         {
-            generatorInputs ??= compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
+            var generatorInputs = GeneratorInputs();
             if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
                 generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
                 ContractValues.Create(generatorInputs) is not { } inputValues)

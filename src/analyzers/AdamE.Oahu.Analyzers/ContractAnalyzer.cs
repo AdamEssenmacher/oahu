@@ -350,15 +350,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var fieldErrors = FieldCodecs.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
+        var differences = ExporterSignature.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
+        var fieldErrors = differences.Where(problem => problem.Symbol is IParameterSymbol).ToArray();
+        var rowErrors = differences.Where(problem => problem.Symbol is INamedTypeSymbol)
+            .ToDictionary(problem => problem.Symbol, SymbolEqualityComparer.Default);
         foreach (var problem in fieldErrors)
             yield return problem;
 
-        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
-            PartsRead.Read(text) is not { } read)
-        {
+        var read = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string text
+            ? PartsRead.Read(text) : null;
+        if (read is null && rowErrors.Count == 0)
             yield break;
-        }
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
@@ -369,7 +371,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             // A type is the one the generator read when it has the same name in C#: another of the same name on the wire
             // is a type the contract uses after an edit, which the generator has not read.
-            if (!read.TryGetValue(type.QualifiedName, out var seen))
+            if (read is null || !read.TryGetValue(type.QualifiedName, out var seen))
                 continue;
 
             // The partial interfaces that have more declarations than the generator read and make the type a row, when
@@ -392,6 +394,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
+            // Prefer the existing diagnostic when it names the partial declaration that supplied row identity.
+            if (!seen.IsKeyed && type.IsKeyed && (own || through.Count > 0))
+                rowErrors.Remove(use.Type);
+
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";
             var interfaces = PartsRead.List(through);
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
@@ -408,6 +414,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "post-initialization output, which every generator sees.",
                 [use.Use]);
         }
+
+        foreach (var problem in rowErrors.Values)
+            yield return problem;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

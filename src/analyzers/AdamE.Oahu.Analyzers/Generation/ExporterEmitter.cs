@@ -76,13 +76,13 @@ internal static class ExporterEmitter
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
         var signature = model.Signature;
-        if (FieldCodecs.HasFields(model))
+        if (ExporterSignature.HasFields(model))
         {
-            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.InputFiles.Length > 0)
-                code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+                code.Line($"private const string {ExporterSignature.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
-                code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+                code.Line($"private const string {ExporterSignature.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
         }
 

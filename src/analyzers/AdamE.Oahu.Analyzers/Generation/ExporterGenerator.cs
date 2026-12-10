@@ -108,7 +108,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                        files.Add(FieldCodecs.FileId(pair.Left, tree));
+                        files.Add(ExporterSignature.FileId(pair.Left, tree));
                 }
                 return string.Join(" ", files);
             });
@@ -117,7 +117,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => FieldCodecs.HasFields(pair.Left)
+            .Select(static (pair, _) => ExporterSignature.HasFields(pair.Left)
                 ? pair.Left with { GlobalAliases = pair.Right.Left, InputFiles = pair.Right.Right } : pair.Left)
             .WithTrackingName(ContractsStep);
 
