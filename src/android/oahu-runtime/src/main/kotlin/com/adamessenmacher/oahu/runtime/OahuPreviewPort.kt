@@ -38,7 +38,7 @@ internal class OahuPreviewPort : OahuPort {
     val reportedFault: String? get() = fault.get()
 
     fun setState(stream: Int, write: (OahuWriter) -> Unit) = turn {
-        val source = streams[stream] ?: PreviewState()
+        val source = seedable(stream) ?: PreviewState()
         require(source is PreviewState) { "Stream $stream is not state." }
         publish(stream, source, write)
     }
@@ -54,10 +54,14 @@ internal class OahuPreviewPort : OahuPort {
         readRow: (OahuReader) -> T,
         writeRow: (OahuWriter, T) -> Unit,
     ) = turn {
-        require(streams[stream].let { it == null || it is PreviewRows<*> }) { "Stream $stream is not a list." }
+        require(seedable(stream).let { it == null || it is PreviewRows<*> }) { "Stream $stream is not a list." }
         val source = PreviewRows(keyOf, readRow, writeRow)
         publish(stream, source) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
     }
+
+    /** An event stream with no observer holds nothing, so a seed may still make it state or a list. */
+    private fun seedable(stream: Int): PreviewStream? =
+        streams[stream]?.takeUnless { it is PreviewEvents && stream !in observers }
 
     /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
     fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {

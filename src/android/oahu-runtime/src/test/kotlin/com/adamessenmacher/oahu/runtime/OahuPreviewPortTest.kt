@@ -19,6 +19,25 @@ import org.junit.Test
 
 class OahuPreviewPortTest {
     @Test
+    fun unobservedEventStreamsCanStillBeSeeded() {
+        val port = OahuPreviewPort()
+        val screen = OahuConnection(port)
+        port.publish(3) { error("An unobserved event must not run its writer.") }
+        port.setState(3) { it.writeInt(5) }
+        screen.subscribe(4, OahuReader::readInt) {}
+        screen.unsubscribe(4)
+        port.setState(4) { it.writeInt(6) }
+        port.publish(6) { error("An unobserved event must not run its writer.") }
+        port.setList(6, listOf("a"), { it }, OahuReader::readString, OahuWriter::writeString)
+
+        assertEquals(5, screen.subscribeState(3, OahuReader::readInt).value)
+        assertEquals(6, screen.subscribeState(4, OahuReader::readInt).value)
+        assertNull(port.reportedFault)
+        screen.subscribe(5, OahuReader::readInt) {}
+        assertThrows(IllegalArgumentException::class.java) { port.setState(5) { it.writeInt(7) } }
+    }
+
+    @Test
     fun unobservedEventsSkipTheirWriterAndLetTheMethodFinish() {
         val port = OahuPreviewPort()
         port.setState(0) { it.writeInt(0) }
