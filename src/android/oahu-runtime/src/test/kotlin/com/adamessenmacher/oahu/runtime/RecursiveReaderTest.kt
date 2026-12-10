@@ -1,7 +1,9 @@
 package com.adamessenmacher.oahu.runtime
 
+import com.google.gson.JsonParser
 import java.nio.ByteBuffer
 import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -31,21 +33,53 @@ class RecursiveReaderTest {
 
     private fun <T> FourLists<T>.onlyItem(): T = single().single().single().single()
 
-    @Test
-    fun readsTheWholeValueAtBothNestingLimits() {
-        val message = chain(64)
+    private fun <T> decodeOnSmallStack(message: ByteArray, stackKiB: Long, decode: (OahuReader) -> T): T {
         val read = FutureTask {
             val reader = OahuReader(ByteBuffer.wrap(message))
-            readNode(reader).also { reader.expectEnd() }
+            decode(reader).also { reader.expectEnd() }
         }
-        Thread(null, read, "Kotlin decoder conformance", 512L * 1024).start()
-        var node = read.get()
+        Thread(null, read, "Kotlin decoder conformance", stackKiB * 1024).apply {
+            isDaemon = true
+            start()
+        }
+        try {
+            return read.get(10, TimeUnit.SECONDS)
+        } finally {
+            read.cancel(true)
+        }
+    }
+
+    @Test
+    fun readsTheWholeValueAtBothNestingLimits() {
+        var node = decodeOnSmallStack(chain(64), stackKiB = 512) { readNode(it) }
         for (number in 1 until 64) {
             assertEquals(number, node.number)
             node = node.children.onlyItem().onlyItem()
         }
         assertEquals(64, node.number)
         assertTrue(node.children.isEmpty())
+    }
+
+    @Test
+    fun vectorCodecReadsTheWholeValueAtBothNestingLimits() {
+        val childrenType = "list<".repeat(8) + "Node" + ">".repeat(8)
+        val types = JsonParser.parseString(
+            """[{"name": "Node", "record": [
+                {"name": "number", "type": "int"},
+                {"name": "children", "type": "$childrenType"}
+            ]}]"""
+        ).asJsonArray
+        val codec = VectorCodec(types)
+        // Plain VectorCodec recursion can fit on a requested 512 KiB stack on JDK 21.
+        var node = decodeOnSmallStack(chain(64), stackKiB = 256) { codec.read(it, "Node") }.asJsonObject
+        for (number in 1 until 64) {
+            assertEquals(number, node["number"].asInt)
+            var child = node["children"]
+            repeat(8) { child = child.asJsonArray.single() }
+            node = child.asJsonObject
+        }
+        assertEquals(64, node["number"].asInt)
+        assertTrue(node["children"].asJsonArray.isEmpty)
     }
 
     @Test
