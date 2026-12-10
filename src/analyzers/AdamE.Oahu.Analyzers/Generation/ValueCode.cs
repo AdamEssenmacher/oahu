@@ -156,6 +156,12 @@ internal sealed class ValueCode(ContractModel model)
             case ValueKind.Unit:
                 return $"default({TypeName(type)})";
             case ValueKind.List:
+                if (type.Item is { Kind: ValueKind.Named } element && Named(element) is { Kind: NamedKind.Record, IsValueType: true } record)
+                {
+                    var method = element.IsNullable ? "ReadNullableListInto" : "ReadListInto";
+                    return $"{reader}.{method}<{record.QualifiedName}>({ReaderCall(record)})";
+                }
+
                 var item = $"reader{names.Next()}";
                 return $"{reader}.ReadList<{TypeName(type.Item!)}>(static (ref {Reader} {item}) => {Read(type.Item!, item, names)})";
             case ValueKind.Named:
