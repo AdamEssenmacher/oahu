@@ -735,20 +735,24 @@ internal sealed partial class ContractModelBuilder
         return reachedFrom;
     }
 
-    // The type of a value, or null when it is not one, after reporting why. `lists` is how many lists the type is
-    // inside. One list too many is reported where it is met, and what it holds is not read.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    {
+        Meet(type, where);
+        return ReadValue(type, where, unitAllowed, 0);
+    }
+
+    // One list too many is reported where it is met, and what it holds is not read.
+    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists)
     {
         _cancellationToken.ThrowIfCancellationRequested();
-        Meet(type, where);
         if (IsTypeParameter(type))
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false, lists));
+            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
+            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
 
         switch (type.SpecialType)
         {
@@ -791,7 +795,7 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 _lists.Add((named.TypeArguments[0], where));
-                return Value(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
+                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
@@ -827,17 +831,18 @@ internal sealed partial class ContractModelBuilder
     // read the type of.
     private void Meet(ITypeSymbol type, ISymbol where)
     {
-        foreach (var unfound in UnfoundIn(type))
-            _unfound.Add(new Unfound(unfound, where, where));
+        _cancellationToken.ThrowIfCancellationRequested();
+        foreach (var (unfound, path) in UnfoundParts(type, _values.List))
+            _unfound.Add(new Unfound(unfound, where, where, path));
     }
 
     // Reads only the declaration of a stream type, method return type or potential row base or interface. Its type
     // arguments cannot change which declaration it is. Writer names the declaration that refers to the type when it
     // differs from the symbol being checked, such as an interface that extends another interface.
-    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null)
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null)
     {
         if (type.TypeKind == TypeKind.Error)
-            _unfound.Add(new Unfound(type, where, writer ?? where));
+            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex));
     }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
@@ -1054,8 +1059,8 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var writer in writers.Concat(type.AllInterfaces))
         {
-            foreach (var implemented in writer.Interfaces)
-                MeetDeclaration(implemented, type, writer);
+            for (var i = 0; i < writer.Interfaces.Length; i++)
+                MeetDeclaration(writer.Interfaces[i], type, writer, i);
         }
     }
 

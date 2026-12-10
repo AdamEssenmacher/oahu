@@ -27,6 +27,43 @@ public sealed class OtherGeneratorTests
 
     private const string Detail = "namespace App;\npublic sealed record Detail(int N);";
 
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(9, false)]
+    [InlineData(9, true)]
+    public async Task List_depth_is_checked_before_reading_the_item(int depth, bool union)
+    {
+        var type = Enumerable.Range(0, depth).Aggregate("Detail", (item, _) => $"OahuList<{item}>?");
+        var contract = Usings + "namespace App;\n[OahuContract] public interface IScreen { void Save(" +
+            (union ? "Shape" : type) + " value); }";
+        if (union)
+            contract += $"\npublic abstract record Shape({type} Items) {{ public sealed record End({type} Items) : Shape(Items); }}";
+
+        var peer = await Run([contract], new Writes(Detail));
+        var source = await Run([contract, Detail]);
+        Assert.Empty(peer.Compiler);
+        Assert.Empty(source.Compiler);
+        var withheld = Assert.Single(peer.Generator);
+        Assert.Equal(NoExporter.Id, withheld.Id);
+        Assert.Equal(["Detail.g.cs"], peer.Files);
+        if (depth == 8)
+        {
+            Assert.EndsWith(Unfound, withheld.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Empty(peer.Analyzer);
+            Assert.Empty(source.Analyzer);
+            Assert.Empty(source.Generator);
+            Assert.Equal(["ScreenExporter.g.cs"], source.Files);
+        }
+        else
+        {
+            Assert.Contains("OAHU044", withheld.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains("OAHU044", Assert.Single(source.Generator).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Equal(["OAHU044"], peer.Analyzer.Select(diagnostic => diagnostic.Id));
+            Assert.Equal(["OAHU044"], source.Analyzer.Select(diagnostic => diagnostic.Id));
+            Assert.Empty(source.Files);
+        }
+    }
+
     /// <summary>What the generator's error says of a type it could not find, after the opening that names the exporter.</summary>
     internal const string Unfound =
         " The contract uses Detail, which could not be read while the source generators ran. If the compiler reports an " +

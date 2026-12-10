@@ -73,6 +73,26 @@ internal sealed class ContractValues
     internal bool Compiles(ISymbol symbol) =>
         SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
 
+    // The field, base or interface as its declaring project bound it, before Roslyn substituted the consumer's
+    // references. A linked module or an emitted assembly has no source binding in this compilation.
+    internal ITypeSymbol? TypeInDeclaringProject(ISymbol writer, ITypeSymbol read, int? interfaceIndex, CancellationToken cancellationToken)
+    {
+        var owner = writer as INamedTypeSymbol ?? writer.ContainingType;
+        if (owner is null || owner.DeclaringSyntaxReferences.IsEmpty ||
+            _compilation.GetMetadataReference(owner.ContainingAssembly) is not CompilationReference reference)
+            return null;
+
+        if (SymbolEqualityComparer.Default.Equals(owner.ContainingAssembly, reference.Compilation.Assembly))
+            return writer is IParameterSymbol field ? field.Type : read;
+
+        var original = reference.Compilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(owner));
+        if (original is null)
+            return null;
+        if (writer is IParameterSymbol parameter)
+            return MarkedDeconstructs(original, cancellationToken).FirstOrDefault()?.Parameters.ElementAtOrDefault(parameter.Ordinal)?.Type;
+        return interfaceIndex is { } index ? original.Interfaces.ElementAtOrDefault(index) : original.BaseType;
+    }
+
     /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
     /// project is not one of them: it is read in its own compilation. Each type's attributes are bound to tell, so a

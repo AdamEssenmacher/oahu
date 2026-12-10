@@ -1111,7 +1111,7 @@ public sealed class OneProblemPerCauseTests
     }
 
     // An assembly the compilation references, in a version that does not declare the type a referenced assembly was
-    // built against: the message names that assembly, and gives each fix without guessing which applies.
+    // built against. The message names the assembly to update.
     [Fact]
     public async Task A_type_missing_from_a_referenced_version_of_its_assembly_names_that_assembly()
     {
@@ -1124,8 +1124,7 @@ public sealed class OneProblemPerCauseTests
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(": Detail, which Holder uses here, cannot be read: the compiler looked for it in the assembly Details. Reference that assembly from " +
-            "the contract's project, in a version that declares the type, as Holder was built against, or fix the errors of " +
-            "Holder if it does not compile: the type may be a value once it can be read.", message, StringComparison.Ordinal);
+            "the contract's project, in a version that declares the type.", message, StringComparison.Ordinal);
     }
 
     // A type missing from a lower version of a strong-named assembly, or from one of another key: the message names the
@@ -1202,7 +1201,7 @@ public sealed class OneProblemPerCauseTests
 
     // A type behind an extern alias that nothing defines, in a referenced project: the compiler puts it in an assembly of
     // its own, with a new name each time, and the project does not compile. The message names the project, and fixing
-    // its errors is among the fixes.
+    // its errors restores the missing binding.
     [Fact]
     public async Task A_type_behind_an_extern_alias_nothing_defines_in_a_referenced_project_names_that_project()
     {
@@ -1218,8 +1217,8 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": Gone, which Values uses here, cannot be read: the compiler looked for it in the assembly ", message, StringComparison.Ordinal);
-        Assert.Contains("or fix the errors of Values if it does not compile", message, StringComparison.Ordinal);
+        Assert.Contains(": Gone, which Values uses here, cannot be found in Values", message, StringComparison.Ordinal);
+        Assert.EndsWith("Values does not compile." + OwnErrors, message, StringComparison.Ordinal);
     }
 
     // A type that a later version of the assembly it was built against forwards to one the compilation does not
@@ -1594,6 +1593,90 @@ public sealed class OneProblemPerCauseTests
         Assert.Contains("The contract has 2 problems.", message, StringComparison.Ordinal);
         Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
         Assert.Contains("Others does not compile.", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("UniqueLib", "CS0234")]
+    [InlineData("UniqueLib.Owner", "CS0426")]
+    public async Task Each_project_reports_its_own_errors_in_a_shared_dependency(string container, string error)
+    {
+        var common = Library("Common", "namespace UniqueLib { public class Owner { } }");
+        var first = (CompilationReference)Project("Values", $"public sealed record Holder({container}.Missing A, {container}.Another B);", allowErrors: true, common);
+        var second = (CompilationReference)Project("Others", $"public sealed record Keeper({container}.Missing C);", allowErrors: true, common);
+        Assert.Equal([error], Errors(first.Compilation));
+        Assert.Equal([error], Errors(second.Compilation));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            first, second, common);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
+        Assert.Contains("Others does not compile.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_project_error_and_a_missing_dependency_in_one_field_have_separate_fixes()
+    {
+        var common = Library("Common", "namespace UniqueLib { public class Owner { } }");
+        var details = Library("Details", "public sealed record Detail(int N);");
+        var values = (CompilationReference)Project("Values",
+            "public sealed record Holder(System.Collections.Generic.Dictionary<UniqueLib.Owner.Missing, Detail> Items);",
+            allowErrors: true, common, details);
+        var others = Project("Others", "public sealed record Keeper(Detail Item);", details);
+        Assert.Equal(["CS0426"], Errors(values.Compilation));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            values, others, common);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 first"], await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
+        Assert.Contains("the compiler looked for it in the assembly Details.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_row_interface_can_inherit_a_missing_dependency_and_an_error_of_its_own_project()
+    {
+        var common = Library("Common", "namespace UniqueLib { public interface IMarker { } }");
+        var details = Library("Details", "public interface IDetail { }");
+        var values = (CompilationReference)Project("Values",
+            "public interface IRow : IDetail, UniqueLib.IMissing { } public sealed record Row(string Key) : IRow;",
+            allowErrors: true, common, details);
+        Assert.Equal(["CS0234"], Errors(values.Compilation));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }", values, common);
+
+        Assert.Equal(["OAHU045 Rows", "OAHU045 Rows"], await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
+        Assert.Contains("the compiler looked for it in the assembly Details.", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_forwarder_to_the_assembly_using_the_type_requires_matching_references(bool project)
+    {
+        const string Contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        const string Holder = "public sealed record Holder(Detail Field);";
+        const string Detail = "public sealed record Detail(int N);";
+        var oldDetails = Library("Details", Detail);
+        var oldValues = project ? Project("Values", Holder, oldDetails) : Library("Values", Holder, oldDetails);
+        var newValues = Library("Values", Holder + Detail);
+        var forwarder = Library("Details", "[assembly:System.Runtime.CompilerServices.TypeForwardedTo(typeof(Detail))]", newValues);
+        var compilation = Compile(Head + Contract, oldValues, forwarder);
+
+        Assert.Empty(Errors(compilation));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        Assert.Equal("OAHU045", diagnostic.Id);
+        const string Fix = "the compiler looked for it in the assembly Values. Reference that assembly from the contract's project, in a version that declares the type.";
+        Assert.EndsWith(Fix, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains(Fix, Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var repaired = Compile(Head + Contract, newValues, forwarder);
+        Assert.Empty(await Diagnostics(repaired));
+        var run = Generated.Run(repaired);
+        Assert.Equal("ScreenExporter.g.cs", Assert.Single(run.Files).HintName);
+        Assert.Empty(Errors(run.Output));
     }
 
     // Type arguments do not change the missing definition, including those of its containing type. Two distinct
