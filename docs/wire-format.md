@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles and strings. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles and strings. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -176,7 +176,9 @@ A duration is a length of time. It is written as a `long`: a number of ticks of 
 
 In C#, `OahuWriter.WriteInstant` takes a `DateTimeOffset`, and `OahuReader.ReadInstant` returns one with an offset of zero. Every `DateTimeOffset` is in the valid range, so the writer never writes an instant that a reader rejects. `OahuWriter.WriteDuration` and `OahuReader.ReadDuration` use a `TimeSpan`, whose ticks are exactly the wire value, so every `TimeSpan` round-trips exactly.
 
-The format fixes only the bytes and the valid range. A writer must never write an instant outside the range. What a native writer does with a value its own type can hold but the format cannot, such as a `Date` outside 0001–9999 or an infinite or oversized Kotlin `Duration`, is specified with that codec.
+The [Kotlin runtime](../src/android/oahu-runtime) uses `java.time.Instant`. Its writer rounds down to a whole millisecond and refuses instants outside years 0001 through 9999 UTC. For durations, `readDurationTicks` and `writeDurationTicks` keep the signed tick count as a `Long` so even the two ends of the `TimeSpan` range round-trip exactly.
+
+The format fixes only the bytes and the valid range. A writer must never write an instant outside the range. Each native codec specifies how it handles values outside that range.
 
 Notes for implementers. A Swift `Date` is a `Double` of seconds since 2001-01-01T00:00:00Z. Across the valid range, neighbouring `Date` values are at most 2^-15 seconds apart, so every millisecond has its own nearest `Date`. To write a `Date`, take the nearest millisecond. If that millisecond converts back to the same `Date`, write it. Otherwise, write the millisecond rounded down. To read, convert the millisecond to the nearest `Date`.
 
@@ -437,6 +439,8 @@ Every operation takes at least one byte, its tag. So a batch's count is never la
 A row is never no bytes: its `Key` is a string, and a string is at least one byte. So a list of rows is a list that [Lists](#lists) allows, and an insert or a replace is at least three bytes. The count check does not rely on it, because the tag alone is a byte. In C#, `WriteBatch` checks each row immediately after its writer returns. A row writer that wrote no bytes makes the batch throw `InvalidOperationException`. Reset the writer before reusing it.
 
 The batch's `Count` getter, its indexer and the row's `Key` getter may inspect the writer. If any of them appends bytes, resets the writer, changes its nesting depth or faults it, `WriteBatch` throws `InvalidOperationException` as soon as the accessor returns. A failure in the count getter precedes the batch header. A failure in the indexer or key getter precedes the operation’s tag and row callback.
+
+In Kotlin, `OahuWriter.encode` creates a writer for one message. The writer refuses calls that try to write from a list or batch accessor or a row key callback. If a write fails and the codec catches the exception, `encode` still throws when asked to return the message. A new call to `encode` starts with a fresh writer.
 
 A reader checks only the bytes. It does not check that an index is in range for the list, that a move's indexes are, that an insert adds a key the list does not have, or that a replace keeps the key of the row it replaces. Those depend on the list the batch applies to, so whoever applies the batch checks them there, and refuses the whole batch if one fails, as [Batches](contracts.md#batches) says. A batch whose bytes are well formed is read, whatever its indexes and keys.
 

@@ -34,12 +34,17 @@ public struct OahuFormatError: Error, Equatable {
 
 /// Reads a message in order. A failed primitive read leaves the cursor at the start of that value.
 public struct OahuReader {
-    private let input: UnsafeRawBufferPointer
+    private let input: [UInt8]
     private var offset = 0
 
-    /// Borrows the message bytes. The reader and any copies must stay within the buffer's lifetime.
-    public init(_ input: UnsafeRawBufferPointer) {
+    /// Reads from a snapshot of the array, sharing its copy-on-write storage.
+    public init(_ input: [UInt8]) {
         self.input = input
+    }
+
+    /// Copies the message bytes so the reader can outlive the supplied buffer.
+    public init(_ input: UnsafeRawBufferPointer) {
+        self.init(Array(input))
     }
 
     /// The number of bytes still available to read.
@@ -111,7 +116,9 @@ public struct OahuReader {
     /// Reads a little-endian IEEE 754 binary64 value at any byte offset.
     public mutating func readDouble() throws(OahuFormatError) -> Double {
         guard remaining >= 8 else { throw OahuFormatError(reason: .truncatedDouble, offset: offset) }
-        let bits = input.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+        let bits = input.withUnsafeBytes { bytes in
+            bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
+        }
         offset += 8
         return Double(bitPattern: UInt64(littleEndian: bits))
     }
@@ -125,7 +132,7 @@ public struct OahuReader {
             throw OahuFormatError(reason: .stringLengthExceedsBytes, offset: start)
         }
         let end = offset + length
-        let payload = UnsafeRawBufferPointer(rebasing: input[offset..<end])
+        let payload = input[offset..<end]
         // Decoding repairs ill-formed UTF-8 with U+FFFD, so the payload was valid only if
         // its bytes come back unchanged. String(validating:) needs macOS 15.
         let text = String(decoding: payload, as: UTF8.self)

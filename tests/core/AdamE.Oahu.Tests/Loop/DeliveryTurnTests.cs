@@ -72,6 +72,123 @@ public sealed class DeliveryTurnTests
             Assert.Equal(["first", "second", "released", "next release"], log);
     }
 
+    // A release given to a loop that has ended, inside a native call, has run by the time the outermost native call
+    // ends, after the action the loop dropped, and each release runs once: nothing more runs afterwards. When it runs
+    // before then is the loop's to decide, as what it releases may still guard the code in the native call.
+    [Theory]
+    [InlineData("disposed")]
+    [InlineData("stopped")]
+    [InlineData("faulted")]
+    public void A_release_given_to_a_loop_that_has_ended_has_run_once_the_outermost_native_call_ends(string ended)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var outermost = host.Loop.EnterNativeCall();
+        var inner = host.Loop.EnterNativeCall();
+        host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("dropped"));
+        host.Loop.AfterDelivery(() => log.Add("first release"));
+        switch (ended)
+        {
+            case "disposed":
+                host.Loop.Dispose();
+                break;
+            case "stopped":
+                host.StopOnAWorker();
+                break;
+            default:
+                OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+                break;
+        }
+
+        host.Loop.AfterDelivery(() => log.Add("second release"));
+        host.Loop.ExitNativeCall(inner);
+        host.Loop.ExitNativeCall(outermost);
+
+        Assert.Equal(["dropped", "first release", "second release"], log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["dropped", "first release", "second release"], log);
+    }
+
+    // A fault during the work a run is running drops what is queued, such as a change the work queued before it, as
+    // ExporterEditTests' rejected-hash test shows. The work itself finishes, and a release given in it waits for it to
+    // return, whether it was given before the fault or after.
+    [Fact]
+    public void A_release_given_in_a_run_after_a_fault_runs_when_the_run_ends()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        host.Loop.Post(() =>
+        {
+            host.Loop.AfterDelivery(() => log.Add("first release"));
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            host.Loop.AfterDelivery(() => log.Add("second release"));
+            Assert.Empty(log);
+        });
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first release", "second release"], log);
+        Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
+    }
+
+    // A worker faults the loop inside TryPost, then its post is refused. If registering the second release
+    // drops held sources, let the refusal reach the loop during that drop. Otherwise finish the post as soon
+    // as the release is registered. Either way the second release must wait for the first and the settlement.
+    [Fact]
+    public void A_post_refused_during_a_faulted_turn_cannot_reorder_its_releases()
+    {
+        using var host = new LoopHarness();
+        using var faulted = new ManualResetEventSlim();
+        using var refuse = new ManualResetEventSlim();
+        var timeout = TimeSpan.FromSeconds(10);
+        var log = new List<string>();
+        var fault = new InvalidOperationException("The worker faulted.");
+        var worker = new Thread(() => host.Loop.Post(static () => { })) { IsBackground = true };
+        var waitedForRefusal = false;
+        var joinTimedOut = false;
+        Action finishPost = () =>
+        {
+            refuse.Set();
+            if (!worker.Join(timeout))
+                joinTimedOut = true;
+        };
+
+        host.Loop.Post(() =>
+        {
+            void Settlement() => log.Add("settlement");
+            host.Loop.WhenDelivered(Settlement, Settlement);
+            host.Loop.AfterDelivery(() => log.Add("first"));
+            host.Dispatcher.Mode = PostMode.Refuses;
+            host.Dispatcher.BeforePost = () =>
+            {
+                host.Loop.RaiseFault(fault);
+                faulted.Set();
+                waitedForRefusal = refuse.Wait(timeout);
+            };
+            worker.Start();
+            try
+            {
+                if (!faulted.Wait(timeout, TestContext.Current.CancellationToken))
+                    return;
+                host.Loop.DropOnEnd(finishPost);
+                host.Loop.AfterDelivery(() => log.Add("second"));
+            }
+            finally
+            {
+                finishPost();
+            }
+        });
+
+        host.Dispatcher.RunPosted();
+
+        Assert.False(joinTimedOut);
+        Assert.True(waitedForRefusal);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(["settlement", "first", "second"], log);
+        GC.KeepAlive(finishPost);
+    }
+
     [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]
@@ -747,7 +864,7 @@ public sealed class DeliveryTurnTests
             host.Loop.Enqueue(pending);
             if (dispose)
             {
-                OtherThread.Run(host.Loop.Dispose);
+                host.Loop.Dispose();
                 return;
             }
 

@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <!-- The example contract, built as an assembly of its own: the contract whose exporter the analyzers' tests hold
          written out. The generator runs in this project's build, and the tests of generated code construct the public
          exporter it wrote here from another assembly. It is apart from the contract model's vectors because one

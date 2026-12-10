@@ -782,7 +782,7 @@ public sealed class ValueCodeTests
     }
 
     [Fact]
-    public void The_end_of_a_message_on_a_loop_that_another_thread_ended_in_its_value_code_posts_nothing_and_drops_what_is_queued()
+    public void The_end_of_a_message_on_a_loop_that_another_thread_stopped_in_its_value_code_posts_nothing_and_drops_what_is_queued()
     {
         using var host = new LoopHarness();
         var source = new StateSource<int>(1);
@@ -792,19 +792,18 @@ public sealed class ValueCodeTests
         host.Loop.EnterNativeCall();
         using (host.Loop.EnterValueCode())
         {
-            // The posted turn arrives and waits, and then a worker ends the loop.
+            // The posted turn arrives and waits, and then a worker stops the loop.
             host.Dispatcher.RunPosted();
-            OtherThread.Run(host.Loop.Dispose);
+            host.StopOnAWorker();
         }
 
         // The end of value code does nothing but end it.
         Assert.Equal(1, host.Loop.QueuedCount);
 
-        // Only the drop the worker's Dispose posted is posted: the end of the call posts nothing.
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        // The end of the call drops the queue, and posts nothing.
         host.Loop.ExitNativeCall(drain: false);
         Assert.Equal(0, host.Loop.QueuedCount);
-        Assert.Equal(1, host.Dispatcher.PostedCount);
+        Assert.Equal(0, host.Dispatcher.PostedCount);
         Assert.Empty(host.Sink.Faults);
     }
 

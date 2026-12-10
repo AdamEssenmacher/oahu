@@ -18,6 +18,19 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  kotlin:
+    name: Build and test the Kotlin runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and run the wire conformance tests on the JVM
+        working-directory: src/android
+        run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
+
   build:
     name: Build and test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -148,6 +161,8 @@ jobs:
                   missing_ids.discard(package_id)
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
+                  if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
+                      errors.append(f"No contract analyzer source metadata in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 
