@@ -224,6 +224,17 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun aBatchEndingInAPrependRunPublishesTheStagedRows() {
+        val delivered = mutableListOf<List<Row>>()
+        val rows = subscribe(Row("x"), Row("y")) { _, snapshot -> delivered.add(snapshot) }
+        send(ListOp.Insert(0, Row("a")), ListOp.Insert(1, Row("b")))
+        val expected = listOf(Row("a"), Row("b"), Row("x"), Row("y"))
+        assertEquals(expected, rows.value)
+        assertSame(rows.value, delivered.last())
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
     fun replacingOneRowReadsOnlyTheOldAndNewKeysAtAnyListSize() {
         for (size in listOf(64, 8192)) {
             val initial = List(size) { Row("row$it") }
