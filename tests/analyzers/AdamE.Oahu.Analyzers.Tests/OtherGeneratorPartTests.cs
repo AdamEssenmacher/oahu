@@ -2281,7 +2281,8 @@ public sealed class OtherGeneratorPartTests
         Assert.NotEmpty(recorded.Model!.Types.Single(type => type.Name == "Shape").CaseCandidates);
         Assert.All(skipped.Model!.Types, type => Assert.Empty(type.CaseCandidates));
         Assert.Equal(recorded.Model.Signature, skipped.Model.Signature);
-        Assert.Equal(recorded.Problems, skipped.Problems);
+        Assert.Empty(recorded.Problems);
+        Assert.Empty(skipped.Problems);
     }
 
     private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
