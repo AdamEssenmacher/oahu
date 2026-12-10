@@ -622,8 +622,12 @@ public sealed class ValueDeclarationTests
 
     // An assembly built before [OverloadResolutionPriority] existed can declare an attribute of that name of its own,
     // with a constructor that takes a params int[], an object, or nothing. The compiler takes a priority only from a
-    // constructor that takes one int, so such an attribute gives the constructor none, and the record is valid. The
-    // contract gets its exporter, and another contract's problem is still reported.
+    // constructor that takes one int, so such an attribute gives the constructor none: the call that passes an int takes
+    // the constructor that takes the fields, not the one that takes a long, and the record is valid. The contract gets
+    // its exporter, and another contract's problem is still reported. Of these, only the object takes an int argument as
+    // the one-int constructor does, so only it shows that the parameter's type is checked. The constructor that takes
+    // nothing shows that the parameters are counted before the first is read. A params int[] holds an array, which gives
+    // no priority even without the constructor's check.
     [Theory]
     [InlineData("params int[] priority", "1", false)]
     [InlineData("params int[] priority", "1", true)]
@@ -648,7 +652,7 @@ public sealed class ValueDeclarationTests
                 public sealed record Shape(int Count)
                 {
                     [System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute({{argument}})]
-                    public Shape(string s) : this(0) { }
+                    public Shape(long count) : this(0) { }
                 }
             }
             """;
@@ -668,6 +672,12 @@ public sealed class ValueDeclarationTests
             }
             """;
         var library = BuiltBeforeThePriorityAttribute(record, referenceOnly);
+
+        var compilation = Compile("internal static class Built { internal static object Shape() => new Referenced.Shape(1); }", library);
+        var tree = compilation.SyntaxTrees.Single();
+        var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+        var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+        Assert.Equal(SpecialType.System_Int32, bound.Parameters.Single().Type.SpecialType);
 
         Assert.Equal(["OAHU012 Count"], (await Diagnostics(contracts, library)).Select(Described));
 
