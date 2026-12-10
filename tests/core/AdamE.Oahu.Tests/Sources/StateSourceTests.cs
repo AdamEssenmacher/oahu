@@ -634,7 +634,7 @@ public sealed class StateSourceTests
         source.Set(1);
         host.Dispatcher.RunNext();
 
-        // Nothing is posted for the fault, so the observer that pumps the run loop meets nothing.
+        // The first observer faults the loop before the second can pump the dispatcher.
         Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
         Assert.Equal(["throws:1"], _log);

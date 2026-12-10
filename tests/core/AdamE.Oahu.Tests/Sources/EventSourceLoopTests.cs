@@ -294,20 +294,16 @@ public sealed class EventSourceLoopTests
             if (value == 1)
                 throw fault;
         }));
-        using var publishes = state.Subscribe(new RecordingObserver<int>(then: value =>
-        {
-            // The loop has faulted by now: this publish and the pending occurrence are dropped.
-            if (value == 1)
-                events.Publish(2);
-        }));
         using var subscription = events.Subscribe(new RecordingObserver<int>("events", log));
         host.Dispatcher.RunPosted();
 
         state.Set(1);
         events.Publish(1);
+        Assert.Equal(1, events.PendingCount);
         host.Dispatcher.RunNext();
 
         Assert.Empty(log);
+        Assert.Equal(0, events.PendingCount);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
@@ -321,7 +317,7 @@ public sealed class EventSourceLoopTests
         using var publishes = source.Subscribe(new RecordingObserver<int>("first", log, value =>
         {
             if (value == 1)
-                source.Publish(2);
+                source.Publish(3);
         }));
         using var throws = source.Subscribe(new RecordingObserver<int>("second", log, value =>
         {
@@ -330,9 +326,11 @@ public sealed class EventSourceLoopTests
         }));
 
         source.Publish(1);
+        source.Publish(2);
         host.Dispatcher.RunNext();
 
         Assert.Equal(["first:1", "second:1"], log);
+        Assert.Equal(0, source.PendingCount);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 

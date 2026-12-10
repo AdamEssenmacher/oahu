@@ -393,7 +393,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     void IOahuLoopEntry.Drop()
     {
         _queued = false;
-        // If a later entry is dropped during this delivery, finish this delivery's original occurrences first.
+        // During delivery, Run owns the queue until its finally block, even if a later entry is dropped here.
         if (!_delivering)
             _pending.Clear();
     }
@@ -430,8 +430,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         finally
         {
             _delivering = false;
-            // A delivery that stopped at a limit of its turn leaves occurrences behind. A later entry, if queued, owns
-            // what remains.
+            // A fault or delivery limit can leave original occurrences pending. Clear them and any new occurrences
+            // unless a later queued entry still owns the queue.
             if (!_queued)
                 _pending.Clear();
             if (_disposedWhileDelivering)

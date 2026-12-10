@@ -621,6 +621,28 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
+    public void A_worker_fault_before_the_keyed_list_limit_report_prevents_a_second_fault()
+    {
+        using var host = new LoopHarness();
+        var workerFault = new InvalidOperationException("Worker fault.");
+        var trigger = new EventSource<int>();
+        using var subscription = trigger.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            // KeyedListSource commits the rows between checking the allowance and reporting the limit.
+            if (!host.Loop.CanQueueKeyedListOperations(1_000_001))
+            {
+                OtherThread.Run(() => host.Loop.RaiseFault(workerFault));
+                host.Loop.ReportKeyedListOperationLimit();
+            }
+        }));
+
+        trigger.Publish(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Same(workerFault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
     public void An_earlier_observer_fault_stops_delivery_before_the_limit()
     {
         using var host = new LoopHarness();

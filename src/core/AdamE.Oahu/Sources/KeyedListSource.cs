@@ -14,8 +14,8 @@ namespace AdamE.Oahu;
 /// at all, and observers hear of the operations later, in a delivery turn of the source's loop.
 /// <see cref="Reconcile"/> works out the batch that leads to the rows it is given, and applies it the same way.
 /// A valid batch that would exceed the loop's keyed-list operation limit still changes <see cref="Items"/> in full.
-/// The source skips queuing the batch, and the loop reports a fault and drops the remaining deliveries. A list that
-/// <see cref="Items"/> returned never changes.
+/// The source skips queuing the batch. The loop drops the remaining deliveries and reports a limit fault if it
+/// still takes work. A list that <see cref="Items"/> returned never changes.
 /// </para>
 /// <para>
 /// <b>Delivery.</b> <see cref="Subscribe"/> replays the rows immediately unless the loop has faulted during the running turn, or the turn has used all its

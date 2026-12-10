@@ -9,8 +9,8 @@ namespace AdamE.Oahu.Tests.Loop;
 /// A fault ends the app by a call, made where the fault is raised: nothing is posted and nothing is thrown. These
 /// tests raise a fault at every place where Oahu calls code that is not its own, the app's or the host's, and then
 /// pump the run loop there, as a modal dialog would. They check that the sink was asked to end the app inside that
-/// call, that nothing was posted, that nothing came out of the pump, and that the turn or the operation around the
-/// call finished as it does without a fault.
+/// call, that nothing was posted, and that nothing came out of the pump. The active callback can finish. Later
+/// observers and entries in the turn run only when the fault belongs to another loop.
 /// </summary>
 public sealed class FaultCallOutTests
 {

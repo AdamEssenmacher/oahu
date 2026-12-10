@@ -37,8 +37,8 @@ namespace AdamE.Oahu.Hosting;
 /// operations queued for observers. It applies throughout the drain and while a built-in source's synchronous
 /// replay callback is running before the drain. Each operation counts once when queued. Operations queued before
 /// the turn or directly by posted work before the drain use none of this allowance. A valid batch that would exceed
-/// the limit still changes the rows.
-/// The source skips queuing that batch, and the loop reports a fault and drops its remaining deliveries.
+/// the limit still changes the rows. The source skips queuing that batch. The loop drops its remaining deliveries
+/// and reports a limit fault if it still takes work.
 /// </para>
 /// <para>
 /// <b>Stopping.</b> A dispatcher that refuses a delivery turn or other posted work, by returning
@@ -387,7 +387,8 @@ public sealed class OahuLoop : IDisposable
     {
         // Mark the limit before reporting: the host can reenter a source while it handles the fault.
         DeliveryLimitExceeded = true;
-        if (!Is(Disposed | Stopped))
+        // A worker can end the loop between the allowance check and this report.
+        if (TakesWork)
             RaiseTraced(message);
     }
 

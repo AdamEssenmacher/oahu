@@ -566,16 +566,11 @@ public sealed class OahuTestLoopTests
             if (value != 0)
                 throw new ArgumentException("First.");
         }));
-        source.Subscribe(new Observer<int>(value =>
-        {
-            if (value != 0)
-                throw new FormatException("Second.");
-        }));
 
         var fault = Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
-        OnOtherThread(() => source.Set(2));
 
         Assert.IsType<ArgumentException>(fault.InnerException);
+        Assert.IsType<OahuFaultException>(OnOtherThread(() => source.Set(2)));
         test.Finish();
     }
 
