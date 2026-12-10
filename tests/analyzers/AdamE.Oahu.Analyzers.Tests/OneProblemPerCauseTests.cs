@@ -252,8 +252,9 @@ public sealed partial class OneProblemPerCauseTests
             None, ["OAHU013 Pick", "OAHU019 b"], null),
     ];
 
-    // One problem where each fix is made: on each record of a cycle, as the compiler reports a struct layout cycle on
-    // each struct; on each list of a record that is no bytes; and on each type of an assembly without annotations. A
+    // One problem where each fix is made: once for the records of a cycle, at the one whose full name comes first, as
+    // fixing a field on its way back is the fix, and a way back from each record would cost the square of the cycle's
+    // size; on each list of a record that is no bytes; and on each type of an assembly without annotations. A
     // compiled type's problem is each contract's that uses it, at its own use. A compiled record that declares the
     // compiler's Deconstruct shows no fields, and is read as a record with no parameter list, as the contract model's
     // page lists.
@@ -262,8 +263,7 @@ public sealed partial class OneProblemPerCauseTests
         new("a cycle that two contracts reach from different ends",
             "[OahuContract] public interface IOne { IOahuState<A> A { get; } }\n[OahuContract] public interface ITwo { IOahuState<C> C { get; } }",
             "public sealed record A(B B, C C);\npublic sealed record B(A A);\npublic sealed record C(A A);",
-            None, ["OAHU035 A", "OAHU035 B", "OAHU035 C"],
-            ["OAHU035 A", "OAHU035 A", "OAHU035 A", "OAHU035 C", "OAHU035 C", "OAHU035 C"]),
+            None, ["OAHU035 A"], ["OAHU035 A", "OAHU035 C"]),
         new("two lists of a record that is no bytes",
             "[OahuContract] public interface IScreen\n{\n    IOahuState<OahuList<Blank>> First { get; }\n    IOahuState<OahuList<Blank>> Second { get; }\n}",
             "public sealed record Blank;",
