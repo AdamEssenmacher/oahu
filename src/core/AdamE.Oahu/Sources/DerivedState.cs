@@ -525,7 +525,10 @@ internal sealed class DerivedState<T>
 
     // The inputs stay as the release left them: those it had finished with are cleared, the others are still watched,
     // and the next release, when the state is again left unused, goes on with them, starting with the one it was at.
-    // Clear the busy flag before calling the sink, which can reenter this state.
+    // Until then the state does not follow an input that was released, and an observer that subscribes meanwhile is
+    // given values that miss that input's changes. Nothing says so but a fault, so the loop faults, which ends the app.
+    // The fault is made here and not in advance: raising one allocates in any case, as the loop records and reports
+    // it. Clear the busy flag before calling the sink, which can reenter this state.
     void IOahuReleasing.Abandoned()
     {
         _switching = false;

@@ -94,6 +94,42 @@ public sealed class StateReleaseTests
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void DisposeSubscription(IDisposable subscription) => subscription.Dispose();
 
+    // A subscribe whose second input refuses rolls back the watch of the first, and an exception leaves that release
+    // halfway. The subscribe's caller is given that exception, not the refusal, and the loop faults with the trace of
+    // that subscribe. The state is no longer busy: a later subscribe is refused for the input's thread, not as busy.
+    [Fact]
+    public void A_subscribe_whose_rollback_an_exception_leaves_throws_it_to_the_caller_and_faults_the_loop()
+    {
+        using var foreign = new ForeignLoop();
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var thrower = new Releasing("thrower", log, inputs: 1) { Throws = true };
+        var derived = OahuState.Derive(new HandsBack(thrower), foreign.Source, static (first, second) => first + second);
+        var observer = new RecordingObserver<int>();
+
+        var thrown = Record.Exception(() => SubscribeTo(derived, observer));
+
+        Assert.Equal("Nothing expects this.", Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.Equal(["thrower releases input 0", "thrower is told its release was left"], log);
+        Assert.True(host.Loop.IsFaulted);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains(nameof(SubscribeTo), host.Sink.TraceWhenReported(fault));
+        Assert.Equal(
+            "An exception interrupted a derived state while it was releasing its input watches. Observers can miss " +
+            "changes to inputs the state has already stopped watching.",
+            fault.Message);
+        Assert.Single(foreign.Harness.Sink.Faults);
+
+        // The loop has faulted, so the subscribe only checks the threads of the built-in inputs, as a replay does.
+        Assert.Equal(
+            "Read a derived state on the thread that owns its bound inputs and subscriptions.",
+            Assert.IsType<InvalidOperationException>(Record.Exception(() => derived.Subscribe(observer))).Message);
+        Assert.Empty(observer.Values);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IDisposable SubscribeTo(IOahuState<int> state, IObserver<int> observer) => state.Subscribe(observer);
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
