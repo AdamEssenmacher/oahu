@@ -47,6 +47,8 @@ The Compose presentation library uses the same wrapper. With JDK 21 and Android 
 ./src/android/gradlew -p src/android/oahu-compose assembleRelease testDebugUnitTest
 ```
 
+The `Build the Android JNI smoke APK` job builds the managed Android binding and packages it with the Kotlin runtime and test fixture. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
+
 ## Pull requests
 
 A pull request must:
@@ -60,7 +62,7 @@ A pull request must:
 - Add any new package version to `Directory.Packages.props`. Project files reference packages without a version.
 - Keep the wire format's specification, test vectors and code in step. A change to the format changes [`docs/wire-format.md`](docs/wire-format.md), the vectors in [`tests/conformance/wire-format`](tests/conformance/wire-format/README.md) and the code together, in the same pull request.
 
-To add a library project, add it to `Oahu.slnx` and copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
+Add new library projects to `Oahu.slnx`, except for Android projects covered by the dedicated Android build. For every library project, copy `IsAotCompatible`, `GenerateDocumentationFile` and the `Microsoft.CodeAnalysis.PublicApiAnalyzers` reference from `src/core/AdamE.Oahu/AdamE.Oahu.csproj`. If the library ships as a package, also copy `IsPackable` and give it its own `PackageId` and `Description`; projects are not packed unless they set `IsPackable`. Then create `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to the project file, each starting with the line `#nullable enable`, as in `src/core/AdamE.Oahu`. If one file is missing, the build fails with RS0048.
 
 ## License
 

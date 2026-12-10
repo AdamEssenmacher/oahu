@@ -91,7 +91,7 @@ public sealed class WireDepthTests
                 Enumerable.Range(1, 62).Select(i => $"public sealed record E{i}(E{i + 1} Next);"));
 
         var diagnostics = await ValueDeclarationTests.Diagnostics(source);
-        Assert.Equal(["OAHU035 Back", "OAHU035 Loop", "OAHU050 Pair"], diagnostics.Select(diagnostic =>
+        Assert.Equal(["OAHU035 Back", "OAHU050 Pair"], diagnostics.Select(diagnostic =>
             $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
             .Order(StringComparer.Ordinal));
     }

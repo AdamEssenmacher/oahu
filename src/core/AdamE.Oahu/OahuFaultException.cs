@@ -60,8 +60,8 @@ public sealed class OahuFaultException : InvalidOperationException
     {
     }
 
-    internal OahuFaultException(string message, StackTrace? where)
-        : base(message)
+    internal OahuFaultException(string message, StackTrace? where, Exception? cause = null)
+        : base(message, cause)
     {
         _where = where;
     }
