@@ -636,6 +636,22 @@ public sealed class ExporterTests
     }
 
     [Fact]
+    public void A_native_fault_reaches_the_loop_on_its_reporting_thread()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var worker = new Thread(() => screen.Exporter.ReportFault("Stream 4 received a null buffer."));
+        worker.Start();
+        worker.Join();
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal("Stream 4 received a null buffer.", fault.Message);
+        Assert.Equal(worker.ManagedThreadId, host.Sink.ThreadOf(fault));
+        Assert.NotNull(host.Sink.TraceWhenReported(fault));
+        Assert.Same(fault, host.Loop.GetFirstFault()?.InnerException);
+    }
+
+    [Fact]
     public void A_call_on_another_thread_is_a_fault_and_does_nothing()
     {
         using var host = new LoopHarness();

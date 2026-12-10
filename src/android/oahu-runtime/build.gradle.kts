@@ -54,3 +54,16 @@ val checkAndroidBufferCalls by tasks.registering {
 }
 
 tasks.check { dependsOn(checkAndroidBufferCalls) }
+
+// .NET reads these signatures to generate JNI bindings. Devices receive the complete runtime jar.
+tasks.register<Jar>("jniAbiJar") {
+    archiveClassifier.set("abi")
+    from(sourceSets.main.get().output)
+    include("com/adamessenmacher/oahu/abi/*.class")
+}
+
+tasks.register<Jar>("jniSmokeJar") {
+    archiveClassifier.set("smoke")
+    from(sourceSets.test.get().output)
+    include("com/adamessenmacher/oahu/smoke/**")
+}
