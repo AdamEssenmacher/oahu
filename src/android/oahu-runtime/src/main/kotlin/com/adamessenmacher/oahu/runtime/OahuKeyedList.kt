@@ -63,6 +63,12 @@ private fun <T : Any> applyBatch(
     val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
+        if (inserted.size == 1) {
+            // An indexed insert shifts the retained suffix in bulk.
+            val insert = inserted.removeAt(0)
+            add(insert.index, insert.item)
+            return
+        }
         var retained = lastIndex
         for (insert in inserted) add(insert.item)
         var destination = lastIndex
