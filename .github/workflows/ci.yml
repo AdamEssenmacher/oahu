@@ -27,6 +27,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # Cache the Gradle distribution and dependencies to reduce repeat downloads from Maven Central.
+      # Runs on main write the cache; pull requests only read it. The open-source provider, not the default
+      # proprietary one: the plain GitHub Actions cache is all this needs.
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+
       - name: Build and run the wire conformance tests on the JVM
         working-directory: src/android
         run: JAVA_HOME="$JAVA_HOME_17_X64" ./gradlew --no-daemon :oahu-runtime:build
@@ -96,6 +103,12 @@ jobs:
         env:
           DOTNET_TieredCompilation: 0
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Release --no-build
+
+      - name: Test generated reader stack use with tiered compilation off
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          DOTNET_TieredCompilation: 0
+        run: dotnet test tests/analyzers/AdamE.Oahu.Generated.Tests -c Release --no-build -- --filter-class AdamE.Oahu.Generated.Tests.LayeredExporterTests
 
       # A Release build compiles the core's assertions away. The core tests run under a Debug build too, so that an
       # assertion that fails is seen. Each step runs whenever the build it needs succeeded, also after a failed step
