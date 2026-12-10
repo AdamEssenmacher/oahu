@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using Android.Runtime;
 using AdamE.Oahu.Hosting;
 using Java.Interop;
 using Java.Nio;
@@ -11,14 +14,32 @@ namespace AdamE.Oahu.Android;
 /// catch here is the bridge's own, such as a JNI call that threw: <see cref="Fail"/> reports it through the same loop
 /// and then ends the process, because the ABI lets nothing escape to the JVM.
 /// </remarks>
-internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Object, Abi.IOahuPort
+internal sealed class AndroidExporterPort : Java.Lang.Object, Abi.IOahuPort
 {
+    private const string DisposedMessage =
+        "The Android port was called after its host disposed it. The host owns the port until the native screen closes.";
+
+    // Null only in a peer the runtime made for a Java call after Dispose.
+    private readonly OahuExporter? _exporter;
+
+    public AndroidExporterPort(OahuExporter exporter) => _exporter = exporter;
+
+    // Kotlin holds the port weakly, so the Java object can outlive Dispose and still be called. Without this
+    // constructor the runtime cannot make a peer for that call and throws into the JVM, which the ABI forbids.
+    private AndroidExporterPort(IntPtr handle, JniHandleOwnership transfer)
+        : base(handle, transfer)
+    {
+    }
+
+    // The disposed exporter's loop is out of reach, so the call ends the app here, with no fault sink.
+    private OahuExporter Exporter => _exporter ?? EndAfterDispose(null);
+
     public void Connect(Abi.IOahuSink sink)
     {
         try
         {
             // A null sink stays null, so the exporter reports it with its own diagnostic.
-            exporter.Connect(sink is null ? null! : new NativeSink(sink));
+            Exporter.Connect(sink is null ? null! : new NativeSink(sink));
         }
         catch (Exception failure)
         {
@@ -30,7 +51,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
     {
         try
         {
-            exporter.Subscribe(stream);
+            Exporter.Subscribe(stream);
         }
         catch (Exception failure)
         {
@@ -42,7 +63,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
     {
         try
         {
-            exporter.Unsubscribe(stream);
+            Exporter.Unsubscribe(stream);
         }
         catch (Exception failure)
         {
@@ -56,7 +77,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
         {
             if (argument is null)
             {
-                exporter.ReportFault(
+                Exporter.ReportFault(
                     $"Member {member.ToString(CultureInfo.InvariantCulture)} was run with a null argument buffer.");
                 return;
             }
@@ -65,14 +86,14 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
             var length = argument.Limit() - offset;
             if (length == 0)
             {
-                exporter.Run(member, []);
+                Exporter.Run(member, []);
                 return;
             }
 
             var address = JniEnvironment.IO.GetDirectBufferAddress(argument.PeerReference);
             if (address != IntPtr.Zero)
             {
-                exporter.Run(member, new ReadOnlySpan<byte>((byte*)address + offset, length));
+                Exporter.Run(member, new ReadOnlySpan<byte>((byte*)address + offset, length));
                 GC.KeepAlive(argument);
                 return;
             }
@@ -81,7 +102,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
             using var view = argument.Duplicate() ?? throw new InvalidOperationException("Could not duplicate the member buffer.");
             var bytes = new byte[length];
             view.Get(bytes);
-            exporter.Run(member, bytes);
+            Exporter.Run(member, bytes);
         }
         catch (Exception failure)
         {
@@ -93,7 +114,9 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
     {
         try
         {
-            exporter.ReportFault(message);
+            if (_exporter is null)
+                EndAfterDispose(message);
+            _exporter.ReportFault(message);
         }
         catch (Exception failure)
         {
@@ -106,7 +129,7 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
         try
         {
             if (disposing)
-                exporter.Dispose();
+                _exporter?.Dispose();
         }
         finally
         {
@@ -121,12 +144,20 @@ internal sealed class AndroidExporterPort(OahuExporter exporter) : Java.Lang.Obj
         try
         {
             var type = failure.GetType();
-            exporter.ReportFault("The Android port failed with " + (type.FullName ?? type.Name) + ".", failure);
+            _exporter?.ReportFault("The Android port failed with " + (type.FullName ?? type.Name) + ".", failure);
         }
         finally
         {
             OahuLoop.EndProcess(failure);
         }
+    }
+
+    // Kotlin's own diagnostic is Oahu text with no application values, so it is kept.
+    [DoesNotReturn]
+    private static OahuExporter EndAfterDispose(string? nativeFault)
+    {
+        Environment.FailFast(nativeFault is null ? DisposedMessage : DisposedMessage + " It reported: " + nativeFault);
+        throw new UnreachableException();
     }
 
     private sealed class NativeSink(Abi.IOahuSink target) : IOahuSink

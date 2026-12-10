@@ -2,7 +2,9 @@ using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Wire;
 using Android.App;
 using Android.OS;
+using Android.Runtime;
 using Android.Util;
+using Java.Interop;
 
 namespace AdamE.Oahu.Android.Smoke;
 
@@ -19,6 +21,7 @@ public sealed class ProbeActivity : Activity
             VerifyReadOnlyMessages();
             VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
             VerifyNullFault(NullPortProbe.RunNull, "null argument buffer");
+            VerifyDisposedPortActivates();
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)
@@ -62,6 +65,27 @@ public sealed class ProbeActivity : Activity
         var fault = host.Faults.Single();
         if (fault is not OahuFaultException || !fault.Message.Contains(expected, StringComparison.Ordinal))
             throw new InvalidOperationException($"The port did not report a {expected} through the loop.", fault);
+    }
+
+    // Kotlin holds the port weakly, so its Java object can be called after Dispose. The runtime must then make a peer
+    // that ends the app with Oahu's message, not throw into the JVM because it cannot make one.
+    private static void VerifyDisposedPortActivates()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var port = new AndroidExporterPort(new ProbeExporter());
+        var java = port.PeerReference.NewGlobalRef();
+        try
+        {
+            port.Dispose();
+            using var peer = Java.Lang.Object.GetObject<AndroidExporterPort>(java.Handle, JniHandleOwnership.DoNotTransfer);
+            if (peer is null || ReferenceEquals(peer, port) || host.Faults.Count != 0)
+                throw new InvalidOperationException("A disposed port's Java object has no managed peer for its calls.");
+        }
+        finally
+        {
+            JniObjectReference.Dispose(ref java);
+        }
     }
 
     private static void VerifyRejectedBatch()
