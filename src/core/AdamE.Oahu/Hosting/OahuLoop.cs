@@ -29,8 +29,8 @@ namespace AdamE.Oahu.Hosting;
 /// does the same. The entries queued at the start of a round run in that round. A loop still taking work after 100
 /// rounds faults if another entry is pending. A turn can deliver at most 1,000,000 values to observers across all
 /// sources and rounds. On the next attempted delivery, the loop skips that observer and drops the remaining work.
-/// It reports a delivery-limit fault unless it has already been disposed or stopped because the dispatcher refused
-/// work. This limit also applies to a burst queued before the turn starts.
+/// It reports a delivery-limit fault if it still takes work. An earlier fault stops subsequent observer deliveries
+/// before they count toward the limit. This limit also applies to a burst queued before the turn starts.
 /// </para>
 /// <para>
 /// During a turn, <see cref="KeyedListSource{T}"/> instances on this loop share an allowance of 1,000,000 new

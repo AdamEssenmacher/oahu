@@ -96,7 +96,7 @@ A set of a value equal to the current one changes nothing, queues nothing and bi
 An observer can use the source during its callback:
 
 - **A set** changes the value at once. The observers after it in the delivery running still receive the value that delivery started with. Every observer receives the new value later in the same turn, after the entries already queued, if it differs from the last one that observer received. So each observer sees the values in the same order. A set and its reversal during the callback deliver nothing more.
-- **A subscribe** gives the new observer the current value during the call if the turn has a delivery left. The new observer receives nothing else from the delivery already in progress.
+- **A subscribe** follows the [subscription replay rule](#sources-and-their-loop). It replays the current value during the call unless a fault or delivery limit in the running turn prevents the callback. The new observer receives nothing else from the delivery already in progress.
 - **Disposing** a subscription, its own or another observer's, stops delivery to it at once, also later in the delivery running. If disposal occurs while the state compares the value for that observer, the callback is skipped. Disposing it again does nothing.
 
 A value whose own `Equals` throws is handled by where it throws. As a set compares the value with `Current`, the exception goes to the code that set it, as any exception would, and nothing changes, is queued or is bound. As a delivery compares the value with the last one an observer received, it is a fault, as an exception that observer threw would be: that observer receives no value and the turn stops.

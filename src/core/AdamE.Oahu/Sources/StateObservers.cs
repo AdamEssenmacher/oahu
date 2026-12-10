@@ -30,9 +30,9 @@ internal sealed class StateObservers<T>(
     public int Live { get; private set; }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> to it, if the turn running has a
-    /// delivery left. What the observer throws is a fault, and is not thrown. If the replay throws all the same,
-    /// nothing stays subscribed.
+    /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> unless a fault or delivery limit
+    /// in the running turn prevents the callback. What the observer throws is a fault, and is not thrown. If the
+    /// replay throws all the same, nothing stays subscribed.
     /// </summary>
     public IDisposable Add(OahuLoop loop, IObserver<T> observer, T value)
     {

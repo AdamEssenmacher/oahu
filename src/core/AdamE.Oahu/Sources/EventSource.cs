@@ -156,6 +156,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         _held = new Queue<T>();
     }
 
+    /// <summary>The number of live subscriptions. The loop's thread only. For tests.</summary>
+    internal int ObserverCount => _live;
+
     /// <summary>The number of occurrences not yet delivered. The loop's thread only. For tests.</summary>
     internal int PendingCount => _pending.Count;
 

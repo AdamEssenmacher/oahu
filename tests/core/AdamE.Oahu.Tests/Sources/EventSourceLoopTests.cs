@@ -152,7 +152,9 @@ public sealed class EventSourceLoopTests
         Assert.Equal(3, host.Sink.Faults.Count);
         Assert.Empty(observer.Values);
         Assert.Empty(stranger.Values);
+        Assert.Equal(1, source.ObserverCount);
         subscription.Dispose();
+        Assert.Equal(0, source.ObserverCount);
     }
 
     [Theory]
