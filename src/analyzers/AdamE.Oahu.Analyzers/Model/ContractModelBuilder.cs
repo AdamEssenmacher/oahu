@@ -1137,10 +1137,13 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
-    // The errors that say a type cannot be read: one in an assembly the compilation does not reference, or not found where
-    // it is said to be, as behind a forwarder, or one C# cannot use. Any other error of the call is one a rule reads.
+    // The errors that say a type the call reads but does not name cannot be read: one in an assembly the compilation
+    // does not reference, one a project that does not compile cannot find, one missing from the version referenced or
+    // from a module of it, or one C# cannot use. A type the call names is the record, which the contract's source names,
+    // or a field's, which a rule reads: the compiler's errors for those, as CS0234 and CS1068 to CS1070, are theirs.
+    // Any other error of the call is one a rule or the compiler reports where the contract's project writes it.
     private static readonly HashSet<string> Unreadable =
-        new(["CS0012", "CS0234", "CS0246", "CS0570", "CS0648", "CS1068", "CS1069", "CS1070", "CS7069", "CS7079"], StringComparer.Ordinal);
+        new(["CS0012", "CS0246", "CS0570", "CS0648", "CS7069", "CS7079"], StringComparer.Ordinal);
 
     // The exporter builds each referenced record it decodes with a call to its constructor, and the compiler reads, to
     // bind it, what any constructor the call could take needs: a parameter's type, or an interface of an argument's

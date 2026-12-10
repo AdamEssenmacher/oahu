@@ -151,13 +151,11 @@ internal sealed partial class ContractModelBuilder
     };
 
     // The type a call's error names, so that a type a field and a call both need is one cause: the compiler names it as C#
-    // displays it, and it is one that a constructor of the record takes, or an interface of one of their types. With
-    // none of those named, as for a type a forwarder sends elsewhere, the error is its own cause.
+    // displays it, and it is one that a constructor of the record takes. Any other, as an interface of an argument's
+    // type, no rule reads of a referenced record, and two calls that need it give the same words: those are the cause.
     private static (string?, string?, string?)? CallCause(ISymbol record, string said) =>
         record is INamedTypeSymbol named && named.InstanceConstructors.SelectMany(constructor => constructor.Parameters)
-            .SelectMany(parameter => UnfoundIn(parameter.Type).Concat(
-                (parameter.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                    ? nullable.TypeArguments[0] : parameter.Type).AllInterfaces.Where(each => each.TypeKind == TypeKind.Error)))
+            .SelectMany(parameter => UnfoundIn(parameter.Type))
             .FirstOrDefault(type => said.Contains($"'{type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString()}'"))
             is { } type ? Definition(type) : null;
 

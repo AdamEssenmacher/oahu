@@ -253,8 +253,8 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A type the version referenced forwards to an assembly the compilation does not reference: through an argument's
-    // interface the call gives CS0012, which names the assembly forwarded to; through a field, the call gives CS1068, or
-    // CS1069 in a namespace, and the field's rule reads the same type, which is one cause, at its use.
+    // interface the call gives CS0012, which names the assembly forwarded to. Through a field, the call gives CS1068, or
+    // CS1069 in a namespace, for a type it names, which the field's rule reads: that is the one cause, at its use.
     [Theory]
     [InlineData(true, "")]
     [InlineData(false, "")]
