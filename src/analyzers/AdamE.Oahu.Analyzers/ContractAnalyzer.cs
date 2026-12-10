@@ -167,6 +167,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor MinimumWireDepthRule = new(
         ContractRules.MinimumWireDepth, "A contract member has a value within the wire depth limit", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ConvertedFieldRule = new(
+        ContractRules.ConvertedField, "A generated field writer applies a user-defined conversion", "{0}", "Contracts", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -223,6 +226,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         UnseenCaseRule,
         MinimumWireDepthRule,
         UnseenContractRule,
+        ConvertedFieldRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -323,7 +327,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
@@ -377,29 +381,35 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         List<ModelProblem> fieldErrors = [];
         var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
-        if (ExporterSignature.Recorded(exporter, ExporterSignature.Signature) is { Length: > 0 } signature &&
-            signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
+        if (ExporterSignature.Recorded(exporter, ExporterSignature.Signature) is { Length: > 0 } signature)
         {
-            var inputs = GeneratorInputs.Read(exporter);
-            var aliasedMembers = new Dictionary<string, string?>(System.StringComparer.Ordinal);
-            foreach (var (problem, definition) in exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken))
+            var sameSignature = signature == model.Signature;
+            if ((sameSignature ? model : ContractSignature.Parse(signature).Model) is { } original)
             {
-                if (problem.Symbol is INamedTypeSymbol)
+                var inputs = GeneratorInputs.Read(exporter);
+                var aliasedMembers = new Dictionary<string, string?>(System.StringComparer.Ordinal);
+                foreach (var (problem, definition) in exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, sameSignature, cancellationToken))
                 {
-                    rowErrors[problem.Symbol] = problem;
-                    continue;
-                }
+                    if (problem.Symbol is INamedTypeSymbol)
+                    {
+                        rowErrors[problem.Symbol] = problem;
+                        continue;
+                    }
 
-                fieldErrors.Add(problem);
-                if (SymbolEqualityComparer.Default.Equals(problem.Symbol.ContainingType, contract))
-                {
-                    var member = problem.Symbol is IParameterSymbol parameter ? parameter.ContainingSymbol : problem.Symbol;
-                    aliasedMembers.Add(member.Name, definition);
+                    fieldErrors.Add(problem);
+                    if (SymbolEqualityComparer.Default.Equals(problem.Symbol.ContainingType, contract))
+                    {
+                        var member = problem.Symbol is IParameterSymbol parameter ? parameter.ContainingSymbol : problem.Symbol;
+                        aliasedMembers.Add(member.Name, definition);
+                    }
+                    yield return problem;
                 }
-                yield return problem;
+                if (!sameSignature)
+                {
+                    foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, exporterSignature.InputFiles(inputs), aliasedMembers, cancellationToken))
+                        yield return problem;
+                }
             }
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, exporterSignature.InputFiles(inputs), aliasedMembers, cancellationToken))
-                yield return problem;
         }
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;

@@ -4,7 +4,7 @@
 
 The **contract model** is a contract as the generators see it: its native name, its streams and its members in their numbering, and the records, unions and enums it reaches. The analyzer and the C# generator read it from the contract's C# symbols, in the compilation that declares the contract. The records, unions and enums a contract uses may be declared beside it or in an assembly it refers to, and read the same from either. A contract itself is not read from a compiled assembly. Its **canonical signature** is that model as text, and the **contract hash** is a hash of the signature. Both halves of an app carry the hash, and the core compares them when a screen connects, as the [architecture](architecture.md#the-wire-format-and-the-fixed-interface) says.
 
-The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far. One rule is not the walk's: `OAHU043` compares the contracts of an assembly with each other, so what reads them all asks for it, as [Native names](#native-names) says, and a contract that breaks it still has its own model: what generates code from the models of an assembly asks for it first. Two other rules, `OAHU047` and `OAHU049`, compare the exporter the generator wrote with the project as built, so a contract that breaks either has its model and its exporter, and turning the rule off leaves an exporter written without what the generator did not see.
+The model also checks the rules of the [contracts page](contracts.md) as it reads a contract. Each rule the contract breaks is a problem, with the rule's ID, and then there is no model: the generators do not run on such a contract. One walk reads a contract and checks it, so a contract that has a model breaks none of these rules. [Rules](#rules) lists the rules it checks so far. One rule is not the walk's: `OAHU043` compares the contracts of an assembly with each other, so what reads them all asks for it, as [Native names](#native-names) says, and a contract that breaks it still has its own model: what generates code from the models of an assembly asks for it first. Three diagnostics compare the generated exporter with the built contract. `OAHU047` and `OAHU049` report errors for contract details the exporter missed. `OAHU052` warns when an unseen global alias makes the exporter write a field through a user-defined conversion between types with matching wire definitions. In each case the contract still has its model and its exporter.
 
 ## Native names
 
@@ -164,7 +164,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU032` | An enum has at least one member, no `[Flags]`, and no two members with one number or with equal names. |
 | `OAHU033` | No two fields of a record have equal names, compared ignoring letter case and underscores. |
 | `OAHU034` | A union that holds itself through records and unions that cannot be built has a case that can be built. |
-| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. |
+| `OAHU035` | No record holds itself through record fields alone, with no list, nullable value or union on the way. Records that hold each other so are one problem, reported at the one whose full name comes first, with its shortest way back. |
 | `OAHU036` | A list's item is not a record that is no bytes. |
 | `OAHU037` | A row, which is a record or union that implements `IOahuKeyed`, takes its key as a positional `string Key`, which is what `IOahuKeyed` returns, that accepts and returns only non-null strings, with no `[AllowNull]` on the parameter or its property and no `[MaybeNull]` on the property, and has no field named `Id`, compared ignoring letter case and underscores. A keyed list's row is a row. |
 | `OAHU038` | No reference type among a contract's streams and its methods' parameters, or among the fields of a record, union or case it uses, is oblivious, with no nullable annotation. |
@@ -181,6 +181,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU049` | A nested record whose base binds to the union only after generation must be included in the exporter. |
 | `OAHU050` | A stream value, keyed-list row or method argument has at least one representation within the wire depth limit of 64. |
 | `OAHU051` | The exporter generator discovers the contract interface and its attribute during a build. |
+| `OAHU052` | An unseen global alias makes a generated field writer call a user-defined conversion between types with matching wire definitions. This warning also applies when the conversion copies every field. |
 
 ### Rules that only source shows
 
