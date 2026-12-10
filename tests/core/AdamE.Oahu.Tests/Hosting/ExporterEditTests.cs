@@ -454,7 +454,8 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
         Assert.Equal(2, screen.ViewModel.Custom.Edits);
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
     }
 
     [Fact]
@@ -1238,6 +1239,31 @@ public sealed class ExporterEditTests
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Equal(OtherObject("5"), fault.Message);
         Assert.Equal(1, screen.ViewModel.FreshEdits);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void Edits_of_distinct_objects_fault_when_the_stream_is_subscribed_before_settlement()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream != Title)
+                return;
+
+            // Fresh returns a new editable at each read. Both edits run before the subscription exists.
+            screen.Exporter.Run(EditFresh, IntBytes(5));
+            screen.Exporter.Run(EditFresh, IntBytes(6));
+            screen.Exporter.Subscribe(Fresh);
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.Equal(2, screen.ViewModel.FreshEdits);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("Edits of stream 5 used different objects during one delivery", fault.Message);
+        Assert.Contains("a property that makes a new editable at each read", fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
 
