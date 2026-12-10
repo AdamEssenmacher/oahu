@@ -58,9 +58,13 @@ private inline fun List<ListOp.Insert<*>>.forEachInsertGroup(visit: (start: Int,
     visit(start, size)
 }
 
-// Bound the total shifts by twice the affected suffix, regardless of group count.
+// Bulk array shifts are cheaper per row than filling a gap with indexed reads and writes.
+// This weight bounds the extra bulk work while allowing sparse runs to avoid that copy.
+private const val BULK_ROWS_PER_GAP_ROW = 16L
+
 private fun List<ListOp.Insert<*>>.canShiftInGroups(rowCount: Int): Boolean {
-    var remaining = rowCount - first().index
+    val gapRows = last().index - first().index - lastIndex
+    var remaining = rowCount - first().index + BULK_ROWS_PER_GAP_ROW * gapRows
     forEachInsertGroup { start, _ ->
         if (start > 0) {
             val shifted = rowCount - (this[start].index - start)
