@@ -115,6 +115,8 @@ One sink receives all streams for the screen. The connection installs each handl
 
 Closing the connection detaches all handlers before unsubscribing the streams. A sink failure stops delivery before the connection reports it to the port on the calling thread. The host must end the process there. A test port can return to inspect the fault. If the fatal reporter itself throws, the runtime halts the process to keep the exception inside the native boundary.
 
+The [state adapter](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuState.kt) creates a read-only `StateFlow` from the synchronous replay. A replayed null is a current value. If no current value arrives, the connection closes and refuses the screen. An editable sends each proposal as a member call and exposes only what the exporter publishes. An event handler receives each occurrence separately, including consecutive equal values.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.
