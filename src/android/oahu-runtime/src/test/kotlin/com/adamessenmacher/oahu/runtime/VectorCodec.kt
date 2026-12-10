@@ -14,17 +14,23 @@ import java.time.Instant
 internal class VectorCodec(types: JsonArray) {
     private val declarations = types.map { it.asJsonObject }.associateBy { it["name"].asString }
 
-    fun read(reader: OahuReader, type: String): JsonElement {
+    fun read(reader: OahuReader, type: String): JsonElement =
+        DeepRecursiveFunction<String, JsonElement> { readValue(reader, it) }(type)
+
+    private suspend fun DeepRecursiveScope<String, JsonElement>.readValue(
+        reader: OahuReader,
+        type: String,
+    ): JsonElement {
         if (type.endsWith('?')) {
-            return reader.readNullable { read(it, type.dropLast(1)) } ?: JsonNull.INSTANCE
+            return reader.readNullable { callRecursive(type.dropLast(1)) } ?: JsonNull.INSTANCE
         }
         if (type.startsWith("list<")) {
             val itemType = type.removeSurrounding("list<", ">")
-            return JsonArray().apply { reader.readList { read(it, itemType) }.forEach { add(it) } }
+            return JsonArray().apply { reader.readList { callRecursive(itemType) }.forEach { add(it) } }
         }
         if (type.startsWith("batch<")) {
             val rowType = type.removeSurrounding("batch<", ">")
-            val operations = reader.readBatch { read(it, rowType) }
+            val operations = reader.readBatch { callRecursive(rowType) }
             return JsonArray().apply { operations.forEach { add(operationJson(it)) } }
         }
 
@@ -51,11 +57,14 @@ internal class VectorCodec(types: JsonArray) {
         }
     }
 
-    private fun readDeclared(reader: OahuReader, declaration: JsonObject): JsonElement {
-        fun fields(items: JsonArray) = JsonObject().apply {
+    private suspend fun DeepRecursiveScope<String, JsonElement>.readDeclared(
+        reader: OahuReader,
+        declaration: JsonObject,
+    ): JsonElement {
+        suspend fun DeepRecursiveScope<String, JsonElement>.fields(items: JsonArray) = JsonObject().apply {
             for (item in items) {
                 val field = item.asJsonObject
-                add(field["name"].asString, read(reader, field["type"].asString))
+                add(field["name"].asString, callRecursive(field["type"].asString))
             }
         }
 
