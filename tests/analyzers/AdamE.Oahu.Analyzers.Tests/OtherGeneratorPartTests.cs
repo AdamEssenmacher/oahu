@@ -386,6 +386,94 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Y)", inSource.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_nested_type_first_reached_through_an_added_field_is_reported_only_at_the_partial_record(bool suppress)
+    {
+        const string nested = "namespace App; public static class Models { public sealed record Detail(int X); }";
+        const string field = "namespace App; public sealed partial record Shape(Models.Detail Item);";
+        var shape = (suppress ? "#pragma warning disable OAHU047\n" : "") + Declared;
+        var generated = await Run([Contract(), shape], new Writes(field, initialization: nested));
+        var inSource = await Run([Contract(), shape, nested], new Writes(field));
+
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Equal(inSource.Exporter, generated.Exporter);
+        Assert.DoesNotContain("value.Item", generated.Exporter, StringComparison.Ordinal);
+        if (suppress)
+        {
+            Assert.Empty(generated.Analyzer);
+        }
+        else
+        {
+            var error = Assert.Single(generated.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Contains("its field Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Equal("Shape", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        }
+    }
+
+    [Fact]
+    public async Task A_missing_codec_reached_through_both_an_added_and_a_rebound_field_is_reported_at_the_rebound_use()
+    {
+        var contract = Contract("IOahuState<Shape> First { get; } IOahuState<Outer.Existing> Second { get; }");
+        const string source = """
+            using Detail = App.Legacy;
+            namespace App;
+            public sealed record Legacy(int X);
+            public partial class Outer { public sealed record Existing(Detail Item); }
+            """;
+        const string added = """
+            namespace App;
+            public sealed partial record Shape(Outer.Detail Item);
+            public partial class Outer
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator Legacy(Detail value) => new(value.X);
+                }
+            }
+            """;
+        var run = await Run([contract, "#pragma warning disable OAHU047\n" + Declared, source], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Existing.Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
+    public async Task A_missing_reader_used_directly_by_a_method_is_reported_at_its_parameter()
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Detail = App.Legacy;
+            namespace App;
+            public sealed record Legacy(int X);
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { IOahuState<Shape> First { get; } void Apply(Detail item); }
+            }
+            // The old exporter still compiles: its method group binds to the extension taking the old value.
+            public static class Extensions { public static void Apply(this Outer.IScreen screen, Legacy item) { } }
+            """;
+        const string added = """
+            namespace App;
+            public sealed partial record Shape(Outer.Detail Item);
+            public partial class Outer { public sealed record Detail(int X, int Y); }
+            """;
+        var run = await Run([contract, "#pragma warning disable OAHU047\n" + Declared], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     [Fact]
     public async Task A_reader_only_exporter_is_compared_when_a_generated_nested_type_changes_its_contract()
     {
@@ -1582,10 +1670,13 @@ public sealed class OtherGeneratorPartTests
     // Another package's generator, which writes one file: in its ordinary output, which no other generator sees, or
     // at its initialization, which every generator sees. A generated file has nullable reference types off unless it
     // turns them on, as this one does.
-    private sealed class Writes(string written, Output output = Output.Ordinary) : IIncrementalGenerator
+    private sealed class Writes(string written, Output output = Output.Ordinary, string? initialization = null) : IIncrementalGenerator
     {
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
+            if (initialization is not null)
+                context.RegisterPostInitializationOutput(each => each.AddSource("Initial.g.cs", "#nullable enable\n" + initialization));
+
             var source = "#nullable enable\n" + written;
             switch (output)
             {
