@@ -516,6 +516,51 @@ public sealed class ScreenOwnershipTests
     }
 
     [Fact]
+    public void A_nested_creation_that_ends_the_loop_closes_in_a_later_pass()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var outer = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("outer native"));
+        var inner = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("inner native"));
+
+        Assert.Throws<InvalidOperationException>(() => outer.CreateContainer(_ =>
+        {
+            Assert.Throws<InvalidOperationException>(() => inner.CreateContainer(_ =>
+            {
+                host.Loop.Dispose();
+                return new Cleanup(() => log.Add("release"));
+            }, controller => controller.Dispose()));
+            return new object();
+        }, _ => log.Add("outer release")));
+
+        Assert.Equal(["outer release", "outer native"], log);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["outer release", "outer native", "release", "inner native"], log);
+        inner.Dispose();
+        Assert.Equal(4, log.Count);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_close_and_a_loop_end_during_creation_report_the_close()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("native"));
+
+        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ =>
+        {
+            screen.Dispose();
+            host.Loop.Dispose();
+            return new Cleanup(() => log.Add("release"));
+        }, controller => controller.Dispose()));
+
+        Assert.Equal(["release", "native"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void A_container_cannot_be_created_after_the_loop_ends_and_the_screen_stays_with_the_host()
     {
         using var host = new LoopHarness();

@@ -43,9 +43,9 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// A deferred close follows the same shutdown rules as <see cref="Dispose"/>.
     /// </remarks>
     /// <exception cref="ArgumentNullException">Either callback is null.</exception>
-    /// <exception cref="ObjectDisposedException">The screen is closing or closed.</exception>
+    /// <exception cref="ObjectDisposedException">The screen is closing or closed, even if the loop has also ended.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The loop has ended, creation has already started, or the adapter returned null.
+    /// The loop has ended and the screen is not closing, creation has already started, or the adapter returned null.
     /// </exception>
     /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
     public TController CreateContainer<TController>(Func<TScreen, TController> createController,
