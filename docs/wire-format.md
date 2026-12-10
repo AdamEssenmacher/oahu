@@ -489,6 +489,8 @@ union Shape = Circle(Point Center, double Radius) | Group(OahuList<Shape> Shapes
 
 The limit exists for two reasons. Without it, a reader of a deeply nested value runs out of stack. On most platforms that ends the app with no error to catch, and the depth at which it happens differs with each platform's stack size. With the limit, every platform fails on the same values, with a message. The limit also bounds what a reader allocates, as [Lists](#lists) describes.
 
+A recursive Kotlin codec can use a `DeepRecursiveFunction` and read child values with `callRecursive` inside the reader’s list, nullable, batch and record callbacks. Kotlin then keeps pending reads on the heap and finishes decoding on the thread that owns the message buffer. Each callback must consume its entire value and return to the reader. A non-local return from a list item or batch row skips the check that the item or row consumed at least one byte and can leave the rest of the sequence unread.
+
 For lists of C# record structs, the generated reader uses `ReadListInto` to read each item directly into the array. For nullable record structs, `ReadNullableListInto` reads each presence byte and reuses one heap slot for present values, then copies each completed value into the array.
 
 The generated C# reader can keep constructor arguments on the heap while it reads nested fields. This bounds the stack used by earlier inline fields as the reader descends. The reader still reads each field in wire order and calls the primary constructor with those values.

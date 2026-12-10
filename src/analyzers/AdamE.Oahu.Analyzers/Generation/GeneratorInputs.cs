@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.Immutable;
 using System.Linq;
-using System.Threading;
+using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -10,22 +9,28 @@ namespace AdamE.Oahu.Analyzers.Generation;
 
 internal static class GeneratorInputs
 {
+    internal const string Constant = "OahuInputFiles";
+
     internal static bool IsProjectSource(SyntaxTree tree, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
         bool.TryParse(source, out var marked) && marked;
 
-    // Marked files are available to the generator even after an edit. Remember the remaining inputs,
-    // including post-initialization output, without embedding checkout paths in the generated assembly.
-    internal static ImmutableArray<string> UnmarkedChecksums(Compilation compilation, AnalyzerConfigOptionsProvider options,
-        CancellationToken cancellationToken) =>
-        [.. compilation.SyntaxTrees.Where(tree => !IsProjectSource(tree, options)).Select(tree => Checksum(tree, cancellationToken))
-            .Distinct(StringComparer.Ordinal).OrderBy(checksum => checksum, StringComparer.Ordinal)];
+    // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
+    internal static string FileId(Compilation compilation, SyntaxTree tree)
+    {
+        var path = compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
+        return ContractSignature.HashText(ContractSignature.Hash(path));
+    }
 
-    internal static Compilation Current(Compilation compilation, AnalyzerConfigOptionsProvider options, HashSet<string> entries,
-        CancellationToken cancellationToken) =>
-        compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree =>
-            !IsProjectSource(tree, options) && !entries.Contains(Checksum(tree, cancellationToken))));
+    internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
+        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
 
-    private static string Checksum(SyntaxTree tree, CancellationToken cancellationToken) =>
-        Convert.ToBase64String(tree.GetText(cancellationToken).GetChecksum().ToArray());
+    internal static HashSet<string> Read(INamedTypeSymbol exporter)
+    {
+        var files = exporter.GetMembers(Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        return new HashSet<string>((files ?? "").Split(' '), StringComparer.Ordinal);
+    }
+
+    internal static Compilation Current(Compilation compilation, AnalyzerConfigOptionsProvider options, HashSet<string> inputs) =>
+        compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
 }

@@ -687,6 +687,49 @@ public sealed class ExporterEditTests
         Assert.All(host.Sink.Faults, fault => Assert.Equal("A fault.", fault.Message));
     }
 
+    // Disposing an owned exporter only requests the deferred close, so the exporter's teardown has not begun when the
+    // check runs: it reads Current, and still finds a value that did not settle.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_check_still_runs_when_the_edit_disposes_an_owned_exporter(bool settles)
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var closed = 0;
+        var owner = screen.Exporter.CreateOwnedScreen(new TestScreenProvider(() => screen.Exporter.ContractHash,
+            exporter =>
+            {
+                exporter.Connect(screen.Sink);
+                return new object();
+            }), _ => closed++);
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = settles ? Delivery.AtOnce : Delivery.Never;
+        screen.ViewModel.Custom.Edited = screen.Exporter.Dispose;
+        var reads = 0;
+        screen.ViewModel.Custom.Reading = () => reads++;
+
+        screen.Exporter.Run(EditCustom, IntBytes(5));
+
+        Assert.Equal(1, reads);
+        Assert.Equal(0, closed);
+        if (settles)
+        {
+            Assert.Empty(host.Sink.Faults);
+        }
+        else
+        {
+            var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+            Assert.StartsWith(LateMessage, fault.Message);
+        }
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, closed);
+        owner.Dispose();
+        Assert.Equal(1, closed);
+        Assert.Empty(host.Failures.Failures);
+    }
+
     [Theory]
     [InlineData("disposes the loop")]
     [InlineData("faults the loop")]

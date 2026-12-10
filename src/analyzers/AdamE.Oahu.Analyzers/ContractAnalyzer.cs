@@ -342,7 +342,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        if (!model.Types.Any(type => type.Kind == NamedKind.Union || PartsRead.Read(type)))
+        if (model.Types.IsEmpty)
             yield break;
 
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
@@ -351,6 +351,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             type.GetAttributes().Any(GeneratedByOahu));
         if (exporter is null)
             yield break;
+
+        var fieldErrors = FieldCodecs.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
+        foreach (var problem in fieldErrors)
+            yield return problem;
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
         var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
@@ -383,10 +387,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     // Rebind in the current project with only the other inputs the generator saw (including
                     // post-initialization sources). If source edits now make the case visible, regeneration
                     // will include it. A case that still needs ordinary generator output remains an error.
-                    inputs ??= GeneratorInputs.Current(compilation, options, candidates, cancellationToken);
-                    var tree = @case.DeclaringSyntaxReferences[0].SyntaxTree;
-                    var current = inputs.ContainsSyntaxTree(tree) ? inputs : inputs.AddSyntaxTrees(tree);
-                    var rebound = current.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
+                    inputs ??= GeneratorInputs.Current(compilation, options, GeneratorInputs.Read(exporter));
+                    var rebound = inputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
                     if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
                         continue;
 
@@ -401,6 +403,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (parts is null || PartsRead.Read(parts) is not { } read)
             yield break;
 
+        var reportedFields = fieldErrors.ToLookup(problem => problem.Symbol.ContainingType, problem => problem.Symbol.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -427,7 +430,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // A type's own declarations are compared only where another generator can write one: a part added in an edit
             // where none can is source.
             var own = ContractModelBuilder.CanHaveUnseenParts(use.Type, values, cancellationToken) && PartsRead.InOwnParts(seen, type);
-            if (PartsRead.Unseen(seen, type, own, through.Count > 0) is not { } unseen)
+            if (PartsRead.Unseen(seen, type, own, through.Count > 0, reportedFields[use.Type]) is not { } unseen)
                 continue;
 
             var kind = type.Kind == NamedKind.Union ? "Union" : "Record";

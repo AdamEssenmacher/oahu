@@ -77,6 +77,19 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
+        var signature = model.Signature;
+        var hasFields = FieldCodecs.HasFields(model);
+        if (hasFields || model.InputFiles.Length > 0)
+        {
+            if (hasFields)
+                code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            if (model.InputFiles.Length > 0)
+                code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+            if (model.GlobalAliases.Length > 0)
+                code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+            code.Line();
+        }
+
         if (PartsRead.Of(model) is { } read)
         {
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
@@ -88,16 +101,14 @@ internal static class ExporterEmitter
         var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
         if (candidates.Length > 0)
         {
-            // A case entry includes its base after a space. An input checksum is base64 and has no spaces.
-            var entries = candidates.Concat(model.CaseInputChecksums);
-            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", entries), true)};");
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
             code.Line();
         }
 
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");
-        code.Line($"    : base(\"{model.NativeName}\", 0x{model.Hash.ToString("x16", CultureInfo.InvariantCulture)}UL)");
+        code.Line($"    : base(\"{model.NativeName}\", 0x{ContractSignature.HashText(ContractSignature.Hash(signature))}UL)");
         code.Open();
         code.Line("_viewModel = viewModel ?? throw new global::System.ArgumentNullException(\"viewModel\");");
         code.Close();

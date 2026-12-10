@@ -90,21 +90,54 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (names, _) => Clashing(names))
             .WithTrackingName(ClashingStep);
 
+        // A global alias already visible to this run cannot be an unseen alias, even if the editor later changes
+        // a field to use it before running generators again. Alias names are identifiers, so spaces separate them.
+        var globalAliases = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is UsingDirectiveSyntax { GlobalKeyword.RawKind: not 0, Alias: not null },
+                static (syntax, _) => ((UsingDirectiveSyntax)syntax.Node).Alias!.Name.Identifier.ValueText)
+            .Collect()
+            .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
+
+        // Compile items known to MSBuild already carry their provenance. In other hosts remember each input by
+        // its path so that replacing its syntax tree during an edit preserves its identity.
+        var inputFiles = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, cancellation) =>
+            {
+                var files = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var tree in pair.Left.SyntaxTrees)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                        files.Add(GeneratorInputs.FileId(pair.Left, tree));
+                }
+                return string.Join(" ", files);
+            });
+
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
+            .Combine(globalAliases.Combine(inputFiles))
+            .Select(static (pair, _) =>
+            {
+                var (model, (aliases, files)) = pair;
+                if (FieldCodecs.HasFields(model))
+                    return model with { GlobalAliases = aliases, InputFiles = files };
+                return model.Types.Any(type => !type.CaseCandidates.IsEmpty) ? model with { InputFiles = files } : model;
+            })
             .WithTrackingName(ContractsStep);
 
-        // Only exporters with a candidate need the other generator inputs. Keep their checksums
-        // in the value compared before emission, so an equal model still reuses the generated file.
-        context.RegisterSourceOutput(contracts.Where(static model => !HasCaseCandidates(model)), Write);
-        var withCandidates = contracts.Where(static model => HasCaseCandidates(model))
-            .Combine(context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider))
-            .Select(static (input, cancellation) => input.Left with
+        // A failure in writing one exporter is that contract's error, and the others are written.
+        context.RegisterSourceOutput(contracts, (output, model) =>
+        {
+            try
             {
-                CaseInputChecksums = GeneratorInputs.UnmarkedChecksums(input.Right.Left, input.Right.Right, cancellation),
-            });
-        context.RegisterSourceOutput(withCandidates, Write);
+                output.AddSource(ExporterEmitter.HintName(model), _emit(model));
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
+            }
+        });
 
         // The error for each contract with no exporter, as text. A contract with its exporter gives none, so the
         // output below has nothing to run for it.
@@ -117,7 +150,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         // This output writes no file. It is joined to the compilation, so it runs on every edit while a contract has
         // no exporter, and that is what lets it place the error in the contract's syntax tree, where a #pragma reaches
         // it. It takes the run's errors together, so that a clash of names, which asks for every contract of the
-        // compilation, is asked for once in a run. With no error there is nothing to take, and it does not run.
+        // compilation, is asked for once in a run. With no error there is nothing to take, and it does not run. The
+        // output that writes files is not joined to the compilation, and stays cached.
         var errors = refusals.Collect()
             .SelectMany(static (all, _) => all.IsEmpty ? ImmutableArray<ImmutableArray<Refusal>>.Empty : [all]);
         context.RegisterSourceOutput(errors.Combine(context.CompilationProvider), static (output, pair) =>
@@ -125,21 +159,6 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             foreach (var error in NoExporter.Report(pair.Left, pair.Right, () => ValuesIn(pair.Right), output.CancellationToken))
                 output.ReportDiagnostic(error);
         });
-    }
-
-    private static bool HasCaseCandidates(ContractModel model) => model.Types.Any(type => !type.CaseCandidates.IsEmpty);
-
-    // A failure in writing one exporter is that contract's error, and the others are written.
-    private void Write(SourceProductionContext output, ContractModel model)
-    {
-        try
-        {
-            output.AddSource(ExporterEmitter.HintName(model), _emit(model));
-        }
-        catch (Exception failure) when (failure is not OperationCanceledException)
-        {
-            output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
-        }
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
