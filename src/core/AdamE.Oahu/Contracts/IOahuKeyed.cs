@@ -20,8 +20,8 @@ namespace AdamE.Oahu;
 /// <c>Identifiable</c> is, and native code writes field names in its own casing and splits and joins their words, so a
 /// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared.
 /// The analyzer included in <c>AdamE.Oahu</c> checks the positional key and reserved row field names
-/// (<c>OAHU037</c>). It checks that a union case in project source forwards its parameters unchanged
-/// (<c>OAHU027</c>), including <c>Key</c>. It also checks instance setters, declared <c>init</c> accessors
+/// (<c>OAHU037</c>). It checks that a union case in project source forwards the base union's positional parameters
+/// unchanged (<c>OAHU027</c>), including <c>Key</c>. It also checks instance setters, declared <c>init</c> accessors
 /// and the <c>readonly</c> requirement on contract record structs. See Rules for values in docs/contracts.md.
 /// </para>
 /// <para>
