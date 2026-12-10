@@ -48,4 +48,5 @@ OAHU043 | Contracts | Error | Across the contracts of an assembly, two contracts
 OAHU044 | Contracts | Error | A value's type has more than 8 lists, one inside another.
 OAHU046 | Contracts | Error | A type a contract uses has no name in generated C#: under neither global:: nor an extern alias of the project's references does its name bind to it.
 OAHU047 | Contracts | Error | A partial record or union a contract uses has a part another source generator writes, which Oahu's generator does not see, so the exporter was written without it.
+OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record constructions.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
