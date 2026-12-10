@@ -5,6 +5,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -274,7 +275,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, options, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -337,7 +338,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (model.Types.IsEmpty)
             yield break;
@@ -349,7 +350,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        foreach (var problem in ReboundTypes(exporter, model, types, values, options, cancellationToken))
+        foreach (var problem in ReboundTypes(exporter, model, types, compilation, options, cancellationToken))
             yield return problem;
 
         if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
@@ -407,10 +408,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
-    // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
+    // Each reachable record, union or enum needs a named writer or reader. A generated nested type or base
+    // class can change name lookup, leaving a codec for a different type or no codec with the new type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
-        INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, Compilation compilation,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
@@ -420,13 +421,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         bool? differentContract = null;
         foreach (var use in types)
         {
-            // A Compile item was an input to the generator, even when it is marked false for diagnostic placement.
-            // An editor can add a project file and analyze it before regenerating the exporter.
-            if (use.Type.ContainingType is null || !values.Declares(use.Type) ||
-                use.Type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _)))
-            {
+            if (use.Type.ContainingType is null)
                 continue;
-            }
 
             var writer = codecs?.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
             var codecType = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
@@ -434,12 +430,22 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             // Both symbols come from the final compilation. Even the codec's qualified name can now bind to the
             // project's nested type when the generator originally read that name from a referenced assembly.
             var sameSymbol = SymbolEqualityComparer.Default.Equals(codecType, use.Type);
-            if (codecType?.TypeKind == TypeKind.Error || (sameSymbol && !referenced.Contains(use.Type.Name)))
+            var inProject = SymbolEqualityComparer.Default.Equals(use.Type.ContainingAssembly, compilation.Assembly);
+            if (codecType?.TypeKind == TypeKind.Error || (sameSymbol && !(inProject && referenced.Contains(use.Type.Name))))
                 continue;
 
             differentContract ??= ExportedHash(exporter, cancellationToken) is { } hash && hash != model.Hash;
             if (!differentContract.Value)
                 yield break;
+
+            var inherited = GeneratedBase(use, compilation, options, cancellationToken);
+            // A Compile item was an input even when marked false for diagnostic placement. An editor can
+            // analyze a new project declaration with an old exporter before the generators run again.
+            if (inherited is null && (!inProject ||
+                use.Type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))))
+            {
+                continue;
+            }
 
             var binding = codecType switch
             {
@@ -447,12 +453,79 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 _ when sameSymbol => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
                 _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
             };
-            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+            var declaration = inherited is null ? "the nested type" : $"the base class ({inherited.Name} : {inherited.BaseType!.Name})";
+            yield return new ModelProblem(ContractRules.UnseenParts, inherited ?? use.Type,
                 $"The exporter of {model.NativeName} {binding}. Its wire signature differs from the built contract's. " +
-                "Declare the nested type in source, or have its generator write it in " +
+                $"Declare {declaration} in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [use.Use]);
         }
     }
+
+    // Follow lookup at the field itself: an unqualified name can be inherited by an enclosing type,
+    // and a qualified name can be inherited by its qualifier. A base repeated in source was visible to Oahu.
+    // Only reached after a codec and hash mismatch. The field and the base lists may be in different
+    // syntax trees, and a symbol action has no semantic model for either declaration.
+#pragma warning disable RS1030
+    private static INamedTypeSymbol? GeneratedBase(ContractModelBuilder.TypeUse use, Compilation compilation,
+        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    {
+        if (use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference ||
+            !compilation.ContainsSyntaxTree(reference.SyntaxTree) ||
+            reference.GetSyntax(cancellationToken) is not ParameterSyntax { Type: { } fieldType })
+            return null;
+
+        var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
+        foreach (var name in fieldType.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (name.Identifier.ValueText != use.Type.Name || semantic.GetAliasInfo(name, cancellationToken) is not null ||
+                !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
+                continue;
+
+            if (name.Parent is AliasQualifiedNameSyntax)
+                continue;
+
+            var qualifier = name.Parent is QualifiedNameSyntax qualified && qualified.Right == name ? qualified.Left : null;
+            var scope = qualifier is null ? use.DirectUse.ContainingType :
+                semantic.GetSymbolInfo(qualifier, cancellationToken).Symbol as INamedTypeSymbol;
+
+            for (; scope is not null; scope = qualifier is null ? scope.ContainingType : null)
+            {
+                INamedTypeSymbol? generated = null;
+                for (var type = scope; type is not null; type = type.BaseType)
+                {
+                    if (SymbolEqualityComparer.Default.Equals(type, use.Type.ContainingType))
+                        return generated;
+
+                    if (generated is null && HasGeneratedBase(type))
+                        generated = type;
+                }
+            }
+        }
+
+        return null;
+
+        bool HasGeneratedBase(INamedTypeSymbol type)
+        {
+            if (type.BaseType is not { SpecialType: not SpecialType.System_Object } ||
+                !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
+                return false;
+
+            var found = false;
+            foreach (var part in type.DeclaringSyntaxReferences)
+            {
+                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases } ||
+                    !SymbolEqualityComparer.Default.Equals(type.OriginalDefinition.BaseType,
+                        compilation.GetSemanticModel(part.SyntaxTree).GetTypeInfo(bases[0].Type, cancellationToken).Type))
+                    continue;
+
+                if (options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))
+                    return false;
+                found = true;
+            }
+            return found;
+        }
+    }
+#pragma warning restore RS1030
 
     // Read the hash literal passed to OahuExporter by the constructor ExporterEmitter writes.
     private static ulong? ExportedHash(INamedTypeSymbol exporter, CancellationToken cancellationToken)

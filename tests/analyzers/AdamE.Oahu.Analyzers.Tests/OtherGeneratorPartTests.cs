@@ -323,6 +323,85 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    private const string InheritedDetail = """
+        namespace App;
+        public sealed record Detail(int X);
+        public partial class Outer { public sealed record Shape(Detail Item); }
+        public class Parent
+        {
+            public sealed record Detail(int X, int Y)
+            {
+                public static implicit operator global::App.Detail(Detail d) => new(d.X);
+            }
+        }
+        """;
+
+    private const string OuterBase = "namespace App; public partial class Outer : Parent { }";
+
+    [Theory]
+    [InlineData(Output.Ordinary)]
+    [InlineData(Output.Initialization)]
+    [InlineData(null)]
+    public async Task A_field_rebound_through_a_base_class_needs_a_codec_for_the_inherited_type(Output? output)
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var run = output is { } generated
+            ? await Run([contract, InheritedDetail], new Writes(OuterBase, generated))
+            : await Run([contract, InheritedDetail, OuterBase]);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(run.Output.GetTypeByMetadataName("App.Outer+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Detail", item.Type.ToDisplayString());
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        if (output == Output.Ordinary)
+        {
+            Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            var message = error.GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains("App.Detail", message, StringComparison.Ordinal);
+            Assert.Contains("App.Parent.Detail", message, StringComparison.Ordinal);
+            Assert.Contains("Outer : Parent", message, StringComparison.Ordinal);
+            Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        }
+        else
+        {
+            Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("0xcf1779915e541b4fUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+        }
+    }
+
+    [Fact]
+    public async Task A_base_class_added_in_project_source_before_generators_run_again_is_not_reported()
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var run = await Run([contract, InheritedDetail]);
+        var tree = CSharpSyntaxTree.ParseText(OuterBase, (CSharpParseOptions)run.ProjectSources.First().Options,
+            "Source2.cs", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(await Analyze(run.Output.AddSyntaxTrees(tree), run.ProjectSources.Append(tree)));
+    }
+
+    [Theory]
+    [InlineData("namespace App; public partial class Outer : Parent { }")]
+    [InlineData("namespace App; public interface IMarker { } public partial class Outer : IMarker { }")]
+    public async Task A_generated_part_does_not_hide_a_base_class_already_declared_in_source(string generated)
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var before = InheritedDetail.Replace("Shape(Detail Item)", "Shape(global::App.Detail Item)", StringComparison.Ordinal);
+        var run = await Run([contract, before, OuterBase], new Writes(generated));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText(InheritedDetail, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
     [Fact]
     public async Task A_generated_nested_record_can_hide_an_alias_for_a_differently_named_record()
     {

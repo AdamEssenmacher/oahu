@@ -148,7 +148,7 @@ internal sealed partial class ContractModelBuilder
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
         var reachedFrom = builder.ReachedFrom();
-        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
+        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type], builder._reachedThrough[type].Through)).ToImmutableArray();
         return builder._problems.Count == 0
             ? (model, ImmutableArray<ModelProblem>.Empty, types)
             : (null, Once(builder._problems), types);
