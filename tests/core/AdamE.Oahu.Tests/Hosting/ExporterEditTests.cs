@@ -461,6 +461,26 @@ public sealed class ExporterEditTests
         Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
     }
 
+    // Disposing the child after the worker faults the loop drops the check registered by the earlier edit.
+    [Fact]
+    public void Disposing_a_child_after_a_worker_faults_the_loop_releases_it_inside_the_parent_callback()
+    {
+        using var host = new LoopHarness();
+        var parent = new Screen(connect: false);
+        bool? kept = null;
+        var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+        {
+            var child = EditThenFaultAndDispose(host);
+            kept = IsAliveAfterCollecting(child);
+            return parent.Sink;
+        });
+
+        Assert.Same(parent.Sink, parent.Exporter.CreateScreen(provider));
+        Assert.False(kept);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
+        Assert.Empty(host.Failures.Failures);
+    }
+
     [Fact]
     [Trait("EditSettlement", "RequiresVerification")]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
@@ -1472,6 +1492,20 @@ public sealed class ExporterEditTests
 
         Assert.Equal(5, screen.ViewModel.Custom.Current);
         AssertNothingWentWrong(host);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference EditThenFaultAndDispose(LoopHarness host)
+    {
+        var child = new Screen();
+        child.Exporter.Run(EditCustom, IntBytes(4));
+        Assert.Equal(1, child.ViewModel.Custom.Edits);
+        Assert.True(host.Loop.TakesWork);
+
+        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        Assert.True(host.Loop.IsFaulted);
+        child.Exporter.Dispose();
+        return new WeakReference(child.Exporter);
     }
 
     // Makes an edit whose check runs at the exit named: the end of the outermost native call, or the end of the delivery
