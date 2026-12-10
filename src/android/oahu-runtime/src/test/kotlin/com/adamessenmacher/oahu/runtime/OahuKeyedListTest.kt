@@ -265,6 +265,23 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun sparsePairsAfterAnInterleavedRunUseTheUpdatedIndices() {
+        val original = List(16) { Row("retained$it") }
+        val rows = subscribe(*original.toTypedArray())
+        val interleaved = original.flatMapIndexed { index, row -> listOf(Row("new$index"), row) }
+        val operations = original.indices.map { ListOp.Insert(2 * it, Row("new$it")) }
+        send(
+            *operations.toTypedArray(),
+            ListOp.Insert(0, Row("first")), ListOp.Insert(32, Row("nearEnd")),
+            ListOp.Insert(0, Row("second")), ListOp.Insert(34, Row("alsoNearEnd")),
+        )
+        val expected = listOf(Row("second"), Row("first")) + interleaved.dropLast(1) +
+            listOf(Row("nearEnd"), Row("alsoNearEnd"), original.last())
+        assertEquals(expected, rows.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))

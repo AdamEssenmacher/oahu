@@ -46,6 +46,19 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     return checkNotNull(state).asStateFlow()
 }
 
+// The first indexed insert shifts the whole affected suffix. Use individual bulk shifts
+// when all later inserts together would move at most that many additional retained rows.
+private fun List<ListOp.Insert<*>>.canShiftIndividually(rowCount: Int): Boolean {
+    var remaining = rowCount - first().index
+    for (offset in 1 until size) {
+        // Earlier inserts are all before this index, so only retained rows move.
+        val shifted = rowCount - (this[offset].index - offset)
+        if (shifted > remaining) return false
+        remaining -= shifted
+    }
+    return true
+}
+
 /**
  * Validate against the working list after each preceding operation. No mutation can reach the
  * previously published snapshot, including when an operation or the row key accessor fails.
@@ -62,18 +75,18 @@ private fun <T : Any> applyBatch(
     val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
-        if (inserted.size == 1) {
-            // An indexed insert shifts the retained suffix in bulk.
-            val insert = inserted.removeAt(0)
-            add(insert.index, insert.item)
+        var destination = inserted.first().index
+        val hasGaps = inserted.last().index - destination > inserted.lastIndex
+        if (inserted.size == 1 || (hasGaps && inserted.canShiftIndividually(size))) {
+            for (insert in inserted) add(insert.index, insert.item)
+            inserted.clear()
             return
         }
-        var destination = inserted.first().index
         addAll(destination, inserted.map { it.item })
         var retained = destination + inserted.size
         // The bulk shift put adjacent inserts in place. If there are gaps, fill them
         // from the shifted rows. Everything past the last insert is already in order.
-        if (inserted.last().index >= retained) {
+        if (hasGaps) {
             for (insert in inserted) {
                 while (destination < insert.index) {
                     this[destination++] = this[retained++]
