@@ -314,6 +314,19 @@ class OahuPreviewPortTest {
     }
 
     @Test
+    fun anErrorFromAnArgumentReaderStopsThePreviewLikeADeliveryCodec() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        preview.onMethod(4) { TODO("reader") }
+        val failure = assertThrows(IllegalStateException::class.java) { preview.run(4, ByteBuffer.allocate(0)) }
+        assertEquals(preview.reportedFault, failure.message)
+        assertTrue(failure.message!!.contains("Member 4"))
+        assertTrue(failure.message!!.contains(NotImplementedError::class.java.name))
+        assertTrue(screen.isClosed)
+        assertTrue(preview.reportedFailures.isEmpty())
+    }
+
+    @Test
     fun aReaderCannotReenterAndRecoverByCatchingTheFault() {
         val preview = OahuPreviewPort()
         val screen = OahuConnection(preview)

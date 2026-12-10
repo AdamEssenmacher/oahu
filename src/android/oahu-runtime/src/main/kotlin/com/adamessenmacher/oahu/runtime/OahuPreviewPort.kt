@@ -167,7 +167,7 @@ internal class OahuPreviewPort : OahuPort {
             val action = read(reader)
             reader.expectEnd()
             return action
-        } catch (failure: Exception) {
+        } catch (failure: Throwable) {
             val detail = if (failure is OahuFormatException) failure.message else failure.javaClass.name
             stop("Member $member failed during argument decoding: $detail")
         } finally {
