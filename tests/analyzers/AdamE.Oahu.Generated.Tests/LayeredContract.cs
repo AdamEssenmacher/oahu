@@ -117,3 +117,25 @@ internal sealed record StackMarker
 {
     public StackMarker() => LayeredExporterTests.SampleReaderStack();
 }
+
+[OahuContract]
+internal interface IWideListViewModel
+{
+    void Take(OahuList<WideListItem> items);
+
+    void TakeMaybe(OahuList<WideListItem?> items);
+}
+
+internal readonly record struct WideListItem(WideField Field, WideChildren Children);
+
+internal abstract record WideChildren
+{
+    public sealed record Items(OahuList<WideListItem> Values) : WideChildren;
+
+    public sealed record MaybeItems(OahuList<WideListItem?> Values) : WideChildren;
+
+    public sealed record End : WideChildren
+    {
+        public End() => LayeredExporterTests.SampleReaderStack();
+    }
+}

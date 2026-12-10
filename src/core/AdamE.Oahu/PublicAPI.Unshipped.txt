@@ -140,12 +140,15 @@ AdamE.Oahu.Wire.OahuReader.ReadIndex(int count) -> int
 AdamE.Oahu.Wire.OahuReader.ReadInstant() -> System.DateTimeOffset
 AdamE.Oahu.Wire.OahuReader.ReadInt() -> int
 AdamE.Oahu.Wire.OahuReader.ReadList<T>(AdamE.Oahu.Wire.OahuReadFunc<T>! readItem) -> AdamE.Oahu.OahuList<T>
+AdamE.Oahu.Wire.OahuReader.ReadListInto<T>(AdamE.Oahu.Wire.OahuReadInto<T>! readItem) -> AdamE.Oahu.OahuList<T>
 AdamE.Oahu.Wire.OahuReader.ReadLong() -> long
+AdamE.Oahu.Wire.OahuReader.ReadNullableListInto<T>(AdamE.Oahu.Wire.OahuReadInto<T>! readItem) -> AdamE.Oahu.OahuList<T?>
 AdamE.Oahu.Wire.OahuReader.ReadPresence() -> bool
 AdamE.Oahu.Wire.OahuReader.ReadString() -> string!
 AdamE.Oahu.Wire.OahuReader.ReadVarUInt() -> ulong
 AdamE.Oahu.Wire.OahuReader.Remaining.get -> int
 AdamE.Oahu.Wire.OahuReadFunc<T>
+AdamE.Oahu.Wire.OahuReadInto<T>
 AdamE.Oahu.Wire.OahuWriter
 AdamE.Oahu.Wire.OahuWriter.OahuWriter() -> void
 AdamE.Oahu.Wire.OahuWriter.OahuWriter(int initialCapacity) -> void
@@ -240,6 +243,7 @@ virtual AdamE.Oahu.ListOp<T>.EqualityContract.get -> System.Type!
 virtual AdamE.Oahu.ListOp<T>.Equals(AdamE.Oahu.ListOp<T>? other) -> bool
 virtual AdamE.Oahu.ListOp<T>.PrintMembers(System.Text.StringBuilder! builder) -> bool
 virtual AdamE.Oahu.Wire.OahuReadFunc<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader) -> T
+virtual AdamE.Oahu.Wire.OahuReadInto<T>.Invoke(ref AdamE.Oahu.Wire.OahuReader reader, out T value) -> void
 ~override AdamE.Oahu.OahuUnit.Equals(object obj) -> bool
 AdamE.Oahu.EditableSource<T>
 AdamE.Oahu.EditableSource<T>.Current.get -> T
