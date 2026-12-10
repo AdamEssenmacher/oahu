@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
@@ -55,6 +56,37 @@ public sealed class ScreenCreationTests
         Assert.Equal("Contract Counter has exporter hash 0000000000000001 and screen provider hash 0000000000000000.", error.Message);
         Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    public void A_fault_in_a_replay_keeps_the_rejected_exporter_guarded_until_the_observer_returns()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter(1);
+        var changed = new StateSource<bool>(false);
+        var fault = new InvalidOperationException("Nested replay failed.");
+        var callbackFinished = false;
+        using var subscription = changed.Subscribe(new RecordingObserver<bool>(then: value =>
+        {
+            if (!value)
+                return;
+
+            using var replay = changed.Subscribe(new RecordingObserver<bool>(then: _ => throw fault));
+            exporter.Run(0, []);
+            callbackFinished = true;
+        }));
+        var rejected = new TestScreenProvider(() =>
+        {
+            changed.Set(true);
+            return 0;
+        }, _ => throw new NotSupportedException());
+
+        var mismatch = Assert.Throws<InvalidOperationException>(() => exporter.CreateScreen(rejected));
+
+        Assert.Equal("Contract Counter has exporter hash 0000000000000001 and screen provider hash 0000000000000000.", mismatch.Message);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.True(callbackFinished);
+        Assert.Equal(0, exporter.MethodCalls);
     }
 
     [Fact]
@@ -260,8 +292,10 @@ public sealed class ScreenCreationTests
 
     private sealed class Exporter(ulong hash) : OahuExporter("Counter", hash)
     {
+        public int MethodCalls { get; private set; }
+
         protected override IDisposable? OpenStream(int stream) => null;
-        protected override void CallMember(int member, ReadOnlySpan<byte> argument) { }
+        protected override void CallMember(int member, ReadOnlySpan<byte> argument) => Call(argument, () => MethodCalls++);
     }
 
     private sealed class Sink : IOahuSink

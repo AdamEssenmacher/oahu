@@ -21,7 +21,17 @@ Tests live in `tests/<area>/<Project>.Tests`, such as `tests/core/AdamE.Oahu.Tes
 
 The format check needs the build before it. It compiles the solution in memory and builds nothing, and a test project, `tests/analyzers/AdamE.Oahu.Generated.Tests`, takes the source generator as a project reference. Without the generator's built assembly the check stops on `CS0246` for each generated exporter. It reads the Debug configuration unless the `Configuration` environment variable names another, which is what the third line sets; in PowerShell, run `$env:Configuration = "Release"` first and then the command without its prefix. To fix formatting rather than check it, leave out `--verify-no-changes`.
 
-CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four must pass.
+CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the `Test Swift runtime` step. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
+
+### Swift runtime
+
+On macOS with Xcode and Swift 6, run the Swift tests from the repository root.
+
+```sh
+swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+```
+
+The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
 ## Pull requests
 

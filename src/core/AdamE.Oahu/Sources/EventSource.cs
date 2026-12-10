@@ -48,7 +48,7 @@ namespace AdamE.Oahu;
 /// <para>
 /// <b>Observer exceptions.</b> An exception an observer throws is a fault of the loop, as for
 /// <see cref="StateSource{T}"/>; it is not thrown to the code that published. Where the fault does not end the process,
-/// as in a test, the other observers still receive the occurrence.
+/// as in a test, the turn skips the remaining observers.
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
@@ -156,6 +156,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         _held = new Queue<T>();
     }
 
+    /// <summary>The number of live subscriptions. The loop's thread only. For tests.</summary>
+    internal int ObserverCount => _live;
+
     /// <summary>The number of occurrences not yet delivered. The loop's thread only. For tests.</summary>
     internal int PendingCount => _pending.Count;
 
@@ -199,7 +202,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            loop = _capacity == 0 ? SourceLoop.Bind(_subscriptions, ref _loop) : BindOrHold(occurrence);
+            loop = _capacity == 0 ? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false) : BindOrHold(occurrence);
             if (loop is null)
                 return;
         }
@@ -346,7 +349,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
@@ -390,7 +393,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     void IOahuLoopEntry.Drop()
     {
         _queued = false;
-        // If a later entry is dropped during this delivery, finish this delivery's original occurrences first.
+        // During delivery, Run owns the queue until its finally block, even if a later entry is dropped here.
         if (!_delivering)
             _pending.Clear();
     }
@@ -418,7 +421,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
                     if (subscription.Since < number && subscription.Observer is { } observer)
                     {
                         SourceLoop.Deliver(loop, observer, occurrence);
-                        if (loop.DeliveryLimitExceeded)
+                        if (loop.ObserverDeliveryStopped)
                             return;
                     }
                 }
@@ -427,8 +430,8 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         finally
         {
             _delivering = false;
-            // A delivery that stopped at a limit of its turn leaves occurrences behind. A later entry, if queued, owns
-            // what remains.
+            // A fault or delivery limit can leave original occurrences pending. Clear them and any new occurrences
+            // unless a later queued entry still owns the queue.
             if (!_queued)
                 _pending.Clear();
             if (_disposedWhileDelivering)

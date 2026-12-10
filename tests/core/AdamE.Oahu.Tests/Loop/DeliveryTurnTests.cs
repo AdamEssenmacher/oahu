@@ -8,6 +8,41 @@ namespace AdamE.Oahu.Tests.Loop;
 
 public sealed class DeliveryTurnTests
 {
+    [Fact]
+    public void A_worker_fault_after_reserving_a_batch_skips_notification_and_replay_until_the_turn_ends()
+    {
+        using var host = new LoopHarness();
+        var rows = new KeyedListSource<Row>();
+        var state = new StateSource<int>(7);
+        var batch = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var rowReplay = new RecordingObserver<IReadOnlyList<ListOp<Row>>>();
+        var stateReplay = new RecordingObserver<int>();
+        rows.Subscribe(new RecordingObserver<IReadOnlyList<ListOp<Row>>>()).Dispose();
+        state.Subscribe(new RecordingObserver<int>()).Dispose();
+        var reserved = false;
+
+        host.Loop.Post(() =>
+        {
+            // Keyed-list replay and queued delivery both build a batch between these two calls.
+            reserved = host.Loop.TryBeginObserverDelivery();
+            OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("Worker fault")));
+            host.Loop.NotifyObserver<IReadOnlyList<ListOp<Row>>>(batch, [new ListOp<Row>.Clear()]);
+            rows.Subscribe(rowReplay).Dispose();
+            state.Subscribe(stateReplay).Dispose();
+        });
+        host.Dispatcher.RunPosted();
+
+        Assert.True(reserved);
+        Assert.Empty(batch.Values);
+        Assert.Empty(rowReplay.Values);
+        Assert.Empty(stateReplay.Values);
+        rows.Subscribe(rowReplay).Dispose();
+        state.Subscribe(stateReplay).Dispose();
+        Assert.IsType<ListOp<Row>.Clear>(Assert.Single(Assert.Single(rowReplay.Values)));
+        Assert.Equal([7], stateReplay.Values);
+        Assert.Single(host.Sink.Faults);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -230,24 +265,54 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void An_action_given_in_a_run_in_which_a_fault_is_raised_still_runs_at_the_end_of_that_run()
+    public void A_fault_in_a_settlement_drops_the_remaining_settlements_before_releasing_the_claim()
+    {
+        using var host = new LoopHarness();
+        var fault = new InvalidOperationException("Settlement fault");
+        var log = new List<string>();
+        var outermost = host.Loop.EnterNativeCall();
+        host.Loop.AfterDelivery(() => log.Add("released"));
+        host.Loop.WhenDelivered(() =>
+        {
+            log.Add("first");
+            host.Loop.RaiseFault(fault);
+        }, () => log.Add("first dropped"));
+        host.Loop.WhenDelivered(() => log.Add("second"), () => log.Add("second dropped"));
+
+        host.Loop.ExitNativeCall(outermost);
+
+        Assert.Equal(["first", "second dropped", "released"], log);
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_drops_pending_settlements_immediately_and_releases_claims_at_delivery_end(bool insideNativeCall)
     {
         using var host = new LoopHarness();
         var log = new List<string>();
-        host.Loop.Post(() =>
+        void FaultInsideCallback()
         {
-            host.Loop.WhenDelivered(
-                () => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork),
-                () => log.Add("the action, dropped"));
+            host.Loop.AfterDelivery(() => log.Add("claim released"));
+            host.Loop.WhenDelivered(() => log.Add("settled"), () => log.Add("settlement dropped"));
             host.Loop.RaiseFault(new InvalidOperationException("A fault."));
-            log.Add("the run goes on");
-        });
+            log.Add("callback finished");
+        }
 
-        host.Dispatcher.RunNext();
+        if (insideNativeCall)
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            FaultInsideCallback();
+            host.Loop.ExitNativeCall(outermost);
+        }
+        else
+        {
+            host.Loop.Post(FaultInsideCallback);
+            host.Dispatcher.RunNext();
+        }
 
-        // A run in progress finishes on a loop that is only faulted, and its last phase is part of it. The action
-        // finds for itself that the loop takes no more work.
-        Assert.Equal(["the run goes on", "the action, on a loop that takes work: False"], log);
+        Assert.Equal(["settlement dropped", "callback finished", "claim released"], log);
         Assert.Single(host.Sink.Faults);
     }
 
@@ -672,7 +737,29 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void A_turn_reports_the_delivery_limit_even_if_an_earlier_observer_threw()
+    public void A_worker_fault_before_the_keyed_list_limit_report_prevents_a_second_fault()
+    {
+        using var host = new LoopHarness();
+        var workerFault = new InvalidOperationException("Worker fault.");
+        var trigger = new EventSource<int>();
+        using var subscription = trigger.Subscribe(new RecordingObserver<int>(then: _ =>
+        {
+            // KeyedListSource commits the rows between checking the allowance and reporting the limit.
+            if (!host.Loop.CanQueueKeyedListOperations(1_000_001))
+            {
+                OtherThread.Run(() => host.Loop.RaiseFault(workerFault));
+                host.Loop.ReportKeyedListOperationLimit();
+            }
+        }));
+
+        trigger.Publish(1);
+        host.Dispatcher.RunNext();
+
+        Assert.Same(workerFault, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
+    public void An_earlier_observer_fault_stops_delivery_before_the_limit()
     {
         using var host = new LoopHarness();
         QueueEventBurst(new CountingObserver<int>());
@@ -686,9 +773,7 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunNext();
 
         Assert.Equal(0, skipped.Count);
-        Assert.Collection(host.Sink.Faults,
-            fault => Assert.Same(first, fault),
-            fault => Assert.Contains("1,000,000 observer deliveries", fault.Message));
+        Assert.Same(first, Assert.Single(host.Sink.Faults));
         Assert.Same(first, host.Loop.GetFirstFault()!.InnerException);
     }
 
@@ -732,7 +817,7 @@ public sealed class DeliveryTurnTests
     }
 
     [Fact]
-    public void An_entry_that_throws_in_round_100_leaves_its_queued_work_to_run()
+    public void An_entry_that_throws_in_round_100_drops_the_work_it_queued()
     {
         using var host = new LoopHarness();
         var failure = new FormatException("Delivery failed.");
@@ -754,7 +839,7 @@ public sealed class DeliveryTurnTests
         host.Dispatcher.RunNext();
 
         Assert.Equal(100, round);
-        Assert.Equal(1, pending.Runs);
+        Assert.Equal(0, pending.Runs);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
         Assert.Same(failure, host.Sink.TakeEnd());
     }

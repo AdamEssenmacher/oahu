@@ -106,19 +106,19 @@ public sealed class EventSourceLoopTests
         var subscription = source.Subscribe(observer);
         var stranger = new RecordingObserver<int>();
         Exception? published = null, subscribed = null, disposed = null;
+        int? pendingAfterPublish = null;
         var trigger = new StateSource<int>(0);
         using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
         {
             if (value != 1)
                 return;
             published = OtherThread.Catch(() => source.Publish(2));
+            pendingAfterPublish = source.PendingCount;
             subscribed = OtherThread.Catch(() => source.Subscribe(stranger));
             disposed = OtherThread.Catch(subscription.Dispose);
         }));
 
-        // In one turn: the trigger's observer breaks the rules from another thread, which faults the loop; the turn
-        // then finishes what is queued, and the source's delivery that follows reaches the observer still subscribed,
-        // with only the occurrence published on the loop's thread, and not the stranger.
+        // The trigger breaks all three rules before its callback returns.
         trigger.Set(1);
         source.Publish(1);
         host.Dispatcher.RunNext();
@@ -127,9 +127,13 @@ public sealed class EventSourceLoopTests
         Assert.Contains("subscribed to off its loop's thread", Assert.IsType<OahuFaultException>(subscribed).Message);
         Assert.Contains("disposed off its loop's thread", Assert.IsType<OahuFaultException>(disposed).Message);
         Assert.Equal(3, host.Sink.Faults.Count);
-        Assert.Equal([1], observer.Values);
+        Assert.Equal(1, pendingAfterPublish);
+        Assert.Equal(0, source.PendingCount);
+        Assert.Empty(observer.Values);
         Assert.Empty(stranger.Values);
+        Assert.Equal(1, source.ObserverCount);
         subscription.Dispose();
+        Assert.Equal(0, source.ObserverCount);
     }
 
     [Theory]
@@ -257,7 +261,7 @@ public sealed class EventSourceLoopTests
     }
 
     [Fact]
-    public void An_occurrence_queued_before_a_fault_in_the_same_turn_is_still_delivered()
+    public void A_fault_drops_an_occurrence_queued_before_it()
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -269,25 +273,21 @@ public sealed class EventSourceLoopTests
             if (value == 1)
                 throw fault;
         }));
-        using var publishes = state.Subscribe(new RecordingObserver<int>(then: value =>
-        {
-            // The loop has faulted by now: this publish is dropped, and what was pending is not.
-            if (value == 1)
-                events.Publish(2);
-        }));
         using var subscription = events.Subscribe(new RecordingObserver<int>("events", log));
         host.Dispatcher.RunPosted();
 
         state.Set(1);
         events.Publish(1);
+        Assert.Equal(1, events.PendingCount);
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["events:1"], log);
+        Assert.Empty(log);
+        Assert.Equal(0, events.PendingCount);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
     [Fact]
-    public void An_occurrence_published_in_a_delivery_before_an_observer_faults_in_it_is_still_delivered()
+    public void An_occurrence_published_in_a_delivery_is_dropped_if_an_observer_faults()
     {
         using var host = new LoopHarness();
         var log = new List<string>();
@@ -296,7 +296,7 @@ public sealed class EventSourceLoopTests
         using var publishes = source.Subscribe(new RecordingObserver<int>("first", log, value =>
         {
             if (value == 1)
-                source.Publish(2);
+                source.Publish(3);
         }));
         using var throws = source.Subscribe(new RecordingObserver<int>("second", log, value =>
         {
@@ -305,9 +305,11 @@ public sealed class EventSourceLoopTests
         }));
 
         source.Publish(1);
+        source.Publish(2);
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["first:1", "second:1", "first:2", "second:2"], log);
+        Assert.Equal(["first:1", "second:1"], log);
+        Assert.Equal(0, source.PendingCount);
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 

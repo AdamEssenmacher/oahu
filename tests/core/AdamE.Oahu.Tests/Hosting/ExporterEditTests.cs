@@ -137,11 +137,10 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
-    // The run faults during the hash read, after the read queued a change. A run on a loop that is only faulted still
-    // delivers its queue, so the rejected exporter stays guarded until that run ends: the queued observer's call into
-    // it does nothing.
+    // The run faults during the hash read, after the read queued a change. A faulted loop drops what is queued, so the
+    // observer that would call into the rejected exporter never hears of the change, and the exporter is left as it was.
     [Fact]
-    public void A_rejected_hash_read_in_a_run_that_faults_keeps_the_exporter_guarded_while_the_run_delivers_its_queue()
+    public void A_rejected_hash_read_in_a_run_that_faults_drops_the_queued_change_that_would_call_the_exporter()
     {
         using var host = new LoopHarness();
         var screen = new Screen(connect: false);
@@ -167,7 +166,7 @@ public sealed class ExporterEditTests
             "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.",
             Assert.IsType<InvalidOperationException>(error).Message);
         Assert.True(host.Loop.IsFaulted);
-        Assert.Equal([false, true], observer.Values);
+        Assert.Equal([false], observer.Values);
         Assert.Equal("", screen.ViewModel.Title.Current);
         Assert.Equal("A fault.", host.Sink.Faults[0].Message);
     }
@@ -455,8 +454,8 @@ public sealed class ExporterEditTests
     }
 
     // A worker faults the loop during an edit the screen makes while it receives a message, after an earlier edit in the
-    // same turn registered the exporter's checks. The run goes on, as a run on a loop that is only faulted does, but the
-    // edit adds no check: the editable it edited, which nothing else holds, can be collected before the run ends.
+    // same turn registered the exporter's checks. The message's callback goes on, as the active callback on a faulted
+    // loop does, but the edit adds no check: the editable it edited, which nothing else holds, can be collected before the run ends.
     [Fact]
     public void An_edit_during_a_run_a_worker_faults_keeps_nothing_of_its_editable_until_the_run_ends()
     {
@@ -958,7 +957,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_fault_raised_as_an_editables_current_is_read_does_not_stop_the_comparison_and_reports_no_mismatch()
+    public void A_fault_in_the_settlement_read_skips_the_comparison()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -981,9 +980,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
-        // A faulted loop goes on, as a turn does. 6 is not the value last sent, but nothing is delivered after a
-        // fault either, so no late settlement is reported.
-        Assert.Equal(1, compared);
+        Assert.Equal(0, compared);
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
@@ -1007,7 +1004,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
+    public void A_fault_in_one_settlement_check_stops_the_remaining_checks()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -1028,9 +1025,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.Equal(2, host.Sink.Faults.Count);
-        Assert.Contains(host.Sink.Faults, fault => fault.Message == "Broke during the check.");
-        Assert.Contains(host.Sink.Faults, fault => fault.Message.StartsWith("The edit of stream 4 returned", StringComparison.Ordinal));
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]
