@@ -394,7 +394,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
                     yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
                         $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                        "Its base did not bind to the union when Oahu generated the exporter. Name the union directly in the case's base list " +
+                        "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
+                        "If the case is still missing, name the union directly in the case's base list " +
                         "or make the base name available in source or generator post-initialization output.", [use.Use]);
                 }
             }

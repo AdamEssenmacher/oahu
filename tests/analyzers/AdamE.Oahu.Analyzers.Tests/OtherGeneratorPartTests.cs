@@ -1524,15 +1524,15 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
     }
 
+    private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
+        "public sealed record Extra : RootAlias; }";
+    private const string FallbackBase = "namespace Fallback; public abstract record RootAlias;";
+
     [Fact]
     public async Task An_alias_that_replaces_an_imported_base_is_reported()
     {
-        const string Shape = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
-            "public sealed record Extra : RootAlias; }";
-        const string Fallback = "namespace Fallback; public abstract record RootAlias;";
-
-        var late = await Run([Contract(), Shape, Fallback], new Writes(RootAlias));
-        var early = await Run([Contract(), Shape, Fallback, RootAlias]);
+        var late = await Run([Contract(), ShapeWithImportedBase, FallbackBase], new Writes(RootAlias));
+        var early = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias]);
 
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
@@ -1545,6 +1545,30 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(early.Generator);
         Assert.Empty(early.Analyzer);
         Assert.Contains("case global::App.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_unmarked_union_alias_file_can_be_project_source_awaiting_regeneration()
+    {
+        var before = await Run([Contract(), ShapeWithImportedBase, FallbackBase], markInputs: false);
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+        Assert.DoesNotContain("case global::App.Shape.Extra ", before.Exporter, StringComparison.Ordinal);
+
+        var regenerated = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias], markInputs: false);
+        var stale = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
+        Assert.Empty(stale.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var error = Assert.Single(await Analyze(stale, []));
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("ScreenExporter omits union case Shape.Extra", message, StringComparison.Ordinal);
+        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+
+        Assert.Empty(regenerated.Compiler);
+        Assert.Empty(regenerated.Generator);
+        Assert.Empty(regenerated.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", regenerated.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1575,10 +1599,7 @@ public sealed class OtherGeneratorPartTests
     [InlineData("")]
     public async Task Editing_a_handwritten_alias_leaves_a_stale_exporter_quiet(string originalAlias)
     {
-        const string Shape = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
-            "public sealed record Extra : RootAlias; }";
-        const string Fallback = "namespace Fallback; public abstract record RootAlias;";
-        var run = await Run([Contract(), Shape, Fallback, originalAlias]);
+        var run = await Run([Contract(), ShapeWithImportedBase, FallbackBase, originalAlias]);
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.Empty(run.Analyzer);
@@ -1591,7 +1612,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("App.Shape", stale.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
         Assert.Empty(await Analyze(stale, run.ProjectSources));
 
-        var saved = await Run([Contract(), Shape, Fallback, RootAlias]);
+        var saved = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias]);
         Assert.Empty(saved.Compiler);
         Assert.Empty(saved.Generator);
         Assert.Empty(saved.Analyzer);
@@ -1613,7 +1634,7 @@ public sealed class OtherGeneratorPartTests
         Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
         var error = Assert.Single(run.Analyzer);
         Assert.Equal(ContractRules.UnseenCase, error.Id);
-        Assert.Contains("Name the union directly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("If the case is still missing, name the union directly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
 
         var direct = await Run([contract, shape.Replace(baseName, "Shape", StringComparison.Ordinal), alias], other);
         Assert.Empty(direct.Compiler);
