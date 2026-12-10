@@ -542,7 +542,7 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
-        var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+        var value = MemberValue(of, property, unitAllowed: kind == StreamKind.Events);
 
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
         // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
@@ -621,30 +621,37 @@ internal sealed partial class ContractModelBuilder
 
         var parameters = method.Parameters;
         var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
-        foreach (var token in tokens)
-        {
-            // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is
-            // always the compilation's own. No rule of names reads a token's name, which native code never sees, so this
-            // is the one that withholds the model.
-            if (token.Name.Length == 0)
-                LeaveToCompiler(token);
+        // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is always
+        // the compilation's own. No rule of names reads a token's name, which native code never sees, so this is what
+        // withholds the model from a method whose one token keeps every other rule. Beside a second token it is left to
+        // the compiler all the same, and OAHU014 is reported once, on the method.
+        foreach (var unnamed in tokens.Where(token => token.Name.Length == 0))
+            LeaveToCompiler(unnamed);
 
-            string? why = null;
-            if (tokens.Length > 1)
-                why = "takes more than one token";
-            else if (!SymbolEqualityComparer.Default.Equals(token, parameters[parameters.Length - 1]))
-                why = "takes its token before its value";
+        string? tokenProblem = null;
+        ISymbol tokenProblemOn = method;
+        if (tokens.Length > 1)
+        {
+            tokenProblem = "takes more than one token";
+        }
+        else if (tokens.Length == 1)
+        {
+            var token = tokens[0];
+            tokenProblemOn = token;
+            if (!SymbolEqualityComparer.Default.Equals(token, parameters[parameters.Length - 1]))
+                tokenProblem = "takes its token before its value";
             else if (method.ReturnsVoid)
-                why = "returns void and takes a token: its work is over when it returns, so there is nothing to cancel";
+                tokenProblem = "returns void and takes a token: its work is over when it returns, so there is nothing to cancel";
             else if (token.HasExplicitDefaultValue || token.IsOptional)
-                why = "gives its token a default value";
-            if (why is not null)
-            {
-                Problem(ContractRules.Token, token,
-                    $"Method {method.Name} {why}. A Task method may take one CancellationToken, as its last parameter, " +
-                    "with no default value.");
-                kept = false;
-            }
+                tokenProblem = "gives its token a default value";
+        }
+
+        if (tokenProblem is not null)
+        {
+            Problem(ContractRules.Token, tokenProblemOn,
+                $"Method {method.Name} {tokenProblem}. A Task method may take one CancellationToken, as its last parameter, " +
+                "with no default value.");
+            kept = false;
         }
 
         if (method.IsVararg)
@@ -690,7 +697,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Every value is read, so that each one that is not a value is reported, whatever else is wrong.
-        var types = values.Select(parameter => Value(parameter.Type, parameter, unitAllowed: false)).ToArray();
+        var types = values.Select(parameter => MemberValue(parameter.Type, parameter, unitAllowed: false)).ToArray();
         if (types.Any(type => type is null))
             kept = false;
 
@@ -1008,7 +1015,7 @@ internal sealed partial class ContractModelBuilder
             }
             else
             {
-                _types[reading.Type] = reading.Model();
+                _types[reading.Type] = reading.Model(_cancellationToken);
                 _reading.Pop();
             }
         }
@@ -1061,11 +1068,18 @@ internal sealed partial class ContractModelBuilder
         // Adds the field NextField gave last, once its type is read.
         internal void Add(FieldModel field) => _fields.Add(field);
 
-        internal NamedTypeModel Model() => kind == NamedKind.Record
+        internal NamedTypeModel Model(CancellationToken cancellationToken) => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces);
+                keyed, name, type.IsValueType, parts, interfaces, CaseCandidates(cancellationToken));
+
+        // A late alias can replace an already bound base as well as supply a missing one. Record only nested
+        // declarations the generator saw and omitted, so an entirely new case in the editor does not match.
+        private ImmutableArray<string> CaseCandidates(CancellationToken cancellationToken) => !values.Declares(type) ? [] :
+            [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: true, Arity: 0 } &&
+                    !SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
+                .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

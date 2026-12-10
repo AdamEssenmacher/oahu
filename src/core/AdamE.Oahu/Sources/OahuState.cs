@@ -3,6 +3,11 @@ namespace AdamE.Oahu;
 /// <summary>States computed from other states.</summary>
 /// <remarks>
 /// <para>
+/// A forwarding <see cref="IOahuStateAdapter{T}"/> with a single compatible observable view supplies its backing
+/// state as the input. The rules below apply to that state, including its depth, the value a derived state keeps
+/// and when its delivery is queued. A state with several compatible views follows the rules for custom inputs.
+/// </para>
+/// <para>
 /// <b>Values.</b> A derived state computes from its inputs' current values, so it changes as soon as an input
 /// does. The function must be pure: it only reads the values it is given, returns equal results for equal values,
 /// and neither changes a source nor subscribes to one. Oahu does not check this.
@@ -114,6 +119,8 @@ public static class OahuState
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T, TResult>(IOahuState<T> input, Func<T, TResult> compute)
     {
@@ -122,6 +129,7 @@ public static class OahuState
         StateWatch.CheckValueSize<T>();
         StateWatch.CheckValueSize<TResult>();
 
+        input = StateWatch.ResolveInput(input);
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(input)),
             [(IOahuStateWatcher watcher, out IDisposable? watch) => StateWatch.Attach(input, watcher, out watch)],
@@ -137,6 +145,8 @@ public static class OahuState
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, Func<T1, T2, TResult> compute)
@@ -148,6 +158,8 @@ public static class OahuState
         StateWatch.CheckValueSize<T2>();
         StateWatch.CheckValueSize<TResult>();
 
+        first = StateWatch.ResolveInput(first);
+        second = StateWatch.ResolveInput(second);
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) => compute(evaluation.Read(first), evaluation.Read(second)),
             [
@@ -167,6 +179,8 @@ public static class OahuState
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, TResult>(
         IOahuState<T1> first, IOahuState<T2> second, IOahuState<T3> third, Func<T1, T2, T3, TResult> compute)
@@ -180,6 +194,9 @@ public static class OahuState
         StateWatch.CheckValueSize<T3>();
         StateWatch.CheckValueSize<TResult>();
 
+        first = StateWatch.ResolveInput(first);
+        second = StateWatch.ResolveInput(second);
+        third = StateWatch.ResolveInput(third);
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third)),
@@ -202,6 +219,8 @@ public static class OahuState
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="InvalidOperationException">
     /// The derived state would be more than 256 deep, or its value or an input's is a struct larger than 4 KiB.
+    /// Resolving an input would follow more than 256 forwarding adapters, encounter a missing backing state,
+    /// or follow a cycle.
     /// </exception>
     public static IOahuState<TResult> Derive<T1, T2, T3, T4, TResult>(
         IOahuState<T1> first,
@@ -221,6 +240,10 @@ public static class OahuState
         StateWatch.CheckValueSize<T4>();
         StateWatch.CheckValueSize<TResult>();
 
+        first = StateWatch.ResolveInput(first);
+        second = StateWatch.ResolveInput(second);
+        third = StateWatch.ResolveInput(third);
+        fourth = StateWatch.ResolveInput(fourth);
         return new DerivedState<TResult>(
             (ref DerivedEvaluation evaluation) =>
                 compute(evaluation.Read(first), evaluation.Read(second), evaluation.Read(third), evaluation.Read(fourth)),

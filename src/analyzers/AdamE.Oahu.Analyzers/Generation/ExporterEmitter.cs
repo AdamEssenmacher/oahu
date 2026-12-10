@@ -19,6 +19,8 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
     internal const string ReferencedTypes = "OahuReferencedTypes";
 
+    internal const string CaseCandidates = "OahuCaseCandidates";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -85,15 +87,19 @@ internal static class ExporterEmitter
         }
 
         var signature = model.Signature;
-        if (FieldCodecs.NeedsSignature(model))
+        var needsSignature = FieldCodecs.NeedsSignature(model);
+        if (needsSignature || model.InputFiles.Length > 0)
         {
-            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
-            // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
-            var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
-            if (tokenOnly.Length > 0)
-                code.Line($"private const string {FieldCodecs.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
+            if (needsSignature)
+            {
+                code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+                // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
+                var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
+                if (tokenOnly.Length > 0)
+                    code.Line($"private const string {FieldCodecs.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
+            }
             if (model.InputFiles.Length > 0)
-                code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
+                code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
                 code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
@@ -104,6 +110,13 @@ internal static class ExporterEmitter
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
             code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
             code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line();
+        }
+
+        var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
+        if (candidates.Length > 0)
+        {
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
             code.Line();
         }
 

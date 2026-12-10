@@ -110,8 +110,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 foreach (var tree in pair.Left.SyntaxTrees)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (!pair.Right.GetOptions(tree).TryGetValue(FieldCodecs.ProjectSource, out _))
-                        paths.Add(FieldCodecs.InputPath(pair.Left, tree));
+                    if (!pair.Right.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _))
+                        paths.Add(GeneratorInputs.InputPath(pair.Left, tree));
                 }
                 return new EquatableArray<string>(paths.ToImmutable());
             });
@@ -121,20 +121,26 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             foreach (var path in paths)
             {
                 cancellation.ThrowIfCancellationRequested();
-                files.Add(FieldCodecs.FileId(path));
+                files.Add(GeneratorInputs.FileId(path));
             }
             return string.Join(" ", files);
         }).WithTrackingName(InputFileHashesStep);
+
+        ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
 
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => FieldCodecs.NeedsSignature(pair.Left) ? pair.Left with
+            .Select(static (pair, _) =>
             {
-                GlobalAliases = FieldCodecs.HasFields(pair.Left) ? pair.Right.Left : "",
-                InputFiles = pair.Right.Right
-            } : pair.Left)
+                var (model, (aliases, files)) = pair;
+                if (FieldCodecs.HasFields(model))
+                    return model with { GlobalAliases = aliases, InputFiles = files };
+                return FieldCodecs.NeedsSignature(model) || model.Types.Any(type => !type.CaseCandidates.IsEmpty)
+                    ? model with { InputFiles = files }
+                    : model;
+            })
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.
