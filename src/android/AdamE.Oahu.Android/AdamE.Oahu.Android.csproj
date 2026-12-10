@@ -18,7 +18,7 @@
         <AndroidLibrary Include="../oahu-runtime/build/libs/oahu-runtime.jar" Bind="false" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild">
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
         <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
     </Target>

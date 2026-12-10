@@ -13,7 +13,7 @@ public interface OahuPort {
     /** Detach the stream. A retry after an exception must succeed if the stream is already detached. */
     public fun unsubscribe(stream: Int)
 
-    /** Consume the remaining bytes before returning. A member may cause nested delivery. */
+    /** Read the remaining bytes before returning, preserving the argument's position. A member may cause nested delivery. */
     public fun run(member: Int, argument: ByteBuffer)
 
     /**

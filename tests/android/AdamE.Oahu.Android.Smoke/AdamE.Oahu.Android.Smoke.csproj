@@ -13,7 +13,7 @@
         <AndroidLibrary Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
     </ItemGroup>
 
-    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild">
+    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
         <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
         <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
     </Target>

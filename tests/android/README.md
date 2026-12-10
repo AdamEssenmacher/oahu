@@ -15,4 +15,4 @@ adb -s emulator-5554 shell am start -S -n com.adamessenmacher.oahu.jnismoke/.Pro
 adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
-Read the entry for this launch and stop logcat with Ctrl-C. The activity logs `PASS` after both checks complete or `FAIL` with the diagnostic, then finishes without drawing a window. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
+Read the entry for this launch and stop logcat with Ctrl-C. The activity logs `PASS` after all checks complete or `FAIL` with the diagnostic, then finishes without drawing a window. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.

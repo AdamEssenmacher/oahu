@@ -74,7 +74,7 @@ public sealed class ProbeActivity : Activity
         if (!host.FaultWasOnUiThread || fault is not OahuFaultException ||
             !fault.Message.Contains("position 1", StringComparison.Ordinal) ||
             !fault.Message.Contains("list size 2", StringComparison.Ordinal) ||
-            fault.StackTrace?.Contains(nameof(AndroidExporterPort.ReportFault), StringComparison.Ordinal) != true)
+            fault.StackTrace?.Contains("AndroidExporterPort.ReportFault", StringComparison.Ordinal) != true)
             throw new InvalidOperationException("The keyed-list fault lost its delivery diagnostic.", fault);
     }
 
