@@ -6,7 +6,7 @@ The Android binding builds the Kotlin runtime with the Gradle wrapper. It genera
 
 ## Automated emulator check
 
-CI builds the x86-64 Debug APK and runs it on an API 28 emulator. To use the same result check locally, set `ANDROID_SERIAL` to a dedicated test emulator and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch, fails on `FAIL`, and prints the crash log if the activity does not report a result within 60 seconds.
+CI builds the ARM64 and x86-64 Debug APKs and runs the x86-64 one on an API 28 emulator. To use the same result check locally, set `ANDROID_SERIAL` to a dedicated test emulator and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch and fails if the activity does not start or logs `FAIL`. If the activity does not report a result within 60 seconds, it prints the main and crash logs.
 
 ## Run on an ARM64 emulator
 
