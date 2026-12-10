@@ -1,6 +1,6 @@
 # Wire format test vectors
 
-`vectors.json` is the wire format's shared test vectors: the executable form of [the wire format page](../../../docs/wire-format.md). For each of many values it gives the exact bytes, and for each of many byte sequences it says that a reader must reject them, and why. Every implementation of the format must pass every vector: the C# `OahuWriter` and `OahuReader` now, and the Swift and Kotlin readers and writers when they are written. Each implementation runs the file through a small test harness of its own. The C# harness, which is the reference, is in [`tests/core/AdamE.Oahu.Tests/Conformance`](../../core/AdamE.Oahu.Tests/Conformance).
+`vectors.json` is the executable form of [the wire format page](../../../docs/wire-format.md). It gives the exact bytes for each value and the reason a reader must reject each malformed sequence. Every implementation of the format must pass every vector. Each runs the file through a test harness of its own. The [C# harness](../../core/AdamE.Oahu.Tests/Conformance) is the reference. The [Kotlin harness](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/WireVectorTest.kt) runs every vector for the types implemented so far.
 
 ## The file
 

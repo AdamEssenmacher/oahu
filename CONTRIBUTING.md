@@ -23,6 +23,14 @@ The format check needs the build before it. It compiles the solution in memory a
 
 CI runs the same steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four must pass.
 
+The Kotlin runtime builds separately with JDK 17 or 21. From the repository root, run the following command. On Windows use `src\android\gradlew.bat` in place of `./src/android/gradlew`.
+
+```sh
+./src/android/gradlew -p src/android :oahu-runtime:build
+```
+
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+
 ## Pull requests
 
 A pull request must:

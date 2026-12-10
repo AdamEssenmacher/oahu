@@ -54,9 +54,12 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 ## Android
 
-Android follows iOS with the same three native layers. These milestones are less settled than those above and may change before they start.
+The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on the JVM against the same vectors as C#. Android host integration and the Android release gate still follow the shared hosting and build work.
 
 - [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
+
+  The [runtime](../src/android/oahu-runtime) reads and writes variable-length integers and counts. CI builds the module and runs the [shared vectors](../tests/conformance/wire-format/README.md) for those types. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
+
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 
   The emitter checks the [source filename length](contracts.md#names) before writing sources. Where the build writes loose class files, check the class filename lengths too, including a long union and case whose combined class filename is too long even though the union's source filename fits. The conformance suite checks both the longest accepted filenames and diagnostics at the first rejected lengths.
