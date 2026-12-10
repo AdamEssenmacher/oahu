@@ -574,6 +574,10 @@ public sealed class ValueGraphTests
         "Record A holds itself through record fields alone: A.B holds B, B.A holds A. No value of it could ever be built. " +
         "It and 1 more record not on this way hold each other through record fields alone: once this way is fixed, a way " +
         "back left among them is reported. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("A", "public sealed record A(B B, C C, D D);\npublic sealed record B(A A);\npublic sealed record C(A A);\npublic sealed record D(A A);",
+        "Record A holds itself through record fields alone: A.B holds B, B.A holds A. No value of it could ever be built. " +
+        "It and 2 more records not on this way hold each other through record fields alone: once this way is fixed, a way " +
+        "back left among them is reported. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
     [InlineData("A", "public sealed record A(B B);\npublic sealed record B(C C, D D);\npublic sealed record C(A A);\npublic sealed record D(B B);",
         "Record A holds itself through record fields alone: A.B holds B, B.C holds C, C.A holds A. No value of it could " +
         "ever be built. It and 1 more record not on this way hold each other through record fields alone: once this way " +
@@ -594,6 +598,35 @@ public sealed class ValueGraphTests
         Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // A chain of many cycles is one problem for each, and reading it allocates about as much as reading the same
+    // records with no cycle: the work for each cycle is its own.
+    [Fact]
+    public void A_chain_of_cycles_is_one_problem_for_each_at_the_cost_of_one_reading()
+    {
+        const int Pairs = 1_500;
+        var (looped, loopedBytes) = Read(back: "P{0} P");
+        var (ended, endedBytes) = Read(back: "P{0}? P");
+
+        Assert.Equal(Enumerable.Range(0, Pairs).Select(i => $"{ContractRules.Cycles} P{i}").Order(StringComparer.Ordinal),
+            looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}").Order(StringComparer.Ordinal));
+        Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(ended).Rule);
+        Assert.True(loopedBytes < 3 * endedBytes, $"The pairs that loop allocated {loopedBytes} bytes, and those that end {endedBytes}.");
+
+        // P{i} holds Q{i}, which holds P{i} back, and P{i + 1}, which no pair before it is reached from.
+        static (ImmutableArray<ModelProblem> Problems, long Allocated) Read(string back)
+        {
+            var source = new System.Text.StringBuilder(
+                "using AdamE.Oahu;\n[OahuContract]\npublic interface IPairs { IOahuState<P0> Top { get; } }\n");
+            for (var i = 0; i < Pairs; i++)
+            {
+                source.Append(CultureInfo.InvariantCulture, $"public sealed record P{i}(Q{i} Q, {(i + 1 < Pairs ? $"P{i + 1}" : "int")} Next);\n");
+                source.Append(CultureInfo.InvariantCulture, $"public sealed record Q{i}({string.Format(CultureInfo.InvariantCulture, back, i)});\n");
+            }
+
+            return Measure(source.ToString(), "IPairs");
+        }
+    }
+
     // The records T0 to T{length - 1}, each holding the next, and the last holding the first, or the first's nullable.
     private static (ImmutableArray<ModelProblem> Problems, long Allocated) ReadRing(int length, bool nullableBack)
     {
@@ -602,17 +635,23 @@ public sealed class ValueGraphTests
         for (var i = 0; i < length - 1; i++)
             source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next);\n");
         source.Append(CultureInfo.InvariantCulture, $"public sealed record T{length - 1}(T0{(nullableBack ? "?" : "")} Next);\n");
+        return Measure(source.ToString(), "IRing");
+    }
+
+    // The problems of the contract named, read a second time, and what that reading allocated: the first binds the
+    // compilation's symbols, which is the same work for every contract of the same records.
+    private static (ImmutableArray<ModelProblem> Problems, long Allocated) Measure(string source, string name)
+    {
         var compilation = CSharpCompilation.Create(
             "Contracts",
-            [CSharpSyntaxTree.ParseText(source.ToString(), ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
             ValueDeclarationTests.References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
-        var contract = compilation.GetTypeByMetadataName("IRing")!;
+        var contract = compilation.GetTypeByMetadataName(name)!;
         var values = ContractValues.Create(compilation)!;
 
         return ContractModelTests.OnASmallStack(() =>
         {
-            // The first reading binds the compilation's symbols, which is the same work for the ring and the chain.
             ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
             var before = GC.GetAllocatedBytesForCurrentThread();
             var (_, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
