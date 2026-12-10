@@ -311,9 +311,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
-            type.GetAttributes().Any(attribute =>
-                attribute.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
-                attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is ExporterEmitter.Tool));
+            type.GetAttributes().Any(GeneratedByOahu));
         if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
             PartsRead.Read(text) is not { } read)
         {
@@ -367,6 +365,20 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "post-initialization output, which every generator sees.",
                 [use.Use]);
         }
+    }
+
+    // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes
+    // that argument through Values and throws if asked for its scalar Value.
+    private static bool GeneratedByOahu(AttributeData attribute)
+    {
+        if (attribute.AttributeClass?.ToDisplayString() != "System.CodeDom.Compiler.GeneratedCodeAttribute")
+            return false;
+
+        var arguments = attribute.ConstructorArguments;
+        if (arguments.Length == 1 && arguments[0].Kind == TypedConstantKind.Array)
+            arguments = arguments[0].Values;
+
+        return !arguments.IsDefaultOrEmpty && arguments[0].Kind == TypedConstantKind.Primitive && arguments[0].Value is ExporterEmitter.Tool;
     }
 
     // The record, union or enum that is or holds the symbol, the nearest one out; or the contract if none does.
