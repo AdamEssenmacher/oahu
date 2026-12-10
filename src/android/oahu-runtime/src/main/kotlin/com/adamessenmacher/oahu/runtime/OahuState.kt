@@ -19,8 +19,9 @@ internal fun <T> OahuConnection.subscribeEditable(
     member: Int,
     read: (OahuReader) -> T,
     write: (OahuWriter, T) -> Unit,
-): OahuEditable<T> = OahuEditable(subscribeState(stream, read)) { value ->
-    call(member) { writer -> write(writer, value) }
+): OahuEditable<T> {
+    val flow = subscribeState(stream, read)
+    return OahuEditable(flow, bindEdit(stream, member, write))
 }
 
 internal fun <T> OahuConnection.subscribeState(stream: Int, read: (OahuReader) -> T): StateFlow<T> =

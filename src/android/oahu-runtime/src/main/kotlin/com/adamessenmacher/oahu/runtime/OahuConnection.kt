@@ -80,12 +80,21 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         port.get()?.unsubscribe(stream)
     }
 
-    fun call(member: Int, write: (OahuWriter) -> Unit = {}) {
+    fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
-        if (isClosed) return
+        val isActive = subscriptions.getValue(stream).isActive
+        return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
+    }
+
+    fun call(member: Int, write: (OahuWriter) -> Unit = {}) =
+        callWhile(member, { !isClosed }, write)
+
+    private fun callWhile(member: Int, isActive: () -> Boolean, write: (OahuWriter) -> Unit) {
+        checkOwner()
+        if (!isActive()) return
         val host = port.get() ?: return
         val bytes = OahuWriter.encode(write)
-        if (isClosed) return
+        if (!isActive()) return
         // Each live call owns its arguments, including a nested call made during delivery.
         val argument = ByteBuffer.allocateDirect(bytes.size).put(bytes).flip()
         host.run(member, argument)
@@ -125,7 +134,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         val read: (OahuReader) -> T,
         val apply: (T, isActive: () -> Boolean) -> Unit,
     ) {
-        private val isActive = { !isClosed && subscriptions[stream] === this }
+        val isActive = { !isClosed && subscriptions[stream] === this }
 
         fun deliver(reader: OahuReader) {
             val value = read(reader)
