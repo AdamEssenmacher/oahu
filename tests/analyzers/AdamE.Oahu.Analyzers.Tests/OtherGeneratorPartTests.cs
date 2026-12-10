@@ -63,6 +63,33 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains(finalRow ? UnkeyedHash : KeyedHash, before.Exporter, StringComparison.Ordinal);
     }
 
+    // The contract hash of IScreen with the union Shape(string Key) { A(string Key) }, as a row and as a plain union.
+    private const string KeyedUnionHash = "0x0b2501497c69b995UL";
+    private const string UnkeyedUnionHash = "0x9e9cc3a87f4f7bf6UL";
+
+    // A union is a row as a record is, so an interface or alias another generator supplies changes its row identity too.
+    [Theory]
+    [InlineData("namespace App; public abstract record Shape(string Key) : IGeneratedRow { public sealed record A(string Key) : Shape(Key); }",
+        "namespace App; public interface IGeneratedRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("using Original; namespace App { public abstract record Shape(string Key) : IRow { public sealed record A(string Key) : Shape(Key); } } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } public interface IPlain { } }",
+        "global using IRow = Original.IPlain;", false)]
+    public async Task A_generated_interface_or_alias_that_changes_a_unions_row_identity_is_reported(string source, string generated, bool finalRow)
+    {
+        var before = await Run([Contract(), source], new Writes(generated));
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        var error = Assert.Single(before.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains(finalRow ? "as unkeyed, but the built contract treats it as keyed" : "as keyed, but the built contract treats it as unkeyed", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Shape", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var inSource = await Run([Contract(), source, generated]);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Contains(finalRow ? KeyedUnionHash : UnkeyedUnionHash, inSource.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? UnkeyedUnionHash : KeyedUnionHash, before.Exporter, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Editing_row_identity_in_project_source_with_an_unrelated_generated_interface_regenerates_cleanly()
     {
