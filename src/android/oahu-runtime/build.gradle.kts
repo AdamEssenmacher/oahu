@@ -35,7 +35,7 @@ tasks.processTestResources {
 }
 
 // The build JDK has covariant cursor methods on each Buffer subclass that older Android devices lack.
-val checkAndroidBufferCalls by tasks.registering {
+val checkAndroidBufferCalls = tasks.register("checkAndroidBufferCalls") {
     val classes = sourceSets.main.get().output.classesDirs.asFileTree.matching { include("**/*.class") }
     inputs.files(classes)
     dependsOn(tasks.classes)

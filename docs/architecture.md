@@ -164,6 +164,15 @@ State and lists replay immediately. Preview states and edits use [contract equal
 
 The outermost call settles changes before returning. Streams deliver in order of first change, a state delivers its latest value, a list combines operations into a batch, and events keep every occurrence. Replacing a subscription preserves the stream’s position in the queue. The replacement receives only events published after it subscribed. Changes made by an observer wait until its delivery returns. The observer delivery limit counts callbacks during the drain, including synchronous replays triggered by those callbacks. The preview checks the allowance before running the row writer for a batch or replay. A replay before the drain leaves the full delivery allowance available. List operations queued during synchronous replay or delivery share the [delivery turn’s allowance](loop.md#delivery-turns). A method can queue its initial batch before the drain begins. A preview fault is recorded inside the sink call and raised to the preview driver after the sink returns. If the driver's call has already thrown when its changes fault during settlement, the driver receives the call's exception with the fault attached as suppressed.
 
+#### Presenting a screen in Compose
+
+The [Compose library](../src/android/oahu-compose) supplies an `OahuComposeScreen` handle. A provider supplies the Android context, the model's close action and the screen's composable. The host chooses one presentation per handle on the UI thread.
+
+- For a container, read `handle.view` and place it under a host with a view-tree lifecycle and saved-state owner. The first read creates the Compose view. It follows its host lifecycle while attached and moves to the created state while detached. A temporary detach and reattach in the same window preserves the composition. Closing disposes that composition before closing the model.
+- For a mount, `OahuMounts.register(handle)` issues a positive ID. The app renders `OahuMount(id)` in its own composition so the screen inherits its navigation and theme values. Unregistering prevents a new placement from resolving that ID. A destination already on screen can finish its exit with the content it resolved. Changing the ID at the same position starts a fresh composition for the replacement.
+
+The host unregisters a mount and then closes the handle. Closing a handle is idempotent and also drops a still-registered mount. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.
