@@ -12,8 +12,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
-    // The runtime's OahuFormat.MaxNestingDepth. The analyzer runs independently of the runtime assembly.
-    private const int MaxWireDepth = 64;
+    // The runtime's OahuFormat.MaxNestingDepth. The analyzer runs independently of the runtime assembly, so a test
+    // keeps the two equal.
+    internal const int MaxWireDepth = 64;
     private const int MaxZeroByteConstructions = 256;
 
     // The item type of every list the contract's values have, with what has the list.

@@ -11,6 +11,10 @@ public sealed class WireDepthTests
             .Append("public sealed record D64(int N);"));
 
     [Fact]
+    public void The_analyzer_checks_the_runtime_wire_depth_limit() =>
+        Assert.Equal(AdamE.Oahu.Wire.OahuFormat.MaxNestingDepth, AdamE.Oahu.Analyzers.Model.ContractModelBuilder.MaxWireDepth);
+
+    [Fact]
     public async Task Every_value_of_the_member_must_exceed_the_limit_before_it_is_refused()
     {
         var source = """
