@@ -229,19 +229,32 @@ public sealed class OtherGeneratorPartTests
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
 
-    [Fact]
-    public async Task A_new_unmarked_row_interface_can_be_project_source_awaiting_regeneration()
+    [Theory]
+    [InlineData("namespace App; public sealed record Shape(string Key) : IRow;",
+        "namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { }", true)]
+    [InlineData("using Original; namespace App { public sealed record Shape(string Key) : IRow; } namespace Original { public interface IRow : AdamE.Oahu.IOahuKeyed { } public interface IPlain { } }",
+        "global using IRow = Original.IPlain;", false)]
+    public async Task A_new_unmarked_file_can_change_row_identity_until_the_exporter_regenerates(string shape, string added, bool finalRow)
     {
-        const string shape = "namespace App; public sealed record Shape(string Key) : IRow;";
-        const string row = "namespace App; public interface IRow : AdamE.Oahu.IOahuKeyed { }";
         var before = await Run([Contract(), shape], markInputs: false);
-        var regenerated = await Run([Contract(), shape, row], markInputs: false);
+        var regenerated = await Run([Contract(), shape, added], markInputs: false);
         var edited = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
+        Assert.Empty(edited.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+
         var error = Assert.Single(await Analyze(edited, []));
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Contains("Regenerate the exporter after a source edit.", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(Location.None, error.Location);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(finalRow ? "as unkeyed, but the built contract treats it as keyed" : "as keyed, but the built contract treats it as unkeyed", message, StringComparison.Ordinal);
+        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+
+        Assert.Empty(regenerated.Generator);
         Assert.Empty(regenerated.Compiler);
         Assert.Empty(regenerated.Analyzer);
+        const string keyedHash = "0x1a6199051e6788b9UL";
+        const string unkeyedHash = "0xd8aa24237752a29aUL";
+        Assert.Contains(finalRow ? unkeyedHash : keyedHash, before.Exporter, StringComparison.Ordinal);
+        Assert.Contains(finalRow ? keyedHash : unkeyedHash, regenerated.Exporter, StringComparison.Ordinal);
     }
 
     [Fact]

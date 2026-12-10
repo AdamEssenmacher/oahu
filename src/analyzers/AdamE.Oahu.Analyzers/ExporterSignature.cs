@@ -57,8 +57,8 @@ internal static class ExporterSignature
 
             if (original.IsKeyed != type.IsKeyed)
             {
-                // Rebind the current source against the inputs the generator saw. A pending project edit that
-                // changes row identity also changes it in these inputs; only ordinary output is absent here.
+                // Project files known to MSBuild or present at generation keep their current edits here.
+                // A newly added, unmarked project file is indistinguishable from ordinary generator output.
                 var inputsOnly = GeneratorInputs();
                 if (inputsOnly.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(use.Type)) is { } inputType &&
                     ContractValues.Create(inputsOnly)?.Keyed is { } keyed &&
