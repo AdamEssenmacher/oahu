@@ -21,7 +21,8 @@ namespace AdamE.Oahu;
 /// <c>I_d</c> or <c>Id_</c> either: a native row can be identified by its key under the name <c>id</c>, as a Swift
 /// <c>Identifiable</c> is, and native code writes field names in its own casing and splits and joins their words, so a
 /// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared.
-/// The analyzer included in <c>AdamE.Oahu</c> checks the positional key and reserved row field names
+/// The analyzer included in <c>AdamE.Oahu</c> checks the positional key, that it accepts and returns no
+/// <see langword="null"/> through <c>[AllowNull]</c> or <c>[MaybeNull]</c>, and reserved row field names
 /// (<c>OAHU037</c>). It also checks instance setters, declared <c>init</c> accessors
 /// and the <c>readonly</c> requirement on contract record structs. See Rules for values in docs/contracts.md.
 /// </para>

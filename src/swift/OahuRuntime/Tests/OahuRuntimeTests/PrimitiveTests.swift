@@ -23,6 +23,25 @@ struct PrimitiveTests {
         }
     }
 
+    @Test func colorsBetweenFieldsKeepAllFourComponents() throws {
+        let opaque = OahuColor(red: 0x12, green: 0x34, blue: 0x56)
+        let transparent = OahuColor(red: 0xff, green: 0xff, blue: 0xff, alpha: 0)
+        var writer = OahuWriter()
+        writer.writeBool(true)
+        writer.writeColor(opaque)
+        writer.writeColor(transparent)
+        writer.writeInt(-65)
+        try writer.withUnsafeBytes { buffer in
+            #expect(buffer.elementsEqual([1, 0x12, 0x34, 0x56, 0xff, 0xff, 0xff, 0xff, 0, 0x81, 1]))
+            var reader = OahuReader(buffer)
+            #expect(try reader.readBool())
+            #expect(try reader.readColor() == opaque)
+            #expect(try reader.readColor() == transparent)
+            #expect(try reader.readInt() == -65)
+            try reader.ensureEnd()
+        }
+    }
+
     @Test func onlyZeroAndOneAreBooleans() {
         for byte in UInt8(2)...UInt8.max {
             [byte, 0].withUnsafeBytes { buffer in

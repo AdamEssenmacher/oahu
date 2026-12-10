@@ -1,9 +1,6 @@
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.util.spi.ToolProvider
-
 plugins {
     kotlin("jvm") version "2.4.0"
+    id("ru.vyarus.animalsniffer") version "2.0.1"
 }
 
 repositories {
@@ -23,7 +20,13 @@ kotlin {
     }
 }
 
+animalsniffer {
+    sourceSets = listOf(project.sourceSets.main.get())
+}
+
 dependencies {
+    // Check the shipped bytecode against the APIs available on Android 9.
+    signature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
@@ -33,24 +36,3 @@ dependencies {
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
 }
-
-// The build JDK has covariant cursor methods on each Buffer subclass that older Android devices lack.
-val checkAndroidBufferCalls = tasks.register("checkAndroidBufferCalls") {
-    val classes = sourceSets.main.get().output.classesDirs.asFileTree.matching { include("**/*.class") }
-    inputs.files(classes)
-    dependsOn(tasks.classes)
-    doLast {
-        val javap = ToolProvider.findFirst("javap").orElseThrow {
-            GradleException("checkAndroidBufferCalls needs a full JDK that provides javap; the Java runtime running Gradle has none.")
-        }
-        val output = StringWriter()
-        val writer = PrintWriter(output)
-        val args = listOf("-verbose") + classes.files.map { it.absolutePath }
-        check(javap.run(writer, writer, *args.toTypedArray()) == 0) { output.toString() }
-        val incompatible = Regex("""java/nio/(\w+Buffer)\.(flip|position|limit|clear|rewind|mark|reset):\(I?\)Ljava/nio/\1;""")
-        val calls = incompatible.findAll(output.toString()).map { it.value }.toSortedSet()
-        check(calls.isEmpty()) { "Use java.nio.Buffer for Android-compatible cursor calls: ${calls.joinToString()}" }
-    }
-}
-
-tasks.check { dependsOn(checkAndroidBufferCalls) }

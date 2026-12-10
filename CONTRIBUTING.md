@@ -39,7 +39,7 @@ The Kotlin runtime builds separately with JDK 17 or 21. From the repository root
 ./src/android/gradlew -p src/android :oahu-runtime:build
 ```
 
-The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The build checks the compiled runtime against the Android 9 (API 28) platform signature. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
 
 The Compose presentation library uses the same wrapper. With JDK 21 and Android SDK platform 37 installed, build its Release AAR and run the Robolectric UI tests from the repository root.
 

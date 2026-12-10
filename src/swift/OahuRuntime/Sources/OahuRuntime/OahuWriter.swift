@@ -81,6 +81,14 @@ public struct OahuWriter {
         writeLong(ticks)
     }
 
+    /// Writes four straight-alpha sRGB bytes in red, green, blue, alpha order.
+    public mutating func writeColor(_ color: OahuColor) {
+        bytes.append(color.red)
+        bytes.append(color.green)
+        bytes.append(color.blue)
+        bytes.append(color.alpha)
+    }
+
     /// Lends the written bytes to the caller for the duration of the closure.
     public func withUnsafeBytes<Result>(_ body: (UnsafeRawBufferPointer) throws -> Result) rethrows -> Result {
         try bytes.withUnsafeBytes(body)
