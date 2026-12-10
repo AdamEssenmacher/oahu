@@ -22,6 +22,7 @@ internal class OahuPreviewPort : OahuPort {
     private var sink: OahuSink? = null
     private var closed = false
     private var inTurn = false
+    private var countListOperations = false
     private var deliveries = 0
     private var listOperations = 0L
 
@@ -52,13 +53,15 @@ internal class OahuPreviewPort : OahuPort {
 
     /** Unseeded streams are events. State and list updates also change what a later subscriber sees. */
     fun publish(stream: Int, write: (OahuWriter) -> Unit) = turn {
-        val bytes = OahuWriter.encode(write)
+        val message = OahuWriter.encodePreview(streams[stream] is PreviewState, write)
         checkOpen()
         val source = streams.getOrPut(stream) { PreviewEvents() }
         val observer = observers[stream]
-        val added = source.publish(bytes, observer != null) ?: return@turn
-        listOperations += added
-        if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
+        val added = source.publish(message, observer != null) ?: return@turn
+        if (countListOperations) {
+            listOperations += added
+            if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
+        }
         if (observer != null) queued += observer
     }
 
@@ -134,7 +137,14 @@ internal class OahuPreviewPort : OahuPort {
     private fun deliver(observer: Observer, bytes: ByteArray) {
         if (observers[observer.stream] !== observer) return
         if (++deliveries > MAX_PER_TURN) stop("Preview exceeded the delivery limit on stream ${observer.stream}.")
-        sink?.receive(observer.stream, ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+        // Replay can nest before the drain and shares the drain's list-operation allowance.
+        val wasCounting = countListOperations
+        countListOperations = true
+        try {
+            sink?.receive(observer.stream, ByteBuffer.wrap(bytes).asReadOnlyBuffer())
+        } finally {
+            countListOperations = wasCounting
+        }
         fault.get()?.let { throw IllegalStateException(it) }
     }
 
@@ -149,6 +159,7 @@ internal class OahuPreviewPort : OahuPort {
                 action()
             } finally {
                 // An action can change state before throwing. Settle those changes in this turn too.
+                countListOperations = true
                 var rounds = 0
                 while (queued.isNotEmpty() && !closed && fault.get() == null) {
                     if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first().stream}.")
@@ -160,6 +171,7 @@ internal class OahuPreviewPort : OahuPort {
                 }
             }
         } finally {
+            countListOperations = false
             inTurn = false
         }
     }

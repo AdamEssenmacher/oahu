@@ -125,7 +125,7 @@ If an operation fails, the port receives the stream number, the zero-based posit
 
 The screen can subscribe to an event stream while constructing its model and expose the result of [`subscribeEvents`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuEvents.kt) as a `Flow<T>`. A UI effect often starts collecting a little later. The first collector receives the newest 64 occurrences that arrived after the screen subscribed, in order. Each later collector starts with the next occurrence. If all collectors leave, events during that gap are dropped so returning to the screen does not repeat an old announcement.
 
-Every active collector has its own buffer for the newest 64 unread occurrences. Equal payloads are separate occurrences. A slow collector can lose its oldest unread events without delaying other collectors or blocking the UI thread. Unsubscribing or closing the screen lets active collectors finish reading their buffers, discards events still waiting for a first collector, and completes future collections immediately. This native buffer is independent of the exporter's optional [hold before its first subscription](contracts.md#holding-events-for-the-first-observer).
+Every active collector has its own buffer for the newest 64 unread occurrences. Equal payloads are separate occurrences. A slow collector can lose its oldest unread events without delaying other collectors or blocking the UI thread. If a collector closes the screen while handling an occurrence, the other active collectors still receive that occurrence. Unsubscribing or closing the screen lets active collectors finish reading their buffers, discards events still waiting for a first collector, and completes future collections immediately. This native buffer is independent of the exporter's optional [hold before its first subscription](contracts.md#holding-events-for-the-first-observer).
 
 #### Previewing a Kotlin screen without .NET
 
@@ -144,9 +144,9 @@ OahuConnection(port).use { screen ->
 }
 ```
 
-State and lists replay immediately. A list replay reflects all valid updates, including deltas published while nobody was subscribed. Event streams have no replay at the port. A method handler decodes its arguments and returns an action. The port checks for trailing bytes before running that action. Each call is recorded with a copy of its argument bytes.
+State and lists replay immediately. Preview states and edits use [contract equality](contracts.md#equality). For example, an edit from `+0.0` to `-0.0` keeps the original value. A list replay reflects all valid updates, including deltas published while nobody was subscribed. Event streams have no replay at the port. A method handler decodes its arguments and returns an action. The port checks for trailing bytes before running that action. Each call is recorded with a copy of its argument bytes.
 
-The outermost call settles changes before returning. Streams deliver in order of first change, a state delivers its latest value, a list combines operations into a batch, and events keep every occurrence. Changes made by an observer wait until its delivery returns. A preview fault is recorded inside the sink call and raised to the preview driver after the sink returns.
+The outermost call settles changes before returning. Streams deliver in order of first change, a state delivers its latest value, a list combines operations into a batch, and events keep every occurrence. Changes made by an observer wait until its delivery returns. List operations queued during synchronous replay or delivery share the [delivery turn’s allowance](loop.md#delivery-turns). A method can queue its initial batch before the drain begins. A preview fault is recorded inside the sink call and raised to the preview driver after the sink returns.
 
 ## Layers
 

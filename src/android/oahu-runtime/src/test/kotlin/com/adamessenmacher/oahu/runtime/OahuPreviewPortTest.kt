@@ -1,6 +1,7 @@
 package com.adamessenmacher.oahu.runtime
 
 import java.nio.ByteBuffer
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -197,5 +198,65 @@ class OahuPreviewPortTest {
         assertEquals(1, screen.subscribeState(0, OahuReader::readInt).value)
         assertFalse(screen.isClosed)
         assertNull(preview.reportedFault)
+    }
+
+    @Test
+    fun equalEditPreservesTheReplayedSignOfZero() {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeDouble(0.0) }
+        preview.onEdit(2, 0, OahuReader::readDouble, OahuWriter::writeDouble)
+        val screen = OahuConnection(preview)
+        val edit = screen.subscribeEditable(0, 2, OahuReader::readDouble, OahuWriter::writeDouble)
+        edit.set(-0.0)
+        assertEquals(0L, edit.value.toRawBits())
+        screen.unsubscribe(0)
+        assertEquals(0L, screen.subscribeState(0, OahuReader::readDouble).value.toRawBits())
+    }
+
+    @Test
+    fun nestedDoublesUseContractEqualityForCurrentAndLastDeliveredValues() {
+        val preview = OahuPreviewPort()
+        val firstNaN = Double.fromBits(0x7ff8000000000001L)
+        val nextNaN = Double.fromBits(0x7ff8000000000002L)
+        fun set(label: Int, zero: Double, nan: Double) = preview.setState(0) { writer ->
+            writer.nested {
+                writer.writeList(listOf(zero, nan), OahuWriter::writeDouble)
+                writer.writeInt(label)
+            }
+        }
+        set(0, 0.0, firstNaN)
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<Pair<List<Long>, Int>>()
+        screen.subscribe(0, { reader ->
+            reader.readList { it.readDouble().toRawBits() } to reader.readInt()
+        }) { seen += it }
+        set(0, -0.0, nextNaN)
+        preview.onMethod(1) { {
+            set(1, 1.0, firstNaN)
+            set(0, -0.0, nextNaN)
+        } }
+        screen.call(1)
+        assertEquals(listOf(listOf(0L, firstNaN.toRawBits()) to 0), seen)
+        set(2, -0.0, nextNaN)
+        assertEquals(listOf((-0.0).toRawBits(), nextNaN.toRawBits()) to 2, seen.last())
+        assertEquals(2, seen.size)
+    }
+
+    @Test
+    fun distinctSourceValuesCanDeliverIdenticalWireBytes() {
+        val preview = OahuPreviewPort()
+        val epoch = Instant.EPOCH
+        fun set(time: Instant, text: String) = preview.setState(0) {
+            it.writeInstant(time)
+            it.writeString(text)
+        }
+        set(epoch, "\uFFFD")
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<Pair<Instant, String>>()
+        screen.subscribe(0, { it.readInstant() to it.readString() }) { seen += it }
+        set(epoch.plusNanos(100), "\uFFFD")
+        set(epoch.plusNanos(100), "\uD800")
+        set(epoch.plusNanos(100), "\uD800")
+        assertEquals(List(3) { epoch to "\uFFFD" }, seen)
     }
 }

@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.runtime
 
+import java.util.Collections
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -72,5 +73,36 @@ class OahuPreviewListTest {
         assertEquals(listOf(a), visible.value)
         screen.unsubscribe(0)
         assertEquals(listOf(a), screen.subscribeKeyedList(0, Row::key, read).value)
+    }
+
+    private fun publishClears(count: Int) = preview.publish(0) {
+        it.writeBatch(Collections.nCopies(count, ListOp.Clear), Row::key, write)
+    }
+
+    @Test
+    fun methodCanQueueMoreThanTheDeliveryAllowanceBeforeTheDrain() {
+        seed(listOf(a))
+        val screen = OahuConnection(preview)
+        val sizes = mutableListOf<Int>()
+        screen.subscribeKeyedList(0, Row::key, read) { ops, _ -> sizes += ops.size }
+        preview.onMethod(1) { { publishClears(1_000_001) } }
+        screen.call(1)
+        assertEquals(listOf(2, 1_000_001), sizes)
+    }
+
+    @Test
+    fun replayAndDrainShareTheAllowanceAcrossNestedCallbacks() {
+        seed(listOf(a))
+        val screen = OahuConnection(preview)
+        screen.subscribeKeyedList(0, Row::key, read)
+        preview.setState(1) { it.writeInt(1) }
+        screen.subscribe(2, { Unit }) { publishClears(1) }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            screen.subscribe(1, OahuReader::readInt) {
+                publishClears(1_000_000)
+                preview.publish(2) {}
+            }
+        }
+        assertEquals("Preview exceeded the list operation limit on stream 0.", failure.message)
     }
 }

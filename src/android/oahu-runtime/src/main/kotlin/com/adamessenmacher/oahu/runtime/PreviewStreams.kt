@@ -2,10 +2,28 @@ package com.adamessenmacher.oahu.runtime
 
 import java.nio.ByteBuffer
 
+/** Fields whose contract equality can differ from equality of their wire bytes. */
+internal data class PreviewField(val start: Int, val end: Int, val value: Any)
+
+internal class PreviewMessage(val bytes: ByteArray, private val fields: List<PreviewField>) {
+    fun sameValue(other: PreviewMessage?): Boolean {
+        if (other == null || bytes.size != other.bytes.size || fields != other.fields) return false
+        if (fields.isEmpty()) return bytes.contentEquals(other.bytes)
+
+        // The fields compared equal. Compare the wire bytes between them (tags, lengths and other values).
+        var start = 0
+        for (field in fields) {
+            for (i in start until field.start) if (bytes[i] != other.bytes[i]) return false
+            start = field.end
+        }
+        return (start until bytes.size).all { bytes[it] == other.bytes[it] }
+    }
+}
+
 /** Each source has at most one subscriber because a preview port belongs to one screen. */
 internal sealed interface PreviewStream {
     /** Return the number of queued list operations, or null if the source did not change. */
-    fun publish(bytes: ByteArray, subscribed: Boolean): Int?
+    fun publish(message: PreviewMessage, subscribed: Boolean): Int?
     fun replay(): ByteArray?
     fun takePending(): List<ByteArray>
     fun discardPending()
@@ -14,8 +32,8 @@ internal sealed interface PreviewStream {
 internal class PreviewEvents : PreviewStream {
     private var pending = mutableListOf<ByteArray>()
 
-    override fun publish(bytes: ByteArray, subscribed: Boolean): Int {
-        if (subscribed) pending.add(bytes)
+    override fun publish(message: PreviewMessage, subscribed: Boolean): Int {
+        if (subscribed) pending.add(message.bytes)
         return 0
     }
     override fun replay(): ByteArray? = null
@@ -24,18 +42,18 @@ internal class PreviewEvents : PreviewStream {
 }
 
 internal class PreviewState : PreviewStream {
-    private var current: ByteArray? = null
-    private var delivered: ByteArray? = null
+    private var current: PreviewMessage? = null
+    private var delivered: PreviewMessage? = null
 
-    override fun publish(bytes: ByteArray, subscribed: Boolean): Int? {
-        if (current.contentEquals(bytes)) return null
-        current = bytes
+    override fun publish(message: PreviewMessage, subscribed: Boolean): Int? {
+        if (message.sameValue(current)) return null
+        current = message
         return 0
     }
 
-    override fun replay(): ByteArray? = current.also { delivered = it }
+    override fun replay(): ByteArray? = current.also { delivered = it }?.bytes
     override fun takePending(): List<ByteArray> =
-        if (delivered.contentEquals(current)) emptyList() else listOfNotNull(replay())
+        if (current?.sameValue(delivered) == true) emptyList() else listOfNotNull(replay())
 
     override fun discardPending() { delivered = null }
 }
@@ -48,8 +66,8 @@ internal class PreviewRows<T : Any>(
     private var rows: List<T>? = null
     private val pending = mutableListOf<ListOp<T>>()
 
-    override fun publish(bytes: ByteArray, subscribed: Boolean): Int {
-        val reader = OahuReader(ByteBuffer.wrap(bytes))
+    override fun publish(message: PreviewMessage, subscribed: Boolean): Int {
+        val reader = OahuReader(ByteBuffer.wrap(message.bytes))
         val operations = reader.readBatch(readRow)
         reader.expectEnd()
         rows = applyBatch(rows, operations, keyOf)

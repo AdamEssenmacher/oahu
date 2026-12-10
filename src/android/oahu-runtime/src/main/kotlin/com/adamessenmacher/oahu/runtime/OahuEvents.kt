@@ -26,6 +26,9 @@ private class EventStream<T> {
     private var startup: Channel<T>? = inbox()
     private var listeners = emptyList<Channel<T>>()
     private var ended = false
+    // Only the owner publishes and finishes. Queue reentrant work behind the current broadcast.
+    private val pending = ArrayDeque<() -> Unit>()
+    private var broadcasting = false
 
     val flow: Flow<T> = flow {
         val channel = synchronized(lock) {
@@ -53,7 +56,7 @@ private class EventStream<T> {
             listeners
         }
         // A send can resume a collector inline, including one that unregisters itself.
-        for (channel in targets) channel.trySend(value)
+        inOrder { for (channel in targets) channel.trySend(value) }
     }
 
     fun finish() {
@@ -62,6 +65,20 @@ private class EventStream<T> {
             startup = null
             listeners.also { listeners = emptyList() }
         }
-        for (channel in targets) channel.close()
+        inOrder { for (channel in targets) channel.close() }
+    }
+
+    private fun inOrder(action: () -> Unit) {
+        if (broadcasting) {
+            pending.addLast(action)
+            return
+        }
+        broadcasting = true
+        try {
+            action()
+            while (pending.isNotEmpty()) pending.removeFirst()()
+        } finally {
+            broadcasting = false
+        }
     }
 }
