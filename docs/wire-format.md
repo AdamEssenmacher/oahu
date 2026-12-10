@@ -487,6 +487,8 @@ union Shape = Circle(Point Center, double Radius) | Group(OahuList<Shape> Shapes
 
 The limit exists for two reasons. Without it, a reader of a deeply nested value runs out of stack. On most platforms that ends the app with no error to catch, and the depth at which it happens differs with each platform's stack size. With the limit, every platform fails on the same values, with a message. The limit also bounds what a reader allocates, as [Lists](#lists) describes.
 
+The generated C# reader can keep constructor arguments on the heap while it reads nested fields. This bounds the stack used by earlier inline fields as the reader descends. The reader still reads each field in wire order and calls the primary constructor with those values.
+
 In C#, `OahuFormat.MaxNestingDepth` is the limit. The codec of a record or a union calls `EnterNested` on the writer or the reader before anything of the value, so before a record's first field or a union's case index, and `ExitNested` after its last field. A record with no fields calls them too, and so does a record type that never contains itself. A union's codec calls `EnterNested` once, writes or reads the case index and that case's fields, then calls `ExitNested`; it does not call them again for the case, including a case with no fields. Nothing else counts depth: `WriteList`, `ReadList`, `WriteBatch`, `ReadBatch` and the presence methods do not.
 
 - `OahuWriter.EnterNested` throws `InvalidOperationException` for a value at depth 65, before anything of the value is written. Reset the writer before writing another message.

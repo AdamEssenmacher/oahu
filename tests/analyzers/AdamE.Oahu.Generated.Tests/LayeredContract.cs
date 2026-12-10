@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace AdamE.Oahu.Generated.Tests;
 
 /// <summary>
@@ -97,4 +99,21 @@ internal abstract record Layered
     public sealed record Layer19(
         string Name, long Count, double Ratio, DateTimeOffset At, OahuColor? Tint, OahuList<int> Numbers, Corner Corner, Layered? Next)
         : Layered;
+}
+
+[OahuContract]
+internal interface IWideRecordViewModel
+{
+    void Take(WideLayer value);
+}
+
+internal sealed record WideLayer(WideField Field, StackMarker Marker, WideLayer? Next);
+
+// An inline field's managed size is independent of the number of bytes it occupies on the wire.
+[StructLayout(LayoutKind.Sequential, Size = 3072)]
+internal readonly record struct WideField(int Value);
+
+internal sealed record StackMarker
+{
+    public StackMarker() => LayeredExporterTests.SampleReaderStack();
 }
