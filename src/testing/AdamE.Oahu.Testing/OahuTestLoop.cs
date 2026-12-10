@@ -18,7 +18,9 @@ namespace AdamE.Oahu.Testing;
 /// the test, which frees the thread for another loop. Posting may happen on any thread. Call the other operations on
 /// this thread outside a run, <see cref="Dispose"/> included: the thread that creates the test loop ends it. The one
 /// exception is a <see cref="Dispose"/> of a test loop that has already ended, which returns on any thread, as an
-/// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault.
+/// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault. A
+/// <see cref="Dispose"/> refused on another thread leaves the test loop as its thread's loop, and the next test loop
+/// created on that thread disposes it there.
 /// <para>
 /// A failure, a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/> failed,
 /// does not end a run:
@@ -30,8 +32,26 @@ public sealed class OahuTestLoop : IDisposable
 {
     private readonly Host _host;
 
-    // Guards _queue, _over and _disposedElsewhere, and is pulsed when work is queued. No user code runs, and nothing
-    // is thrown, under it.
+    private const string AbandonedMessage =
+        "Dispose was called on a thread other than the one that created the test loop, and the test loop has not " +
+        "ended. Nothing was disposed here: the test loop stays its thread's loop until that thread next creates a " +
+        "test loop, which disposes it there. Keep the test method synchronous, and give its async code to " +
+        "Run(Func<Task>).";
+
+    private const string AlreadyHasALoopMessage =
+        "This thread already has an Oahu loop that is not disposed, so it cannot have a test loop: a test loop that " +
+        "is still in use, one that was never disposed, or a loop the test created itself. Dispose it on this thread " +
+        "first. A test loop whose Dispose was refused on another thread is the one this thread's next test loop " +
+        "disposes.";
+
+    // The test loop of each thread, from its creation until its loop is disposed. Only a test's teardown disposes a
+    // test loop, so one whose Dispose was refused on another thread is over, and the thread's next test loop finishes
+    // its end there, on its own thread.
+    [ThreadStatic]
+    private static OahuTestLoop? t_current;
+
+    // Guards _queue, _over, _disposedElsewhere and _abandoned, and is pulsed when work is queued. No user code runs,
+    // and nothing is thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
@@ -39,6 +59,10 @@ public sealed class OahuTestLoop : IDisposable
     // A Dispose on another thread, of a test loop that was over: Finish then finds the test loop disposed, as it would
     // after a Dispose on the test loop's thread.
     private bool _disposedElsewhere;
+
+    // A Dispose on another thread, of a test loop that was not over. It was refused, and the thread's next test loop
+    // disposes this one.
+    private bool _abandoned;
 
     // The test loop's thread only.
     private bool _faultThrown;
@@ -48,11 +72,30 @@ public sealed class OahuTestLoop : IDisposable
     private TimeSpan _runTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Makes the calling thread the UI thread of a test: creates its loop.</summary>
-    /// <exception cref="InvalidOperationException">The calling thread already has a loop that is not disposed.</exception>
+    /// <remarks>
+    /// A test loop on this thread whose <see cref="Dispose"/> was refused on another thread, as an
+    /// <see langword="async"/> test's teardown can be after it awaited outside a run, is disposed here first, on its own
+    /// thread, unless this is called inside one of its runs.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">
+    /// The calling thread already has a loop that is not disposed, other than such a test loop.
+    /// </exception>
     public OahuTestLoop()
     {
+        if (t_current is { } previous && previous.IsAbandonedHere)
+            previous.End();
+
         _host = new Host(this);
-        Loop = new OahuLoop(_host, _host, _host);
+        try
+        {
+            Loop = new OahuLoop(_host, _host, _host);
+        }
+        catch (InvalidOperationException alreadyHasALoop)
+        {
+            throw new InvalidOperationException(AlreadyHasALoopMessage, alreadyHasALoop);
+        }
+
+        t_current = this;
     }
 
     /// <summary>The loop of the test loop's thread, which sources on that thread bind to.</summary>
@@ -231,7 +274,8 @@ public sealed class OahuTestLoop : IDisposable
     /// <see langword="using"/> declaration does, keeps its own exception. That holds on the thread that created the test
     /// loop. A test method that is <see langword="async"/> and awaits outside a run can resume on another thread, where
     /// this throws if the test loop has not ended, and that exception then takes the place of the test's own. Keep the
-    /// test method synchronous, and run its async code inside <see cref="Run(Func{Task})"/>.
+    /// test method synchronous, and run its async code inside <see cref="Run(Func{Task})"/>. The test loop then stays
+    /// its thread's loop until that thread next creates a test loop, which disposes it there.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
     /// Called on another thread, or inside a run, on a test loop that has not ended. Nothing is ended, and the test loop
@@ -243,9 +287,13 @@ public sealed class OahuTestLoop : IDisposable
         // or threw the loop's first fault, or by queued work that threw. On another thread, where an async test can
         // resume after that, only the run's context is left to let go of, which is safe on any thread. On the test
         // loop's own thread the end is completed as before, and a second end changes nothing. Either way the test loop
-        // counts as disposed from then on.
-        if (!IsOnThread && DisposeIfOver())
+        // counts as disposed from then on. A test loop that has not ended is refused there, and is left for its thread's
+        // next test loop to dispose.
+        if (!IsOnThread)
         {
+            if (!DisposeElsewhere())
+                throw new InvalidOperationException(AbandonedMessage);
+
             _host.Detach();
             return;
         }
@@ -275,16 +323,43 @@ public sealed class OahuTestLoop : IDisposable
         }
     }
 
-    // Records a dispose on another thread, if the test loop is over, under the lock that ends it.
-    private bool DisposeIfOver()
+    // Records a dispose on another thread, under the lock that ends the test loop: as a dispose if the test loop is
+    // over, and as a refusal that abandons it otherwise.
+    private bool DisposeElsewhere()
     {
         lock (_gate)
         {
             if (!_over)
+            {
+                _abandoned = true;
                 return false;
+            }
+
             _disposedElsewhere = true;
             return true;
         }
+    }
+
+    // On the test loop's thread: whether a dispose on another thread abandoned this test loop, and its end is left to
+    // finish here. Not inside one of its runs, which the test is still in.
+    private bool IsAbandonedHere
+    {
+        get
+        {
+            if (_running)
+                return false;
+
+            lock (_gate)
+                return _abandoned;
+        }
+    }
+
+    // Disposes the loop on the test loop's thread, which frees the thread for another test loop.
+    private void DisposeLoop()
+    {
+        if (ReferenceEquals(t_current, this))
+            t_current = null;
+        Loop.Dispose();
     }
 
     private bool IsOnThread => _host.IsOnThread;
@@ -313,7 +388,7 @@ public sealed class OahuTestLoop : IDisposable
             Drop();
             // The run has ended even if it never reached the posted fault. Dispose the loop on its own thread, which
             // frees the thread for another loop.
-            Loop.Dispose();
+            DisposeLoop();
             throw;
         }
         finally
@@ -371,7 +446,7 @@ public sealed class OahuTestLoop : IDisposable
                 if (!ran)
                 {
                     Drop();
-                    Loop.Dispose();
+                    DisposeLoop();
                 }
             }
         }
@@ -386,7 +461,7 @@ public sealed class OahuTestLoop : IDisposable
     private TimeoutException TimedOut()
     {
         Drop();
-        Loop.Dispose();
+        DisposeLoop();
         return new("The test loop's run lasted longer than its RunTimeout of " + RunTimeout + ".");
     }
 
@@ -417,7 +492,7 @@ public sealed class OahuTestLoop : IDisposable
         _ended = true;
         Drop();
         _host.Detach();
-        Loop.Dispose();
+        DisposeLoop();
     }
 
     // The loop's dispatcher and fault sink, and the context of a run: kept out of the public surface.
