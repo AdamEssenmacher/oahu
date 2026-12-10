@@ -16,3 +16,5 @@ adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
 Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` confirms that all checks completed. The activity logs `FAIL` for a caught exception and finishes without drawing a window. A fatal bridge error can terminate the process before either entry appears. If the process exits without a result, treat the run as failed and inspect the crash log with `adb -s emulator-5554 logcat -b crash -d`. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
+
+CI builds the x86-64 Debug APK and runs it on an API 28 emulator. To use the same result check locally, set `ANDROID_SERIAL` to a dedicated test emulator and run `bash tests/android/run-smoke.sh path/to/the-Signed.apk`. The script clears the emulator's main log before launch, fails on `FAIL`, and prints the crash log if the activity does not report a result within 60 seconds.
