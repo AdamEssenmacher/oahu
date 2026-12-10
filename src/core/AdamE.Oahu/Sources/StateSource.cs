@@ -247,26 +247,26 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         return _observers.Add(loop, observer, _current);
     }
 
+    void IOahuWatchedState.CheckReadThread(long readToken) =>
+        SourceLoop.CheckDerivedReadThread(Volatile.Read(ref _loop));
+
     int IOahuWatchedState.Depth => 0;
 
     bool IOahuWatchedState.IsVersioned => true;
 
-    long IOahuWatchedState.CurrentVersion() => Volatile.Read(ref _version);
+    long IOahuWatchedState.CurrentVersion() => _version;
 
-    // A derived state can read the new version before it sees the process-wide change count advance. Publish the
-    // value through the version too, so a derived state that reads the version before the value cannot cache an old
-    // value under the new version.
     private void Write(T value)
     {
         _current = value;
-        Volatile.Write(ref _version, _version + 1);
+        _version++;
         StateWatch.NoteChange();
     }
 
     Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch)
     {
         watch = null;
-        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop);
+        var loop = Volatile.Read(ref _loop) ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true);
         if (loop is null)
         {
             // Never thrown from here, so given this call's stack trace by hand: it names the source that refused.
@@ -294,7 +294,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
     {
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop)
+            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
             ?? throw new InvalidOperationException(noLoopMessage);
         loop.CheckThread(offThreadMessage);
         return loop;
@@ -328,7 +328,7 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
                 return null;
             }
 
-            Volatile.Write(ref _loop, here);
+            SourceLoop.PublishBinding(ref _loop, here, affectsDerivedReads: true);
             boundHere = true;
             return here;
         }

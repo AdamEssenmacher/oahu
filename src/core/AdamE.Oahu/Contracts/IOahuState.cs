@@ -39,12 +39,16 @@ namespace AdamE.Oahu;
 /// <see cref="IObserver{T}.OnError"/>.
 /// </para>
 /// <para>
-/// A state is used only on the UI thread: <see cref="Current"/> is read there, observers subscribe and dispose their
-/// subscriptions there, and values are delivered there. Changing a state's value on another thread is a fault once
-/// its source is bound to a loop, which it is from its first subscribe or change on a thread that has a loop; before
-/// that, <see cref="StateSource{T}"/> accepts a change on a thread with no loop. Reading <see cref="Current"/>,
-/// subscribing or disposing a subscription on another thread is a mistake too; whether Oahu reports it as a fault is
-/// specified with the sources, so an implementation must not rely on it being allowed. <see cref="StateSource{T}"/> says what Oahu's own state does.
+/// Observers subscribe, receive values and dispose their subscriptions on the UI thread. Read <see cref="Current"/>
+/// there for a live view model. Before handoff, a worker with exclusive access may evaluate an unbound graph built
+/// with <see cref="OahuState"/>. Finish accessing the graph before publishing it to the UI through synchronization.
+/// Once the derived state or any built-in input binds to a loop, read the graph on its owning thread. Custom inputs
+/// retain the thread rules of their own getters.
+/// </para>
+/// <para>
+/// Once a state's source binds to a loop, changing its value on another thread is a fault. This rule applies
+/// to custom implementations too. <see cref="StateSource{T}"/> binds on its first subscription or change on a
+/// thread with a loop. Before binding, it accepts a change on a thread with no loop.
 /// </para>
 /// <para>
 /// An exception thrown by an observer is a fault. <see cref="StateSource{T}"/> gives the details for Oahu's own state.
