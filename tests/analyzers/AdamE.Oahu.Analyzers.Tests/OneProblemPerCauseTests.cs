@@ -1311,7 +1311,7 @@ public sealed class OneProblemPerCauseTests
     [Theory]
     [InlineData("int A, int B", "A, 0", "passes the extra argument '0' to Shape")]
     [InlineData("int A, int B", "B: 0, A: A", "passes the extra argument 'B: 0' to Shape")]
-    [InlineData("int B, long A", "A, A: A", "passes the argument 'A: A' to parameter A of Shape a second time")]
+    [InlineData("int B, long A", "A, A: A", "passes 'A: A', which would supply parameter A of Shape's primary constructor a second time")]
     public async Task A_case_that_calls_an_overload_is_told_which_argument_does_not_forward_a_union_parameter(
         string overload, string arguments, string reason)
     {

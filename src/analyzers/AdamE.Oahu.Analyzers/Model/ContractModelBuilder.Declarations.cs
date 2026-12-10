@@ -619,7 +619,7 @@ internal sealed partial class ContractModelBuilder
                     if (to is null || !names.Contains(to))
                         extra = $"passes the extra argument '{argument}' to {union.Name}, whose primary constructor has no corresponding parameter";
                     else if (!destinations.Add(to))
-                        extra = $"passes the argument '{argument}' to parameter {to} of {union.Name} a second time";
+                        extra = $"passes '{argument}', which would supply parameter {to} of {union.Name}'s primary constructor a second time";
 
                     if (extra is not null)
                         break;
