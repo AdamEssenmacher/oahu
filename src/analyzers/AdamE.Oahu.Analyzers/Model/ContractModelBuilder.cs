@@ -24,9 +24,9 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
-    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them
-    /// may be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from one that another generator
-    /// writes, such as an alias of the union, so it reports the problem and names them. The analyzer sees the build
+    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them may
+    /// be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
+    /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The analyzer sees the build
     /// with every generator's output, where such a base is the compiler's error, the one cause: it does not report the
     /// problem. Empty for every other problem.
     /// </summary>

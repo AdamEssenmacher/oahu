@@ -892,6 +892,9 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A union of a linked module whose nested record derives from a type of an assembly the project does not reference
+    // has no case. The module was compiled with that base, so the project's compilation has no error for it, and
+    // another generator cannot change it: the analyzer reports the union, and the generator's error suggests no alias.
     [Fact]
     public async Task A_linked_union_keeps_its_missing_case_diagnostic_when_a_nested_records_base_is_unavailable()
     {
