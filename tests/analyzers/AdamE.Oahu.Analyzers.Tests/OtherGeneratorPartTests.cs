@@ -148,6 +148,51 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Count)", visible.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Each_stale_exporter_is_compared_with_its_own_inputs_and_aliases(bool aliasWasVisible)
+    {
+        const string contracts = """
+            using AdamE.Oahu;
+            namespace App;
+            [OahuContract] public interface IOne { IOahuState<First> Value { get; } }
+            [OahuContract] public interface ITwo { IOahuState<Second> Value { get; } }
+            [OahuContract] public interface IThree { IOahuState<Third> Value { get; } }
+            """;
+        const string shapes = """
+            using System;
+            using Other;
+            namespace Other { public class Anchor {} }
+            namespace App
+            {
+                public sealed record First(Double Count);
+                public sealed record Second(Double Count);
+                public sealed record Third(Double Count);
+            }
+            """;
+
+        // Only One's exporter was refreshed. It saw either this alias name, or this input path before the alias
+        // was added to it. In both cases the stale double for First is an editor edit.
+        var before = await Run(aliasWasVisible ? [contracts, shapes, ""] : [contracts, shapes], markInputs: false);
+        var refreshed = await Run([contracts, shapes, aliasWasVisible ? "global using Double = System.Double;" : ""], markInputs: false);
+        var original = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("OneExporter.g.cs", StringComparison.Ordinal));
+        var replacement = refreshed.Output.SyntaxTrees.Single(tree => tree.FilePath == original.FilePath);
+        var token = TestContext.Current.CancellationToken;
+        var alias = CSharpSyntaxTree.ParseText(CountAlias + " namespace Other { public class Double {} }",
+            (CSharpParseOptions)original.Options, aliasWasVisible ? "Generated.cs" : refreshed.ProjectSources.Last().FilePath, cancellationToken: token);
+        var output = before.Output.ReplaceSyntaxTree(original, replacement).AddSyntaxTrees(alias);
+        Assert.Empty(output.GetDiagnostics(token).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        // The other two exporters saw neither. Removing the alias leaves Double ambiguous for both, requiring
+        // the fallback to each exporter's generator inputs.
+        var errors = await Analyze(output, []);
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Second.Count", StringComparison.Ordinal));
+        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Third.Count", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Adding_an_alias_to_an_existing_unmarked_input_is_an_editor_edit()
     {

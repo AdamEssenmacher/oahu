@@ -264,6 +264,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        var fieldCodecs = new FieldCodecs(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
@@ -277,7 +278,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -340,7 +341,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
         if (model.Types.IsEmpty)
             yield break;
@@ -356,13 +357,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter.GetMembers(FieldCodecs.Signature).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string signature &&
             signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
         {
-            var inputs = FieldCodecs.RecordedNames(exporter, FieldCodecs.InputFiles);
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, compilation, inputs, options, cancellationToken))
+            var inputs = FieldCodecs.Recorded(exporter, FieldCodecs.InputFiles);
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs), cancellationToken))
                 yield return problem;
 
             if (FieldCodecs.HasFields(original))
             {
-                fieldErrors = FieldCodecs.Changed(exporter, contract, model, original, types, values, compilation, inputs, options, cancellationToken).ToArray();
+                fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
                 foreach (var problem in fieldErrors)
                     yield return problem;
             }
@@ -428,12 +429,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
-        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, Compilation compilation,
-        HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, FieldCodecs fieldCodecs,
+        HashSet<string> inputs, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
         var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
-            !use.Type.DeclaringSyntaxReferences.Any(part => FieldCodecs.IsInput(compilation, part.SyntaxTree, inputs, options))).ToArray();
+            !use.Type.DeclaringSyntaxReferences.Any(part => fieldCodecs.IsInput(part.SyntaxTree, inputs))).ToArray();
         if (candidates.Length == 0)
             yield break;
 
@@ -458,7 +459,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
             yield break;
 
-        var tokenOnly = FieldCodecs.RecordedNames(exporter, FieldCodecs.TokenOnlyMethods);
+        var tokenOnly = FieldCodecs.RecordedSet(FieldCodecs.Recorded(exporter, FieldCodecs.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
         var changed = ChangedWireUses(model, original, rebound, tokenOnly, cancellationToken);
