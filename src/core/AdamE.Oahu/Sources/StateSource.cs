@@ -80,7 +80,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
-public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState
+public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "A state or editable source was subscribed to on a thread that has no Oahu loop. A source binds to the loop " +
@@ -233,18 +233,17 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, exporterLoop: null, stream: 0);
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, null);
 
-    internal IDisposable SubscribeCore(IObserver<T> observer, OahuLoop? exporterLoop, int stream)
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        SubscribeCore(observer, stream);
+
+    internal IDisposable SubscribeCore(IObserver<T> observer, ExporterStream? stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Bind(NoLoopMessage);
-        if (exporterLoop is not null && loop != exporterLoop)
-            throw new OahuFaultException(
-                FormattableString.Invariant($"Stream {stream} cannot subscribe to an editable source bound to a different loop.") +
-                " A source stays bound to its first loop: create the view model again for the new screen.");
-
+        stream?.CheckLoop(loop);
         loop.CheckThread(SubscribedOffThreadMessage);
         return _observers.Add(loop, observer, _current);
     }
@@ -289,8 +288,12 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         return null;
     }
 
-    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
-        Bind(NoLoopMessage).CheckThread(SubscribedOffThreadMessage);
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
+    {
+        var loop = Bind(NoLoopMessage);
+        stream?.CheckLoop(loop);
+        loop.CheckThread(SubscribedOffThreadMessage);
+    }
 
     // Return the winning owner even if another thread bound the source during this call.
     // An exporter checks ownership before any thread check can fault that other loop.

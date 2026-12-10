@@ -1,3 +1,5 @@
+import Foundation
+
 /// A malformed value or bytes left over after a complete message.
 public struct OahuFormatError: Error, Equatable {
     /// The rule the input broke.
@@ -22,6 +24,8 @@ public struct OahuFormatError: Error, Equatable {
         case stringLengthExceedsBytes
         /// The string payload contained malformed UTF-8.
         case invalidUTF8
+        /// The instant fell outside UTC years 0001 through 9999.
+        case instantOutOfRange
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -142,6 +146,22 @@ public struct OahuReader {
         }
         offset = end
         return text
+    }
+
+    /// Reads a Unix millisecond instant in UTC years 0001 through 9999.
+    public mutating func readInstant() throws(OahuFormatError) -> Date {
+        let start = offset
+        let milliseconds = try readLong()
+        guard WireInstant.range.contains(milliseconds) else {
+            offset = start
+            throw OahuFormatError(reason: .instantOutOfRange, offset: start)
+        }
+        return WireInstant.date(milliseconds)
+    }
+
+    /// Reads a signed duration in 100-nanosecond ticks.
+    public mutating func readDurationTicks() throws(OahuFormatError) -> Int64 {
+        try readLong()
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
