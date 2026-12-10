@@ -52,16 +52,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
 
         if (hasReplay == null) return
-        if (!isClosed) {
-            val current = subscriptions[stream]
-            if (hasReplay()) {
-                check(current === subscription) { "Stream $stream's subscription ended during replay." }
-                return
-            }
-            // Missing replay closes the screen unless a reentrant open already owns this stream.
-            check(current == null || current === subscription) { "Stream $stream was replaced before replay." }
+        val current = subscriptions[stream]
+        val reason = when {
+            isClosed -> "The screen closed during replay."
+            current == null -> "The subscription ended during replay."
+            current !== subscription -> error("Stream $stream was replaced during replay.")
+            hasReplay() -> return
+            else -> "No current value arrived during subscribe."
         }
-        val reason = if (isClosed) "The screen closed during replay." else "No current value arrived during subscribe."
         closeAfterFailedOpen(IllegalStateException("Stream $stream could not start. $reason"))
     }
 

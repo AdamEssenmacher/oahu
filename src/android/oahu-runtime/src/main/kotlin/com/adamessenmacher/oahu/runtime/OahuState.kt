@@ -24,27 +24,12 @@ internal fun <T> OahuConnection.subscribeEditable(
     return OahuEditable(flow, bindEdit(stream, member, write))
 }
 
-internal fun <T> OahuConnection.subscribeState(stream: Int, read: (OahuReader) -> T): StateFlow<T> =
-    subscribeCurrent(stream, read) { _, value -> value }
-
-/**
- * A null holder means the first message has not arrived. The replayed value itself may be null.
- * Reduce only after the sink has checked the entire message, including the last byte.
- */
-internal fun <M, T> OahuConnection.subscribeCurrent(
-    stream: Int,
-    read: (OahuReader) -> M,
-    published: ((M, T) -> Unit)? = null,
-    reduce: (StateFlow<T>?, M) -> T,
-): StateFlow<T> {
+/** A null holder means no replay yet. The replayed value itself may be null. */
+internal fun <T> OahuConnection.subscribeState(stream: Int, read: (OahuReader) -> T): StateFlow<T> {
     var state: MutableStateFlow<T>? = null
-    openSubscription(stream, read, hasReplay = { state != null }) { message, isActive ->
+    openSubscription(stream, read, hasReplay = { state != null }) { value, _ ->
         val current = state
-        val next = reduce(current, message)
-        if (!isActive()) return@openSubscription
-        if (current == null) state = MutableStateFlow(next) else current.value = next
-        // A synchronous flow collector may have ended or replaced this subscription.
-        if (published != null && isActive()) published(message, next)
+        if (current == null) state = MutableStateFlow(value) else current.value = value
     }
     return checkNotNull(state).asStateFlow()
 }

@@ -44,14 +44,25 @@ class OahuStateTest {
 
     @Test
     fun unsubscribingBeforeReplayStillClosesEarlierStreams() {
-        connection.subscribe(0, { Unit }) { connection.unsubscribe(1) }
-        port.replay = { port.send(0) }
+        assertEndedOpenClosesScreen(replayFirst = false)
+    }
 
-        val failure = assertThrows(IllegalStateException::class.java) {
+    @Test
+    fun unsubscribingAfterReplayStillClosesEarlierStreams() {
+        assertEndedOpenClosesScreen(replayFirst = true)
+    }
+
+    private fun assertEndedOpenClosesScreen(replayFirst: Boolean) {
+        connection.subscribe(0, { Unit }) { connection.unsubscribe(1) }
+        port.replay = { stream ->
+            if (replayFirst) port.send(stream) { it.writeInt(10) }
+            port.send(0)
+        }
+
+        assertThrows(IllegalStateException::class.java) {
             connection.subscribeState(1, OahuReader::readInt)
         }
 
-        assertTrue(failure.message!!.contains("No current value"))
         assertTrue(connection.isClosed)
         assertEquals(listOf(1, 0), port.ended)
         assertTrue(port.active.isEmpty())
