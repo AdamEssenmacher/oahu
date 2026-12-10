@@ -453,27 +453,34 @@ public sealed class OahuLoop : IDisposable
     }
 
     /// <summary>
-    /// Queues an entry for a delivery turn, and posts a turn if none is pending or running. The loop's thread only.
+    /// Queues the entry, if any, followed by the deliveries of its watchers, then posts a turn if needed.
+    /// The loop's thread only.
     /// </summary>
     /// <remarks>
     /// The entry runs in a later turn, never during this call. Queuing an entry twice runs it twice. On a loop that is
     /// disposed, stopped or faulted, the entry and the rest of the queue are dropped. A dispatcher that refuses the turn stops the loop.
     /// </remarks>
-    internal void Enqueue(IOahuLoopEntry entry)
+    internal void Enqueue(IOahuLoopEntry? entry, List<IOahuStateWatcher>? watchers = null)
     {
-        Debug.Assert(_dispatcher.IsOnThread, "Callers check the thread before they change anything.");
+        Debug.Assert(ReferenceEquals(t_current, this) || !TakesWork, "Callers check the thread before they change anything.");
 
         // Dropped, not thrown: the caller may be a view model that outlived its screen, or a continuation that runs
         // while the app shuts down, and no observer can be reached. The queue is dropped as well.
         if (!TakesWork)
         {
-            entry.Drop();
+            entry?.Drop();
             DropWork();
             return;
         }
 
-        _queue.Enqueue(entry);
-        PostTurn();
+        // TryPost can publish or change another source. Give every delivery from this change its place first.
+        var before = _queue.Count;
+        if (entry is not null)
+            _queue.Enqueue(entry);
+        if (watchers is { Count: > 0 })
+            StateWatch.EnqueueDeliveries(watchers, _queue);
+        if (_queue.Count > before)
+            PostTurn();
     }
 
     // Posts a delivery turn, unless one is posted or running already.

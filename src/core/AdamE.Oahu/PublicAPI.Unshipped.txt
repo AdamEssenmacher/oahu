@@ -36,8 +36,10 @@ AdamE.Oahu.Hosting.OahuLoop.GetFirstFault() -> AdamE.Oahu.OahuFaultException?
 AdamE.Oahu.Hosting.OahuLoop.IsFirstFaultDiagnostic(AdamE.Oahu.OahuFaultException? fault) -> bool
 AdamE.Oahu.Hosting.OahuLoop.OahuLoop(AdamE.Oahu.Hosting.IOahuDispatcher! dispatcher, AdamE.Oahu.Hosting.IOahuFaultSink! faultSink, AdamE.Oahu.Hosting.IOahuFailureSink! failureSink) -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.CreateContainer<TController>(System.Func<TScreen!, TController!>! createController, System.Action<TController!>! releaseUnreturnedController) -> TController!
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Dispose() -> void
 AdamE.Oahu.Hosting.OahuScreen<TScreen>.Handle.get -> TScreen!
+AdamE.Oahu.Hosting.OahuScreen<TScreen>.RegisterMount<TId>(System.Func<TScreen!, TId>! register, System.Action<TId>! unregister) -> TId
 AdamE.Oahu.EventSource<T>
 AdamE.Oahu.EventSource<T>.EventSource() -> void
 AdamE.Oahu.EventSource<T>.EventSource(int hold) -> void

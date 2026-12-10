@@ -1,3 +1,5 @@
+using AdamE.Oahu.Hosting;
+
 namespace AdamE.Oahu;
 
 /// <summary>
@@ -103,8 +105,8 @@ internal interface IOahuStateWatcher
     /// </summary>
     void Collect(List<IOahuStateWatcher> changed, long change);
 
-    /// <summary>Queues the watcher's delivery, if it has observers and is not queued. It runs no user code.</summary>
-    void QueueDelivery();
+    /// <summary>Marks the watcher queued and returns its entry if it has observers and needs delivery.</summary>
+    IOahuLoopEntry? TakeDelivery();
 
     /// <summary>A state that cannot be watched delivered a value to the watcher's observer.</summary>
     void InputDelivered();
@@ -263,14 +265,11 @@ internal static class StateWatch
     /// and each behind the derived states it is computed from: in the order of their depth, and, at one depth, in the
     /// order the change reached them.
     /// </summary>
-    internal static void Changed(List<IOahuStateWatcher> watchers)
+    internal static void EnqueueDeliveries(List<IOahuStateWatcher> watchers, Queue<IOahuLoopEntry> queue)
     {
         var change = ++t_lastChange;
 
-        // Taken for the duration, so that a change made from inside a host's dispatcher, as a delivery is queued,
-        // would use a list of its own.
-        var changed = t_changed ?? [];
-        t_changed = null;
+        var changed = t_changed ??= [];
         try
         {
             for (var i = 0; i < watchers.Count; i++)
@@ -287,12 +286,14 @@ internal static class StateWatch
             }
 
             for (var i = 0; i < changed.Count; i++)
-                changed[i].QueueDelivery();
+            {
+                if (changed[i].TakeDelivery() is { } entry)
+                    queue.Enqueue(entry);
+            }
         }
         finally
         {
             changed.Clear();
-            t_changed = changed;
         }
     }
 

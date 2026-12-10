@@ -27,7 +27,7 @@ public interface IOahuFailureSink
     /// otherwise in a later pass of the run loop, after the <see cref="Task"/> has ended. For a callback on the screen's token, it is
     /// inside <see cref="OahuExporter.Dispose()"/> for an exporter disposed directly. When an
     /// <see cref="OahuScreen{TScreen}"/> owns teardown, its cleanup failures arrive in one
-    /// <see cref="AggregateException"/> after all three steps have been attempted.
+    /// <see cref="AggregateException"/> after all cleanup steps have been attempted.
     /// </para>
     /// <para>
     /// It must not throw. A sink that throws breaks a rule of the seam: what it threw is a fault, and ends the app.

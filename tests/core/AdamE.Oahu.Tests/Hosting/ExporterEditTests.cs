@@ -434,6 +434,32 @@ public sealed class ExporterEditTests
         Assert.Equal(ends.Contains("faults", StringComparison.Ordinal) ? ["A fault."] : [], host.Sink.Faults.Select(fault => fault.Message));
     }
 
+    // The same inside a parent's screen creation: a child exporter's second edit, during which a worker faults the loop,
+    // leaves nothing of the child in the loop while the parent's callback goes on, whether the edit also disposed the
+    // child or left it live.
+    [Theory]
+    [InlineData("a worker faults the loop during a second edit")]
+    [InlineData("a worker faults the loop during a second edit that disposes the exporter")]
+    public void A_child_edit_in_a_parent_s_screen_creation_that_a_worker_faults_keeps_nothing_of_the_child(string ends)
+    {
+        using var host = new LoopHarness();
+        var parent = new Screen(connect: false);
+        bool? keptInTheCallback = null;
+        var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+        {
+            var child = EditThatEnds(host, ends);
+            Assert.True(host.Loop.IsFaulted);
+            keptInTheCallback = IsAliveAfterCollecting(child);
+            return parent.Sink;
+        });
+
+        Assert.Same(parent.Sink, parent.Exporter.CreateScreen(provider));
+
+        Assert.False(keptInTheCallback);
+        Assert.Equal("The edit failed.", Assert.Single(host.Failures.Failures).Message);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
+    }
+
     [Fact]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
     {
@@ -454,7 +480,8 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
         Assert.Equal(2, screen.ViewModel.Custom.Edits);
-        Assert.Single(host.Sink.Faults);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.StartsWith(LateMessage, fault.Message);
     }
 
     [Fact]
@@ -1242,6 +1269,31 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    public void Edits_of_distinct_objects_fault_when_the_stream_is_subscribed_before_settlement()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream != Title)
+                return;
+
+            // Fresh returns a new editable at each read. Both edits run before the subscription exists.
+            screen.Exporter.Run(EditFresh, IntBytes(5));
+            screen.Exporter.Run(EditFresh, IntBytes(6));
+            screen.Exporter.Subscribe(Fresh);
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.Equal(2, screen.ViewModel.FreshEdits);
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Contains("Edits of stream 5 used different objects during one delivery", fault.Message);
+        Assert.Contains("a property that makes a new editable at each read", fault.Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
     public void An_edit_whose_editable_is_null_is_a_fault_that_names_the_stream()
     {
         using var host = new LoopHarness();
@@ -1441,7 +1493,7 @@ public sealed class ExporterEditTests
     {
         var screen = new Screen();
         screen.ViewModel.Custom.Delivers = Delivery.Never;
-        if (ends.EndsWith("a second edit", StringComparison.Ordinal))
+        if (ends.Contains("a second edit", StringComparison.Ordinal))
         {
             // The first edit registers the exporter's check while the loop still takes work.
             screen.Exporter.Run(EditCustom, IntBytes(4));
@@ -1454,11 +1506,18 @@ public sealed class ExporterEditTests
             "the edit disposes the loop" => host.Loop.Dispose,
             "the edit faults the loop" => () => host.Loop.RaiseFault(new InvalidOperationException("A fault.")),
             "a worker stops the loop during a second edit" => host.StopOnAWorker,
+            "a worker faults the loop during a second edit that disposes the exporter" => DisposeAndFaultOnAWorker,
             _ => () => OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault."))),
         };
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
         return new WeakReference(screen.Exporter);
+
+        void DisposeAndFaultOnAWorker()
+        {
+            screen.Exporter.Dispose();
+            OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        }
     }
 
     // Edits the stream that makes a new editable each time it is read, and returns that editable, held by nothing.
