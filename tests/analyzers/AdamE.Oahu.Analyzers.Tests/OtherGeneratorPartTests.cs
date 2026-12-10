@@ -72,16 +72,36 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(error.Location, documentError.Location);
     }
 
+    // Where nothing is marked, as where the analyzer runs without the package's props, no file is taken for the
+    // project's: the error is the project's, with no location, which a generator's pragma cannot hide.
     [Fact]
-    public async Task Without_the_package_source_metadata_the_error_is_reported_at_the_contract_use()
+    public async Task Without_the_package_source_metadata_the_error_is_the_project_s()
     {
         var run = await Run([Contract(), Declared], new Writes(Fields));
         var bare = run.Output.WithAnalyzers([new ContractAnalyzer()]);
         var error = Assert.Single(await bare.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
 
         Assert.Equal(ContractRules.UnseenParts, error.Id);
-        Assert.Equal("Source0.cs", error.Location.SourceTree!.FilePath);
-        Assert.Equal("Value", error.Location.SourceTree.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Equal(Location.None, error.Location);
+    }
+
+    // When another generator writes the contract as well as the record, there is no file of the project's to put the
+    // error in, and a pragma in a generated file would hide it there: it is the project's, with no location.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_and_contract_written_only_by_a_generator_are_reported_for_the_project(bool disableGeneratedWarnings)
+    {
+        var run = await Run(["namespace App;\ninternal static class Handwritten { }"], new WritesContract(disableGeneratedWarnings));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.NotEqual("", run.Exporter);
+        Assert.DoesNotContain("value.Count", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("its field Count", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(Location.None, error.Location);
     }
 
     private const string SuppressedUse = "\n#pragma warning disable OAHU047\nIOahuState<Shape> Value { get; }\n#pragma warning restore OAHU047\n";
@@ -1223,6 +1243,22 @@ public sealed class OtherGeneratorPartTests
         {
             var pragma = disableWarnings ? "#pragma warning disable\n" : "";
             context.RegisterPostInitializationOutput(each => each.AddSource("Shape.cs", pragma + Declared));
+            context.RegisterSourceOutput(context.CompilationProvider, (each, _) => each.AddSource("Fields.cs", pragma + Fields));
+        }
+    }
+
+    // Another generator that writes the contract and the record at its initialization, which Oahu's generator sees, and
+    // the record's field in its ordinary output, which it does not; each file, if asked, turning every warning off.
+    private sealed class WritesContract(bool disableWarnings) : IIncrementalGenerator
+    {
+        public void Initialize(IncrementalGeneratorInitializationContext context)
+        {
+            var pragma = disableWarnings ? "#pragma warning disable\n" : "";
+            context.RegisterPostInitializationOutput(each =>
+            {
+                each.AddSource("Screen.cs", pragma + Contract());
+                each.AddSource("Shape.cs", pragma + Declared);
+            });
             context.RegisterSourceOutput(context.CompilationProvider, (each, _) => each.AddSource("Fields.cs", pragma + Fields));
         }
     }

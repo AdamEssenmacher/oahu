@@ -286,7 +286,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
             var (on, location, message) = problem.Rule == ContractRules.UnseenParts
-                ? PlaceUnseenParts(problem, options)
+                ? PlaceUnseenParts(contract, problem, options)
                 : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
             if (!reported.Add((problem.Rule, location, message)))
@@ -298,24 +298,28 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // A generator can disable every warning in its files. Place OAHU047 on a declaration from the project's Compile
-    // items, which the package marks through MSBuild. Roslyn's final compilation includes the generated declarations
-    // too, even when their hint names and contents look exactly like source. Without a marked declaration, use the
-    // contract's stream or parameter, so the app can see and suppress the diagnostic there.
-    private static (ISymbol On, Location Location, string Message) PlaceUnseenParts(ModelProblem problem, AnalyzerConfigOptionsProvider options)
+    // A generator can disable every warning in its files, so OAHU047 is never placed in one: it is on a declaration of the
+    // type in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
+    // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
+    // and their paths and text can look like source, so a file that is not marked is not taken for the project's, even
+    // where nothing is marked, as where the analyzer runs without the package's props. With neither, the error is the
+    // project's, with no location, which no #pragma suppresses.
+    private static (ISymbol On, Location Location, string Message) PlaceUnseenParts(
+        INamedTypeSymbol contract, ModelProblem problem, AnalyzerConfigOptionsProvider options)
     {
-        foreach (var location in problem.Symbol.Locations)
-        {
-            if (location.SourceTree is { } tree &&
-                options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
-                bool.TryParse(source, out var marked) && marked)
-            {
-                return (problem.Symbol, location, problem.Message);
-            }
-        }
+        if (InProjectSource(problem.Symbol) is { } declaration)
+            return (problem.Symbol, declaration, problem.Message);
 
         var use = problem.Uses.Single();
-        return (use, use.Locations[0], problem.Message);
+        if (InProjectSource(use) is { } used)
+            return (use, used, problem.Message);
+
+        return (contract, Location.None, problem.Message);
+
+        Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
+            location.SourceTree is { } tree &&
+            options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
+            bool.TryParse(source, out var marked) && marked);
     }
 
     // The parts of the contract's partial types that Oahu's generator did not see, as the exporter it wrote says what it
