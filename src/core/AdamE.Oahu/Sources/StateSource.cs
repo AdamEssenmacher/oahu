@@ -242,9 +242,9 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        var loop = Bind(NoLoopMessage);
         stream?.CheckLoop(loop);
-
+        loop.CheckThread(SubscribedOffThreadMessage);
         return _observers.Add(loop, observer, _current);
     }
 
@@ -290,19 +290,17 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
-        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        var loop = Bind(NoLoopMessage);
         stream?.CheckLoop(loop);
+        loop.CheckThread(SubscribedOffThreadMessage);
     }
 
-    // An editable source's edit also binds as a subscribe does, before its accept function runs.
-    internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
-    {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
-            ?? throw new InvalidOperationException(noLoopMessage);
-        loop.CheckThread(offThreadMessage);
-        return loop;
-    }
+    // Return the winning owner even if another thread bound the source during this call.
+    // An exporter checks ownership before any thread check can fault that other loop.
+    internal OahuLoop Bind(string noLoopMessage) =>
+        Volatile.Read(ref _loop)
+        ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
+        ?? throw new InvalidOperationException(noLoopMessage);
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>
     void IOahuLoopEntry.Run()

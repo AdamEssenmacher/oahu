@@ -75,8 +75,8 @@ public sealed class FieldStorageTests
                 writer.WriteInt(8);
                 writer.WritePresence(false);
             }));
-            exporter.Run(TakeNine, Record(static writer => Nine(writer, "nine", present: true)));
-            exporter.Run(TakeNine, Record(static writer => Nine(writer, "nine absent", present: false)));
+            exporter.Run(TakeNine, Record(static writer => Nine(writer, "nine first", "nine last", present: true)));
+            exporter.Run(TakeNine, Record(static writer => Nine(writer, "nine absent first", "nine absent last", present: false)));
             exporter.Run(TakeShape, Record(static writer =>
             {
                 writer.WriteIndex(0, 2);
@@ -90,7 +90,7 @@ public sealed class FieldStorageTests
             exporter.Run(TakeShape, Record(static writer =>
             {
                 writer.WriteIndex(1, 2);
-                Nine(writer, "row", present: true);
+                Nine(writer, "row first", "row last", present: true);
             }));
         });
 
@@ -101,11 +101,11 @@ public sealed class FieldStorageTests
                 ("TakeMaybe", new StoredMaybe("second present", null, new StoredPoint(3, 4))),
                 ("TakeSize", new StoredSize(5, new StoredPoint(6, 7))),
                 ("TakeSize", new StoredSize(8, null)),
-                ("TakeNine", new StoredNine("nine", 1, 2L, 3.5, "five", 6, [7, -7], 8, "nine")),
-                ("TakeNine", new StoredNine("nine absent", 1, 2L, 3.5, null, null, [7, -7], 8, "nine absent")),
+                ("TakeNine", new StoredNine("nine first", 1, 2L, 3.5, "five", 6, [7, -7], 8, "nine last")),
+                ("TakeNine", new StoredNine("nine absent first", 1, 2L, 3.5, null, null, [7, -7], 8, "nine absent last")),
                 ("TakeShape", new StoredShape.Dot(new StoredPoint(9, 10))),
                 ("TakeShape", new StoredShape.Dot(null)),
-                ("TakeShape", new StoredShape.Row("row", 1, 2L, 3.5, "five", 6, [7, -7], 8, "row")),
+                ("TakeShape", new StoredShape.Row("row first", 1, 2L, 3.5, "five", 6, [7, -7], 8, "row last")),
             ],
             standIn.Calls);
         loop.Finish();
@@ -121,11 +121,11 @@ public sealed class FieldStorageTests
         writer.ExitNested();
     }
 
-    // The nine fields of StoredNine and of StoredShape.Row. The first and last are the same text, so a reader that
-    // swaps two fields of one type is not hidden by equal values elsewhere.
-    private static void Nine(OahuWriter writer, string text, bool present)
+    // Write StoredNine and StoredShape.Row in wire order. Keep the first and last strings distinct so the test
+    // catches a reader that swaps them.
+    private static void Nine(OahuWriter writer, string first, string last, bool present)
     {
-        writer.WriteString(text);
+        writer.WriteString(first);
         writer.WriteInt(1);
         writer.WriteLong(2);
         writer.WriteDouble(3.5);
@@ -137,7 +137,7 @@ public sealed class FieldStorageTests
             writer.WriteInt(6);
         writer.WriteList<int>([7, -7], static (writer, item) => writer.WriteInt(item));
         writer.WriteInt(8);
-        writer.WriteString(text);
+        writer.WriteString(last);
     }
 
     // A record's value, or a union's: one nesting level around what is written.

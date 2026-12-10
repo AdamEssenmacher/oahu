@@ -7,8 +7,8 @@ using AdamE.Oahu.Hosting;
 // they are called in, so no test can call them in the test run: the core's tests start this app instead, with the name
 // of a scenario, and read what it wrote and how it ended. It uses the public API only, as a host and an app do.
 //
-// It should never return. If the fault does not end the process, it says so and exits with 0. It is also published with
-// NativeAOT, and the tests run that build too when they are given it.
+// A fault scenario should never return. If the fault does not end the process, it says so and exits with 0. It is
+// also published with NativeAOT, and the tests run that build too when they are given it.
 var scenario = args.Length == 1 ? args[0] : "";
 var dispatcher = new Dispatcher();
 using var sinkHasFault = new ManualResetEventSlim();
@@ -21,6 +21,24 @@ IOahuFaultSink sink = scenario switch
     _ => new ReportingSink(),
 };
 using var loop = new OahuLoop(dispatcher, sink, new FailureLog());
+if (scenario == "a widened forwarding adapter")
+{
+    var title = new StateSource<string>("draft");
+    IOahuState<object> input = new TitleAdapter(title);
+    var calls = 0;
+    var derived = OahuState.Derive(input, value =>
+    {
+        calls++;
+        return value;
+    });
+
+    // Read twice at each version to observe both the derived value and whether the selector ran again.
+    Output.Say($"{derived.Current} {derived.Current} {calls}");
+    title.Set("published");
+    Output.Say($"{derived.Current} {derived.Current} {calls}");
+    return 0;
+}
+
 var textLock = new object();
 var source = new StateSource<int>(0);
 using var subscription = source.Subscribe(new Observer(value =>
@@ -191,6 +209,15 @@ internal sealed class Dispatcher : IOahuDispatcher
             next();
         }
     }
+}
+
+internal sealed class TitleAdapter(IOahuState<string> title) : IOahuStateAdapter<string>
+{
+    public IOahuState<string> BackingState => title;
+
+    public string Current => title.Current;
+
+    public IDisposable Subscribe(IObserver<string> observer) => title.Subscribe(observer);
 }
 
 internal sealed class Observer(Action<int> onNext) : IObserver<int>

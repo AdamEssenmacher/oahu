@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.runtime
 import com.adamessenmacher.oahu.abi.OahuPort
 import com.adamessenmacher.oahu.abi.OahuSink
 import java.lang.ref.WeakReference
+import java.nio.Buffer
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -117,7 +118,9 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         val bytes = OahuWriter.encode(write)
         if (!isActive()) return
         // Each live call owns its arguments, including a nested call made during delivery.
-        val argument = ByteBuffer.allocateDirect(bytes.size).put(bytes).flip()
+        val argument = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+        // Older Android runtimes expose flip() with the return type declared by Buffer.
+        (argument as Buffer).flip()
         host.run(member, argument)
     }
 

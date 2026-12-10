@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -61,7 +63,9 @@ internal interface IOahuReleasing
     /// <param name="index">The one to release.</param>
     /// <param name="next">
     /// The derived state that this left with no observer and no watcher, if the input was a watch or subscription of
-    /// Oahu's own: the state to release next. Null otherwise.
+    /// Oahu's own: the state to release next. Null otherwise. Assign it only once its inputs have been taken, which
+    /// marks it busy: from then on it is the release's to finish, and if this method throws after the assignment, the
+    /// release tells the state that it was left.
     /// </param>
     /// <param name="nextInputs">That state's inputs, when <paramref name="next"/> is not null.</param>
     void ReleaseInput(IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs);
@@ -110,6 +114,30 @@ internal interface IOahuStateWatcher
 
     /// <summary>A state that cannot be watched delivered a value to the watcher's observer.</summary>
     void InputDelivered();
+}
+
+// Keep the closed interface chosen by each adapter when Derive accepts a wider value type.
+internal interface IStateBacking<out T>
+{
+    IStateBacking<T>? GetNext(bool atLimit);
+    IOahuState<T> Input { get; }
+}
+
+internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, IOahuState<T>
+{
+    private IOahuState<T> State { get; } = state;
+
+    public IStateBacking<T>? GetNext(bool atLimit) => StateWatch.BackingFor(State, atLimit);
+
+    // Built-in states have a single value interface and the graph needs their watch, version and depth.
+    // For a custom state, dispatch both operations through the interface the adapter actually forwards to.
+    public IOahuState<T> Input => State is IOahuWatchedState ? State : this;
+    public T Current => State.Current;
+    public IDisposable Subscribe(IObserver<T> observer) => State.Subscribe(observer);
+
+    // A cycle revisits the same object through the same closed interface, regardless of its own equality.
+    public override bool Equals(object? obj) => obj is StateBacking<T> other && ReferenceEquals(State, other.State);
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(State);
 }
 
 internal static class StateWatch
@@ -163,17 +191,24 @@ internal static class StateWatch
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
     {
-        var releasing = t_releasing ??= [];
-        var outer = releasing.Count;
-        releasing.Add(new Releasing(state, inputs));
+        var outer = t_releasing?.Count ?? 0;
+        IOahuReleasing? pending = state;
+        IDisposable?[]? pendingInputs = inputs;
 
         // No rule of Oahu's has an exception leave this loop: what an input's own code throws is a fault, raised where
         // it is caught, and a fault unwinds nothing. What nobody expects still can, such as running out of memory as
         // the list grows.
         try
         {
-            while (releasing.Count > outer)
+            var releasing = t_releasing ??= [];
+            do
             {
+                if (pending is not null)
+                {
+                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    pending = null;
+                }
+
                 var innermost = releasing[^1];
                 if (innermost.Next == innermost.Inputs.Length)
                 {
@@ -184,18 +219,21 @@ internal static class StateWatch
 
                 var index = innermost.Next;
                 releasing[^1] = innermost with { Next = index + 1 };
-                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
-                if (next is not null)
-                    releasing.Add(new Releasing(next, nextInputs!));
+                innermost.State.ReleaseInput(innermost.Inputs, index, out pending, out pendingInputs);
             }
+            while (releasing.Count > outer);
         }
         finally
         {
+            // Taking a state's inputs marks it busy. It stays pending until the list holds it, even if
+            // ReleaseInput throws after handing it back. Abandon it before unwinding its parents.
+            pending?.Abandoned();
+
             // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
             // those states and their inputs for as long as the thread lives, and a release this one runs inside would
             // go on with them as its own. Each is told that its release was left, innermost first, so that it does not
             // stay busy for good. It is not told that the release is over, as it is not.
-            while (releasing.Count > outer)
+            while (t_releasing is { } releasing && releasing.Count > outer)
             {
                 var left = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
@@ -306,6 +344,67 @@ internal static class StateWatch
     /// need more than a 1 MiB stack. <see cref="EnsureStack"/> is what keeps that from ending the process.
     /// </summary>
     internal const int MaxDepth = 256;
+
+    internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input, bool atLimit) =>
+        input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter, atLimit) : null;
+
+    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter, bool atLimit)
+    {
+        // Current and Subscribe can dispatch to different implementations when several views widen to T.
+        // Only unwrap a view when both operations have a single compatible interface.
+        Type? declaredAdapter = null;
+        var foundObservable = false;
+        foreach (var view in adapter.GetType().GetInterfaces())
+        {
+            if (!view.IsGenericType)
+                continue;
+
+            var definition = view.GetGenericTypeDefinition();
+            if (definition == typeof(IOahuStateAdapter<>) &&
+                typeof(IOahuStateAdapter<T>).IsAssignableFrom(view))
+                declaredAdapter = view;
+            if (definition != typeof(IObservable<>) || !typeof(IObservable<T>).IsAssignableFrom(view))
+                continue;
+
+            if (foundObservable)
+                return null;
+            foundObservable = true;
+        }
+
+        if (declaredAdapter is null)
+            return null;
+        if (atLimit)
+            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
+
+        if (declaredAdapter == typeof(IOahuStateAdapter<T>))
+            return adapter.CaptureBacking();
+
+        // Bind the same nonvirtual helper on the declared adapter interface so the next hop retains its value type.
+        var capture = typeof(IOahuStateAdapter<T>).GetMethod(nameof(adapter.CaptureBacking),
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var declaredCapture = (MethodInfo)declaredAdapter.GetMemberWithSameMetadataDefinitionAs(capture);
+        return declaredCapture.CreateDelegate<Func<IStateBacking<T>>>(adapter)();
+    }
+
+    /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
+    internal static IOahuState<T> ResolveInput<T>(IOahuState<T> input)
+    {
+        if (BackingFor(input, atLimit: false) is not { } backing)
+            return input;
+
+        HashSet<IStateBacking<T>>? visited = null;
+        for (var hops = 1; backing.GetNext(atLimit: hops == MaxDepth) is { } next; hops++)
+        {
+            visited ??= [];
+            if (!visited.Add(backing))
+                throw new InvalidOperationException("A state adapter's backing states form a cycle.");
+
+            backing = next;
+        }
+
+        return backing.Input;
+    }
 
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
     internal static int DepthOver<T>(IOahuState<T> input) => input is IOahuWatchedState watched ? watched.Depth + 1 : 1;
