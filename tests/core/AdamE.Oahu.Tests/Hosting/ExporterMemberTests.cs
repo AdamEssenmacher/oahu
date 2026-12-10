@@ -660,9 +660,9 @@ public sealed class ExporterMemberTests
                 break;
         }
 
-        pending.SetException(new InvalidOperationException("Broken after the loop."));
-        if (how == "stopped")
-            Assert.True(SpinWait.SpinUntil(() => !host.Loop.TakesWork, TimeSpan.FromSeconds(10)));
+        // A fresh thread has no xUnit context, so the task's continuation runs inline before the thread joins.
+        OtherThread.Run(() => pending.SetException(new InvalidOperationException("Broken after the loop.")));
+        Assert.False(host.Loop.TakesWork);
         host.Dispatcher.Mode = PostMode.Queues;
         host.Dispatcher.RunPosted();
 
