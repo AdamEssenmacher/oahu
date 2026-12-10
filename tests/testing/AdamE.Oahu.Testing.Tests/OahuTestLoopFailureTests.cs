@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using Xunit;
@@ -216,6 +217,39 @@ public sealed class OahuTestLoopFailureTests
             next.Finish();
         });
 
+    [Fact]
+    public void A_refused_Dispose_carries_both_failures_in_order_when_the_UI_culture_name_cannot_be_read() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            var screen = new Screen();
+            test.Run(() => screen.Run(Fails));
+            test.Run(() => screen.Run(Fails));
+
+            var thrown = OnAWorker(() =>
+            {
+                var previous = CultureInfo.CurrentUICulture;
+                CultureInfo.CurrentUICulture = new UnreadableUICulture();
+                try
+                {
+                    test.Dispose();
+                }
+                finally
+                {
+                    CultureInfo.CurrentUICulture = previous;
+                }
+            });
+
+            var refusal = Assert.IsType<InvalidOperationException>(thrown);
+            var carried = Assert.IsType<AggregateException>(refusal.InnerException).InnerExceptions;
+            var taken = test.TakeFailures();
+            Assert.Equal(2, taken.Count);
+            Assert.Collection(carried,
+                first => Assert.Same(taken[0], first),
+                second => Assert.Same(taken[1], second));
+            test.Finish();
+        });
+
     // With nothing observed, or with the failures taken, the refusal carries nothing.
     [Theory]
     [InlineData(false)]
@@ -416,11 +450,13 @@ public sealed class OahuTestLoopFailureTests
     // Keep the refusal unobserved during the owner's checks, then observe it even if an assertion throws.
     private static void AfterUnobservedRefusal(OahuTestLoop test, Action checkOwner)
     {
-        var dispose = Task.Run(test.Dispose, TestContext.Current.CancellationToken);
-        SpinWait.SpinUntil(() => dispose.IsCompleted);
+        var cancellation = TestContext.Current.CancellationToken;
+        var dispose = Task.Run(test.Dispose, cancellation);
+        SpinWait.SpinUntil(() => dispose.IsCompleted || cancellation.IsCancellationRequested);
         AggregateException? refusal;
         try
         {
+            cancellation.ThrowIfCancellationRequested();
             checkOwner();
         }
         finally
@@ -458,6 +494,14 @@ public sealed class OahuTestLoopFailureTests
         thread.Start();
         thread.Join();
         return thrown;
+    }
+
+    private sealed class UnreadableUICulture() : CultureInfo(string.Empty)
+    {
+        // The runtime reads Name while installing the culture. Only throw once it is in use.
+        public override string Name => ReferenceEquals(CurrentUICulture, this)
+            ? throw new FormatException("The UI culture's name was read.")
+            : base.Name;
     }
 
     private sealed class Screen

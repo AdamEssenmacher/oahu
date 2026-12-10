@@ -488,7 +488,8 @@ public sealed class OahuTestLoop : IDisposable
         {
             0 => new InvalidOperationException(AbandonedMessage),
             1 => new InvalidOperationException(AbandonedMessage + ObservedMessage, observed[0]),
-            _ => new InvalidOperationException(AbandonedMessage + ObservedMessage, new AggregateException(observed)),
+            _ => new InvalidOperationException(AbandonedMessage + ObservedMessage,
+                new AggregateException("The test loop recorded multiple exceptions.", observed)),
         };
     }
 
