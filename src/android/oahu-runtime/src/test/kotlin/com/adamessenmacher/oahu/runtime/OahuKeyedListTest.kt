@@ -282,6 +282,23 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun adjacentInsertGroupsKeepTheirOrderWhenTheNextRunRestartsAtZero() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"))
+        send(
+            ListOp.Insert(0, Row("x")), ListOp.Insert(1, Row("y")),
+            ListOp.Insert(5, Row("m")), ListOp.Insert(6, Row("n")),
+            ListOp.Insert(0, Row("p")), ListOp.Insert(1, Row("q")), ListOp.Insert(9, Row("t")),
+            ListOp.Replace(9, Row("t", "updated")),
+        )
+        assertEquals(
+            listOf(Row("p"), Row("q"), Row("x"), Row("y"), Row("a"), Row("b"), Row("c"),
+                Row("m"), Row("n"), Row("t", "updated"), Row("d")),
+            rows.value,
+        )
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))

@@ -46,15 +46,27 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     return checkNotNull(state).asStateFlow()
 }
 
-// The first indexed insert shifts the whole affected suffix. Use individual bulk shifts
-// when all later inserts together would move at most that many additional retained rows.
-private fun List<ListOp.Insert<*>>.canShiftIndividually(rowCount: Int): Boolean {
-    var remaining = rowCount - first().index
+// Within each group the insert indices are consecutive, so one indexed addAll suffices.
+private inline fun List<ListOp.Insert<*>>.forEachInsertGroup(visit: (start: Int, endExclusive: Int) -> Unit) {
+    var start = 0
     for (offset in 1 until size) {
-        // Earlier inserts are all before this index, so only retained rows move.
-        val shifted = rowCount - (this[offset].index - offset)
-        if (shifted > remaining) return false
-        remaining -= shifted
+        if (this[offset].index - this[offset - 1].index > 1) {
+            visit(start, offset)
+            start = offset
+        }
+    }
+    visit(start, size)
+}
+
+// Bound the total shifts by twice the affected suffix, regardless of group count.
+private fun List<ListOp.Insert<*>>.canShiftInGroups(rowCount: Int): Boolean {
+    var remaining = rowCount - first().index
+    forEachInsertGroup { start, _ ->
+        if (start > 0) {
+            val shifted = rowCount - (this[start].index - start)
+            if (shifted > remaining) return false
+            remaining -= shifted
+        }
     }
     return true
 }
@@ -75,18 +87,17 @@ private fun <T : Any> applyBatch(
     val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
-        var destination = inserted.first().index
-        val hasGaps = inserted.last().index - destination > inserted.lastIndex
-        if (inserted.size == 1 || (hasGaps && inserted.canShiftIndividually(size))) {
-            for (insert in inserted) add(insert.index, insert.item)
-            inserted.clear()
-            return
-        }
-        addAll(destination, inserted.map { it.item })
-        var retained = destination + inserted.size
-        // The bulk shift put adjacent inserts in place. If there are gaps, fill them
-        // from the shifted rows. Everything past the last insert is already in order.
-        if (hasGaps) {
+        if (inserted.canShiftInGroups(size)) {
+            inserted.forEachInsertGroup { start, end ->
+                val first = inserted[start]
+                if (end - start == 1) add(first.index, first.item)
+                else addAll(first.index, inserted.subList(start, end).map { it.item })
+            }
+        } else {
+            var destination = inserted.first().index
+            addAll(destination, inserted.map { it.item })
+            var retained = destination + inserted.size
+            // Fill gaps from the shifted rows. Everything past the last insert is already in order.
             for (insert in inserted) {
                 while (destination < insert.index) {
                     this[destination++] = this[retained++]
