@@ -7,7 +7,10 @@ android {
     namespace = "com.adamessenmacher.oahu.compose"
     compileSdk = 37
 
-    defaultConfig { minSdk = 28 }
+    defaultConfig {
+        minSdk = 28
+        consumerProguardFiles("consumer-rules.pro")
+    }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
