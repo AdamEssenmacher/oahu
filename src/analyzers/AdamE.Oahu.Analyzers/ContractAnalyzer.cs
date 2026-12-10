@@ -544,8 +544,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
         var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
-            !use.Type.DeclaringSyntaxReferences.Any(part => fieldCodecs.IsInput(part.SyntaxTree, inputs))).ToArray();
-        if (candidates.Length == 0)
+            !use.Type.DeclaringSyntaxReferences.Any(part => fieldCodecs.IsInput(part.SyntaxTree, inputs)))
+            .ToDictionary(use => use.Type.Name, use => use.Type, System.StringComparer.Ordinal);
+        if (candidates.Count == 0)
             yield break;
 
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
@@ -566,31 +567,26 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
+        if (!candidates.Keys.Any(rebound.ContainsKey))
             yield break;
 
         var tokenOnly = FieldCodecs.RecordedSet(FieldCodecs.Recorded(exporter, FieldCodecs.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
-        var changed = ChangedWireUses(model, original, rebound, tokenOnly,
-            new HashSet<string>(candidates.Select(use => use.Type.Name)), reported, cancellationToken);
-        foreach (var use in candidates)
+        foreach (var (type, memberName, field) in ChangedWireUses(model, original, rebound, tokenOnly, candidates, reported, cancellationToken))
         {
-            if (!changed.TryGetValue(use.Type.Name, out var at))
-                continue;
-
-            var codecType = rebound[use.Type.Name];
+            var codecType = rebound[type.Name];
             var binding = codecType switch
             {
-                _ when tokenOnly.Contains(at.Member) && at.Field is null => $"was written to pass the screen's cancellation token to {at.Member}, but the built method takes {use.Type.ToDisplayString()} as a wire value",
-                _ when at.Field is not null => $"was written for a different wire type at {at.Field}, which now uses {use.Type.ToDisplayString()}",
-                null => $"has no codec for {use.Type.ToDisplayString()}",
-                _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
-                _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
+                _ when tokenOnly.Contains(memberName) && field is null => $"was written to pass the screen's cancellation token to {memberName}, but the built method takes {type.ToDisplayString()} as a wire value",
+                _ when field is not null => $"was written for a different wire type at {field}, which now uses {type.ToDisplayString()}",
+                null => $"has no codec for {type.ToDisplayString()}",
+                _ when SymbolEqualityComparer.Default.Equals(codecType, type) => $"was written for {type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
+                _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {type.ToDisplayString()}",
             };
-            var member = contract.GetMembers(at.Member).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
+            var member = contract.GetMembers(memberName).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
             var location = member is IMethodSymbol method ? method.Parameters[0] : member;
-            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+            yield return new ModelProblem(ContractRules.UnseenParts, type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
                 "Declare the nested type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [location]);
@@ -599,36 +595,39 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
     // partial record. It cannot make its stream the location for a stale codec used on another stream.
-    private static Dictionary<string, (string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
-        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, HashSet<string> candidates, ReportedWireParts reported, CancellationToken cancellationToken)
+    private static IEnumerable<(INamedTypeSymbol Type, string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates, ReportedWireParts reported, CancellationToken cancellationToken)
     {
         var before = original.Types.ToDictionary(type => type.Name);
         var after = model.Types.ToDictionary(type => type.Name);
         var changed = ChangedDefinitions(model, before, rebound, cancellationToken);
-        var locations = new Dictionary<string, (string Member, string? Field)>(System.StringComparer.Ordinal);
+        // Earlier diagnostics already explain these fields. A nested-type diagnostic on one member
+        // still leaves the same field eligible for a diagnostic on another member.
+        var alreadyExplained = new HashSet<string>(reported.Uses, System.StringComparer.Ordinal);
         var originalValues = Values(original).ToDictionary(item => item.Member, item => item.Type);
-        var visited = new HashSet<string>(System.StringComparer.Ordinal);
-        var pending = new Queue<(ValueTypeModel? Before, ValueTypeModel After, string? Field)>();
         foreach (var (member, value) in Values(model))
         {
             // A screen token has no wire value. If it rebound, the new payload still belongs to an existing parameter.
             if (!originalValues.TryGetValue(member, out var oldValue) && !tokenOnly.Contains(member))
                 continue;
 
+            var visited = new HashSet<string>(System.StringComparer.Ordinal);
+            var reportedTypes = new HashSet<string>(System.StringComparer.Ordinal);
+            var pending = new Queue<(ValueTypeModel? Before, ValueTypeModel After, string? Field)>();
             pending.Enqueue((oldValue, value, null));
             while (pending.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var edge = pending.Dequeue();
                 var path = edge.Field ?? member;
-                if (reported.Uses.Contains(path) || NamedItem(edge.After) is not { } name)
+                if (alreadyExplained.Contains(path) || NamedItem(edge.After) is not { } name)
                     continue;
 
-                if (candidates.Contains(name) && rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)))
+                if (candidates.TryGetValue(name, out var type) && rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)))
                 {
                     reported.Uses.Add(path);
-                    if (!locations.ContainsKey(name))
-                        locations.Add(name, (member, edge.Before != edge.After ? edge.Field : null));
+                    if (reportedTypes.Add(name))
+                        yield return (type, member, edge.Before != edge.After ? edge.Field : null);
                 }
 
                 // Where the wire names diverge, the old exporter follows a different codec from here on.
@@ -646,8 +645,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 }
             }
         }
-
-        return locations;
 
         static IEnumerable<(string Member, ValueTypeModel Type)> Values(ContractModel contract)
         {

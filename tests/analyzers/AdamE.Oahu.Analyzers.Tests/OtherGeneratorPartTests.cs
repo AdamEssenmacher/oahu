@@ -1627,6 +1627,36 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
+    [Theory]
+    [InlineData("Shape")]
+    [InlineData("SecondShape")]
+    public async Task Suppressing_one_stream_keeps_the_rebound_codec_diagnostic_on_the_other_stream(string secondShape)
+    {
+        const string shapes = OuterShape + "\npublic partial class Outer { public sealed record SecondShape(Detail Item); }";
+        var contract = Contract($$"""
+
+            #pragma warning disable OAHU047
+            IOahuState<Outer.Shape> First { get; }
+            #pragma warning restore OAHU047
+            IOahuState<Outer.{{secondShape}}> Second { get; }
+            """);
+        var sources = new[] { contract, shapes };
+        var visible = await Run(sources, new Writes(NestedDetail, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+
+        var ordinary = await Run(sources, new Writes(NestedDetail));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.Contains("NotNull<global::App.Detail>", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     [Fact]
     public async Task A_reader_only_exporter_is_compared_when_a_generated_nested_type_changes_its_contract()
     {
