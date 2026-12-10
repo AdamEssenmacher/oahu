@@ -26,6 +26,106 @@ public sealed class OtherGeneratorPartTests
     private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
         Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
 
+    private const string CountAlias = "global using Double = System.Int32;";
+    private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
+
+    [Theory]
+    [InlineData(CountRecord)]
+    [InlineData("using System; namespace App; public sealed partial record Shape(Double Count);")]
+    public async Task An_unseen_global_alias_changes_a_field_codec(string shape)
+    {
+        var run = await Run([Contract(), shape], new Writes(CountAlias));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0x596a68aa6733cfd3UL", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains("Shape.Count", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("double", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("int", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(error.Location, Assert.Single(await Analyze(run.Output, run.ProjectSources, error.Location.SourceTree)).Location);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Output.Initialization)]
+    [InlineData(Output.PreCompilation)]
+    public async Task A_visible_alias_gives_the_exporter_the_built_field_codec(Output? output)
+    {
+        var run = output is null ? await Run([Contract(), CountRecord, CountAlias]) :
+            await Run([Contract(), CountRecord], new Writes(CountAlias, output.Value));
+
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
+        Assert.Contains("0xbcf51f8bbe6805e4UL", run.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Adding_a_global_alias_in_project_source_before_regeneration_is_an_editor_edit()
+    {
+        var before = await Run([Contract(), CountRecord]);
+        var added = CSharpSyntaxTree.ParseText(CountAlias, (CSharpParseOptions)before.ProjectSources.First().Options, "Aliases.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(await Analyze(before.Output.AddSyntaxTrees(added), before.ProjectSources.Append(added)));
+    }
+
+    [Fact]
+    public async Task A_rebound_field_is_reported_once_when_the_generator_also_writes_an_empty_part()
+    {
+        var run = await Run([Contract(), "using System; namespace App; public sealed partial record Shape(Double Count);"],
+            new Writes(CountAlias + " namespace App; public sealed partial record Shape;"));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("double for App.Shape.Count", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reader_of_a_union_case_reports_the_alias_through_a_local_using()
+    {
+        const string source = "using System; namespace App { using Measure = Int32; public abstract record Shape " +
+            "{ public sealed record Circle(Measure Count) : Shape; } }";
+        var run = await Run([Contract("void Move(Shape value);"), source], new Writes("global using Int32 = System.Double;"));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("reader.ReadInt()", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("int for App.Shape.Circle.Count, but the built contract uses double", error.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_global_alias_with_the_same_wire_type_is_clean()
+    {
+        var run = await Run([Contract(), CountRecord], new Writes("global using Double = System.Double;"));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+    }
+
+    [Theory]
+    [InlineData(Output.Initialization)]
+    [InlineData(Output.PreCompilation)]
+    public async Task An_edit_using_an_alias_visible_to_the_generator_is_clean_before_regeneration(Output output)
+    {
+        var before = await Run([Contract(), CountRecord.Replace("Double Count", "double Count", StringComparison.Ordinal)],
+            new Writes(CountAlias, output));
+        var source = before.ProjectSources.Last();
+        var edited = CSharpSyntaxTree.ParseText(CountRecord, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(await Analyze(before.Output.ReplaceSyntaxTree(source, edited), before.ProjectSources));
+    }
+
     private const string Declared = "namespace App;\npublic sealed partial record Shape;";
 
     private const string Fields = "namespace App;\npublic sealed partial record Shape(int Count);";

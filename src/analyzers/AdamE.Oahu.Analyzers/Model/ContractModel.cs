@@ -29,6 +29,7 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
 /// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
+/// <param name="GlobalAliases">The global using alias names visible when this exporter was generated, separated by spaces.</param>
 internal sealed record ContractModel(
     string NativeName,
     EquatableArray<StreamModel> Streams,
@@ -37,7 +38,8 @@ internal sealed record ContractModel(
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] string Namespace,
     [property: CSharpOnly] bool IsPublic,
-    [property: CSharpOnly] EquatableArray<string> ExternAliases = default)
+    [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
+    [property: CSharpOnly] string GlobalAliases = "")
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);

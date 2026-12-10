@@ -72,6 +72,14 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
+        if (FieldCodecs.HasFields(model))
+        {
+            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(model.Signature, quote: true)};");
+            if (model.GlobalAliases.Length > 0)
+                code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
+            code.Line();
+        }
+
         if (PartsRead.Of(model) is { } read)
         {
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
