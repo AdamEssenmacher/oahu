@@ -2,6 +2,28 @@ import OahuRuntime
 import Testing
 
 struct IntegerTests {
+    @Test func readerKeepsBytesAfterTheBufferChangesAndItsBorrowEnds() throws {
+        var bytes: [UInt8] = [1, 2]
+        var reader = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            let reader = OahuReader(UnsafeRawBufferPointer(buffer))
+            buffer[0] = 3
+            return reader
+        }
+        var copy = reader
+        #expect(try reader.readCount() == 1)
+        #expect(try reader.readCount() == 2)
+        try reader.ensureEnd()
+        #expect(try copy.readCount() == 1)
+    }
+
+    @Test func readerKeepsArrayContentsAfterMutation() throws {
+        var bytes: [UInt8] = [1]
+        var reader = OahuReader(bytes)
+        bytes[0] = 2
+        #expect(try reader.readCount() == 1)
+        try reader.ensureEnd()
+    }
+
     @Test func codecsShareOneCursorAcrossFields() throws {
         var writer = OahuWriter()
         writer.writeVarUInt(300)

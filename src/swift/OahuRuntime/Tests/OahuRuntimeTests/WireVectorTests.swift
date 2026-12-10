@@ -152,10 +152,8 @@ struct WireVectorTests {
         switch vector.kind {
         case "round-trip", "decode-only":
             let input = try bytes(#require(vector.hex))
-            let actual = try input.withUnsafeBytes { buffer in
-                var reader = OahuReader(buffer)
-                return try vector.read(&reader)
-            }
+            var reader = OahuReader(input)
+            let actual = try vector.read(&reader)
             #expect(actual == vector.value)
             if vector.kind == "round-trip" {
                 #expect(try vector.write() == input)
@@ -179,19 +177,17 @@ struct WireVectorTests {
             }
             // Check each failure both as a whole message and after a two-byte field.
             for prefix: [UInt8] in [[], [0xac, 0x02]] {
-                try (prefix + input).withUnsafeBytes { buffer throws in
-                    var reader = OahuReader(buffer)
-                    if !prefix.isEmpty {
-                        #expect(try reader.readVarUInt() == 300)
-                    }
-                    do throws(OahuFormatError) {
-                        _ = try vector.read(&reader)
-                        Issue.record("Accepted a malformed message")
-                    } catch {
-                        #expect(error.reason.vectorCode == vector.reason)
-                        #expect(error.offset == prefix.count + expectedOffset)
-                        #expect(reader.remaining == input.count - expectedOffset)
-                    }
+                var reader = OahuReader(prefix + input)
+                if !prefix.isEmpty {
+                    #expect(try reader.readVarUInt() == 300)
+                }
+                do throws(OahuFormatError) {
+                    _ = try vector.read(&reader)
+                    Issue.record("Accepted a malformed message")
+                } catch {
+                    #expect(error.reason.vectorCode == vector.reason)
+                    #expect(error.offset == prefix.count + expectedOffset)
+                    #expect(reader.remaining == input.count - expectedOffset)
                 }
             }
         case "refuse":
