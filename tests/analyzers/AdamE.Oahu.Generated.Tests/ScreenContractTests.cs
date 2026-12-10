@@ -187,6 +187,28 @@ public sealed class ScreenContractTests
     }
 
     [Fact]
+    public void Lookup_without_a_loop_reports_missing_registration_before_requiring_a_loop_for_a_registered_contract()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        Exception? unregistered = null;
+        Exception? registered = null;
+        var worker = new Thread(() =>
+        {
+            unregistered = Record.Exception(() => OahuExporter.Create(model));
+            registered = Record.Exception(() => OahuExporter.Create<IItemViewModel>(model));
+        });
+        worker.Start();
+        worker.Join();
+
+        Assert.Contains(typeof(ViewModel).FullName!, Assert.IsType<InvalidOperationException>(unregistered).Message,
+            StringComparison.Ordinal);
+        Assert.Equal("An exporter must be created on a thread that has an Oahu loop, and this thread has none.",
+            Assert.IsType<InvalidOperationException>(registered).Message);
+        loop.Finish();
+    }
+
+    [Fact]
     public void Lookup_names_an_unregistered_type_even_when_the_model_implements_a_registered_contract()
     {
         using var loop = new OahuTestLoop();
