@@ -31,22 +31,27 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal sealed record CodecChange(ISymbol Use, ISymbol Declaration, string Message, string WireUse, string? Holder,
-        ValueTypeModel? Before, ValueTypeModel? After, Dictionary<string, NamedTypeModel>? SelectedInInputs, string? Definition = null);
+        ValueTypeModel? Before, ValueTypeModel? After, Dictionary<string, NamedTypeModel>? SelectedInInputs, string? Definition = null, string Rule = ContractRules.UnseenParts);
 
     internal IEnumerable<CodecChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        string inputs, CancellationToken cancellationToken, WireComparison comparison)
+        string inputs, bool sameSignature, CancellationToken cancellationToken, WireComparison comparison)
     {
+        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        var conversions = WriterConversions.Find(compilation, codecs, types, cancellationToken);
+        if (sameSignature && conversions.Count == 0)
+            yield break;
+
         var (withoutAliases, alias, aliasValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
-        var bases = GeneratedBases.Read(compilation, Recorded(exporter, ExporterEmitter.ClassesWithoutBase), this, InputFiles(inputs), cancellationToken);
-        if (aliasValues is null && bases.IsEmpty)
+        var bases = sameSignature ? null : GeneratedBases.Read(compilation, Recorded(exporter, ExporterEmitter.ClassesWithoutBase), this, InputFiles(inputs), cancellationToken);
+        if (aliasValues is null && bases is not { IsEmpty: false })
             yield break;
 
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
         var selectedCodecs = new Dictionary<string, Dictionary<string, NamedTypeModel>?>(StringComparer.Ordinal);
-        if (!bases.IsEmpty)
+        if (bases is { IsEmpty: false })
         {
             var withoutBases = bases.WithoutAll();
             foreach (var change in Compare(withoutBases, ContractValues.Create(withoutBases), checkBases: true))
@@ -78,7 +83,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                         yield return change;
                 }
             }
-            else
+            else if (!sameSignature)
             {
                 var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
                 foreach (var stream in model.Streams)
@@ -169,6 +174,26 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     SameBinding(formerType, currentType))
                     return null;
 
+                if (!checkBases && rootType is not null && old == now && now?.Name is { } fieldType &&
+                    conversions.TryGetValue(fieldType, out var target) &&
+                    SymbolEqualityComparer.Default.Equals(uses[rootType].Type, WriterConversions.WriterTarget(codecs, rootType)) &&
+                    (sameSignature || Difference(old, before, now, built, cancellationToken) is null))
+                {
+                    if (!SameBinding(WriterConversions.Underlying(formerType), target))
+                    {
+                        var (generatorInputs, _) = InputsFor(inputs);
+                        if (Rebind(generatorInputs, current) is not IParameterSymbol input || !SameBinding(WriterConversions.Underlying(input.Type), target))
+                            return null;
+                    }
+
+                    return new CodecChange(current, current,
+                        $"The writer for {location} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
+                        $"The wire definitions match. The conversion can change the value or throw. If another generator supplies {alias}, " +
+                        "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, old, now, null, Rule: ContractRules.ConvertedField);
+                }
+                if (sameSignature)
+                    return null;
+
                 // Removing a base isolates its effect. For an alias, a second generated declaration can
                 // also change the original codec, so prefer the inputs that the generator could see.
                 var previousCodec = checkBases ? null : CodecInGeneratorInputs(current);
@@ -180,7 +205,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
                 if (checkBases)
                 {
-                    var responsible = bases.ResponsibleFor((IParameterSymbol)former);
+                    var responsible = bases!.ResponsibleFor((IParameterSymbol)former);
                     var declarations = string.Join(", ", responsible.Select(type => $"{type.Name} : {type.BaseType!.Name}"));
                     var message = $"The exporter of {model.NativeName} was written for {formerType.ToDisplayString()} at {location}, " +
                         $"but the built contract uses {currentType.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
@@ -230,14 +255,16 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = InputsFor(inputs);
-            if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
-                inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
+            if (inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+                Rebind(generatorInputs, parameter) is not { } input)
                 return null;
 
-            var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
-            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is { } input
-                ? ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken) : null;
+            return ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken);
         }
+
+        ISymbol? Rebind(Compilation generatorInputs, ISymbol symbol) =>
+            symbol.DeclaringSyntaxReferences.FirstOrDefault() is { } declaration && generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree)
+                ? generatorInputs.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) : null;
     }
 
     internal static IParameterSymbol? PreviousParameter(INamedTypeSymbol holder, IParameterSymbol parameter, ContractValues values, CancellationToken cancellationToken)

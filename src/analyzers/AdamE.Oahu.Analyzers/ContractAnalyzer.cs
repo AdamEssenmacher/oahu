@@ -166,6 +166,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor MinimumWireDepthRule = new(
         ContractRules.MinimumWireDepth, "A contract member has a value within the wire depth limit", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ConvertedFieldRule = new(
+        ContractRules.ConvertedField, "A generated field writer applies a user-defined conversion", "{0}", "Contracts", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -222,6 +225,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         UnseenCaseRule,
         MinimumWireDepthRule,
         UnseenContractRule,
+        ConvertedFieldRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -317,7 +321,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation);
             // A generated base is reported on the derived class, including when lookup reached a
@@ -375,7 +379,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var signature = ExporterSignature.Recorded(exporter, ExporterSignature.Signature);
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
-        var original = signature.Length > 0 && signature != built ? ContractSignature.Parse(signature).Model : null;
+        var original = signature == built ? model : signature.Length > 0 ? ContractSignature.Parse(signature).Model : null;
         var originalTypes = new System.Lazy<Dictionary<string, INamedTypeSymbol>?>(() =>
             exporterSignature.TypesOfCurrentExporter(contract, exporter, signature, inputs, cancellationToken));
         var comparison = new WireComparison(contract, original ?? model, model, originalTypes, values, cancellationToken);
@@ -383,7 +387,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,
             original, inputs, comparison, cancellationToken))
         {
-            explained = true;
+            explained |= problem.Rule != ContractRules.ConvertedField;
             yield return problem;
         }
 
@@ -435,16 +439,25 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
         if (original is not null)
         {
-            foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
-                rowErrors.Add(problem.Symbol, problem);
+            var sameSignature = ReferenceEquals(original, model);
+            if (!sameSignature)
+            {
+                foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
+                    rowErrors.Add(problem.Symbol, problem);
+            }
 
-            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken, comparison).ToArray();
+            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, sameSignature, cancellationToken, comparison).ToArray();
             foreach (var change in fieldErrors)
             {
                 IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
                     ? comparison.OwnersOf(holder) : [comparison.Members[change.WireUse]];
                 foreach (var member in owners)
                 {
+                    if (change.Rule == ContractRules.ConvertedField)
+                    {
+                        yield return new ModelProblem(change.Rule, change.Declaration, change.Message, [member.Location]);
+                        continue;
+                    }
                     if (change.Holder is null && SymbolEqualityComparer.Default.Equals(change.Declaration, change.Use))
                         member.Alias = change;
                     comparison.ReportBinding(member, change.WireUse, change.Before, change.After, change.SelectedInInputs, change.Definition);
@@ -452,9 +465,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, exporterSignature.InputFiles(inputs),
-                comparison, cancellationToken))
-                yield return problem;
+            if (!sameSignature)
+            {
+                foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, exporterSignature.InputFiles(inputs),
+                    comparison, cancellationToken))
+                    yield return problem;
+            }
         }
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
