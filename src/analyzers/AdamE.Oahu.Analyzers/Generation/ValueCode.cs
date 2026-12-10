@@ -24,7 +24,9 @@ internal sealed class ValueCode(ContractModel model)
         model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
 
     /// <summary>The record, union or enum a value's type names.</summary>
-    public NamedTypeModel Named(ValueTypeModel type) => _types[type.Name!];
+    public NamedTypeModel Named(ValueTypeModel type) => Named(type.Name!);
+
+    public NamedTypeModel Named(string name) => _types[name];
 
     /// <summary>
     /// The class the exporter keeps its codecs in. Its methods are named after the contract's types, and the exporter's
@@ -33,16 +35,16 @@ internal sealed class ValueCode(ContractModel model)
     public const string Codecs = "Codec";
 
     /// <summary>The name of the method that writes a record, a union or an enum, as it is declared.</summary>
-    public static string WriterName(NamedTypeModel type) => "Write" + type.Name;
+    public static string WriterName(string typeName) => "Write" + typeName;
 
     /// <summary>The name of the method that reads a record, a union or an enum, as it is declared.</summary>
-    public static string ReaderName(NamedTypeModel type) => "Read" + type.Name;
+    public static string ReaderName(string typeName) => "Read" + typeName;
 
     /// <summary>The method that writes a record, a union or an enum, as generated code calls it.</summary>
-    public static string WriterCall(NamedTypeModel type) => $"{Codecs}.{WriterName(type)}";
+    public static string WriterCall(NamedTypeModel type) => $"{Codecs}.{WriterName(type.Name)}";
 
     /// <summary>The method that reads a record, a union or an enum, as generated code calls it.</summary>
-    public static string ReaderCall(NamedTypeModel type) => $"{Codecs}.{ReaderName(type)}";
+    public static string ReaderCall(NamedTypeModel type) => $"{Codecs}.{ReaderName(type.Name)}";
 
     /// <summary>
     /// The type as generated code names it. A nullable type is <c>T?</c> in a file with <c>#nullable enable</c>, which

@@ -520,7 +520,7 @@ public sealed class ExporterGeneratorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Values_of_a_referenced_assembly_get_the_code_they_get_in_the_contracts_own(bool compiled)
+    public void Values_of_a_referenced_assembly_get_the_same_codecs_and_record_their_origin(bool compiled)
     {
         var inOne = Generated.Run(UsesSharedValues, SharedValues);
         inOne.AssertCompilesClean();
@@ -541,7 +541,14 @@ public sealed class ExporterGeneratorTests
         var run = Generated.Run(GeneratorCompilations.Create(UsesSharedValues).AddReferences(reference));
 
         Assert.Equal(["HiddenValuesExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
-        Assert.Equal(inOne.Files.OrderBy(file => file.HintName), run.Files.OrderBy(file => file.HintName));
+        foreach (var (hint, text) in run.Files)
+        {
+            var names = hint == "HiddenValuesExporter.g.cs" ? "Hidden,Level" : "Status,Kind,Place,Row,Point";
+            var metadata = $"        private const string OahuReferencedTypes = \"{names}\";\n\n";
+            Assert.Contains(metadata, text, StringComparison.Ordinal);
+            Assert.Equal(inOne.Files.Single(file => file.HintName == hint).Text, text.Replace(metadata, "", StringComparison.Ordinal));
+        }
+
         run.AssertCompilesClean();
     }
 
@@ -901,6 +908,61 @@ public sealed class ExporterGeneratorTests
 
     private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_same_path_edit_classifies_only_the_replaced_tree(bool marked)
+    {
+        var sources = Enumerable.Repeat("", 2000).ToArray();
+        sources[0] = One;
+        var run = Generated.Run(sources);
+        var options = new CountingOptions(new ProjectSourceOptions(marked ? run.Input.SyntaxTrees : [], []));
+        var first = Generated.Run(run.Input, run.Driver.WithUpdatedAnalyzerConfigOptions(options));
+        Assert.Equal(2000, options.TreeLookups);
+        options.TreeLookups = 0;
+
+        var original = first.Input.SyntaxTrees[1000];
+        var edited = Parse("// edit", original);
+        var second = Generated.Run(first.Input.ReplaceSyntaxTree(original, edited), first.Driver);
+        Assert.Equal(1, options.TreeLookups);
+        Assert.Equal(IncrementalStepRunReason.Cached, Assert.Single(second.Reasons(ExporterGenerator.InputFileHashesStep)));
+        Assert.Equal(first.Files, second.Files);
+    }
+
+    [Fact]
+    public void Changing_the_path_resolver_updates_the_inventory_without_editing_a_tree()
+    {
+        var marked = Generated.Run(One);
+        var root = Path.GetFullPath(".");
+        var resolver = new SourceFileResolver([], root);
+        var input = marked.Input.WithOptions(marked.Input.Options.WithSourceReferenceResolver(resolver));
+        var first = Generated.Run(input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        var tree = Assert.Single(input.SyntaxTrees);
+        var original = GeneratorInputs.FileId(input, tree);
+        Assert.Contains(original, Assert.Single(first.Files).Text, StringComparison.Ordinal);
+
+        var mappedRoot = Path.Combine(root, "mapped");
+        var mapped = new SourceFileResolver([], root, [new KeyValuePair<string, string>(root, mappedRoot)]);
+        var changed = input.WithOptions(input.Options.WithSourceReferenceResolver(mapped));
+        var second = Generated.Run(changed, first.Driver);
+        var updated = GeneratorInputs.FileId(changed, tree);
+        Assert.NotEqual(original, updated);
+        Assert.Contains(updated, Assert.Single(second.Files).Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(original, Assert.Single(second.Files).Text, StringComparison.Ordinal);
+    }
+
+    private sealed class CountingOptions(AnalyzerConfigOptionsProvider options) : AnalyzerConfigOptionsProvider
+    {
+        internal int TreeLookups;
+        public override AnalyzerConfigOptions GlobalOptions => options.GlobalOptions;
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => options.GetOptions(textFile);
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree)
+        {
+            Interlocked.Increment(ref TreeLookups);
+            return options.GetOptions(tree);
+        }
+    }
+
     [Fact]
     public void Text_edits_reuse_unmarked_file_hashes_and_renames_change_the_exporter_metadata()
     {
@@ -908,8 +970,7 @@ public sealed class ExporterGeneratorTests
         const string row = "namespace A; public sealed record Row(int X);";
         var marked = Generated.Run(contract, row, Two);
         var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
-        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath),
-            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath), FilesRead(first));
 
         var original = first.Input.SyntaxTrees[1];
         var edited = Parse(row + " // edit", original);
@@ -919,13 +980,45 @@ public sealed class ExporterGeneratorTests
 
         var renamed = edited.WithFilePath("Moved.cs");
         var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
-        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
-        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
-        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+        var files = FilesRead(third);
+        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), files);
+        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), files);
 
         var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
-        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
-            StringComparison.Ordinal);
+        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), FilesRead(markedAgain));
+
+        static HashSet<string> FilesRead(Generated run) => GeneratorInputs.Parse(GeneratorInputs.Read(run.Output.GetTypeByMetadataName("A.OneExporter")!));
+    }
+
+    [Fact]
+    public void Large_exporter_snapshots_keep_every_unmarked_path_in_eight_bytes_per_fingerprint()
+    {
+        var sources = Enumerable.Repeat("// unrelated", 2000).ToArray();
+        for (var i = 0; i < 20; i++)
+        {
+            var parameter = i < 10 ? $"Row{i}" : "int";
+            sources[i] = Usings + $"namespace A; public sealed record Row{i}(int X); " +
+                $"[OahuContract] public interface ISample{i} {{ void Take({parameter} value); }}";
+        }
+        sources[20] = Two;
+        var marked = Generated.Run(sources);
+        var run = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        var expected = run.Input.SyntaxTrees.Select(tree => GeneratorInputs.FileId(tree.FilePath)).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < 20; i++)
+        {
+            var snapshot = GeneratorInputs.Read(run.Output.GetTypeByMetadataName($"A.Sample{i}Exporter")!);
+            Assert.Equal(21337, snapshot.Length);
+            Assert.True(expected.SetEquals(GeneratorInputs.Parse(snapshot)));
+        }
+        Assert.Empty(GeneratorInputs.Read(run.Output.GetTypeByMetadataName("B.TwoExporter")!));
+    }
+
+    [Fact]
+    public void An_existing_exporters_hexadecimal_input_snapshot_is_still_readable()
+    {
+        const string first = "0123456789abcdef";
+        const string second = "ffeeddccbbaa0099";
+        Assert.True(GeneratorInputs.Parse($"{first} {second}").SetEquals([first, second]));
     }
 
     [Fact]

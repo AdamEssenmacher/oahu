@@ -22,6 +22,16 @@ internal sealed partial class ContractModelBuilder
         CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
 
+        // A record's base is a record, so a record that is not a case and derives from one breaks OAHU027, whatever the
+        // base holds, and a field may be the base's own. One that cannot be read is then the reason given, OAHU045, in
+        // place of what the rules would conclude without it. A record the compilation compiles is the compiler's to
+        // report, or the analyzer's on the final compilation, where another generator's base can be read.
+        if (kind != NamedKind.Enum && !_values.Compiles(type) && type.BaseType is { TypeKind: TypeKind.Error } unreadableBase)
+        {
+            MeetDeclaration(unreadableBase, type, baseUse: BaseUse.Record);
+            return;
+        }
+
         // The other rules of a record or a union whose fields cannot be read wait until they can be.
         if (kind != NamedKind.Enum && _values.Unreadable(type, _cancellationToken) is { } unreadable)
         {
@@ -371,6 +381,12 @@ internal sealed partial class ContractModelBuilder
             : record.InstanceConstructors.Where(constructor => _values.Shows(constructor) && Takes(constructor))
                 .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
+        // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
+        if (taken.FirstOrDefault(input => input.Name == "Key") is { } rowKey &&
+            rowKey.Type.SpecialType == SpecialType.System_String && rowKey.Type.NullableAnnotation != NullableAnnotation.Annotated &&
+            HasAllowNull(rowKey.GetAttributes()) && IsKeyed(record))
+            Problem(ContractRules.Rows, rowKey, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
             Problem(ContractRules.OnePrimaryConstructor, input,
@@ -379,23 +395,24 @@ internal sealed partial class ContractModelBuilder
                 "generated code passes it as it is.");
         }
 
-        // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
-        // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. What a referenced record's other constructors take is not read: which of them
-        // the exporter needs is a question of its own. A constructor the project declares is not read either: a type its
-        // parameter names that cannot be found is the compiler's error there. A module linked into the contract's
-        // assembly is the assembly's but was compiled on its own, and its record shows no fields here, so what its
-        // constructors take is read: a type one of them names that cannot be found is then the reason given.
-        if (!record.IsAbstract)
+        // A linked module can expose fields only as constructor parameters. Other referenced signatures
+        // matter only if the exporter constructs this record or this case of its union.
+        if (!record.IsAbstract && !_values.Compiles(record))
         {
-            foreach (var constructor in record.InstanceConstructors.Where(constructor => _values.Declares(constructor) &&
-                !_values.Compiles(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            if (_values.Declares(record))
             {
-                foreach (var input in constructor.Parameters)
+                foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
                 {
-                    foreach (var unfound in UnfoundIn(input.Type))
-                        _unfound.Add(new Unfound(unfound, input, input));
+                    foreach (var input in constructor.Parameters)
+                    {
+                        foreach (var unfound in UnfoundIn(input.Type))
+                            _unfound.Add(new Unfound(unfound, input, input));
+                    }
                 }
+            }
+            else
+            {
+                _referencedRecords.Add((union ?? record, record, positional.Length));
             }
         }
 
@@ -737,6 +754,18 @@ internal sealed partial class ContractModelBuilder
             _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
                 ? union
                 : type;
+        // A Key redeclared in a way the analyzer can tell is OAHU025 alone. One a compiled assembly cannot tell apart from
+        // the generated property, such as an auto-property with attributes on its accessors, is read as that property.
+        if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty &&
+            IsGenerated(keyProperty, _values.PositionalParameters(holder, _cancellationToken)))
+        {
+            if (MayReturnNull(keyProperty))
+                Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
+            if (HasAllowNull(keyProperty.GetAttributes()) ||
+                (keyProperty.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes())))
+                Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key accepts null. A row's key is a string, never null.");
+        }
+
         if (accepted && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
             // An implementation is reported where it is declared, in words that name no row. However many rows have it,

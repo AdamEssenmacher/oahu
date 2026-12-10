@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers.Generation;
@@ -54,7 +55,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
     /// <summary>The generator, as the compiler makes it.</summary>
     public ExporterGenerator()
-        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation), ExporterEmitter.Emit)
+        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation), ExporterEmitter.Emit)
     {
     }
 
@@ -101,29 +102,27 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
 
-        // Text edits replace trees but usually preserve their paths. Keep the paths as a value so a change
-        // to source text alone can reuse the fingerprints of the last input list.
-        var inputPaths = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
-            .Select(static (pair, cancellation) =>
+        // Project the resolver separately so an edit can reuse the marker and path of each unchanged tree.
+        // CSharpCompilation already owns this immutable array, including empty and post-initialization trees.
+        var pathOptions = context.CompilationProvider.Select(static (compilation, _) => compilation.Options.SourceReferenceResolver)
+            .Combine(context.AnalyzerConfigOptionsProvider);
+        var inputPaths = context.CompilationProvider.SelectMany(static (compilation, _) => ((CSharpCompilation)compilation).SyntaxTrees)
+            .Combine(pathOptions)
+            .SelectMany(static (pair, cancellation) =>
             {
-                var paths = ImmutableArray.CreateBuilder<string>();
-                foreach (var tree in pair.Left.SyntaxTrees)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                        paths.Add(GeneratorInputs.InputPath(pair.Left, tree));
-                }
-                return new EquatableArray<string>(paths.ToImmutable());
+                var (tree, (resolver, options)) = pair;
+                return options.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _)
+                    ? ImmutableArray<string>.Empty : ImmutableArray.Create(GeneratorInputs.InputPath(resolver, tree));
             });
-        var inputFiles = inputPaths.Select(static (paths, cancellation) =>
+        var inputFiles = inputPaths.Collect().Select(static (paths, cancellation) =>
         {
-            var files = new SortedSet<string>(StringComparer.Ordinal);
+            var files = new SortedSet<ulong>();
             foreach (var path in paths)
             {
                 cancellation.ThrowIfCancellationRequested();
-                files.Add(GeneratorInputs.FileId(path));
+                files.Add(ContractSignature.Hash(path));
             }
-            return string.Join(" ", files);
+            return GeneratorInputs.Encode(files);
         }).WithTrackingName(InputFileHashesStep);
 
         ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
@@ -135,9 +134,11 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (pair, _) =>
             {
                 var (model, (aliases, files)) = pair;
-                if (FieldCodecs.HasFields(model))
+                if (ExporterSignature.HasFields(model))
                     return model with { GlobalAliases = aliases, InputFiles = files };
-                return model.Types.Any(type => !type.CaseCandidates.IsEmpty) ? model with { InputFiles = files } : model;
+                return ExporterSignature.NeedsSignature(model) || model.Types.Any(type => !type.CaseCandidates.IsEmpty)
+                    ? model with { InputFiles = files }
+                    : model;
             })
             .WithTrackingName(ContractsStep);
 

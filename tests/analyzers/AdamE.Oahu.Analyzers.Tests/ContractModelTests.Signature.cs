@@ -94,6 +94,7 @@ public sealed partial class ContractModelTests
             GlobalAliases = "Double",
             InputFiles = "1234",
             ExternAliases = ImmutableArray.Create("Models"),
+            ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
             Types = model.Types.Select(type => type.Kind == NamedKind.Union
                 ? type with { CaseCandidates = ImmutableArray.Create(type.QualifiedName + ".Extra RootAlias") }
                 : type).ToImmutableArray(),

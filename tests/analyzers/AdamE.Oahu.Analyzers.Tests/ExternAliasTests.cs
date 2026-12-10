@@ -569,7 +569,7 @@ public sealed class ExternAliasTests
             TestContext.Current.CancellationToken)!;
         var values = ContractValues.Create(compilation)!;
 
-        var built = ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken);
+        var built = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
 
         Assert.Equal(expected.Split(','), built.Problems.Select(problem => problem.Rule + " " + problem.Symbol.ToDisplayString()).Order(StringComparer.Ordinal));
     }
@@ -786,7 +786,7 @@ public sealed class ExternAliasTests
 
         string[] order = namespacedFirst ? ["App.IOther", "IScreen"] : ["IScreen", "App.IOther"];
         var built = order.ToDictionary(name => name, name => ContractModelBuilder.BuildWithTypes(
-            compilation.GetTypeByMetadataName(name)!, values, TestContext.Current.CancellationToken));
+            compilation.GetTypeByMetadataName(name)!, values, recordCaseCandidates: true, TestContext.Current.CancellationToken));
 
         Assert.Equal("@Models::Lib.Point", built["App.IOther"].Model!.Types.Single(type => type.Name == "Point").QualifiedName);
         Assert.Null(built["IScreen"].Model);
@@ -883,7 +883,7 @@ public sealed class ExternAliasTests
     {
         var values = ContractValues.Create(compilation)!;
         var built = ContractModelBuilder.BuildWithTypes(
-            compilation.GetTypeByMetadataName(contract)!, values, TestContext.Current.CancellationToken);
+            compilation.GetTypeByMetadataName(contract)!, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
         return (built.Model, built.Problems, values);
     }
 

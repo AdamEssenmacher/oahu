@@ -235,6 +235,102 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun interleavedInsertsKeepRetainedRowsAndValidateTheNextOperationAgainstTheMergedList() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"))
+        val original = rows.value
+        send(
+            ListOp.Insert(0, Row("x")), ListOp.Insert(2, Row("y")), ListOp.Insert(5, Row("z")),
+            ListOp.Insert(7, Row("tail")), ListOp.Replace(4, Row("c", "updated")),
+        )
+        val accepted = rows.value
+        assertEquals(listOf(Row("x"), Row("a"), Row("y"), Row("b"), Row("c", "updated"),
+            Row("z"), Row("d"), Row("tail")), accepted)
+        assertEquals(listOf(Row("a"), Row("b"), Row("c"), Row("d")), original)
+        send(ListOp.Insert(1, Row("new")), ListOp.Insert(3, Row("other")), ListOp.Insert(6, Row("new")))
+        assertSame(accepted, rows.value)
+        val diagnostic = port.faults.single()
+        assertTrue(diagnostic, diagnostic.contains("position 2"))
+        assertTrue(diagnostic, diagnostic.contains("list size 10"))
+    }
+
+    @Test
+    fun successiveInsertRunsKeepThePrefixAndSuffixAroundTheirGaps() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"), Row("e"))
+        send(
+            ListOp.Insert(1, Row("x")), ListOp.Insert(2, Row("y")),
+            ListOp.Insert(1, Row("p")), ListOp.Insert(4, Row("q")),
+        )
+        assertEquals(listOf("a", "p", "x", "y", "q", "b", "c", "d", "e"), rows.value.map { it.key })
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun sparsePairsAfterAnInterleavedRunUseTheUpdatedIndices() {
+        val original = List(128) { Row("retained$it") }
+        val rows = subscribe(*original.toTypedArray())
+        val interleaved = original.flatMapIndexed { index, row -> listOf(Row("new$index"), row) }
+        val operations = original.indices.map { ListOp.Insert(2 * it, Row("new$it")) }
+        send(
+            *operations.toTypedArray(),
+            ListOp.Insert(0, Row("first")), ListOp.Insert(interleaved.size, Row("nearEnd")),
+            ListOp.Insert(0, Row("second")), ListOp.Insert(interleaved.size + 2, Row("alsoNearEnd")),
+        )
+        val expected = listOf(Row("second"), Row("first")) + interleaved.dropLast(1) +
+            listOf(Row("nearEnd"), Row("alsoNearEnd"), original.last())
+        assertEquals(expected, rows.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun adjacentInsertGroupsKeepTheirOrderWhenTheNextRunRestartsAtZero() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"))
+        send(
+            ListOp.Insert(0, Row("x")), ListOp.Insert(1, Row("y")),
+            ListOp.Insert(5, Row("m")), ListOp.Insert(6, Row("n")),
+            ListOp.Insert(0, Row("p")), ListOp.Insert(1, Row("q")), ListOp.Insert(9, Row("t")),
+            ListOp.Replace(9, Row("t", "updated")),
+        )
+        assertEquals(
+            listOf(Row("p"), Row("q"), Row("x"), Row("y"), Row("a"), Row("b"), Row("c"),
+                Row("m"), Row("n"), Row("t", "updated"), Row("d")),
+            rows.value,
+        )
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun sparseRunsOfMultiRowGroupsMergeTheSameOnEitherSideOfTheShiftBudget() {
+        val retained = List(96) { Row("retained$it") }
+        // Densities from a lone group to a group before most rows cross the bulk-shift budget.
+        for (seed in 0 until 240) {
+            val random = kotlin.random.Random(seed)
+            val density = 0.01 + (seed % 24) / 24.0
+            val expected = ArrayList<Row>()
+            for (slot in 0..retained.size) {
+                if (random.nextDouble() < density) {
+                    repeat(1 + random.nextInt(4)) { expected.add(Row("new$slot-$it")) }
+                }
+                if (slot < retained.size) expected.add(retained[slot])
+            }
+            val operations = expected.withIndex()
+                .filter { it.value.key.startsWith("new") }
+                .map { ListOp.Insert(it.index, it.value) }
+            if (operations.isEmpty()) continue
+
+            val host = TestPort()
+            val link = OahuConnection(host)
+            host.replay = { stream ->
+                val replay = retained.mapIndexed { index, row -> ListOp.Insert(index, row) }
+                host.send(stream) { it.writeBatch(listOf(ListOp.Clear) + replay, Row::key, ::writeRow) }
+            }
+            val rows = link.subscribeKeyedList(7, Row::key) { readRow(it) }
+            host.send(7) { it.writeBatch(operations, Row::key, ::writeRow) }
+            assertEquals("seed $seed", expected, rows.value)
+            assertTrue(host.faults.isEmpty())
+        }
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))

@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reflection;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -733,6 +734,26 @@ public sealed partial class ContractModelTests
         }
     }
 
+    [Fact]
+    public void An_editable_over_a_long_referenced_record_chain_builds_both_codecs_on_a_small_stack()
+    {
+        const int length = 1_500;
+        var records = string.Concat(Enumerable.Range(0, length).Select(i => $"public sealed record T{i}(T{i + 1} Next);\n"));
+        var compilation = OverCompiledTypes("using AdamE.Oahu;\nnamespace Deep;\n" +
+            "[OahuContract] public interface IDeep { IOahuEditable<T0?> Top { get; } }\n" +
+            records + $"public sealed record T{length}(int End);");
+
+        var text = OnASmallStack(() =>
+        {
+            var (model, problems) = Build(compilation, "Deep.IDeep");
+            Assert.Empty(problems);
+            return ExporterEmitter.Emit(model!);
+        });
+
+        Assert.Contains($" WriteT{length}(", text, StringComparison.Ordinal);
+        Assert.Contains($" ReadT{length}(", text, StringComparison.Ordinal);
+    }
+
     internal static T OnASmallStack<T>(Func<T> read)
     {
         T result = default!;
@@ -820,6 +841,7 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
                 "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
@@ -912,14 +934,21 @@ public sealed partial class ContractModelTests
         var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
         var model = FromSource(source);
 
-        foreach (var again in Readings(source))
-        {
-            Assert.NotSame(model, again);
-            Assert.True(model.Equals(again));
-            Assert.Equal(model.GetHashCode(), again.GetHashCode());
-        }
+        var readings = Readings(source);
+        Assert.Empty(model.ReferencedTypes);
+        AssertSameReading(model, readings[0]);
+        var overReference = model with { ReferencedTypes = model.Types.Select(type => type.Name).ToImmutableArray() };
+        foreach (var again in readings.Skip(1))
+            AssertSameReading(overReference, again);
 
         Assert.False(model.Equals(FromSource(Base)));
+
+        static void AssertSameReading(ContractModel expected, ContractModel again)
+        {
+            Assert.NotSame(expected, again);
+            Assert.Equal(expected, again);
+            Assert.Equal(expected.GetHashCode(), again.GetHashCode());
+        }
     }
 
     [Fact]

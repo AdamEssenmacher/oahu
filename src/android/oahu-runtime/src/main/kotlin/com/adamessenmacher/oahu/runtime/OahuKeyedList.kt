@@ -46,6 +46,35 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     return checkNotNull(state).asStateFlow()
 }
 
+// Within each group the insert indices are consecutive, so one indexed addAll suffices.
+private inline fun List<ListOp.Insert<*>>.forEachInsertGroup(visit: (start: Int, endExclusive: Int) -> Unit) {
+    var start = 0
+    for (offset in 1 until size) {
+        if (this[offset].index - this[offset - 1].index > 1) {
+            visit(start, offset)
+            start = offset
+        }
+    }
+    visit(start, size)
+}
+
+// Bulk array shifts are cheaper per row than filling a gap with indexed reads and writes.
+// This weight bounds the extra bulk work while allowing sparse runs to avoid that copy.
+private const val BULK_ROWS_PER_GAP_ROW = 16L
+
+private fun List<ListOp.Insert<*>>.canShiftInGroups(rowCount: Int): Boolean {
+    val gapRows = last().index - first().index - lastIndex
+    var remaining = rowCount - first().index + BULK_ROWS_PER_GAP_ROW * gapRows
+    forEachInsertGroup { start, _ ->
+        if (start > 0) {
+            val shifted = rowCount - (this[start].index - start)
+            if (shifted > remaining) return false
+            remaining -= shifted
+        }
+    }
+    return true
+}
+
 /**
  * Validate against the working list after each preceding operation. No mutation can reach the
  * previously published snapshot, including when an operation or the row key accessor fails.
@@ -58,17 +87,33 @@ internal fun <T : Any> applyBatch(
     if (previous != null && operations.first() !== ListOp.Clear) addAll(previous)
     var keys: MutableSet<String>? = null
 
-    // Stage consecutive interior inserts in wire order and shift the retained suffix once.
-    var insertAt = 0
-    val inserted = ArrayList<T>()
+    // Later inserts at increasing indices preserve the final index of every earlier insert.
+    val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
-        addAll(insertAt, inserted)
+        if (inserted.canShiftInGroups(size)) {
+            inserted.forEachInsertGroup { start, end ->
+                val first = inserted[start]
+                if (end - start == 1) add(first.index, first.item)
+                else addAll(first.index, inserted.subList(start, end).map { it.item })
+            }
+        } else {
+            var destination = inserted.first().index
+            addAll(destination, inserted.map { it.item })
+            var retained = destination + inserted.size
+            // Fill gaps from the shifted rows. Everything past the last insert is already in order.
+            for (insert in inserted) {
+                while (destination < insert.index) {
+                    this[destination++] = this[retained++]
+                }
+                this[destination++] = insert.item
+            }
+        }
         inserted.clear()
     }
 
     for ((position, op) in operations.withIndex()) {
-        if (op !is ListOp.Insert || op.index != insertAt + inserted.size) flushInserts()
+        if (inserted.isNotEmpty() && (op !is ListOp.Insert || op.index <= inserted.last().index)) flushInserts()
         val workingSize = size + inserted.size
         fun reject(reason: String): Nothing = throw BatchRejection(position, workingSize, reason)
 
@@ -89,11 +134,10 @@ internal fun <T : Any> applyBatch(
                 // complete working list because no earlier rows have been staged yet.
                 val existingKeys = keys ?: mapTo(HashSet(), keyOf).also { keys = it }
                 if (!existingKeys.add(key)) reject("Insert repeats an existing key.")
-                if (op.index == workingSize) {
+                if (inserted.isEmpty() && op.index == workingSize) {
                     add(op.item)
                 } else {
-                    if (inserted.isEmpty()) insertAt = op.index
-                    inserted.add(op.item)
+                    inserted.add(op)
                 }
             }
             is ListOp.Remove -> {
