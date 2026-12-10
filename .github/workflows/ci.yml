@@ -92,7 +92,7 @@ jobs:
           cp -R "$tests" "$defaults"
           jq -e '.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"] == true' "$tests/$config"
           jq 'del(.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"])' "$tests/$config" > "$defaults/$config"
-          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-trait EditSettlement=BothModes
+          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-class AdamE.Oahu.Tests.Hosting.ExporterEditTests --filter-not-trait EditSettlement=RequiresVerification
 
       # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
       # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
