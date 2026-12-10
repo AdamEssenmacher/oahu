@@ -5,7 +5,6 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
@@ -413,58 +412,113 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        // Compile items were inputs to the generator, even those marked false for diagnostic placement.
+        // An editor can add a project file and analyze it before regenerating the exporter.
+        var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
+            !use.Type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))).ToArray();
+        if (candidates.Length == 0)
+            yield break;
+
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
         var referenced = exporter.GetMembers(ExporterEmitter.ReferencedTypes).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
             ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal)
             : [];
-        bool? differentContract = null;
-        foreach (var use in types)
+        var rebound = new Dictionary<string, ITypeSymbol?>(System.StringComparer.Ordinal);
+        foreach (var (type, _) in types)
         {
-            // A Compile item was an input to the generator, even when it is marked false for diagnostic placement.
-            // An editor can add a project file and analyze it before regenerating the exporter.
-            if (use.Type.ContainingType is null || !values.Declares(use.Type) ||
-                use.Type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _)))
-            {
-                continue;
-            }
-
-            var writer = codecs?.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
+            var writer = codecs?.GetMembers(ValueCode.WriterName(type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
             var codecType = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
-                codecs?.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => !method.ReturnsVoid)?.ReturnType;
-            // Both symbols come from the final compilation. Even the codec's qualified name can now bind to the
-            // project's nested type when the generator originally read that name from a referenced assembly.
-            var sameSymbol = SymbolEqualityComparer.Default.Equals(codecType, use.Type);
-            if (codecType?.TypeKind == TypeKind.Error || (sameSymbol && !referenced.Contains(use.Type.Name)))
+                codecs?.GetMembers(ValueCode.ReaderName(type.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => !method.ReturnsVoid)?.ReturnType;
+            // The codec symbol itself may now bind to a generated local replacement for a referenced type.
+            if (codecType?.TypeKind != TypeKind.Error && (!SymbolEqualityComparer.Default.Equals(codecType, type) ||
+                (values.Declares(type) && referenced.Contains(type.Name))))
+            {
+                rebound.Add(type.Name, codecType);
+            }
+        }
+
+        if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
+            yield break;
+
+        var changed = ChangedWireDefinitions(model, codecs, rebound, cancellationToken);
+        foreach (var use in candidates)
+        {
+            if (!changed.Contains(use.Type.Name))
                 continue;
 
-            differentContract ??= ExportedHash(exporter, cancellationToken) is { } hash && hash != model.Hash;
-            if (!differentContract.Value)
-                yield break;
-
+            var codecType = rebound[use.Type.Name];
             var binding = codecType switch
             {
                 null => $"has no codec for {use.Type.ToDisplayString()}",
-                _ when sameSymbol => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
+                _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
                 _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
             };
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
-                $"The exporter of {model.NativeName} {binding}. Its wire signature differs from the built contract's. " +
+                $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
                 "Declare the nested type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [use.Use]);
         }
     }
 
-    // Read the hash literal passed to OahuExporter by the constructor ExporterEmitter writes.
-    private static ulong? ExportedHash(INamedTypeSymbol exporter, CancellationToken cancellationToken)
+    // A rebound type changes the wire if its own line differs, or if a field with the same wire name now
+    // reaches a different type whose definition differs. A field still bound to the original type cannot
+    // attribute that type's independent changes to its parent. Walk back to parents once, including in cycles.
+    private static HashSet<string> ChangedWireDefinitions(ContractModel model, INamedTypeSymbol? codecs,
+        Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
     {
-        if (exporter.InstanceConstructors.Length != 1 ||
-            exporter.InstanceConstructors[0].DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
-                is not ConstructorDeclarationSyntax { Initializer.ArgumentList.Arguments: { Count: 2 } arguments })
+        var definitions = new HashSet<string>(System.StringComparer.Ordinal);
+        if (codecs?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is { } declaration)
         {
-            return null;
+            foreach (var trivia in declaration.GetLeadingTrivia())
+            {
+                var text = trivia.ToString();
+                if (text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
+                    definitions.Add(text.Substring(ExporterEmitter.WireDefinitionPrefix.Length));
+            }
         }
 
-        return arguments[1].Expression is LiteralExpressionSyntax { Token.Value: ulong hash } ? hash : null;
+        var changed = new HashSet<string>(System.StringComparer.Ordinal);
+        var parents = new Dictionary<string, List<string>>(System.StringComparer.Ordinal);
+        foreach (var type in model.Types)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!rebound.TryGetValue(type.Name, out var codecType))
+                continue;
+
+            if (codecType is null || (definitions.Count > 0 && !definitions.Contains(ContractSignature.Line(type))))
+            {
+                changed.Add(type.Name);
+                continue;
+            }
+
+            foreach (var field in type.Fields.Concat(type.Cases.SelectMany(@case => @case.Fields)))
+            {
+                var value = field.Type;
+                while (value.Kind == ValueKind.List)
+                    value = value.Item!;
+                if (value.Name is not { } child || !rebound.ContainsKey(child))
+                    continue;
+
+                if (!parents.TryGetValue(child, out var list))
+                    parents.Add(child, list = []);
+                list.Add(type.Name);
+            }
+        }
+
+        var pending = new Queue<string>(changed);
+        while (pending.Count > 0)
+        {
+            if (parents.TryGetValue(pending.Dequeue(), out var list))
+            {
+                foreach (var parent in list)
+                {
+                    if (changed.Add(parent))
+                        pending.Enqueue(parent);
+                }
+            }
+        }
+
+        return changed;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

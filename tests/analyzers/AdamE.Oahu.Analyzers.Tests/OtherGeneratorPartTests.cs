@@ -419,6 +419,62 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_wire_compatible_rebinding_is_not_reported_when_another_stream_gains_a_field(bool suppressOther)
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; } IOahuState<Other> Another { get; }");
+        var other = (suppressOther ? "#pragma warning disable OAHU047\n" : "") + "namespace App; public sealed partial record Other;";
+        var added = NestedDetail.Replace("int X, int Y", "int X", StringComparison.Ordinal) + "\npublic sealed partial record Other(int Count);";
+        var run = await Run([contract, OuterShape, other], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
+        if (suppressOther)
+        {
+            Assert.Empty(run.Analyzer);
+        }
+        else
+        {
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Contains("field Count", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Equal("Other", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        }
+    }
+
+    [Fact]
+    public async Task A_rebinding_is_reported_when_only_its_field_type_has_a_different_wire_definition()
+    {
+        const string source = """
+            namespace App;
+            public sealed record Leaf(int X);
+            public sealed record Detail(Leaf Part);
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            """;
+        const string added = """
+            namespace App;
+            public partial class Outer
+            {
+                public sealed record Detail(global::Models.Leaf Part)
+                {
+                    public static implicit operator global::App.Detail(Detail value) => new(new global::App.Leaf(value.Part.X));
+                }
+            }
+            """;
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), source,
+            "namespace Models; public sealed record Leaf(int X, int Y);"], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_nested_record_added_in_project_source_before_generators_run_again_is_not_reported()
     {

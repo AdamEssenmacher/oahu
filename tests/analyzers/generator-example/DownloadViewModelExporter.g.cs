@@ -69,6 +69,10 @@ namespace App.Screens
         }
 
         // What writes and reads the contract's records, unions and enums.
+        // Wire: type DownloadStatus = union {Waiting {}, Running {Fraction: double}, Failed {Reason: string}}
+        // Wire: type PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}
+        // Wire: type Priority = enum {Low, Normal, High}
+        // Wire: type Destination = record {Folder: string, Overwrite: bool, Priority: Priority?, Note: string?}
         private static class Codec
         {
             public static void WriteDownloadStatus(global::AdamE.Oahu.Wire.OahuWriter writer, global::App.Screens.DownloadStatus value)
