@@ -1,6 +1,7 @@
 package com.adamessenmacher.oahu.runtime
 
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,6 +40,88 @@ class OahuStateTest {
         assertEquals(listOf(0, 1), port.ended)
         assertTrue(port.active.isEmpty())
         assertTrue(connection.isClosed)
+    }
+
+    @Test
+    fun unsubscribingBeforeReplayStillClosesEarlierStreams() {
+        connection.subscribe(0, { Unit }) { connection.unsubscribe(1) }
+        port.replay = { port.send(0) }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            connection.subscribeState(1, OahuReader::readInt)
+        }
+
+        assertTrue(failure.message!!.contains("No current value"))
+        assertTrue(connection.isClosed)
+        assertEquals(listOf(1, 0), port.ended)
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
+    fun aThrowingStateOpenClosesEarlierStreamsAndKeepsTheOpeningException() {
+        port.replay = { stream -> port.send(stream) { it.writeInt(10) } }
+        val earlier = connection.subscribeState(0, OahuReader::readInt)
+        val opening = IllegalArgumentException("Open failed")
+        val cleanup = IllegalStateException("Teardown failed")
+        port.replay = { throw opening }
+        port.onEnd = { throw cleanup }
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            connection.subscribeState(1, OahuReader::readInt)
+        }
+
+        assertSame(opening, failure)
+        assertSame(cleanup, failure.suppressed.single())
+        assertEquals(listOf(0), port.ended)
+        assertTrue(port.active.isEmpty())
+        assertTrue(connection.isClosed)
+        port.send(0) { it.writeInt(11) }
+        assertEquals(10, earlier.value)
+    }
+
+    @Test
+    fun replacingTheSubscriptionAfterReplayRefusesTheOldEditableAndKeepsTheReplacement() {
+        assertReplacementSurvives(replayOriginal = true)
+    }
+
+    @Test
+    fun replacingTheSubscriptionBeforeReplayKeepsTheReplacement() {
+        assertReplacementSurvives(replayOriginal = false)
+    }
+
+    private fun assertReplacementSurvives(replayOriginal: Boolean) {
+        lateinit var replacement: StateFlow<Int>
+        connection.subscribe(0, { Unit }) {
+            connection.unsubscribe(1)
+            port.replay = { stream -> port.send(stream) { it.writeInt(20) } }
+            replacement = connection.subscribeState(1, OahuReader::readInt)
+        }
+        port.replay = { stream ->
+            if (replayOriginal) port.send(stream) { it.writeInt(10) }
+            port.send(0)
+        }
+
+        assertThrows(IllegalStateException::class.java) {
+            connection.subscribeEditable(1, 5, OahuReader::readInt, OahuWriter::writeInt)
+        }
+
+        assertEquals(setOf(0, 1), port.active)
+        assertEquals(20, replacement.value)
+        port.send(1) { it.writeInt(21) }
+        assertEquals(21, replacement.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun aDuplicateStateOpenLeavesItsExistingStateSubscribed() {
+        port.replay = { stream -> port.send(stream) { it.writeInt(10) } }
+        val existing = connection.subscribeState(1, OahuReader::readInt)
+
+        assertThrows(IllegalStateException::class.java) { connection.subscribeState(1, OahuReader::readInt) }
+
+        port.send(1) { it.writeInt(11) }
+        assertEquals(11, existing.value)
+        assertTrue(port.ended.isEmpty())
     }
 
     @Test

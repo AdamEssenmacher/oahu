@@ -36,22 +36,11 @@ internal fun <M, T> OahuConnection.subscribeCurrent(
     reduce: (StateFlow<T>?, M) -> T,
 ): StateFlow<T> {
     var state: MutableStateFlow<T>? = null
-    subscribe(stream, read) { message ->
+    openSubscription(stream, read, hasReplay = { state != null }) { message ->
         val current = state
         val next = reduce(current, message)
-        if (isClosed) return@subscribe
+        if (isClosed) return@openSubscription
         if (current == null) state = MutableStateFlow(next) else current.value = next
     }
-    val replay = state
-    if (replay != null && !isClosed) return replay.asStateFlow()
-
-    // Refuse a partially constructed screen. Release earlier streams too and preserve the cause.
-    val reason = if (isClosed) "The screen closed during replay." else "No current value arrived during subscribe."
-    val failure = IllegalStateException("Stream $stream could not start. $reason")
-    try {
-        close()
-    } catch (cleanup: Throwable) {
-        failure.addSuppressed(cleanup)
-    }
-    throw failure
+    return checkNotNull(state).asStateFlow()
 }
