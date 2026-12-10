@@ -455,6 +455,10 @@ public ref struct OahuReader
     /// <summary>Reads a list of nullable structs, invoking the item reader only for present values.</summary>
     /// <remarks>Present items share one temporary heap slot per list. Count, depth and progress checks match
     /// <see cref="ReadList{T}"/>.</remarks>
+    /// <typeparam name="T">The struct type of the present items.</typeparam>
+    /// <param name="readItem">Reads one present item from the reader it is given, into the destination.</param>
+    /// <returns>The items read, in order, with <see langword="null"/> for each absent item.</returns>
+    /// <inheritdoc cref="ReadList{T}" path="/exception"/>
     public OahuList<T?> ReadNullableListInto<T>(OahuReadInto<T> readItem) where T : struct
     {
         ArgumentNullException.ThrowIfNull(readItem);
