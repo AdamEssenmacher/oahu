@@ -7,6 +7,35 @@ import org.junit.Test
 
 class OahuReaderTest {
     @Test
+    fun anEarlyReturnFromACompositeCallbackCannotAcceptAMessage() {
+        fun list(reader: OahuReader) {
+            reader.readList<Int> { return }
+        }
+        fun nullable(reader: OahuReader) {
+            reader.readNullable<Int> { return }
+        }
+        fun batch(reader: OahuReader) {
+            reader.readBatch<Int> { return }
+        }
+        fun record(reader: OahuReader) {
+            reader.nested { return }
+        }
+        for ((read, bytes) in listOf(
+            ::list to byteArrayOf(1, 1, 0),
+            ::nullable to byteArrayOf(1, 1, 0),
+            ::batch to byteArrayOf(1, 0, 0, 1, 0),
+            ::record to byteArrayOf(1, 0),
+        )) {
+            val reader = OahuReader(ByteBuffer.wrap(bytes))
+            read(reader)
+            assertEquals("\u0000", reader.readString())
+            assertEquals(0, reader.remaining)
+            val failure = assertThrows(read.name, IllegalStateException::class.java) { reader.expectEnd() }
+            assertEquals("A codec left a composite value unfinished.", failure.message)
+        }
+    }
+
+    @Test
     fun readsOnlyTheBorrowedWindowOfADirectBuffer() {
         val buffer = ByteBuffer.allocateDirect(6)
             .put(byteArrayOf(99, 1, 0xac.toByte(), 2, 0x80.toByte(), 0))

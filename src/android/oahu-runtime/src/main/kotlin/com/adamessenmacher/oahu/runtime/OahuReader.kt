@@ -20,10 +20,12 @@ internal class OahuFormatException(val reason: String, val offset: Int) :
 internal class OahuReader(message: ByteBuffer) {
     private val input = message.slice().order(ByteOrder.LITTLE_ENDIAN)
     private var depth = 0
+    private var openCallbacks = 0
 
     val remaining: Int get() = input.remaining()
 
     fun expectEnd() {
+        check(openCallbacks == 0) { "A codec left a composite value unfinished." }
         if (input.hasRemaining()) throw OahuFormatException("leftover-bytes", input.position())
     }
 
@@ -131,10 +133,17 @@ internal class OahuReader(message: ByteBuffer) {
     }
 
     // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
-    // while a field, item or row is being read. Each callback must consume its whole value
-    // and return to the reader. A non-local return can skip the item check and leave unread input.
+    // while a field, item or row is being read. A non-local return skips the decrement,
+    // so expectEnd rejects the message even if a later field consumes the remaining bytes.
+    private inline fun <T> readCallback(read: () -> T): T {
+        openCallbacks++
+        val result = read()
+        openCallbacks--
+        return result
+    }
+
     inline fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
-        if (readFlag("presence-invalid", "presence-invalid")) read(this) else null
+        if (readFlag("presence-invalid", "presence-invalid")) readCallback { read(this) } else null
 
     private fun readSequenceCount(batch: Boolean): Int {
         val start = input.position()
@@ -152,7 +161,7 @@ internal class OahuReader(message: ByteBuffer) {
 
     private inline fun <T> readItem(read: (OahuReader) -> T): T {
         val before = remaining
-        val item = read(this)
+        val item = readCallback { read(this) }
         check(remaining < before) { "A list item must consume at least one byte." }
         return item
     }
@@ -183,7 +192,7 @@ internal class OahuReader(message: ByteBuffer) {
         if (depth == MAX_NESTING_DEPTH) throw OahuFormatException("too-deep", input.position())
         depth++
         try {
-            return read()
+            return readCallback(read)
         } finally {
             depth--
         }
