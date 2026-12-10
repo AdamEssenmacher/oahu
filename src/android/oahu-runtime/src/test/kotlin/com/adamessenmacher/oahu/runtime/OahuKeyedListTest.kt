@@ -254,6 +254,17 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun successiveInsertRunsKeepThePrefixAndSuffixAroundTheirGaps() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"), Row("e"))
+        send(
+            ListOp.Insert(1, Row("x")), ListOp.Insert(2, Row("y")),
+            ListOp.Insert(1, Row("p")), ListOp.Insert(4, Row("q")),
+        )
+        assertEquals(listOf("a", "p", "x", "y", "q", "b", "c", "d", "e"), rows.value.map { it.key })
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))

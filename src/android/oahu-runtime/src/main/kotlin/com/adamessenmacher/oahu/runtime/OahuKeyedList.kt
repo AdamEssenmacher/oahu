@@ -59,7 +59,6 @@ private fun <T : Any> applyBatch(
     var keys: MutableSet<String>? = null
 
     // Later inserts at increasing indices preserve the final index of every earlier insert.
-    // Merge such a run backwards, moving each retained row at most once.
     val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
@@ -69,15 +68,18 @@ private fun <T : Any> applyBatch(
             add(insert.index, insert.item)
             return
         }
-        var retained = lastIndex
-        for (insert in inserted) add(insert.item)
-        var destination = lastIndex
-        for (i in inserted.indices.reversed()) {
-            val insert = inserted[i]
-            while (destination > insert.index) {
-                this[destination--] = this[retained--]
+        var destination = inserted.first().index
+        addAll(destination, inserted.map { it.item })
+        var retained = destination + inserted.size
+        // The bulk shift put adjacent inserts in place. If there are gaps, fill them
+        // from the shifted rows. Everything past the last insert is already in order.
+        if (inserted.last().index >= retained) {
+            for (insert in inserted) {
+                while (destination < insert.index) {
+                    this[destination++] = this[retained++]
+                }
+                this[destination++] = insert.item
             }
-            this[destination--] = insert.item
         }
         inserted.clear()
     }
