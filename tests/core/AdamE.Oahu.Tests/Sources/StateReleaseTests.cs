@@ -138,6 +138,48 @@ public sealed class StateReleaseTests
             log);
     }
 
+    // A release inside another starts with the outer one's entry on the list. A failed insertion takes off only what
+    // the inner call added, and the outer release goes on with its next input.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_inside_another_release_leaves_the_outer_release_to_finish(int failAt)
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1) { Next = child };
+        var outer = new Releasing("outer", log, inputs: 2);
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        outer.Releasing0 = () =>
+        {
+            // As an input's own Dispose that releases a state of Oahu's, and a derived state that catches what it threw.
+            try
+            {
+                StateWatch.Release(parent, parent.Inputs, (releasing, entry) =>
+                {
+                    // The outer release's entry is first on the list.
+                    if (releasing.Count == 1 + failAt)
+                        throw failure;
+
+                    releasing.Add(entry);
+                });
+            }
+            catch (OutOfMemoryException caught) when (ReferenceEquals(caught, failure))
+            {
+                log.Add("outer caught it");
+            }
+        };
+
+        StateWatch.Release(outer, outer.Inputs);
+
+        List<string> inner = failAt == 0
+            ? ["parent is told its release was left"]
+            : ["parent releases input 0", "child is told its release was left", "parent is told its release was left"];
+        Assert.Equal(
+            ["outer releases input 0", .. inner, "outer caught it", "outer releases input 1", "outer is released"],
+            log);
+    }
+
     // A derived state that the exception leaves halfway through its release no longer follows the inputs it had
     // released, and nothing else would say so: its loop faults. The state is no longer busy, so it can be subscribed to
     // again.
