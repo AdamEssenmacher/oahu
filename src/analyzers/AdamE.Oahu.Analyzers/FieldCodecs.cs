@@ -20,6 +20,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<string, HashSet<string>> _inputFiles = new(StringComparer.Ordinal);
+
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
     internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
@@ -206,7 +208,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), RecordedSet(inputs), cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), InputFiles(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }
@@ -217,11 +219,21 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
-            var previous = GeneratorInputs.Current(compilation, options, RecordedSet(inputs));
+            var previous = GeneratorInputs.Current(compilation, options, InputFiles(inputs));
             comparison = (previous, ContractValues.Create(previous));
             _generatorInputs.Add(inputs, comparison);
         }
         return comparison;
+    }
+
+    internal HashSet<string> InputFiles(string snapshot)
+    {
+        if (!_inputFiles.TryGetValue(snapshot, out var files))
+        {
+            files = GeneratorInputs.Parse(snapshot);
+            _inputFiles.Add(snapshot, files);
+        }
+        return files;
     }
 
     internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);

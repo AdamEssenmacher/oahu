@@ -48,7 +48,7 @@ internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> i
                 continue;
             var names = new HashSet<string>(lines.Skip(2).Select(line => line.ToString())
                 .Where(line => line.StartsWith("// ", StringComparison.Ordinal)).Select(line => line.Substring(3)), StringComparer.Ordinal);
-            var inputs = new HashSet<string>(lines[1].ToString().Substring(3).Split(' '), StringComparer.Ordinal);
+            var inputs = GeneratorInputs.Parse(lines[1].ToString().Substring(3));
             return new ContractDiscovery(names, inputs);
         }
         return null;

@@ -375,7 +375,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
         {
             var inputs = GeneratorInputs.Read(exporter);
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs), cancellationToken))
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, fieldCodecs.InputFiles(inputs), cancellationToken))
                 yield return problem;
 
             if (FieldCodecs.HasFields(original))

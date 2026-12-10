@@ -1,3 +1,5 @@
+using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Linq;
 using AdamE.Oahu.Analyzers.Model;
@@ -24,6 +26,49 @@ internal static class GeneratorInputs
         compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
 
     internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
+
+    // A single fingerprint keeps its original spelling. Pack larger snapshots as one base64 string.
+    // Sort before writing so source tree order does not affect the generated text.
+    internal static string Encode(SortedSet<ulong> hashes)
+    {
+        if (hashes.Count == 0)
+            return "";
+        if (hashes.Count == 1)
+            return ContractSignature.HashText(hashes.Min);
+
+        var bytes = new byte[checked(hashes.Count * sizeof(ulong))];
+        var offset = 0;
+        foreach (var hash in hashes)
+        {
+            BinaryPrimitives.WriteUInt64BigEndian(bytes.AsSpan(offset), hash);
+            offset += sizeof(ulong);
+        }
+        return "!" + Convert.ToBase64String(bytes);
+    }
+
+    internal static HashSet<string> Parse(string text)
+    {
+        // Existing exporters and discovery inventories have space-separated hexadecimal fingerprints.
+        if (!text.StartsWith("!", StringComparison.Ordinal))
+            return new HashSet<string>(text.Split([' '], StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+
+        var files = new HashSet<string>(StringComparer.Ordinal);
+        byte[] bytes;
+        try
+        {
+            bytes = Convert.FromBase64String(text.Substring(1));
+        }
+        catch (FormatException)
+        {
+            return files;
+        }
+        if (bytes.Length % sizeof(ulong) != 0)
+            return files;
+
+        for (var offset = 0; offset < bytes.Length; offset += sizeof(ulong))
+            files.Add(ContractSignature.HashText(BinaryPrimitives.ReadUInt64BigEndian(bytes.AsSpan(offset))));
+        return files;
+    }
 
     internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue(ProjectSource, out _) || inputs.Contains(FileId(compilation, tree));
