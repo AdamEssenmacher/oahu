@@ -11,8 +11,8 @@ Use the .NET 11 SDK with the Android workload, its Android SDK platform, JDK 21,
 ```sh
 dotnet build tests/android/AdamE.Oahu.Android.Smoke/AdamE.Oahu.Android.Smoke.csproj -c Debug -p:RuntimeIdentifier=android-arm64
 adb -s emulator-5554 install -r tests/android/AdamE.Oahu.Android.Smoke/bin/Debug/net11.0-android/android-arm64/com.adamessenmacher.oahu.jnismoke-Signed.apk
-adb -s emulator-5554 shell am start -W -S -n com.adamessenmacher.oahu.jnismoke/.ProbeActivity
-adb -s emulator-5554 logcat -d -s OahuJniSmoke:I
+adb -s emulator-5554 shell am start -S -n com.adamessenmacher.oahu.jnismoke/.ProbeActivity
+adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
-Check the timestamp of the latest entry for this launch. The activity logs `PASS` after both checks complete or `FAIL` with the diagnostic. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
+Read the entry for this launch and stop logcat with Ctrl-C. The activity logs `PASS` after both checks complete or `FAIL` with the diagnostic, then finishes without drawing a window. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
