@@ -135,7 +135,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (pair, _) =>
             {
                 var (model, (aliases, files)) = pair;
-                if (FieldCodecs.NeedsSignature(model))
+                if (ExporterSignature.NeedsSignature(model))
                     return model with { GlobalAliases = aliases, InputFiles = files };
                 return model.Types.Any(type => !type.CaseCandidates.IsEmpty)
                     ? model with { InputFiles = files }
