@@ -75,9 +75,10 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
+        var signature = model.Signature;
         if (FieldCodecs.HasFields(model))
         {
-            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(model.Signature, quote: true)};");
+            code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.GlobalAliases.Length > 0)
                 code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();
@@ -94,7 +95,7 @@ internal static class ExporterEmitter
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");
-        code.Line($"    : base(\"{model.NativeName}\", 0x{model.Hash.ToString("x16", CultureInfo.InvariantCulture)}UL)");
+        code.Line($"    : base(\"{model.NativeName}\", 0x{ContractSignature.HashText(ContractSignature.Hash(signature))}UL)");
         code.Open();
         code.Line("_viewModel = viewModel ?? throw new global::System.ArgumentNullException(\"viewModel\");");
         code.Close();

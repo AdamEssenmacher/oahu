@@ -796,7 +796,7 @@ public sealed partial class ContractModelTests
     public void The_facts_marked_as_the_CSharp_generators_alone_are_the_ones_the_page_lists() =>
         Assert.Equal(
             [
-                "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
                 "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
