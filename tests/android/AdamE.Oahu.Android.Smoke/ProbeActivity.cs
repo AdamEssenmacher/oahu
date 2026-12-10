@@ -16,6 +16,9 @@ public sealed class ProbeActivity : Activity
         {
             VerifyCalls();
             VerifyRejectedBatch();
+            VerifyReadOnlyMessages();
+            VerifyNullFault(static port => port.Connect(null!), "null sink");
+            VerifyNullFault(static port => port.Run(0, null!), "null argument buffer");
             Log.Info("OahuJniSmoke", "PASS");
         }
         catch (Exception failure)
@@ -37,6 +40,28 @@ public sealed class ProbeActivity : Activity
         BridgeProbe.VerifyCalls(port);
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
             throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
+    }
+
+    private static void VerifyReadOnlyMessages()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        BridgeProbe.VerifyReadOnlyMessages(port);
+        if (host.Faults.Count != 0)
+            throw new InvalidOperationException("The read-only delivery faulted.", host.Faults[0]);
+    }
+
+    // The port leaves a null to the loop, so the host's fault sink receives Oahu's diagnostic and the call returns.
+    private static void VerifyNullFault(Action<AndroidExporterPort> call, string expected)
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        using var port = new AndroidExporterPort(new ProbeExporter());
+        call(port);
+        var fault = host.Faults.Single();
+        if (fault is not OahuFaultException || !fault.Message.Contains(expected, StringComparison.Ordinal))
+            throw new InvalidOperationException($"The port did not report a {expected} through the loop.", fault);
     }
 
     private static void VerifyRejectedBatch()

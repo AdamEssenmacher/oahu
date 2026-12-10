@@ -42,6 +42,15 @@ public object BridgeProbe {
     }
 
     @JvmStatic
+    public fun verifyReadOnlyMessages(port: OahuPort) {
+        val received = mutableListOf<Pair<Boolean, Int>>()
+        port.connect { _, message -> received += message!!.isReadOnly to message.remaining() }
+        port.subscribe(0)
+        port.unsubscribe(0)
+        check(received.size == 1 && received[0].first && received[0].second > 0) { "Writable or missing replay: $received" }
+    }
+
+    @JvmStatic
     public fun verifyRejectedBatch(port: OahuPort) {
         OahuConnection(port).use { screen ->
             val rows = screen.subscribeKeyedList(1, { it }, OahuReader::readString)
