@@ -1476,6 +1476,22 @@ public sealed class OneProblemPerCauseTests
             Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A declaration that writes an alias of an ambiguous name beside a type argument it omits itself has two errors: the
+    // alias's, which the other declaration shares, and its own.
+    [Fact]
+    public async Task A_type_argument_omitted_beside_an_alias_is_a_cause_of_its_own()
+    {
+        var compilation = Compile(Head + "using V;\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            Project("Values", "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\n" +
+                "namespace V { using It = Item; public sealed record Holder(System.Collections.Generic.Dictionary<It, OahuList<>> Items); public sealed record Keeper(It Data); }",
+                allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 first"], await Diagnostics(compilation));
+        Assert.Contains(" The contract has 2 problems.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     // Two projects' names that are each ambiguous are two errors, though both are ambiguous between the same two types,
     // of a library both reference, and Roslyn takes the same first candidate for both.
     [Fact]
