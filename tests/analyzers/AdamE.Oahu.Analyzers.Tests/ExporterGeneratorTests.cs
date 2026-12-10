@@ -54,6 +54,32 @@ public sealed class ExporterGeneratorTests
         AssertCompilesClean(run);
     }
 
+    // A state is only written, a member's argument only read, and an editable both.
+    [Theory]
+    [InlineData("IOahuState<T0> Value { get; }", true, false)]
+    [InlineData("void Take(T0 value);", false, true)]
+    [InlineData("IOahuEditable<T0> Value { get; }", true, true)]
+    public void The_exporter_writes_codecs_for_a_deep_chain_on_a_small_stack(string use, bool writes, bool reads)
+    {
+        const int length = 1_500;
+        var source = new System.Text.StringBuilder(Usings +
+            $"[OahuContract] public interface IDeep {{ {use} }}\n");
+        for (var i = 0; i < length; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1}? Next);\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{length}(int End);");
+        var compilation = GeneratorCompilations.Compile(source.ToString());
+        var (model, problems) = ContractModelBuilder.Build(compilation.GetTypeByMetadataName("IDeep")!,
+            ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+        Assert.Empty(problems);
+
+        var text = ContractModelTests.OnASmallStack(() => ExporterEmitter.Emit(model!));
+
+        Assert.Equal(writes, text.Contains("public static void WriteT0(", StringComparison.Ordinal));
+        Assert.Equal(writes, text.Contains("public static void WriteT1500(", StringComparison.Ordinal));
+        Assert.Equal(reads, text.Contains(" ReadT0(ref ", StringComparison.Ordinal));
+        Assert.Equal(reads, text.Contains(" ReadT1500(ref ", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_exporter_passes_its_contracts_native_name_and_hash_to_the_base()
     {
@@ -494,7 +520,7 @@ public sealed class ExporterGeneratorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Values_of_a_referenced_assembly_get_the_code_they_get_in_the_contracts_own(bool compiled)
+    public void Values_of_a_referenced_assembly_get_the_same_codecs_and_record_their_origin(bool compiled)
     {
         var inOne = Generated.Run(UsesSharedValues, SharedValues);
         inOne.AssertCompilesClean();
@@ -515,7 +541,14 @@ public sealed class ExporterGeneratorTests
         var run = Generated.Run(GeneratorCompilations.Create(UsesSharedValues).AddReferences(reference));
 
         Assert.Equal(["HiddenValuesExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
-        Assert.Equal(inOne.Files.OrderBy(file => file.HintName), run.Files.OrderBy(file => file.HintName));
+        foreach (var (hint, text) in run.Files)
+        {
+            var names = hint == "HiddenValuesExporter.g.cs" ? "Hidden,Level" : "Status,Kind,Place,Row,Point";
+            var metadata = $"        private const string OahuReferencedTypes = \"{names}\";\n\n";
+            Assert.Contains(metadata, text, StringComparison.Ordinal);
+            Assert.Equal(inOne.Files.Single(file => file.HintName == hint).Text, text.Replace(metadata, "", StringComparison.Ordinal));
+        }
+
         run.AssertCompilesClean();
     }
 

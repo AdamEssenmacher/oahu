@@ -16,6 +16,9 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
+    internal const string ReferencedTypes = "OahuReferencedTypes";
+
     internal const string CaseCandidates = "OahuCaseCandidates";
 
     private const string NoInlining =
@@ -77,12 +80,24 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
-        var signature = model.Signature;
-        var hasFields = ExporterSignature.HasFields(model);
-        if (hasFields || model.InputFiles.Length > 0)
+        if (!model.ReferencedTypes.IsEmpty)
         {
-            if (hasFields)
+            code.Line($"private const string {ReferencedTypes} = \"{string.Join(",", model.ReferencedTypes)}\";");
+            code.Line();
+        }
+
+        var signature = model.Signature;
+        var needsSignature = ExporterSignature.NeedsSignature(model);
+        if (needsSignature || model.InputFiles.Length > 0)
+        {
+            if (needsSignature)
+            {
                 code.Line($"private const string {ExporterSignature.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+                // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
+                var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
+                if (tokenOnly.Length > 0)
+                    code.Line($"private const string {ExporterSignature.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
+            }
             if (model.InputFiles.Length > 0)
                 code.Line($"private const string {GeneratorInputs.Constant} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
@@ -227,23 +242,25 @@ internal static class ExporterEmitter
     // the exporter's own.
     private static void Codecs(Code code, ValueCode values, ContractModel model)
     {
-        var written = new HashSet<string>(System.StringComparer.Ordinal);
-        var read = new HashSet<string>(System.StringComparer.Ordinal);
+        var writeRoots = new Stack<ValueTypeModel>();
+        var readRoots = new Stack<ValueTypeModel>();
         foreach (var stream in model.Streams)
         {
-            Reach(values, stream.Type, written);
+            writeRoots.Push(stream.Type);
 
             // An editable's value comes back from the screen as its edit.
             if (stream.Kind == StreamKind.Editable)
-                Reach(values, stream.Type, read);
+                readRoots.Push(stream.Type);
         }
 
         foreach (var member in model.Members)
         {
             if (member.Value is { } value)
-                Reach(values, value.Type, read);
+                readRoots.Push(value.Type);
         }
 
+        var written = Reach(values, writeRoots);
+        var read = Reach(values, readRoots);
         if (written.Count == 0 && read.Count == 0)
             return;
 
@@ -296,33 +313,37 @@ internal static class ExporterEmitter
         code.Close();
     }
 
-    // Adds the named types a value of the type holds, at any depth. A type that holds itself is entered once.
-    private static void Reach(ValueCode values, ValueTypeModel type, HashSet<string> reached)
+    // Finds the named types reachable from these values. The worklist lives on the heap even for a deep record chain.
+    private static HashSet<string> Reach(ValueCode values, Stack<ValueTypeModel> pending)
     {
-        if (type.Kind == ValueKind.List)
+        var reached = new HashSet<string>(System.StringComparer.Ordinal);
+        while (pending.Count > 0)
         {
-            Reach(values, type.Item!, reached);
-            return;
+            var type = pending.Pop();
+            while (type.Kind == ValueKind.List)
+                type = type.Item!;
+
+            if (type.Kind != ValueKind.Named || !reached.Add(type.Name!))
+                continue;
+
+            var named = values.Named(type);
+            foreach (var field in named.Fields)
+                pending.Push(field.Type);
+            foreach (var @case in named.Cases)
+            {
+                foreach (var field in @case.Fields)
+                    pending.Push(field.Type);
+            }
         }
 
-        if (type.Kind != ValueKind.Named || !reached.Add(type.Name!))
-            return;
-
-        var named = values.Named(type);
-        foreach (var field in named.Fields)
-            Reach(values, field.Type, reached);
-        foreach (var @case in named.Cases)
-        {
-            foreach (var field in @case.Fields)
-                Reach(values, field.Type, reached);
-        }
+        return reached;
     }
 
     // A record enters, writes its fields in order, and exits. A record with no fields still enters and exits.
     private static void RecordWriter(Code code, ValueCode values, NamedTypeModel record)
     {
         var names = new Names();
-        code.Line($"public static void {ValueCode.WriterName(record)}({ValueCode.Writer} writer, {record.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(record.Name)}({ValueCode.Writer} writer, {record.QualifiedName} value)");
         code.Open();
         code.Line("writer.EnterNested();");
         foreach (var field in record.Fields)
@@ -339,7 +360,7 @@ internal static class ExporterEmitter
     {
         var type = record.QualifiedName;
         var storage = FieldStorage(code, values, "Fields_" + record.Name, type, record.Fields, record.IsValueType);
-        var method = ValueCode.ReaderName(record);
+        var method = ValueCode.ReaderName(record.Name);
         code.Line($"public static {type} {method}(ref {ValueCode.Reader} reader)");
         code.Open();
         if (record.IsValueType)
@@ -374,7 +395,7 @@ internal static class ExporterEmitter
     private static void UnionWriter(Code code, ValueCode values, NamedTypeModel union)
     {
         var count = Number(union.Cases.Length);
-        code.Line($"public static void {ValueCode.WriterName(union)}({ValueCode.Writer} writer, {union.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(union.Name)}({ValueCode.Writer} writer, {union.QualifiedName} value)");
         code.Open();
         code.Line("writer.EnterNested();");
         code.Line("switch (value)");
@@ -433,7 +454,7 @@ internal static class ExporterEmitter
             storage[index] = FieldStorage(code, values, $"CaseFields_{union.Name}_{Number(index)}", @case.QualifiedName, @case.Fields);
         }
 
-        code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union)}(ref {ValueCode.Reader} reader)");
+        code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union.Name)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line("reader.EnterNested();");
         code.Line($"{union.QualifiedName} value;");
@@ -484,7 +505,7 @@ internal static class ExporterEmitter
     // when no two members have one number, which the contract's rules guarantee.
     private static void EnumWriter(Code code, NamedTypeModel @enum)
     {
-        code.Line($"public static void {ValueCode.WriterName(@enum)}({ValueCode.Writer} writer, {@enum.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(@enum.Name)}({ValueCode.Writer} writer, {@enum.QualifiedName} value)");
         code.Open();
         code.Line("int index;");
         code.Line("switch (value)");
@@ -508,7 +529,7 @@ internal static class ExporterEmitter
 
     private static void EnumReader(Code code, NamedTypeModel @enum)
     {
-        code.Line($"public static {@enum.QualifiedName} {ValueCode.ReaderName(@enum)}(ref {ValueCode.Reader} reader)");
+        code.Line($"public static {@enum.QualifiedName} {ValueCode.ReaderName(@enum.Name)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line($"switch (reader.ReadIndex({Number(@enum.Members.Length)}))");
         code.Open();

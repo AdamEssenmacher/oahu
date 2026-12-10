@@ -110,7 +110,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 foreach (var tree in pair.Left.SyntaxTrees)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                    if (!pair.Right.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _))
                         paths.Add(GeneratorInputs.InputPath(pair.Left, tree));
                 }
                 return new EquatableArray<string>(paths.ToImmutable());
@@ -137,7 +137,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 var (model, (aliases, files)) = pair;
                 if (ExporterSignature.HasFields(model))
                     return model with { GlobalAliases = aliases, InputFiles = files };
-                return model.Types.Any(type => !type.CaseCandidates.IsEmpty) ? model with { InputFiles = files } : model;
+                return ExporterSignature.NeedsSignature(model) || model.Types.Any(type => !type.CaseCandidates.IsEmpty)
+                    ? model with { InputFiles = files }
+                    : model;
             })
             .WithTrackingName(ContractsStep);
 

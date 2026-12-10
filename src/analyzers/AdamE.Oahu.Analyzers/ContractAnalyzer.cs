@@ -370,12 +370,25 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var differences = exporterSignature.Changed(exporter, contract, model, types, values, cancellationToken).ToArray();
-        var fieldErrors = differences.Where(problem => problem.Symbol is IParameterSymbol).ToArray();
-        var rowErrors = differences.Where(problem => problem.Symbol is INamedTypeSymbol)
-            .ToDictionary(problem => problem.Symbol, SymbolEqualityComparer.Default);
-        foreach (var problem in fieldErrors)
-            yield return problem;
+        ModelProblem[] fieldErrors = [];
+        var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
+        if (ExporterSignature.Recorded(exporter, ExporterSignature.Signature) is { Length: > 0 } signature &&
+            signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
+        {
+            var inputs = GeneratorInputs.Read(exporter);
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs), cancellationToken))
+                yield return problem;
+
+            if (ExporterSignature.HasFields(original))
+            {
+                var differences = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
+                fieldErrors = differences.Where(problem => problem.Symbol is IParameterSymbol).ToArray();
+                foreach (var problem in differences.Where(problem => problem.Symbol is INamedTypeSymbol))
+                    rowErrors[problem.Symbol] = problem;
+                foreach (var problem in fieldErrors)
+                    yield return problem;
+            }
+        }
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
         var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
@@ -487,6 +500,190 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         foreach (var problem in rowErrors.Values)
             yield return problem;
+    }
+
+    // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
+    // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
+    private static IEnumerable<ModelProblem> ReboundTypes(
+        INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
+        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, ExporterSignature exporterSignature,
+        HashSet<string> inputs, CancellationToken cancellationToken)
+    {
+        // A marked compile item or a recorded input can change in the editor before generation runs again.
+        var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
+            !use.Type.DeclaringSyntaxReferences.Any(part => exporterSignature.IsInput(part.SyntaxTree, inputs))).ToArray();
+        if (candidates.Length == 0)
+            yield break;
+
+        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        var referenced = exporter.GetMembers(ExporterEmitter.ReferencedTypes).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
+            ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal)
+            : [];
+        var rebound = new Dictionary<string, ITypeSymbol?>(System.StringComparer.Ordinal);
+        foreach (var (type, _) in types)
+        {
+            var writer = codecs?.GetMembers(ValueCode.WriterName(type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
+            var codecType = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
+                codecs?.GetMembers(ValueCode.ReaderName(type.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => !method.ReturnsVoid)?.ReturnType;
+            // The codec symbol itself may now bind to a generated local replacement for a referenced type.
+            if (codecType?.TypeKind != TypeKind.Error && (!SymbolEqualityComparer.Default.Equals(codecType, type) ||
+                (values.Declares(type) && referenced.Contains(type.Name))))
+            {
+                rebound.Add(type.Name, codecType);
+            }
+        }
+
+        if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
+            yield break;
+
+        var tokenOnly = ExporterSignature.RecordedSet(ExporterSignature.Recorded(exporter, ExporterSignature.TokenOnlyMethods));
+        // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
+        tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
+        var changed = ChangedWireUses(model, original, rebound, tokenOnly, cancellationToken);
+        foreach (var use in candidates)
+        {
+            if (!changed.TryGetValue(use.Type.Name, out var at))
+                continue;
+
+            var codecType = rebound[use.Type.Name];
+            var binding = codecType switch
+            {
+                _ when tokenOnly.Contains(at.Member) && at.Field is null => $"was written to pass the screen's cancellation token to {at.Member}, but the built method takes {use.Type.ToDisplayString()} as a wire value",
+                _ when at.Field is not null => $"was written for a different wire type at {at.Field}, which now uses {use.Type.ToDisplayString()}",
+                null => $"has no codec for {use.Type.ToDisplayString()}",
+                _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
+                _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
+            };
+            var member = contract.GetMembers(at.Member).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
+            var location = member is IMethodSymbol method ? method.Parameters[0] : member;
+            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
+                "Declare the nested type in source, or have its generator write it in " +
+                "post-initialization output so Oahu's generator sees it.", [location]);
+        }
+    }
+
+    // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
+    // partial record. It cannot make its stream the location for a stale codec used on another stream.
+    private static Dictionary<string, (string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, CancellationToken cancellationToken)
+    {
+        var before = original.Types.ToDictionary(type => type.Name);
+        var after = model.Types.ToDictionary(type => type.Name);
+        var changed = ChangedDefinitions(model, before, rebound, cancellationToken);
+        var locations = new Dictionary<string, (string Member, string? Field)>(System.StringComparer.Ordinal);
+        var originalValues = Values(original).ToDictionary(item => item.Member, item => item.Type);
+        var visited = new HashSet<string>(System.StringComparer.Ordinal);
+        var pending = new Queue<(ValueTypeModel? Before, ValueTypeModel After, string? Field)>();
+        foreach (var (member, value) in Values(model))
+        {
+            // A screen token has no wire value. If it rebound, the new payload still belongs to an existing parameter.
+            if (!originalValues.TryGetValue(member, out var oldValue) && !tokenOnly.Contains(member))
+                continue;
+
+            pending.Enqueue((oldValue, value, null));
+            while (pending.Count > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var edge = pending.Dequeue();
+                if (NamedItem(edge.After) is not { } name)
+                    continue;
+
+                if (rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
+                    locations.Add(name, (member, edge.Before != edge.After ? edge.Field : null));
+
+                // Where the wire names diverge, the old exporter follows a different codec from here on.
+                if (NamedItem(edge.Before) != name || !visited.Add(name))
+                    continue;
+
+                var fields = WireFields(before[name]).ToDictionary(item => (item.Case, item.Field.Name), item => item.Field.Type);
+                foreach (var (caseName, field) in WireFields(after[name]))
+                {
+                    if (fields.TryGetValue((caseName, field.Name), out var oldType))
+                    {
+                        var owner = caseName is null ? name : $"{name}.{caseName}";
+                        pending.Enqueue((oldType, field.Type, $"{owner}.{field.Name}"));
+                    }
+                }
+            }
+        }
+
+        return locations;
+
+        static IEnumerable<(string Member, ValueTypeModel Type)> Values(ContractModel contract)
+        {
+            foreach (var stream in contract.Streams)
+                yield return (stream.Name, stream.Type);
+            foreach (var member in contract.Members)
+            {
+                if (member.Value is { } parameter)
+                    yield return (member.Name, parameter.Type);
+            }
+        }
+    }
+
+    // A rebound type changes the wire if its own definition differs, or if a field with the same wire name reaches a
+    // different type whose definition differs. Follow only rebound children so an independent change stays on its type.
+    private static HashSet<string> ChangedDefinitions(ContractModel model, Dictionary<string, NamedTypeModel> before,
+        Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
+    {
+        var changed = new HashSet<string>(System.StringComparer.Ordinal);
+        var parents = new Dictionary<string, List<string>>(System.StringComparer.Ordinal);
+        foreach (var type in model.Types)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!rebound.ContainsKey(type.Name) || !before.TryGetValue(type.Name, out var oldType))
+                continue;
+
+            if (ContractSignature.Line(type) != ContractSignature.Line(oldType))
+            {
+                changed.Add(type.Name);
+                continue;
+            }
+
+            foreach (var (_, field) in WireFields(type))
+            {
+                if (NamedItem(field.Type) is not { } child || !rebound.ContainsKey(child))
+                    continue;
+
+                if (!parents.TryGetValue(child, out var list))
+                    parents.Add(child, list = []);
+                list.Add(type.Name);
+            }
+        }
+
+        var pending = new Queue<string>(changed);
+        while (pending.Count > 0)
+        {
+            if (parents.TryGetValue(pending.Dequeue(), out var list))
+            {
+                foreach (var parent in list)
+                {
+                    if (changed.Add(parent))
+                        pending.Enqueue(parent);
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    private static IEnumerable<(string? Case, FieldModel Field)> WireFields(NamedTypeModel type)
+    {
+        foreach (var field in type.Fields)
+            yield return (null, field);
+        foreach (var @case in type.Cases)
+        {
+            foreach (var field in @case.Fields)
+                yield return (@case.Name, field);
+        }
+    }
+
+    private static string? NamedItem(ValueTypeModel? value)
+    {
+        while (value?.Kind == ValueKind.List)
+            value = value.Item;
+        return value?.Name;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

@@ -189,7 +189,15 @@ internal static class StateWatch
     /// a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
-    internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
+    /// <param name="state">The state that stops watching <paramref name="inputs"/>.</param>
+    /// <param name="inputs">The state's input watches, released in order.</param>
+    /// <param name="insert">
+    /// For tests only: puts each state this call releases on the list in place of <see cref="List{T}.Add"/>. It
+    /// must either add the entry or throw without adding it, as <see cref="List{T}.Add"/> does when it cannot grow
+    /// the list. A state it adds and then throws for would be told twice that its release was left.
+    /// </param>
+    internal static void Release(
+        IOahuReleasing state, IDisposable?[] inputs, Action<List<Releasing>, Releasing>? insert = null)
     {
         var outer = t_releasing?.Count ?? 0;
         IOahuReleasing? pending = state;
@@ -205,7 +213,12 @@ internal static class StateWatch
             {
                 if (pending is not null)
                 {
-                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    // Tests can interrupt this call's insertion without exhausting memory or affecting other releases.
+                    var entry = new Releasing(pending, pendingInputs!);
+                    if (insert is null)
+                        releasing.Add(entry);
+                    else
+                        insert(releasing, entry);
                     pending = null;
                 }
 
@@ -242,7 +255,7 @@ internal static class StateWatch
         }
     }
 
-    private readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
+    internal readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
 
     /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
     internal const int MaxValueSize = 4096;

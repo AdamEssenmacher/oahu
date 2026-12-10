@@ -22,19 +22,22 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
+    internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
+
+    internal static bool NeedsSignature(ContractModel model) =>
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken);
+
+    internal static string Recorded(INamedTypeSymbol exporter, string name) =>
+        exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
 
     internal IEnumerable<ModelProblem> Changed(
-        INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        string inputs, CancellationToken cancellationToken)
     {
-        if (Constant(Signature) is not { } text || text == model.Signature || ContractSignature.Parse(text).Model is not { } read)
-            yield break;
-
-        var inputs = GeneratorInputs.Read(exporter);
-        var (withoutAliases, alias, unaliasedValues) = Comparison(Constant(Aliases) ?? "", inputs, cancellationToken);
+        var (withoutAliases, alias, unaliasedValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
         var previousValues = withoutAliases == compilation ? values : unaliasedValues;
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
@@ -86,8 +89,6 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 }
             }
         }
-
-        string? Constant(string name) => ExporterSignature.Constant(exporter, name);
 
         IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
         {
@@ -166,13 +167,12 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         return false;
     }
 
-    private static string? Constant(INamedTypeSymbol exporter, string name) =>
-        exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+    internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
-    private static (Compilation Compilation, string Aliases) WithoutUnseenAliases(
-        Compilation compilation, HashSet<string> visible, HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    private (Compilation Compilation, string Aliases) WithoutUnseenAliases(
+        HashSet<string> visible, HashSet<string> inputs, CancellationToken cancellationToken)
     {
         var result = compilation;
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -252,7 +252,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(compilation, RecordedSet(aliases), RecordedSet(inputs), options, cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), RecordedSet(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }
@@ -270,5 +270,5 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         return comparison;
     }
 
-    private static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);
+    internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);
 }

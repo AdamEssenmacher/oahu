@@ -1294,6 +1294,29 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU007 IScreen"], await Diagnostics(compilation));
     }
 
+    [Theory]
+    [InlineData("A", true)]
+    [InlineData("0", false)]
+    public async Task Forwarding_checks_only_read_named_union_parameters(string first, bool forwardsA)
+    {
+        var compilation = Compile(Head + $$"""
+            [OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }
+            public abstract record Shape(int A, int, int)
+            {
+                public sealed record Round(int A) : Shape({{first}}, 0, 0);
+            }
+            """);
+
+        Assert.Contains("CS1001", Errors(compilation));
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()])
+            .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        if (forwardsA)
+            Assert.Empty(diagnostics);
+        else
+            Assert.Equal("Case Shape.Round does not pass each of its own parameters to Shape's of the same name, unchanged: (A).",
+                Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture));
+    }
+
     // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.
     [Fact]
     public async Task A_case_is_asked_to_pass_only_the_fields_it_takes()
