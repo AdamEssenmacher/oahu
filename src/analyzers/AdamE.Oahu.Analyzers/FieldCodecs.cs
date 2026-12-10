@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -21,13 +22,19 @@ internal static class FieldCodecs
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
 
     internal static IEnumerable<ModelProblem> Changed(
-        INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (Constant(Signature) is not { } text || text == model.Signature || ContractSignature.Parse(text).Model is not { } read)
             yield break;
 
         var visible = new HashSet<string>((Constant(Aliases) ?? "").Split(' '), StringComparer.Ordinal);
+        var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, options, cancellationToken);
+        if (withoutAliases == compilation || ContractValues.Create(withoutAliases) is not { } previousValues ||
+            withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
+            yield break;
+
+        var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
         foreach (var type in model.Types)
@@ -59,61 +66,114 @@ internal static class FieldCodecs
 
         IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
         {
-            if (oldFields.IsEmpty || fields.IsEmpty || oldFields == fields)
+            if (oldFields.IsEmpty || fields.IsEmpty ||
+                withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
                 yield break;
 
             var previous = oldFields.ToDictionary(field => field.Name, StringComparer.Ordinal);
             var parameters = values.PositionalParameters(holder, cancellationToken);
+            var rebound = previousValues.PositionalParameters(previousHolder, cancellationToken);
             for (var i = 0; i < fields.Length; i++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var field = fields[i];
-                if (!previous.TryGetValue(field.Name, out var old) || old.Type == field.Type)
+                if (!previous.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                     continue;
 
+                // Removing using directives keeps each record declaration and its parameter order. If the parameter
+                // still binds to the same type, an edit or a change inside that type owns the signature difference.
                 var parameter = parameters[i];
-                if (parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not ParameterSyntax { Type: { } syntax })
+                if (SameBinding(rebound[i].Type, parameter.Type) ||
+                    Difference(old.Type, before, field.Type, built, cancellationToken) is not { } difference)
                     continue;
 
-                if (UnseenAlias(syntax) is { } alias)
-                {
-                    yield return new ModelProblem(ContractRules.UnseenParts, parameter,
-                        $"The exporter uses {ContractSignature.Type(old.Type)} for {holder.ToDisplayString()}.{field.Name}, but the built contract uses " +
-                        $"{ContractSignature.Type(field.Type)}. Declare the global using alias {alias} in source, or have its generator write it in " +
-                        "post-initialization output so Oahu's generator sees it.", [use]);
-                }
+                // Two distinct C# types can have the same wire definition. Confirm the aliases change this field's
+                // encoding even with any pending editor edits applied on both sides.
+                var unaliased = ContractModelBuilder.FieldCodec(previousContract, rebound[i], previousValues, cancellationToken);
+                if (unaliased is null || Difference(unaliased.Value.Type, unaliased.Value.Definitions, field.Type, built, cancellationToken) is null)
+                    continue;
+
+                yield return new ModelProblem(ContractRules.UnseenParts, parameter,
+                    $"The exporter uses {difference.Old} for {holder.ToDisplayString()}.{field.Name}, but the built contract uses " +
+                    $"{difference.New}. Declare {alias} in source, or use " +
+                    "post-initialization output so Oahu's generator sees the same aliases.", [use]);
             }
         }
+    }
 
-        // Follow a file's own aliases too: a field can name Measure, with "using Measure = Double" inside its namespace.
-        // Compile items marked false are still generator inputs, even though diagnostics go elsewhere.
-        string? UnseenAlias(TypeSyntax type)
+    // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
+    // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
+    private static (Compilation Compilation, string Aliases) WithoutUnseenAliases(
+        Compilation compilation, HashSet<string> visible, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    {
+        var result = compilation;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var tree in compilation.SyntaxTrees)
         {
-            var pending = new Stack<TypeSyntax>();
-            var followed = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-            pending.Push(type);
-            while (pending.Count > 0)
-            {
-                var next = pending.Pop();
-                var semantic = compilation.GetSemanticModel(next.SyntaxTree);
-                foreach (var name in next.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
-                {
-                    if (semantic.GetAliasInfo(name, cancellationToken) is not { } alias || !followed.Add(alias) ||
-                        alias.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not UsingDirectiveSyntax directive)
-                    {
-                        continue;
-                    }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                continue;
 
-                    if (directive.GlobalKeyword.RawKind != 0 && !visible.Contains(alias.Name) &&
-                        !options.GetOptions(directive.SyntaxTree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                    {
-                        return alias.Name;
-                    }
+            var root = tree.GetCompilationUnitRoot(cancellationToken);
+            var unseen = root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 &&
+                directive.Alias is { } alias && !visible.Contains(alias.Name.Identifier.ValueText)).ToArray();
+            if (unseen.Length == 0)
+                continue;
 
-                    pending.Push(directive.NamespaceOrType);
-                }
-            }
-
-            return null;
+            foreach (var directive in unseen)
+                names.Add(directive.Alias!.Name.Identifier.ValueText);
+            result = result.ReplaceSyntaxTree(tree, tree.WithRootAndOptions(root.RemoveNodes(unseen, SyntaxRemoveOptions.KeepDirectives)!, tree.Options));
         }
+        return (result, names.Count == 1 ? $"the global using alias {names.Single()}" : "the global using aliases that change this field");
+    }
+
+    // Source symbols belong to different compilations. Compare each named definition by its metadata name and
+    // assembly, including the arguments of OahuList and Nullable. Only annotated references are nullable on the wire.
+    private static bool SameBinding(ITypeSymbol left, ITypeSymbol right)
+    {
+        if (left is not INamedTypeSymbol a || right is not INamedTypeSymbol b ||
+            (a.NullableAnnotation == NullableAnnotation.Annotated) != (b.NullableAnnotation == NullableAnnotation.Annotated) ||
+            !Equals(a.ContainingAssembly?.Identity, b.ContainingAssembly?.Identity) ||
+            ExporterGenerator.MetadataName(a) != ExporterGenerator.MetadataName(b) || a.TypeArguments.Length != b.TypeArguments.Length)
+            return false;
+
+        for (var i = 0; i < a.TypeArguments.Length; i++)
+        {
+            if (!SameBinding(a.TypeArguments[i], b.TypeArguments[i]))
+                return false;
+        }
+        return true;
+    }
+
+    // A named field keeps its wire name when an alias selects another record of the same name. Compare every
+    // definition its codec reaches, visiting recursive types once. The first difference gives the diagnostic its text.
+    private static (string Old, string New)? Difference(ValueTypeModel old, Dictionary<string, NamedTypeModel> before,
+        ValueTypeModel now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
+    {
+        if (old != now)
+            return (ContractSignature.Type(old), ContractSignature.Type(now));
+
+        var pending = new Stack<ValueTypeModel>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        pending.Push(now);
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var value = pending.Pop();
+            while (value.Item is { } item)
+                value = item;
+            if (value.Name is not { } name || !visited.Add(name))
+                continue;
+
+            var type = built[name];
+            var previous = ContractSignature.Line(before[name]);
+            var current = ContractSignature.Line(type);
+            if (previous != current)
+                return (previous, current);
+
+            foreach (var field in type.Fields.Concat(type.Cases.SelectMany(each => each.Fields)))
+                pending.Push(field.Type);
+        }
+        return null;
     }
 }

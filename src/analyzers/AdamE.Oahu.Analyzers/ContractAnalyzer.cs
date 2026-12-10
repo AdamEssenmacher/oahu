@@ -346,7 +346,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var fieldErrors = FieldCodecs.Changed(exporter, model, types, values, compilation, options, cancellationToken).ToArray();
+        var fieldErrors = FieldCodecs.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
         foreach (var problem in fieldErrors)
             yield return problem;
 

@@ -26,6 +26,107 @@ public sealed class OtherGeneratorPartTests
     private static string Contract(string members = "IOahuState<Shape> Value { get; }") =>
         Usings + $"namespace App;\n[OahuContract] public interface IScreen {{ {members} }}";
 
+    [Fact]
+    public async Task A_rebound_record_keeps_its_wire_name_but_changes_its_nested_codec()
+    {
+        const string source = """
+            using Old;
+            namespace Old
+            {
+                public sealed record Detail(Price Price);
+                public sealed record Price(double Amount);
+            }
+            namespace New
+            {
+                public sealed record Price(int Amount);
+                public sealed record Detail(Price Price)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new(new Old.Price(value.Price.Amount));
+                }
+            }
+            namespace App { public sealed record Shape(Detail Value); }
+            """;
+        const string alias = "global using Detail = New.Detail;";
+        var withAlias = await Run([Contract(), source, alias]);
+        Assert.Empty(withAlias.Compiler);
+        Assert.Empty(withAlias.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Amount)", withAlias.Exporter, StringComparison.Ordinal);
+        var run = await Run([Contract(), source], new Writes(alias));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Amount)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains("type Price = record {Amount: double} for App.Shape.Value, but the built contract uses type Price = record {Amount: int}", error.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
+    private const string EquivalentRecords = """
+        using Old;
+        namespace Old { public sealed record Detail(int Amount); }
+        namespace New
+        {
+            public sealed record Detail(int Amount)
+            {
+                public static implicit operator Detail(Old.Detail value) => new(value.Amount);
+            }
+        }
+        namespace App { public sealed record Shape(Detail Count); }
+        """;
+
+    [Theory]
+    [InlineData(CountRecord, "Double", "global using Double = System.Double;")]
+    [InlineData(EquivalentRecords, "Detail", "global using Detail = New.Detail;")]
+    public async Task A_wire_equivalent_alias_does_not_report_an_edit_to_field_nullability(string shape, string type, string alias)
+    {
+        var before = await Run([Contract("void Move(Shape value);"), shape], new Writes(alias));
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Analyzer);
+        var source = before.ProjectSources.Last();
+        var edited = CSharpSyntaxTree.ParseText(shape.Replace($"{type} Count", $"{type}? Count", StringComparison.Ordinal),
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var afterEdit = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(afterEdit.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(afterEdit, before.ProjectSources));
+    }
+
+    [Fact]
+    public async Task A_generated_alias_can_change_a_field_through_a_static_import()
+    {
+        const string source = """
+            using System;
+            using Old;
+            namespace Old { public static class Statics { } }
+            namespace New
+            {
+                public static class Provider
+                {
+                    public readonly record struct Double(int Amount)
+                    {
+                        public static implicit operator double(Double value) => value.Amount;
+                    }
+                }
+            }
+            namespace App { using static Statics; public sealed record Shape(Double Count); }
+            """;
+        const string alias = "global using Statics = New.Provider;";
+        var withAlias = await Run([Contract(), source, alias]);
+        Assert.Empty(withAlias.Compiler);
+        Assert.Empty(withAlias.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Amount)", withAlias.Exporter, StringComparison.Ordinal);
+        var run = await Run([Contract(), source], new Writes(alias));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains("double for App.Shape.Count, but the built contract uses Double", error.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
+    }
+
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
 

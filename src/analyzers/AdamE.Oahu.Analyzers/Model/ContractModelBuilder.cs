@@ -154,6 +154,25 @@ internal sealed partial class ContractModelBuilder
             : (null, Once(builder._problems), types);
     }
 
+    // Read just the field being rebound. Other generated declarations may depend on a removed global alias, so
+    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
+    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
+        INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
+    {
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        if (builder.Value(field.Type, field, unitAllowed: false) is not { } type || builder._problems.Count > 0)
+            return null;
+
+        var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+        foreach (var definition in builder._types.Values)
+        {
+            if (definition is null || definitions.ContainsKey(definition.Name))
+                return null;
+            definitions.Add(definition.Name, definition);
+        }
+        return (type, definitions);
+    }
+
     // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
     // has and as source that does not compile can give any type, and a rule that reads each declaration finds the same
     // thing wrong at both.
