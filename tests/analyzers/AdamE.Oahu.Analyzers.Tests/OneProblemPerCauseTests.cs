@@ -35,6 +35,9 @@ public sealed class OneProblemPerCauseTests
         new("a parameter with no name",
             "[OahuContract] public interface IScreen { void Save(int); }", null,
             ["CS1001"], None, null),
+        new("a record's two fields with no name",
+            "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", "public sealed record Holder(int, int);",
+            ["CS0102", "CS1001"], None, null),
 
         // What a declaration derives from or implements, and a union's own fields, which no field of a case reads.
         new("a union whose only type that derives from it is a class",
@@ -638,6 +641,8 @@ public sealed class OneProblemPerCauseTests
             "public enum Mode { A, A }", ["OAHU032 Value"]),
         ("a field with no name", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
             "public sealed record Holder(int );", ["OAHU040 Value"]),
+        ("a record's two fields with no name", "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            "public sealed record Holder(int, int);", ["OAHU040 Value"]),
         ("a union whose only type that derives from it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape { public sealed class End : Shape { } }", ["OAHU030 Value"]),
         ("a union whose only case that ends it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
@@ -1336,8 +1341,8 @@ public sealed class OneProblemPerCauseTests
         return ModuleMetadata.CreateFromImage(image.ToArray()).GetReference();
     }
 
-    // A linked module of the types whose field of the name given has an empty name in metadata, which C# cannot write.
-    private static MetadataReference ModuleWithNamelessField(string name, string types, string field)
+    // A linked module of the types whose fields of the names given have empty names in metadata, which C# cannot write.
+    private static MetadataReference ModuleWithNamelessField(string name, string types, params string[] fields)
     {
         var module = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(Head + types, ValueDeclarationTests.Parse,
             cancellationToken: TestContext.Current.CancellationToken)], ValueDeclarationTests.References,
@@ -1348,12 +1353,15 @@ public sealed class OneProblemPerCauseTests
         using (var pe = new System.Reflection.PortableExecutable.PEReader(new MemoryStream(image)))
         {
             var reader = System.Reflection.Metadata.PEReaderExtensions.GetMetadataReader(pe);
-            var handle = reader.FieldDefinitions.Single(each => reader.GetString(reader.GetFieldDefinition(each).Name) == field);
-            var row = System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(handle);
-            var at = pe.PEHeaders.MetadataStartOffset + System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableMetadataOffset(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) +
-                (row - 1) * System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableRowSize(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) + sizeof(ushort);
             var width = System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetHeapSize(reader, System.Reflection.Metadata.Ecma335.HeapIndex.String) > ushort.MaxValue ? 4 : 2;
-            Array.Clear(image, at, width);
+            foreach (var field in fields)
+            {
+                var handle = reader.FieldDefinitions.Single(each => reader.GetString(reader.GetFieldDefinition(each).Name) == field);
+                var row = System.Reflection.Metadata.Ecma335.MetadataTokens.GetRowNumber(handle);
+                var at = pe.PEHeaders.MetadataStartOffset + System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableMetadataOffset(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) +
+                    (row - 1) * System.Reflection.Metadata.Ecma335.MetadataReaderExtensions.GetTableRowSize(reader, System.Reflection.Metadata.Ecma335.TableIndex.Field) + sizeof(ushort);
+                Array.Clear(image, at, width);
+            }
         }
 
         return ModuleMetadata.CreateFromImage(image).GetReference();
@@ -1424,6 +1432,77 @@ public sealed class OneProblemPerCauseTests
         Assert.Equal(["OAHU040 Value"], await Diagnostics(compilation));
         Assert.Contains(" Problem: OAHU040 ", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
+    }
+
+    // Two members a linked module leaves without a name are each no name, which is said once at the use, and they are not
+    // compared with each other.
+    [Fact]
+    public async Task Two_enum_members_a_linked_module_leaves_without_a_name_are_not_said_to_share_one()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Color> Value { get; } }",
+            ModuleWithNamelessField("Colors", "public enum Color { Red, Green, Blue }", "Green", "Blue"));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU040 Value"], await Diagnostics(compilation));
+    }
+
+    // What tells one cause in a referenced project from another. A name the project's compiler refused is its error where
+    // it is written, each its own fix: in each declaration that writes it, or once in the alias that declarations write
+    // it through. A type the project cannot find is one fix, in the project, however many declarations use it.
+    [Theory]
+    [InlineData("an omitted type argument in two declarations",
+        "public sealed record Holder(OahuList<> Items);\npublic sealed record Keeper(OahuList<> Items);", null, 2)]
+    [InlineData("an omitted type argument in one alias two declarations use",
+        "public sealed record Holder(ItemsType Items);\npublic sealed record Keeper(ItemsType Data);", "using ItemsType = AdamE.Oahu.OahuList<>;\n", 1)]
+    [InlineData("an ambiguous name in two declarations",
+        "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; public sealed record Holder(Item Items); public sealed record Keeper(Item Data); }",
+        "using V;\n", 2)]
+    [InlineData("an ambiguous name in one alias two declarations use",
+        "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; using It = Item; public sealed record Holder(It Items); public sealed record Keeper(It Data); }",
+        "using V;\n", 1)]
+    [InlineData("a type that does not exist in two declarations",
+        "public sealed record Holder(Missing Items);\npublic sealed record Keeper(Missing Data);", null, 1)]
+    public async Task A_cause_in_a_referenced_project_is_one_problem_for_each_fix(string what, string types, string? usings, int problems)
+    {
+        _ = what;
+        var head = usings is not null && usings.StartsWith("using V", StringComparison.Ordinal) ? Head + usings : Head;
+        var project = usings is not null && !usings.StartsWith("using V", StringComparison.Ordinal) ? usings + types : types;
+        var compilation = Compile(head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            Project("Values", project, allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(problems == 2 ? ["OAHU045 first", "OAHU045 second"] : ["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}.",
+            Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Two projects' names that are each ambiguous are two errors, though Roslyn takes the same first candidate for both.
+    [Fact]
+    public async Task A_name_two_referenced_projects_find_ambiguous_is_OAHU045_for_each()
+    {
+        var compilation = Compile(Head + "using V;\nusing W;\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            Project("Values", "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; public sealed record Holder(Item Items); }", allowErrors: true),
+            Project("Others", "namespace A { public sealed record Item(int N); }\nnamespace C { public sealed record Item(int N); }\nnamespace W { using A; using C; public sealed record Keeper(Item Items); }", allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+    }
+
+    // A name a referenced project gives the wrong number of type arguments, or that is no type, is that project's error,
+    // and no assembly the contract's project could reference holds a type for it.
+    [Theory]
+    [InlineData("OahuList<int, string>", "AdamE.Oahu.OahuList<int, string>, which Values uses here, cannot be read: Values gives it a number of type arguments it does not take. Fix the errors of Values")]
+    [InlineData("System", "System, which Values uses here, cannot be read: what Values names there is not a type. Fix the errors of Values")]
+    public async Task A_name_a_referenced_project_cannot_use_as_a_type_is_its_error_to_fix(string written, string said)
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }",
+            Project("Values", $"public sealed record Holder({written} Items);", allowErrors: true));
+        var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+
+        Assert.Equal("OAHU045", diagnostic.Id);
+        Assert.Contains(said, message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Reference", message, StringComparison.Ordinal);
     }
 
     // Roslyn may give the type a record's property has and the one its Deconstruct gives as two symbols that are not

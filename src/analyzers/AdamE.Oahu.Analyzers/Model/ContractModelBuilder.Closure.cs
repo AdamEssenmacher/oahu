@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
@@ -35,7 +36,7 @@ internal sealed partial class ContractModelBuilder
         var problems = ImmutableArray.CreateBuilder<ModelProblem>();
         var names = new List<string>();
         var writers = ImmutableArray.CreateBuilder<ISymbol>();
-        var given = new HashSet<(string, string?, bool)>();
+        var given = new HashSet<object>();
         foreach (var (type, where, writer) in _unfound)
         {
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
@@ -48,9 +49,7 @@ internal sealed partial class ContractModelBuilder
                 continue;
             }
 
-            // An omitted type argument stands for its type parameter's name and has no assembly: what tells one from
-            // another is the declaration that omits it, each its own fix.
-            if (!given.Add((shown, IsOmitted(type) ? $"{writer.ContainingAssembly?.Identity} {writer.ToDisplayString()}" : declaring?.Identity.ToString(), IsOmitted(type))))
+            if (!given.Add(Cause(type, writer, values)))
                 continue;
 
             // The message gives what the compiler gives, and no guess at the cause: the type, the assembly that uses it,
@@ -69,9 +68,15 @@ internal sealed partial class ContractModelBuilder
                 continue;
             }
 
-            var why = type is IErrorTypeSymbol { CandidateReason: CandidateReason.Ambiguous } ? $"it is ambiguous in {user}"
-                : type is IErrorTypeSymbol { CandidateReason: CandidateReason.Inaccessible } ? $"it is inaccessible in {user}"
-                : null;
+            var why = (type as IErrorTypeSymbol)?.CandidateReason switch
+            {
+                null or CandidateReason.None => null,
+                CandidateReason.Ambiguous => $"it is ambiguous in {user}",
+                CandidateReason.Inaccessible => $"it is inaccessible in {user}",
+                CandidateReason.WrongArity => $"{user} gives it a number of type arguments it does not take",
+                CandidateReason.NotATypeOrNamespace => $"what {user} names there is not a type",
+                _ => $"{user} names something there that is not a type it can use",
+            };
             problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
                 why is not null
                     ? $"{shown}, which {user} uses here, cannot be read: {why}. Fix the errors of {user}: the type may be a " +
@@ -86,6 +91,57 @@ internal sealed partial class ContractModelBuilder
         }
 
         return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());
+    }
+
+    // What tells one cause from another, where the contract's compilation does not check it. A type that cannot be found
+    // is one cause in each assembly it is looked for in: one fix, a reference or a declaration, gives it to every
+    // declaration that uses it. A type the referenced assembly's own compiler refused where it is written, as an omitted
+    // type argument, or a name that is ambiguous, inaccessible, of another arity or no type, is that compiler's error
+    // there, each its own fix. In a referenced project that is where the declaration writes the type, or the alias it
+    // writes it through, which is one error however many declarations use it. A compiled assembly holds no such error:
+    // it would not have compiled.
+    private object Cause(ITypeSymbol type, ISymbol writer, ContractValues values)
+    {
+        var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
+        if (!IsOmitted(type) && type is not IErrorTypeSymbol { CandidateReason: not CandidateReason.None })
+            return (shown, type.ContainingAssembly?.Identity);
+
+        if (values.ProjectOf(writer) is not { } project || Written(writer) is not { } written)
+            return (shown, writer.ContainingAssembly?.Identity, writer.ToDisplayString());
+
+        var model = project.GetSemanticModel(written.SyntaxTree);
+        foreach (var name in written.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        {
+            if (model.GetAliasInfo(name, _cancellationToken) is { Target: ITypeSymbol target } alias &&
+                UnfoundIn(target).Any(each => each.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString() == shown))
+                return alias.Locations.First();
+        }
+
+        return (shown, written.GetLocation());
+    }
+
+    // The syntax in a referenced project that writes the type a declaration has: a parameter's, a property's or a
+    // field's type, what a method returns, or a type's base list. A record's Deconstruct, which its fields are read
+    // from, has no syntax of its own: its parameters are the record's positional parameters, in their order.
+    private SyntaxNode? Written(ISymbol writer)
+    {
+        if (writer is IParameterSymbol { DeclaringSyntaxReferences.IsEmpty: true, ContainingSymbol: IMethodSymbol { Name: "Deconstruct" } deconstruct } read &&
+            deconstruct.ContainingType.InstanceConstructors.FirstOrDefault(constructor =>
+                constructor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is TypeDeclarationSyntax) is { } primary &&
+            read.Ordinal < primary.Parameters.Length)
+            writer = primary.Parameters[read.Ordinal];
+
+        var declarations = writer.DeclaringSyntaxReferences.Select(reference => reference.GetSyntax(_cancellationToken));
+        return writer is INamedTypeSymbol
+            ? declarations.OfType<BaseTypeDeclarationSyntax>().Select(declaration => declaration.BaseList).FirstOrDefault(list => list is not null)
+            : declarations.FirstOrDefault() switch
+            {
+                ParameterSyntax parameter => parameter.Type,
+                BasePropertyDeclarationSyntax property => property.Type,
+                MethodDeclarationSyntax method => method.ReturnType,
+                VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax field } => field.Type,
+                var other => other,
+            };
     }
 
     // Whether a type is what the compiler puts where a type argument is omitted, as in IOahuState<>, which is CS7003

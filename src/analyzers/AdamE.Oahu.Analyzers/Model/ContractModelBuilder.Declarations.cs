@@ -98,7 +98,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Each member is compared with the first one before it of each number and of each name. A name declared twice
-        // is reported beside the compiler's error.
+        // is reported beside the compiler's error. An empty name is not compared: it is no name, which CheckName reports.
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
         foreach (var member in members)
@@ -111,7 +111,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (names.TryGetValue(key, out var sameName))
+            if (member.Name.Length > 0 && names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -120,7 +120,7 @@ internal sealed partial class ContractModelBuilder
 
             if (!numbers.ContainsKey(member.ConstantValue!))
                 numbers.Add(member.ConstantValue!, member);
-            if (!names.ContainsKey(key))
+            if (member.Name.Length > 0 && !names.ContainsKey(key))
                 names.Add(key, member);
         }
     }
@@ -413,8 +413,9 @@ internal sealed partial class ContractModelBuilder
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
-        // A parameter of a name already declared is reported beside the compiler's error.
-        foreach (var group in positional.GroupBy(parameter => ContractNames.Key(parameter.Name)))
+        // A parameter of a name already declared is reported beside the compiler's error. An empty name is not compared:
+        // it is no name, which CheckName reports or leaves to the compiler.
+        foreach (var group in positional.Where(parameter => parameter.Name.Length > 0).GroupBy(parameter => ContractNames.Key(parameter.Name)))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
