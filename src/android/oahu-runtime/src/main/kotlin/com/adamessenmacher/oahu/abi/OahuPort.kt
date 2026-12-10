@@ -25,8 +25,10 @@ public interface OahuPort {
 }
 
 /**
- * The bytes belong to the sender until receive returns, and the buffer may be read-only.
- * A null JVM buffer is a terminal fault.
+ * The message buffer and any views of it are valid only during [receive].
+ * To use the bytes later, copy them before returning.
+ *
+ * The buffer may be read-only. A null JVM buffer is a terminal fault.
  */
 public fun interface OahuSink {
     public fun receive(stream: Int, message: ByteBuffer?)
