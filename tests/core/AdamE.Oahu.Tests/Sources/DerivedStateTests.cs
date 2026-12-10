@@ -2181,14 +2181,16 @@ public sealed class DerivedStateTests
         };
     }
 
-    [Fact]
-    public void A_widened_input_with_two_compatible_views_preserves_direct_reads_and_subscriptions()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_widened_input_with_two_compatible_views_preserves_direct_reads_and_subscriptions(bool wrapped)
     {
         using var host = new LoopHarness();
         var title = new StateSource<string>("draft");
         var count = new StateSource<Count>(new Count(42));
         IOahuState<object> input = new TitleAndCountAdapter(title, count);
-        var derived = OahuState.Derive(input, static value => value);
+        var derived = OahuState.Derive(wrapped ? new Adapter<object>(input) : input, static value => value);
         var direct = new RecordingObserver<object>();
         var observed = new RecordingObserver<object>();
 
@@ -2244,8 +2246,22 @@ public sealed class DerivedStateTests
         Assert.Throws<InvalidOperationException>(() => OahuState.Derive(first, x => x));
 
         var second = new Adapter<int>(first);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(second, x => x));
+
         first.BackingState = second;
         Assert.Throws<InvalidOperationException>(() => OahuState.Derive(first, x => x));
+    }
+
+    [Fact]
+    public void A_backing_chain_accepts_256_adapters_and_refuses_one_more()
+    {
+        IOahuState<int> input = new StateSource<int>(42);
+        for (var i = 0; i < StateWatch.MaxDepth; i++)
+            input = new Adapter<int>(input);
+
+        Assert.Equal(42, OahuState.Derive(input, static value => value).Current);
+        var tooDeep = new Adapter<int>(input);
+        Assert.Throws<InvalidOperationException>(() => OahuState.Derive(tooDeep, static value => value));
     }
 
     private sealed class Adapter<T>(IOahuState<T> backing) : IOahuStateAdapter<T>

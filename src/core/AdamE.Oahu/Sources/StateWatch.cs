@@ -116,7 +116,7 @@ internal interface IOahuStateWatcher
 // Keep the closed interface chosen by each adapter when Derive accepts a wider value type.
 internal interface IStateBacking<out T>
 {
-    IStateBacking<T>? Next { get; }
+    IStateBacking<T>? GetNext(bool atLimit);
     IOahuState<T> Input { get; }
 }
 
@@ -124,7 +124,7 @@ internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, I
 {
     private IOahuState<T> State { get; } = state;
 
-    public IStateBacking<T>? Next => StateWatch.BackingFor(State);
+    public IStateBacking<T>? GetNext(bool atLimit) => StateWatch.BackingFor(State, atLimit);
 
     // Built-in states have a single value interface and the graph needs their watch, version and depth.
     // For a custom state, dispatch both operations through the interface the adapter actually forwards to.
@@ -332,11 +332,11 @@ internal static class StateWatch
     /// </summary>
     internal const int MaxDepth = 256;
 
-    internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input) =>
-        input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter) : null;
+    internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input, bool atLimit) =>
+        input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter, atLimit) : null;
 
     [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
-    private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter)
+    private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter, bool atLimit)
     {
         // Current and Subscribe can dispatch to different implementations when several views widen to T.
         // Only unwrap a view when both operations have a single compatible interface.
@@ -361,6 +361,9 @@ internal static class StateWatch
 
         if (declaredAdapter is null)
             return null;
+        if (atLimit)
+            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
+
         if (declaredAdapter == typeof(IOahuStateAdapter<T>))
             return adapter.CaptureBacking();
 
@@ -374,11 +377,11 @@ internal static class StateWatch
     /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
     internal static IOahuState<T> ResolveInput<T>(IOahuState<T> input)
     {
-        if (BackingFor(input) is not { } backing)
+        if (BackingFor(input, atLimit: false) is not { } backing)
             return input;
 
         HashSet<IStateBacking<T>>? visited = null;
-        while (backing.Next is { } next)
+        for (var hops = 1; backing.GetNext(atLimit: hops == MaxDepth) is { } next; hops++)
         {
             visited ??= [];
             if (!visited.Add(backing))

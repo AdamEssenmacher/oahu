@@ -16,8 +16,9 @@ public interface IOahuStateAdapter<out T> : IOahuState<T>
 {
     /// <summary>The state that supplies this adapter's value and changes.</summary>
     /// <remarks>
-    /// Return the same instance throughout the adapter's lifetime. A chain of adapters must end in a state that
-    /// implements <see cref="IOahuState{T}"/> directly. Oahu resolves the chain when constructing a derived state.
+    /// Return the same instance throughout the adapter's lifetime. When constructing a derived state, Oahu follows
+    /// up to 256 adapters for each input. If a backing state it follows is missing, forms a cycle, or requires
+    /// following another adapter beyond that limit, construction throws <see cref="InvalidOperationException"/>.
     /// </remarks>
     IOahuState<T> BackingState { get; }
 
