@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Reflection;
-using AdamE.Oahu.Analyzers.Model;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -47,7 +46,7 @@ public sealed class WireDepthTests
                 .ToString(diagnostic.Location.SourceSpan)).Order(StringComparer.Ordinal));
         Assert.All(diagnostics, diagnostic =>
         {
-            Assert.Equal(ContractRules.MinimumWireDepth, diagnostic.Id);
+            Assert.Equal("OAHU050", diagnostic.Id);
             var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
             Assert.Contains("value of nesting depth 65", message, StringComparison.Ordinal);
             Assert.Contains("wire limit is 64", message, StringComparison.Ordinal);
