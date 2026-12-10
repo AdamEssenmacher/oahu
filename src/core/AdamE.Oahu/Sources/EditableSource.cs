@@ -84,11 +84,11 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
     /// </exception>
     public void Edit(T value)
     {
-        BindForEdit();
+        BindForEdit().CheckThread(EditedOffThreadMessage);
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }
 
-    internal Hosting.OahuLoop BindForEdit() => _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
+    internal Hosting.OahuLoop BindForEdit() => _state.Bind(NoLoopMessage);
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous

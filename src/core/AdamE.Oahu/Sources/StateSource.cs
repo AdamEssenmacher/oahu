@@ -239,13 +239,13 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     {
         ArgumentNullException.ThrowIfNull(observer);
 
-        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        var loop = Bind(NoLoopMessage);
         if (exporterLoop is not null && loop != exporterLoop)
             throw new OahuFaultException(
                 FormattableString.Invariant($"Stream {stream} cannot subscribe to an editable source bound to a different loop.") +
-                " The view model kept the source from an earlier loop on this thread, and a source never binds to " +
-                "another loop: create the view model again for the new screen.");
+                " A source stays bound to its first loop: create the view model again for the new screen.");
 
+        loop.CheckThread(SubscribedOffThreadMessage);
         return _observers.Add(loop, observer, _current);
     }
 
@@ -290,17 +290,14 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     }
 
     void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
-        BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        Bind(NoLoopMessage).CheckThread(SubscribedOffThreadMessage);
 
-    // An editable source's edit also binds as a subscribe does, before its accept function runs.
-    internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)
-    {
-        var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
-            ?? throw new InvalidOperationException(noLoopMessage);
-        loop.CheckThread(offThreadMessage);
-        return loop;
-    }
+    // Return the winning owner even if another thread bound the source during this call.
+    // An exporter checks ownership before any thread check can fault that other loop.
+    internal OahuLoop Bind(string noLoopMessage) =>
+        Volatile.Read(ref _loop)
+        ?? SourceLoop.Bind(_observers, ref _loop, affectsDerivedReads: true)
+        ?? throw new InvalidOperationException(noLoopMessage);
 
     /// <summary>Delivers the value current now to each observer that last received a different one.</summary>
     void IOahuLoopEntry.Run()
