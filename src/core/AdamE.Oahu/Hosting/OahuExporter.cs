@@ -890,9 +890,14 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers.
+        // editable until the loop next delivers. A check an earlier edit registered is still the loop's, and holds the
+        // exporter. If the loop ended meanwhile, it drops that check now, as it does below for a live exporter, so
+        // nothing is kept until the outer call returns.
         if (_disposed)
+        {
+            _loop.DropWorkIfEnded();
             return;
+        }
 
         // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
         // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it
