@@ -347,19 +347,22 @@ public sealed class ScreenOwnershipTests
     {
         using var host = new LoopHarness();
         var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
-        var controller = new object();
-        Assert.Throws<ArgumentNullException>(() => screen.CreateContainer<object>(null!));
+        var releases = 0;
+        var controller = new Cleanup(() => releases++);
+        Assert.Throws<ArgumentNullException>(() => screen.CreateContainer<object>(null!, _ => { }));
+        Assert.Throws<ArgumentNullException>(() => screen.CreateContainer(_ => controller, null!));
 
         var result = screen.CreateContainer(_ =>
         {
-            Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object()));
+            Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object(), _ => { }));
             return controller;
-        });
+        }, controllerToRelease => controllerToRelease.Dispose());
 
         Assert.Same(controller, result);
-        Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object()));
+        Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object(), _ => { }));
         screen.Dispose();
-        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ => new object()));
+        Assert.Equal(0, releases);
+        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ => new object(), _ => { }));
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -373,6 +376,7 @@ public sealed class ScreenOwnershipTests
         var log = new List<string>();
         var original = new FormatException();
         var cleanup = new Exception("native close");
+        var release = new Exception("controller release");
         var exporter = new Exporter { UnsubscribeAction = () => log.Add("unsubscribe") };
         var screen = exporter.CreateOwnedScreen(new Provider(), _ =>
         {
@@ -389,16 +393,65 @@ public sealed class ScreenOwnershipTests
                 return null!;
             host.Loop.Dispose();
             return new object();
+        }, _ =>
+        {
+            log.Add("release");
+            throw release;
         }));
 
         if (cause == "throw")
             Assert.Same(original, error);
         else
             Assert.IsType<InvalidOperationException>(error);
-        screen.Dispose();
-        Assert.Equal(["native", "unsubscribe", "owned"], log);
+        string[] expectedSteps = cause == "shutdown"
+            ? ["release", "native", "unsubscribe", "owned"]
+            : ["native", "unsubscribe", "owned"];
+        Assert.Equal(expectedSteps, log);
         var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
-        Assert.Same(cleanup, Assert.Single(report.InnerExceptions));
+        Exception[] expectedFailures = cause == "shutdown" ? [release, cleanup] : [cleanup];
+        Assert.Equal(expectedFailures, report.InnerExceptions);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_close_in_the_creation_drain_releases_the_unreturned_controllers_subscription()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var platformState = new StateSource<int>(0);
+        var observer = new RecordingObserver<int>();
+        var exporter = new Exporter();
+        var provider = new Provider();
+        var screen = exporter.CreateOwnedScreen(provider, _ => log.Add("native"));
+        exporter.Subscribe(1);
+        provider.OnReceive = () =>
+        {
+            log.Add("delivery");
+            screen.Dispose();
+        };
+
+        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ =>
+        {
+            var controller = new { Subscription = platformState.Subscribe(observer) };
+            exporter.State.Set(1);
+            log.Add("factory returns");
+            return controller;
+        }, controller =>
+        {
+            log.Add("release");
+            controller.Subscription.Dispose();
+        }));
+
+        Assert.Equal(["factory returns", "delivery"], log);
+        Assert.Equal([0], observer.Values);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["factory returns", "delivery", "release", "native"], log);
+        platformState.Set(1);
+        host.Dispatcher.RunPosted();
+        Assert.Equal([0], observer.Values);
+        screen.Dispose();
+        Assert.Equal(["factory returns", "delivery", "release", "native"], log);
+        Assert.Empty(host.Failures.Failures);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -406,19 +459,19 @@ public sealed class ScreenOwnershipTests
     public void A_close_during_controller_creation_waits_for_a_later_pass_and_prevents_presentation()
     {
         using var host = new LoopHarness();
-        var closed = 0;
-        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => closed++);
+        var log = new List<string>();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("native"));
 
         Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ =>
         {
             screen.Dispose();
             host.Dispatcher.RunPosted();
-            return new object();
-        }));
+            return new Cleanup(() => log.Add("release"));
+        }, controller => controller.Dispose()));
 
-        Assert.Equal(0, closed);
+        Assert.Empty(log);
         host.Dispatcher.RunPosted();
-        Assert.Equal(1, closed);
+        Assert.Equal(["release", "native"], log);
         Assert.Empty(host.Sink.Faults);
     }
 
@@ -432,7 +485,7 @@ public sealed class ScreenOwnershipTests
         {
             called = true;
             return new object();
-        }));
+        }, _ => { }));
 
         Assert.False(called);
         Assert.IsType<OahuFaultException>(error);

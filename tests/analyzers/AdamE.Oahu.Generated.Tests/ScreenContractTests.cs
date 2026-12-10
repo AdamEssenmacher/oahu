@@ -77,7 +77,7 @@ public sealed class ScreenContractTests
             Assert.Single(handle.Messages);
             model.Source.Set(new Item("B"));
             return new Controller(handle);
-        });
+        }, _ => { });
 
         Assert.Same(current.Sink, controller.Content);
         Assert.Equal(2, controller.Content.Messages.Count);

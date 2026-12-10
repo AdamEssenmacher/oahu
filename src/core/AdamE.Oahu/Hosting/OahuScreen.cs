@@ -8,6 +8,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     private OahuExporter? _exporter;
     private TScreen? _handle;
     private Action<TScreen>? _closeScreen;
+    private Action? _releaseUnreturnedController;
     private IDisposable? _owned;
     private bool _closeRequested;
     private bool _containerRequested;
@@ -28,23 +29,31 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// <summary>Asks the platform to put this screen in a view controller, once, on the UI thread.</summary>
     /// <typeparam name="TController">The platform's controller type.</typeparam>
     /// <param name="createController">Builds a controller for the checked native screen handle.</param>
+    /// <param name="releaseUnreturnedController">
+    /// Releases a completed controller on the UI thread if this method fails before returning it.
+    /// Supply a no-op if the controller needs no separate cleanup.
+    /// </param>
     /// <returns>The controller the host presents.</returns>
     /// <remarks>
     /// Keep this owner until the controller is dismissed and dispose it to close the screen. If the adapter
     /// throws or returns null, the owner requests close and the creation error reaches the caller. The adapter
-    /// releases any partially constructed controller. A deferred close follows the same shutdown rules as
-    /// <see cref="Dispose"/>.
+    /// releases any partially constructed controller. If the adapter returns a controller but the screen closes
+    /// or the loop ends before handoff, teardown calls <paramref name="releaseUnreturnedController"/> once,
+    /// before closing the native handle. On successful return the host owns the controller.
+    /// A deferred close follows the same shutdown rules as <see cref="Dispose"/>.
     /// </remarks>
-    /// <exception cref="ArgumentNullException">The controller factory is null.</exception>
+    /// <exception cref="ArgumentNullException">Either callback is null.</exception>
     /// <exception cref="ObjectDisposedException">The screen is closing or closed.</exception>
     /// <exception cref="InvalidOperationException">
     /// The loop has ended, creation has already started, or the adapter returned null.
     /// </exception>
     /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
-    public TController CreateContainer<TController>(Func<TScreen, TController> createController) where TController : class
+    public TController CreateContainer<TController>(Func<TScreen, TController> createController,
+        Action<TController> releaseUnreturnedController) where TController : class
     {
         _loop.CheckExporterCall("A container must be created on its screen's UI thread.");
         ArgumentNullException.ThrowIfNull(createController);
+        ArgumentNullException.ThrowIfNull(releaseUnreturnedController);
         var handle = CheckContainerLifetime();
         if (_containerRequested)
             throw new InvalidOperationException("This screen already has a container or is creating one.");
@@ -58,6 +67,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
             {
                 controller = createController(handle)
                     ?? throw new InvalidOperationException("The platform returned a null container.");
+                _releaseUnreturnedController = () => releaseUnreturnedController(controller);
             }
             finally
             {
@@ -66,6 +76,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
 
             // Controller construction and the outermost delivery can both run host code.
             CheckContainerLifetime();
+            _releaseUnreturnedController = null;
             return controller;
         }
         catch
@@ -125,10 +136,12 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         if (_handle is not { } handle)
             return;
 
+        var releaseController = _releaseUnreturnedController;
         var closeScreen = _closeScreen!;
         var exporter = _exporter!;
         var owned = _owned;
         _handle = null;
+        _releaseUnreturnedController = null;
         _closeScreen = null;
         _exporter = null;
         _owned = null;
@@ -144,6 +157,14 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         _loop.EnterNativeCall();
         try
         {
+            try
+            {
+                releaseController?.Invoke();
+            }
+            catch (Exception failure)
+            {
+                Collect(failure);
+            }
             closeScreen(handle);
         }
         catch (Exception failure)
