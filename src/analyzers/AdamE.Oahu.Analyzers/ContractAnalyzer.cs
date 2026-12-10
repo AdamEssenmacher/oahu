@@ -295,7 +295,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     Add(contract, problem);
             }
 
-            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            if (discovered is not null && discovered.Missed(contract, exporterSignature))
             {
                 Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
                     $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
