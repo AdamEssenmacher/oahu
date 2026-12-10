@@ -163,7 +163,8 @@ internal static class StateWatch
     /// a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
-    internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
+    internal static void Release(
+        IOahuReleasing state, IDisposable?[] inputs, Action<List<Releasing>, Releasing>? insert = null)
     {
         var outer = t_releasing?.Count ?? 0;
         IOahuReleasing? pending = state;
@@ -179,7 +180,12 @@ internal static class StateWatch
             {
                 if (pending is not null)
                 {
-                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    // Tests can interrupt this call's insertion without exhausting memory or affecting other releases.
+                    var entry = new Releasing(pending, pendingInputs!);
+                    if (insert is null)
+                        releasing.Add(entry);
+                    else
+                        insert(releasing, entry);
                     pending = null;
                 }
 
@@ -216,7 +222,7 @@ internal static class StateWatch
         }
     }
 
-    private readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
+    internal readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
 
     /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
     internal const int MaxValueSize = 4096;

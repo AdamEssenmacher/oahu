@@ -7,7 +7,7 @@ namespace AdamE.Oahu.Tests.Sources;
 /// <summary>
 /// <see cref="StateWatch.Release"/> when an exception leaves it. An input's own code that throws does not do that: a
 /// derived state catches it and raises a fault. What is left is what nobody expects, such as running out of memory
-/// while the list of releases grows, and these tests stand in for it with a state that throws.
+/// while the list of releases grows, and these tests interrupt either the insertion or the release of an input.
 /// </summary>
 public sealed class StateReleaseTests
 {
@@ -75,6 +75,39 @@ public sealed class StateReleaseTests
         Assert.Equal(
             ["parent releases input 0", "child is told its release was left", "parent is told its release was left"],
             log);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_abandons_the_state_that_was_to_be_inserted(int failAt)
+    {
+        using var host = new LoopHarness();
+        var inner = OahuState.Derive(new StateSource<int>(1), static value => value + 1);
+        var outer = OahuState.Derive(inner, static value => value + 1);
+        var watch = Assert.IsAssignableFrom<IOahuWatching>(outer.Subscribe(new RecordingObserver<int>()));
+        watch.Release(out var root, out var inputs);
+        Assert.Same(outer, root);
+        Assert.NotNull(inputs);
+
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        var thrown = Record.Exception(() => StateWatch.Release(root!, inputs, (releasing, entry) =>
+        {
+            if (releasing.Count == failAt)
+                throw failure;
+
+            releasing.Add(entry);
+        }));
+
+        Assert.Same(failure, thrown);
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal(failAt + 1, host.Sink.Faults.Count);
+        Assert.All(host.Sink.Faults, fault =>
+            Assert.StartsWith("An exception interrupted a derived state", Assert.IsType<OahuFaultException>(fault).Message));
+        var observer = new RecordingObserver<int>();
+        using var againInner = inner.Subscribe(observer);
+        using var againOuter = outer.Subscribe(observer);
+        Assert.Equal([2, 3], observer.Values);
     }
 
     // A derived state that the exception leaves halfway through its release no longer follows the inputs it had
