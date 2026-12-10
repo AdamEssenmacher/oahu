@@ -461,6 +461,35 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    public void Disposing_a_child_after_a_worker_faults_the_loop_releases_it_inside_the_parent_callback()
+    {
+        using var host = new LoopHarness();
+        var parent = new Screen(connect: false);
+        bool? kept = null;
+        var provider = new TestScreenProvider(() => parent.Exporter.ContractHash, _ =>
+        {
+            var child = EditThenFaultAndDispose(host);
+            kept = IsAliveAfterCollecting(child);
+            return parent.Sink;
+        });
+
+        Assert.Same(parent.Sink, parent.Exporter.CreateScreen(provider));
+        Assert.False(kept);
+        Assert.Equal(["A fault."], host.Sink.Faults.Select(fault => fault.Message));
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference EditThenFaultAndDispose(LoopHarness host)
+    {
+        var child = new Screen();
+        child.Exporter.Run(EditCustom, IntBytes(4));
+        OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+        child.Exporter.Dispose();
+        return new WeakReference(child.Exporter);
+    }
+
+    [Fact]
     public void Two_edits_of_one_stream_in_one_call_are_checked_once()
     {
         using var host = new LoopHarness();
