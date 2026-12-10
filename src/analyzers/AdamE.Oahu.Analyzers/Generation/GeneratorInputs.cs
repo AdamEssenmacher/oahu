@@ -18,10 +18,10 @@ internal static class GeneratorInputs
         bool.TryParse(source, out var marked) && marked;
 
     // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
-    internal static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
+    internal static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation.Options.SourceReferenceResolver, tree));
 
-    internal static string InputPath(Compilation compilation, SyntaxTree tree) =>
-        compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
+    internal static string InputPath(SourceReferenceResolver? resolver, SyntaxTree tree) =>
+        resolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
 
     internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
 
