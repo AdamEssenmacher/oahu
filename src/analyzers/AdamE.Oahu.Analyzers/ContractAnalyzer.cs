@@ -5,6 +5,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
@@ -269,7 +270,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -298,6 +299,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    private const string ProjectSource = "build_metadata.Compile.OahuProjectSource";
+
     // A generator can disable every warning in its files, so OAHU047 is never placed in one: it is on a declaration of the
     // type in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
     // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
@@ -318,7 +321,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
             location.SourceTree is { } tree &&
-            options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
+            options.GetOptions(tree).TryGetValue(ProjectSource, out var source) &&
             bool.TryParse(source, out var marked) && marked);
     }
 
@@ -330,16 +333,22 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        if (!model.Types.Any(PartsRead.Read))
+        if (model.Types.IsEmpty)
             yield break;
 
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
             type.GetAttributes().Any(GeneratedByOahu));
-        if (exporter?.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
+        if (exporter is null)
+            yield break;
+
+        foreach (var problem in ReboundTypes(exporter, model, types, values, options, cancellationToken))
+            yield return problem;
+
+        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
             PartsRead.Read(text) is not { } read)
         {
             yield break;
@@ -392,6 +401,61 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 "post-initialization output, which every generator sees.",
                 [use.Use]);
         }
+    }
+
+    // A newly declared nested type can change what an existing field names. Its short name on the wire stays the
+    // same. The codec's parameter or return type preserves the generator's binding even when an implicit conversion
+    // lets the exporter compile. Only check the wire hash once a different binding has actually been found.
+    private static IEnumerable<ModelProblem> ReboundTypes(
+        INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    {
+        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        if (codecs is null)
+            yield break;
+
+        bool? differentContract = null;
+        foreach (var use in types)
+        {
+            // A Compile item was an input to the generator, even when it is marked false for diagnostic placement.
+            // An editor can add a project file and analyze it before regenerating the exporter.
+            if (use.Type.ContainingType is null || !values.Declares(use.Type) ||
+                use.Type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _)))
+            {
+                continue;
+            }
+
+            var writer = codecs.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
+            var original = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
+                codecs.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault()?.ReturnType;
+            if (original is not INamedTypeSymbol { TypeKind: not TypeKind.Error } seen ||
+                seen.Name != use.Type.Name || SymbolEqualityComparer.Default.Equals(seen, use.Type))
+            {
+                continue;
+            }
+
+            differentContract ??= ExportedHash(exporter, cancellationToken) is { } hash && hash != model.Hash;
+            if (!differentContract.Value)
+                yield break;
+
+            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                $"The exporter of {model.NativeName} uses {seen.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()} " +
+                "and has a different wire signature. Declare the nested type in source, or have its generator write it in " +
+                "post-initialization output so Oahu's generator sees it.", [use.Use]);
+        }
+    }
+
+    // Read the hash literal passed to OahuExporter by the constructor ExporterEmitter writes.
+    private static ulong? ExportedHash(INamedTypeSymbol exporter, CancellationToken cancellationToken)
+    {
+        if (exporter.InstanceConstructors.Length != 1 ||
+            exporter.InstanceConstructors[0].DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
+                is not ConstructorDeclarationSyntax { Initializer.ArgumentList.Arguments: { Count: 2 } arguments })
+        {
+            return null;
+        }
+
+        return arguments[1].Expression is LiteralExpressionSyntax { Token.Value: ulong hash } ? hash : null;
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

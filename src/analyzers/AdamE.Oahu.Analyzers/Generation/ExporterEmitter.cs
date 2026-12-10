@@ -297,7 +297,7 @@ internal static class ExporterEmitter
     private static void RecordWriter(Code code, ValueCode values, NamedTypeModel record)
     {
         var names = new Names();
-        code.Line($"public static void {ValueCode.WriterName(record)}({ValueCode.Writer} writer, {record.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(record.Name)}({ValueCode.Writer} writer, {record.QualifiedName} value)");
         code.Open();
         code.Line("writer.EnterNested();");
         foreach (var field in record.Fields)
@@ -312,7 +312,7 @@ internal static class ExporterEmitter
 
     private static void RecordReader(Code code, ValueCode values, NamedTypeModel record)
     {
-        code.Line($"public static {record.QualifiedName} {ValueCode.ReaderName(record)}(ref {ValueCode.Reader} reader)");
+        code.Line($"public static {record.QualifiedName} {ValueCode.ReaderName(record.Name)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line("reader.EnterNested();");
         code.Lines(Construct($"{record.QualifiedName} value = ", values, record.QualifiedName, record.Fields));
@@ -327,7 +327,7 @@ internal static class ExporterEmitter
     private static void UnionWriter(Code code, ValueCode values, NamedTypeModel union)
     {
         var count = Number(union.Cases.Length);
-        code.Line($"public static void {ValueCode.WriterName(union)}({ValueCode.Writer} writer, {union.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(union.Name)}({ValueCode.Writer} writer, {union.QualifiedName} value)");
         code.Open();
         code.Line("writer.EnterNested();");
         code.Line("switch (value)");
@@ -379,7 +379,7 @@ internal static class ExporterEmitter
 
     private static void UnionReader(Code code, ValueCode values, NamedTypeModel union)
     {
-        code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union)}(ref {ValueCode.Reader} reader)");
+        code.Line($"public static {union.QualifiedName} {ValueCode.ReaderName(union.Name)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line("reader.EnterNested();");
         code.Line($"{union.QualifiedName} value;");
@@ -422,7 +422,7 @@ internal static class ExporterEmitter
     // when no two members have one number, which the contract's rules guarantee.
     private static void EnumWriter(Code code, NamedTypeModel @enum)
     {
-        code.Line($"public static void {ValueCode.WriterName(@enum)}({ValueCode.Writer} writer, {@enum.QualifiedName} value)");
+        code.Line($"public static void {ValueCode.WriterName(@enum.Name)}({ValueCode.Writer} writer, {@enum.QualifiedName} value)");
         code.Open();
         code.Line("int index;");
         code.Line("switch (value)");
@@ -446,7 +446,7 @@ internal static class ExporterEmitter
 
     private static void EnumReader(Code code, NamedTypeModel @enum)
     {
-        code.Line($"public static {@enum.QualifiedName} {ValueCode.ReaderName(@enum)}(ref {ValueCode.Reader} reader)");
+        code.Line($"public static {@enum.QualifiedName} {ValueCode.ReaderName(@enum.Name)}(ref {ValueCode.Reader} reader)");
         code.Open();
         code.Line($"switch (reader.ReadIndex({Number(@enum.Members.Length)}))");
         code.Open();

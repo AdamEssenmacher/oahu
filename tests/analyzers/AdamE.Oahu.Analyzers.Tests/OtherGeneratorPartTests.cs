@@ -220,6 +220,106 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
     }
 
+    private const string OuterShape = """
+        namespace App;
+        public sealed record Detail(int X);
+        public partial class Outer
+        {
+            public sealed partial record Shape(Detail Item);
+        }
+        """;
+
+    private const string NestedDetail = """
+        namespace App;
+        public partial class Outer
+        {
+            public sealed partial record Shape { public int Twice => Item.X * 2; }
+            public sealed record Detail(int X, int Y)
+            {
+                public static implicit operator global::App.Detail(Detail d) => new global::App.Detail(d.X);
+            }
+        }
+        """;
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_generated_nested_record_that_changes_a_field_s_wire_definition_is_reported(bool generated)
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var run = generated
+            ? await Run([contract, OuterShape], new Writes(NestedDetail))
+            : await Run([contract, OuterShape, NestedDetail]);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(run.Output.GetTypeByMetadataName("App.Outer+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Outer.Detail", item.Type.ToDisplayString());
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        if (generated)
+        {
+            Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("NotNull<global::App.Detail>", run.Exporter, StringComparison.Ordinal);
+            Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Equal(DiagnosticSeverity.Error, error.Severity);
+            Assert.Contains("App.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Equal("Value", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        }
+        else
+        {
+            Assert.Contains("0xcf1779915e541b4fUL", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("NotNull<global::App.Outer.Detail>", run.Exporter, StringComparison.Ordinal);
+            Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+        }
+    }
+
+    [Fact]
+    public async Task A_reader_only_exporter_is_compared_when_a_generated_nested_type_changes_its_contract()
+    {
+        const string added = """
+            namespace App;
+            public partial class Outer
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator Detail(global::App.Detail d) => new Detail(d.X, 0);
+                }
+            }
+            """;
+        var run = await Run([Contract("void Apply(Outer.Shape value);"), OuterShape], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("WriteDetail(", run.Exporter, StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, Assert.Single(run.Analyzer).Id);
+    }
+
+    [Fact]
+    public async Task A_rebound_type_with_the_same_wire_definition_does_not_change_the_contract_hash()
+    {
+        var added = NestedDetail.Replace("int X, int Y", "int X", StringComparison.Ordinal);
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), OuterShape], new Writes(added));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains("0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_nested_record_added_in_project_source_before_generators_run_again_is_not_reported()
+    {
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), OuterShape]);
+        var tree = CSharpSyntaxTree.ParseText(NestedDetail, (CSharpParseOptions)run.ProjectSources.First().Options,
+            "Source2.cs", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(await Analyze(run.Output.AddSyntaxTrees(tree), run.ProjectSources.Append(tree)));
+    }
+
     // A part that adds nothing the wire has, as a computed property, is a part the generator did not see, and that
     // changes nothing it read: of a record that is a row, too.
     [Theory]
