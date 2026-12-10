@@ -137,18 +137,20 @@ public sealed class ExampleExporterTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_screen_using_an_editable_bound_on_another_thread_faults_only_its_own_loop(bool edit)
+    [InlineData("edit")]
+    [InlineData("subscribe")]
+    [InlineData("subscribe widened")]
+    public void A_screen_using_an_editable_bound_on_another_thread_faults_only_its_own_loop(string use)
     {
         var proposals = new List<string>();
-        var model = new DownloadViewModel(fileName: new EditableSource<string>("a.zip", (_, proposed) =>
+        var status = new EditableSource<DownloadStatus.Running>(new(0.25));
+        var model = new DownloadViewModel(status, new EditableSource<string>("a.zip", (_, proposed) =>
         {
             proposals.Add(proposed);
             return proposed;
         }));
 
-        // The source is bound to a loop that stays open on a thread of its own while this thread's screen uses it.
+        // The sources are bound to a loop that stays open on a thread of its own while this thread's screen uses them.
         using var bound = new ManualResetEventSlim();
         using var done = new ManualResetEventSlim();
         Exception? otherFailure = null;
@@ -158,9 +160,11 @@ public sealed class ExampleExporterTests
             {
                 using var loop = new OahuTestLoop();
                 model.FileNameSource.Set("one.zip");
+                status.Set(new(0.5));
                 bound.Set();
                 done.Wait();
                 Assert.Equal("one.zip", model.FileNameSource.Current);
+                Assert.Equal(new DownloadStatus.Running(0.5), status.Current);
                 loop.Finish();
             }
             catch (Exception caught)
@@ -181,16 +185,18 @@ public sealed class ExampleExporterTests
             using var exporter = new DownloadViewModelExporter(model);
             var sink = new RecordingSink();
             exporter.Connect(sink);
-            if (edit)
+            if (use == "edit")
                 exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
-            else
+            else if (use == "subscribe")
                 exporter.Subscribe(FileName);
+            else
+                exporter.Subscribe(Status);
 
             Assert.Empty(proposals);
             Assert.Empty(sink.Messages);
             Assert.Empty(replacement.TakeFailures());
             var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
-            Assert.Contains("Stream 1", fault.Message);
+            Assert.Contains(use == "subscribe widened" ? "Stream 0" : "Stream 1", fault.Message);
             Assert.Contains("different loop", fault.Message);
         }
         finally
