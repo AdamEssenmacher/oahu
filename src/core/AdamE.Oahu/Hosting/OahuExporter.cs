@@ -85,7 +85,8 @@ public abstract class OahuExporter : IDisposable
     private static readonly bool VerifyEditSettlement =
         AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
 
-    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits.
+    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits, and
+    // CommonValueType once edits have used distinct value types.
     private Dictionary<int, PendingEdit>? _settling;
 
     private readonly record struct PendingEdit(object? CommonSource, Type? CommonValueType, Action<OahuExporter, int, PendingEdit> Check);
@@ -879,8 +880,10 @@ public abstract class OahuExporter : IDisposable
     /// even when the stream has no subscription. A mismatch raises a fault naming the stream on the exporter's
     /// loop before the accept function runs. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
-    /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
-    /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
+    /// opened during an edit, and the value type that subscription forwards: one object edited as editables of
+    /// different value types in one delivery is a fault. Both identity checks apply regardless of the settlement
+    /// verification switch. A null <paramref name="editable"/> is a fault that names the stream, as a null stream is
+    /// for <see cref="Forward"/>.
     /// </para>
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
