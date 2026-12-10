@@ -55,16 +55,19 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
     argumentProviders.add(CommandLineArgumentProvider { listOf("-f", checkDefinition.get().asFile.absolutePath) })
     doFirst {
         // Ant's path-list syntax splits valid Unix filenames at semicolons. Give it individual locations.
+        // Ant also expands dollar signs in XML attributes, including individual file locations.
+        fun File.antPath() = absolutePath.replace("$", "$$")
+
         val definition = checkDefinition.get().asFile
         definition.parentFile.mkdirs()
         definition.bufferedWriter().use { writer ->
             MarkupBuilder(writer).withGroovyBuilder {
                 "project"("default" to "check", "xmlns:as" to "antlib:org.codehaus.mojo.animal_sniffer") {
                     "target"("name" to "check") {
-                        "as:check-signature"("signature" to signature.singleFile.absolutePath) {
-                            "path"("location" to runtimeJar.get().asFile.absolutePath)
+                        "as:check-signature"("signature" to signature.singleFile.antPath()) {
+                            "path"("location" to runtimeJar.get().asFile.antPath())
                             "classpath" {
-                                compileClasspath.forEach { "pathelement"("location" to it.absolutePath) }
+                                compileClasspath.forEach { "pathelement"("location" to it.antPath()) }
                             }
                         }
                     }
