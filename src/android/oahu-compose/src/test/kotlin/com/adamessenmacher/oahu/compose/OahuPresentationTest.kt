@@ -14,10 +14,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.findViewTreeLifecycleOwner
 import com.adamessenmacher.oahu.abi.OahuMounts
 import org.junit.Assert.assertEquals
@@ -31,7 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [28, 36])
 class OahuPresentationTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
@@ -86,6 +88,65 @@ class OahuPresentationTest {
         ui.runOnIdle {
             first.close()
             second.close()
+        }
+    }
+
+    @Test
+    fun aScreenClosedFromStartDuringAttachStaysDestroyed() {
+        val handle = OahuComposeScreen(ui.activity, {}) {}
+        ui.runOnIdle {
+            val host = FrameLayout(ui.activity)
+            ui.activity.setContentView(host)
+            val view = handle.view
+            val lifecycle = checkNotNull(view.findViewTreeLifecycleOwner()).lifecycle
+            lifecycle.addObserver(LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) handle.close()
+            })
+            host.addView(view)
+            host.removeView(view)
+            assertEquals(Lifecycle.State.DESTROYED, lifecycle.currentState)
+            assertThrows(IllegalStateException::class.java) { handle.view }
+        }
+    }
+
+    @Test
+    fun cachedViewNoLongerDrawsProviderContentAfterClose() {
+        val handle = OahuComposeScreen(ui.activity, {}) { BasicText("provider content") }
+        val cached = ui.runOnIdle { handle.view as ComposeView }
+        // Exercise the content retained by the view independently of its destroyed lifecycle.
+        var draw by mutableStateOf(true)
+        ui.setContent { if (draw) cached.Content() }
+        ui.onNodeWithText("provider content").assertExists()
+        ui.runOnIdle {
+            handle.close()
+            draw = false
+        }
+        ui.onNodeWithText("provider content").assertDoesNotExist()
+        ui.runOnIdle { draw = true }
+        ui.onNodeWithText("provider content").assertDoesNotExist()
+    }
+
+    @Test
+    fun closeReportsBothFailuresAndRunsModelCleanupOnce() {
+        val lifecycleFailure = IllegalStateException("lifecycle observer")
+        val modelFailure = IllegalArgumentException("model close")
+        var attempts = 0
+        lateinit var handle: OahuComposeScreen
+        handle = OahuComposeScreen(ui.activity, {
+            attempts++
+            handle.close()
+            throw modelFailure
+        }) {}
+        ui.runOnIdle {
+            val lifecycle = checkNotNull(handle.view.findViewTreeLifecycleOwner()).lifecycle
+            lifecycle.addObserver(LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY) throw lifecycleFailure
+            })
+            val failure = assertThrows(IllegalStateException::class.java) { handle.close() }
+            assertSame(lifecycleFailure, failure)
+            assertEquals(listOf(modelFailure), failure.suppressed.toList())
+            handle.close()
+            assertEquals(1, attempts)
         }
     }
 

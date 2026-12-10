@@ -28,14 +28,15 @@ public class OahuComposeScreen(
     override val view: View
         get() {
             checkScreenThread()
-            val content = checkNotNull(draw) { "This screen is closed." }
+            checkNotNull(draw) { "This screen is closed." }
             check(mountId == null) { "This screen already has a mount." }
             container?.let { return it }
             val view = ComposeView(checkNotNull(viewContext))
             val lifecycle = ContainerLifecycle(view)
             try {
                 view.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(lifecycle))
-                view.setContent(content)
+                // A host can retain the view after close. Read the content through its clearable owner.
+                view.setContent { draw?.invoke() }
             } catch (failure: Throwable) {
                 lifecycle.close()
                 throw failure
@@ -61,20 +62,26 @@ public class OahuComposeScreen(
         closeModel = null
         draw = null
         viewContext = null
-        mountId?.let(OahuMounts::unregister)
+        val id = mountId
+        mountId = null
         val view = container
         val lifecycle = owner
         container = null
         owner = null
-        try {
-            view?.disposeComposition()
-        } finally {
+        var failure: Throwable? = null
+        fun attempt(action: () -> Unit) {
             try {
-                lifecycle?.close()
-            } finally {
-                finish()
+                action()
+            } catch (error: Throwable) {
+                val first = failure
+                if (first == null) failure = error else if (first !== error) first.addSuppressed(error)
             }
         }
+        if (id != null) attempt { OahuMounts.unregister(id) }
+        if (view != null) attempt(view::disposeComposition)
+        if (lifecycle != null) attempt(lifecycle::close)
+        attempt(finish)
+        failure?.let { throw it }
     }
 }
 

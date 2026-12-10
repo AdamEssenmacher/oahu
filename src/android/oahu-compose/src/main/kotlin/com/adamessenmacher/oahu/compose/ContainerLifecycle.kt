@@ -12,6 +12,7 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 internal class ContainerLifecycle(private val view: View) : LifecycleOwner, View.OnAttachStateChangeListener {
     override val lifecycle = LifecycleRegistry(this)
     private var parentLifecycle: Lifecycle? = null
+    private var closed = false
     private val observer = LifecycleEventObserver { _, _ -> syncState() }
 
     init {
@@ -26,6 +27,7 @@ internal class ContainerLifecycle(private val view: View) : LifecycleOwner, View
     override fun onViewDetachedFromWindow(v: View) = observe(null)
 
     private fun observe(parent: Lifecycle?) {
+        if (closed) return
         parentLifecycle?.removeObserver(observer)
         parentLifecycle = parent
         parent?.addObserver(observer)
@@ -33,11 +35,15 @@ internal class ContainerLifecycle(private val view: View) : LifecycleOwner, View
     }
 
     private fun syncState() {
+        // Adding the parent observer can synchronously start and close this screen.
+        if (closed) return
         val state = parentLifecycle?.currentState ?: Lifecycle.State.CREATED
         lifecycle.currentState = maxOf(state, Lifecycle.State.CREATED)
     }
 
     fun close() {
+        if (closed) return
+        closed = true
         view.removeOnAttachStateChangeListener(this)
         parentLifecycle?.removeObserver(observer)
         parentLifecycle = null

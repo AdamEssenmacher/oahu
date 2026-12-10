@@ -171,7 +171,9 @@ The [Compose library](../src/android/oahu-compose) supplies an `OahuComposeScree
 - For a container, read `handle.view` and place it under a host with a view-tree lifecycle and saved-state owner. The first read creates the Compose view. It follows its host lifecycle while attached and moves to the created state while detached. A temporary detach and reattach in the same window preserves the composition. Closing disposes that composition before closing the model.
 - For a mount, `OahuMounts.register(handle)` issues a positive ID. The app renders `OahuMount(id)` in its own composition so the screen inherits its navigation and theme values. Unregistering prevents a new placement from resolving that ID. A destination already on screen can finish its exit with the content it resolved. Changing the ID at the same position starts a fresh composition for the replacement.
 
-The host unregisters a mount and then closes the handle. Closing a handle is idempotent and also drops a still-registered mount. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
+For container saved state, set `handle.view.id` to a distinct resource ID for each logical placement under the same saved-state owner, before attaching it. Reuse that ID when recreating the placement. A detached container retains its composition and its saved-state registration until close. When replacing it with another container that uses the same ID, close the old container before attaching the replacement.
+
+The host unregisters a mount and then closes the handle. Closing also drops a still-registered mount. Close is terminal as soon as it starts. It attempts each cleanup step and invokes the provider's close action once, including when that action reenters or throws. The first failure reaches the caller with any later failures attached as suppressed exceptions. [Build and test](../CONTRIBUTING.md#build-and-test) gives the Android library and UI test command.
 
 ## Layers
 
