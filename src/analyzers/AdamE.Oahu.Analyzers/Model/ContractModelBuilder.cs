@@ -505,8 +505,7 @@ internal sealed partial class ContractModelBuilder
         var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
         var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
             (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
-        var maybeNull = HasMaybeNull(property.GetAttributes()) ||
-            (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
+        var maybeNull = MayReturnNull(property);
         var nullableStream = property.Type.NullableAnnotation == NullableAnnotation.Annotated;
         if (nullableStream || maybeNull)
         {
@@ -585,8 +584,18 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
+    private static bool MayReturnNull(IPropertySymbol property) =>
+        HasMaybeNull(property.GetAttributes()) ||
+        (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
+
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
-        attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.MaybeNullAttribute" &&
+        HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
+
+    private static bool HasAllowNull(ImmutableArray<AttributeData> attributes) =>
+        HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.AllowNullAttribute");
+
+    private static bool HasAttribute(ImmutableArray<AttributeData> attributes, string name) =>
+        attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == name &&
             attribute.AttributeConstructor is { Parameters.Length: 0 });
 
     // Reads a method, and lists it among the members if it keeps every rule.
