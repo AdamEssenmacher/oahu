@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using AdamE.Oahu.Analyzers.Model;
@@ -26,11 +25,8 @@ internal static class GeneratorInputs
     internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
 
-    internal static HashSet<string> Read(INamedTypeSymbol exporter)
-    {
-        var files = exporter.GetMembers(Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-        return new HashSet<string>((files ?? "").Split(' '), StringComparer.Ordinal);
-    }
+    internal static string Read(INamedTypeSymbol exporter) =>
+        exporter.GetMembers(Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal static Compilation Current(Compilation compilation, AnalyzerConfigOptionsProvider options, HashSet<string> inputs) =>
         compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));

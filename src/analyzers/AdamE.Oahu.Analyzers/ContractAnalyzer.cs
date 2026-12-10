@@ -272,6 +272,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        var fieldCodecs = new FieldCodecs(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
@@ -285,7 +286,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in ExporterOmissions(contract, model, types, values, compilation, options, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, model, types, values, fieldCodecs, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -344,7 +345,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (model.Types.IsEmpty)
             yield break;
@@ -356,7 +357,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var fieldErrors = FieldCodecs.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
+        var fieldErrors = fieldCodecs.Changed(exporter, contract, model, types, values, cancellationToken).ToArray();
         foreach (var problem in fieldErrors)
             yield return problem;
 
@@ -391,7 +392,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     // Rebind in the current project with only the other inputs the generator saw (including
                     // post-initialization sources). If source edits now make the case visible, regeneration
                     // will include it. A case that still needs ordinary generator output remains an error.
-                    inputs ??= GeneratorInputs.Current(compilation, options, GeneratorInputs.Read(exporter));
+                    inputs ??= fieldCodecs.InputsFor(GeneratorInputs.Read(exporter)).Compilation;
                     var rebound = inputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
                     if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
                         continue;
