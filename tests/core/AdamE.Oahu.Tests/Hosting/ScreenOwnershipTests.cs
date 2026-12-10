@@ -475,6 +475,66 @@ public sealed class ScreenOwnershipTests
         Assert.Empty(host.Sink.Faults);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_failed_creation_inside_another_native_call_closes_in_a_later_pass(bool closeAfterReturn)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var outer = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("outer native"));
+        var inner = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("inner native"));
+        var original = new FormatException();
+
+        var result = outer.CreateContainer(_ =>
+        {
+            var error = Record.Exception(() => inner.CreateContainer(_ =>
+            {
+                if (!closeAfterReturn)
+                    throw original;
+                inner.Dispose();
+                return new Cleanup(() => log.Add("release"));
+            }, controller => controller.Dispose()));
+            if (closeAfterReturn)
+                Assert.IsType<ObjectDisposedException>(error);
+            else
+                Assert.Same(original, error);
+            Assert.Empty(log);
+            return new object();
+        }, _ => log.Add("outer release"));
+
+        Assert.NotNull(result);
+        Assert.Empty(log);
+        host.Dispatcher.RunPosted();
+        string[] expected = closeAfterReturn ? ["release", "inner native"] : ["inner native"];
+        Assert.Equal(expected, log);
+        inner.Dispose();
+        outer.Dispose();
+        Assert.Equal([.. expected, "outer native"], log);
+        Assert.Empty(host.Failures.Failures);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_container_cannot_be_created_after_the_loop_ends_and_the_screen_stays_with_the_host()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("native"));
+        host.Loop.Dispose();
+
+        Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ =>
+        {
+            log.Add("factory");
+            return new object();
+        }, _ => log.Add("release")));
+
+        Assert.Empty(log);
+        screen.Dispose();
+        Assert.Equal(["native"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
     [Fact]
     public void A_worker_cannot_construct_a_platform_controller()
     {
