@@ -432,6 +432,8 @@ A row is never no bytes: its `Key` is a string, and a string is at least one byt
 
 The batch's `Count` getter, its indexer and the row's `Key` getter may inspect the writer. If any of them appends bytes, resets the writer, changes its nesting depth or faults it, `WriteBatch` throws `InvalidOperationException` as soon as the accessor returns. A failure in the count getter precedes the batch header. A failure in the indexer or key getter precedes the operation’s tag and row callback.
 
+In Kotlin, `OahuWriter.encode` creates a writer for one message. The writer refuses calls that try to write from a list or batch accessor or a row key callback. If a write fails and the codec catches the exception, `encode` still throws when asked to return the message. A new call to `encode` starts with a fresh writer.
+
 A reader checks only the bytes. It does not check that an index is in range for the list, that a move's indexes are, that an insert adds a key the list does not have, or that a replace keeps the key of the row it replaces. Those depend on the list the batch applies to, so whoever applies the batch checks them there, and refuses the whole batch if one fails, as [Batches](contracts.md#batches) says. A batch whose bytes are well formed is read, whatever its indexes and keys.
 
 A batch and its operations are not records or unions of a contract, so they add no nesting depth, as [Nesting depth](#nesting-depth) says. A row is a record or a union, so a row of a batch is at depth 1, as a record that is a message's value is.
