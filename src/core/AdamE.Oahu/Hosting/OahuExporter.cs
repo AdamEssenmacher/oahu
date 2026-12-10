@@ -42,6 +42,8 @@ namespace AdamE.Oahu.Hosting;
 /// changed has reached the screen. A call is outermost when no other call across the seam is in progress on the
 /// thread, in either direction, for any exporter, and no delivery turn is running. A call made from a message
 /// callback is nested. The running turn delivers its changes, or the enclosing outermost call drains them.
+/// If a custom source sends a message outside both a turn and an enclosing call, the next delivery turn
+/// delivers the changes. Another native call can drain them before the posted turn runs.
 /// </para>
 /// <para>
 /// After a teardown, what is left of the screen is a husk. A disposed exporter keeps its loop, the source of the
@@ -810,8 +812,9 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
     /// value, or the value it held. When the <c>AdamE.Oahu.VerifyEditSettlement</c> switch is enabled, the exporter
-    /// checks that result after delivery. An edit made during a turn is checked at its end. An edit made during the
-    /// initial replay of an outermost subscription is checked after the drain, before the subscription call returns.
+    /// checks that result at the end of a delivery turn if no native call is still active. An outermost native call
+    /// that drains checks after its drain, before returning. This includes edits made in the initial replay of an
+    /// outermost subscription, even when its callback pumps a turn and the edit is made during that turn.
     /// Work the run loop reaches during the check waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
