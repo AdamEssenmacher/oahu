@@ -97,6 +97,12 @@ jobs:
           DOTNET_TieredCompilation: 0
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Release --no-build
 
+      - name: Test generated reader stack use with tiered compilation off
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          DOTNET_TieredCompilation: 0
+        run: dotnet test tests/analyzers/AdamE.Oahu.Generated.Tests -c Release --no-build -- --filter-class AdamE.Oahu.Generated.Tests.LayeredExporterTests
+
       # A Release build compiles the core's assertions away. The core tests run under a Debug build too, so that an
       # assertion that fails is seen. Each step runs whenever the build it needs succeeded, also after a failed step
       # before it.

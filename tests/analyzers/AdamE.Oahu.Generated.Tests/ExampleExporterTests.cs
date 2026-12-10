@@ -97,6 +97,106 @@ public sealed class ExampleExporterTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public void An_edit_before_subscription_checks_the_editables_loop(bool boundToFirstLoop)
+    {
+        var proposals = new List<string>();
+        var model = new DownloadViewModel(fileName: new EditableSource<string>("a.zip", (_, proposed) =>
+        {
+            proposals.Add(proposed);
+            return proposed;
+        }));
+        using (var first = new OahuTestLoop())
+        {
+            if (boundToFirstLoop)
+                model.FileNameSource.Set("one.zip");
+            first.Finish();
+        }
+
+        using var replacement = new OahuTestLoop();
+        using var exporter = new DownloadViewModelExporter(model);
+        var sink = new RecordingSink();
+        exporter.Connect(sink);
+        exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
+
+        if (boundToFirstLoop)
+        {
+            Assert.Empty(proposals);
+            Assert.Equal("one.zip", model.FileNameSource.Current);
+            Assert.Empty(replacement.TakeFailures());
+            var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+            Assert.Contains("Stream 1", fault.Message);
+            Assert.Contains("different loop", fault.Message);
+        }
+        else
+        {
+            Assert.Equal(["two.zip"], proposals);
+            exporter.Subscribe(FileName);
+            Assert.Equal([Bytes(writer => writer.WriteString("two.zip"))], sink.Of(FileName));
+            replacement.Finish();
+        }
+    }
+
+    [Fact]
+    public void An_edit_of_a_source_bound_on_another_thread_is_a_fault_before_the_accept_function()
+    {
+        var proposals = new List<string>();
+        var model = new DownloadViewModel(fileName: new EditableSource<string>("a.zip", (_, proposed) =>
+        {
+            proposals.Add(proposed);
+            return proposed;
+        }));
+
+        // The source is bound to a loop that stays open on a thread of its own while this thread's screen edits it.
+        using var bound = new ManualResetEventSlim();
+        using var done = new ManualResetEventSlim();
+        Exception? otherFailure = null;
+        var other = new Thread(() =>
+        {
+            try
+            {
+                using var loop = new OahuTestLoop();
+                model.FileNameSource.Set("one.zip");
+                bound.Set();
+                done.Wait();
+            }
+            catch (Exception caught)
+            {
+                otherFailure = caught;
+                bound.Set();
+            }
+        })
+        {
+            IsBackground = true,
+        };
+        other.Start();
+        bound.Wait(TestContext.Current.CancellationToken);
+
+        try
+        {
+            using var replacement = new OahuTestLoop();
+            using var exporter = new DownloadViewModelExporter(model);
+            exporter.Connect(new RecordingSink());
+            exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
+
+            Assert.Empty(proposals);
+            Assert.Equal("one.zip", model.FileNameSource.Current);
+            // A fault of the exporter's loop, not a failure of the edit.
+            Assert.Empty(replacement.TakeFailures());
+            var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+            Assert.Contains("edited off its loop's thread", fault.Message);
+        }
+        finally
+        {
+            done.Set();
+            other.Join();
+        }
+
+        Assert.Null(otherFailure);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public void A_widened_state_checks_its_editable_sources_loop_before_replay(bool boundToFirstLoop)
     {
         var source = new EditableSource<DownloadStatus.Running>(new(0.25));
@@ -315,13 +415,13 @@ public sealed class ExampleExporterTests
         public void Dispose() => Loop.Dispose();
     }
 
-    private sealed class DownloadViewModel(IOahuState<DownloadStatus>? status = null) : IDownloadViewModel
+    private sealed class DownloadViewModel(IOahuState<DownloadStatus>? status = null, EditableSource<string>? fileName = null) : IDownloadViewModel
     {
         public List<string> Calls { get; } = [];
 
         public StateSource<DownloadStatus> StatusSource { get; } = new(new DownloadStatus.Waiting());
 
-        public EditableSource<string> FileNameSource { get; } = new("a.zip");
+        public EditableSource<string> FileNameSource { get; } = fileName ?? new("a.zip");
 
         public EventSource<string> MessagesSource { get; } = new();
 
