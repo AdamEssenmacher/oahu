@@ -164,8 +164,8 @@ public sealed class OahuTestLoopFailureTests
         });
 
     // An async test that resumed on another thread has its dispose refused there, and that refusal is what fails the
-    // test. It carries what the test loop observed and the test never saw: the first fault, the failures nobody took,
-    // or both, the fault first. The thread's next test loop then recovers the abandoned one and reports nothing.
+    // test. It carries what the test loop has observed and the test has not seen: the first fault, the failures nobody
+    // took, or both, the fault first. The thread's next test loop then recovers the abandoned one and reports nothing.
     [Theory]
     [InlineData("a fault")]
     [InlineData("a failure")]
@@ -194,7 +194,8 @@ public sealed class OahuTestLoopFailureTests
 
             var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
 
-            Assert.Contains("The inner exception is what the test loop observed", refusal.Message);
+            Assert.Contains("The inner exception is what the test loop has observed", refusal.Message);
+            Assert.EndsWith("so Finish on its own thread still reports them.", refusal.Message);
             switch (observed)
             {
                 case "a fault":
@@ -238,11 +239,54 @@ public sealed class OahuTestLoopFailureTests
             next.Finish();
         });
 
-    // The refusal reports what it carries: the test loop's own thread, which can still finish the test loop, does not
-    // report it again. Finish throws neither the fault nor the failure, and does not count the fault's own queued work
-    // as work the test posted.
+    // Nobody may observe a refusal, as when a test starts Dispose on another thread and never awaits it. So it takes
+    // nothing: Finish on the test loop's thread still throws the first fault.
     [Fact]
-    public void What_a_refusal_carried_is_not_reported_again_on_the_test_loop_s_thread() =>
+    public void After_an_unobserved_refusal_Finish_still_throws_the_first_fault() =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            var screen = new Screen();
+            test.Run(() => screen.Run(Fails));
+            RaiseFaultOnAWorker(test, screen);
+            RefuseUnobserved(test);
+
+            var fault = Assert.Throws<OahuFaultException>(test.Finish);
+            Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+        });
+
+    // And the failures stay for the test to take, or for Finish to report.
+    [Theory]
+    [InlineData("TakeFailures")]
+    [InlineData("Finish")]
+    public void After_an_unobserved_refusal_the_failures_are_still_there(string reports) =>
+        OnItsOwnThread(() =>
+        {
+            using var test = new OahuTestLoop();
+            var screen = new Screen();
+            test.Run(() => screen.Run(Fails));
+            test.Run(() => screen.Run(Fails));
+            RefuseUnobserved(test);
+
+            switch (reports)
+            {
+                case "TakeFailures":
+                    Assert.Equal(2, test.TakeFailures().Count);
+                    test.Finish();
+                    break;
+                case "Finish":
+                    var error = Assert.Throws<InvalidOperationException>(test.Finish);
+                    Assert.Equal(2, Assert.IsType<AggregateException>(error.InnerException).InnerExceptions.Count);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(reports), reports, "No such report.");
+            }
+        });
+
+    // A test that observes the refusal and then finishes sees what it carried again, by design: the test loop cannot
+    // tell an observed refusal from an unobserved one, and a failure reported twice is better than one missed.
+    [Fact]
+    public void After_an_observed_refusal_Finish_reports_what_it_carried_again() =>
         OnItsOwnThread(() =>
         {
             using var test = new OahuTestLoop();
@@ -250,33 +294,17 @@ public sealed class OahuTestLoopFailureTests
             test.Run(() => screen.Run(Fails));
             RaiseFaultOnAWorker(test, screen);
             var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
-            Assert.IsType<AggregateException>(refusal.InnerException);
+            var carried = Assert.IsType<AggregateException>(refusal.InnerException).InnerExceptions;
 
-            Assert.Empty(test.TakeFailures());
-            test.Finish();
+            var fault = Assert.Throws<OahuFaultException>(test.Finish);
+            Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+            Assert.Same(carried[1], Assert.Single(test.TakeFailures()));
         });
 
-    // Posted work the test never ran still fails Finish after a refusal: only the fault's own work is not counted.
+    // A refusal and the test loop's own thread taking the failures at the same time: the refusal carries some or all
+    // of them, and the test loop's thread still gets every one, once, so none is lost.
     [Fact]
-    public void After_a_refusal_Finish_still_reports_work_the_test_posted_and_never_ran() =>
-        OnItsOwnThread(() =>
-        {
-            using var test = new OahuTestLoop();
-            var screen = new Screen();
-            SynchronizationContext? context = null;
-            test.Run(() => context = SynchronizationContext.Current);
-            RaiseFaultOnAWorker(test, screen);
-            context!.Post(_ => { }, null);
-            Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
-
-            var error = Assert.Throws<InvalidOperationException>(test.Finish);
-            Assert.StartsWith("Work was posted to the test loop and never run.", error.Message);
-        });
-
-    // A refusal and the test loop's own thread taking the failures at the same time each get some of them, and
-    // together all of them, each once.
-    [Fact]
-    public void A_refusal_racing_TakeFailures_reports_each_failure_once() =>
+    public void A_refusal_racing_TakeFailures_never_takes_a_failure_from_the_test_loop_s_thread() =>
         OnItsOwnThread(() =>
         {
             for (var round = 0; round < 200; round++)
@@ -286,7 +314,7 @@ public sealed class OahuTestLoopFailureTests
                 var screen = new Screen();
                 for (var i = 0; i < 4; i++)
                     test.Run(() => screen.Run(Fails));
-                var failures = new List<Exception>();
+                var taken = new List<Exception>();
                 Exception? refusal = null;
                 using var start = new Barrier(2);
 
@@ -297,26 +325,28 @@ public sealed class OahuTestLoopFailureTests
                 });
                 worker.Start();
                 start.SignalAndWait(CancellationToken.None);
-                failures.AddRange(test.TakeFailures());
+                taken.AddRange(test.TakeFailures());
                 worker.Join();
+                taken.AddRange(test.TakeFailures());
 
-                var carried = Assert.IsType<InvalidOperationException>(refusal).InnerException switch
+                var inner = Assert.IsType<InvalidOperationException>(refusal).InnerException;
+                IReadOnlyList<Exception> carried = inner switch
                 {
                     null => [],
                     AggregateException several => several.InnerExceptions,
                     var one => [one],
                 };
-                failures.AddRange(carried);
-                Assert.Equal(4, failures.Count);
-                Assert.Equal(4, failures.Distinct().Count());
+                Assert.Equal(4, taken.Count);
+                Assert.Equal(4, taken.Distinct().Count());
+                Assert.All(carried, failure => Assert.Contains(failure, taken));
                 test.Finish();
             }
         });
 
-    // A refusal and Finish on the test loop's thread at the same time: the first fault is reported by one of them,
-    // once.
+    // A refusal and Finish on the test loop's thread at the same time: Finish always throws the first fault, whether
+    // or not the refusal came first and carried it too.
     [Fact]
-    public void A_refusal_racing_Finish_reports_the_first_fault_once() =>
+    public void A_refusal_racing_Finish_never_takes_the_first_fault_from_it() =>
         OnItsOwnThread(() =>
         {
             for (var round = 0; round < 200; round++)
@@ -338,9 +368,10 @@ public sealed class OahuTestLoopFailureTests
                 var finished = Record.Exception(test.Finish);
                 worker.Join();
 
-                var reports = (finished is OahuFaultException ? 1 : 0) +
-                    (refusal?.InnerException is OahuFaultException ? 1 : 0);
-                Assert.Equal(1, reports);
+                Assert.True(test.Loop.IsFirstFaultDiagnostic(Assert.IsType<OahuFaultException>(finished)));
+                if (refusal is not null)
+                    Assert.True(test.Loop.IsFirstFaultDiagnostic(
+                        Assert.IsType<OahuFaultException>(refusal.InnerException)));
             }
         });
 
@@ -380,8 +411,16 @@ public sealed class OahuTestLoopFailureTests
         Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
     }
 
-    // Runs a test's body on a thread of its own, as the test loop's thread, and rethrows what it threw. A body that fails
-    // before its test loop is disposed then leaves that loop on its own thread, not on the test runner's.
+    // Disposes the test loop on another thread, as a fire-and-forget Task.Run(test.Dispose) does, and lets the
+    // refusal go without looking at it.
+    private static void RefuseUnobserved(OahuTestLoop test)
+    {
+        var dispose = Task.Run(test.Dispose, TestContext.Current.CancellationToken);
+        SpinWait.SpinUntil(() => dispose.IsCompleted);
+    }
+
+    // Runs a test's body on a thread of its own, as the test loop's thread, and rethrows what it threw. A body that
+    // fails before its test loop is disposed then leaves that loop on its own thread, not on the test runner's.
     private static void OnItsOwnThread(Action body)
     {
         if (OnAWorker(body) is { } failure)
