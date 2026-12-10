@@ -176,6 +176,15 @@ jobs:
                       errors.append(f"No contract analyzer in {package.name}")
                   if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
                       errors.append(f"No contract analyzer source metadata in {package.name}")
+                  if package_id == "AdamE.Oahu":
+                      docs_path = "lib/net11.0/AdamE.Oahu.xml"
+                      if docs_path not in archive.namelist():
+                          errors.append(f"Missing {docs_path} in {package.name}")
+                      else:
+                          xml = ElementTree.fromstring(archive.read(docs_path))
+                          remarks = xml.find(".//member[@name='T:AdamE.Oahu.IOahuKeyed']/remarks")
+                          if remarks is None or "OAHU037" not in "".join(remarks.itertext()):
+                              errors.append(f"IOahuKeyed remarks missing the row diagnostic in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 
@@ -184,6 +193,30 @@ jobs:
           for error in errors:
               print(f"::error::{error}")
           raise SystemExit(bool(errors))
+
+      - name: Check keyed rows against the packed analyzer
+        shell: bash
+        run: |
+          packages="$PWD/artifacts/packages"
+          consumer="$RUNNER_TEMP/keyed-row-consumer"
+          dotnet new classlib --no-restore -f net11.0 -o "$consumer"
+          cd "$consumer"
+          dotnet add package AdamE.Oahu --version '*-*' --no-restore
+          dotnet restore --source "$packages" --packages "$consumer/packages"
+          cat > Contract.cs <<'CS'
+          using AdamE.Oahu;
+          [OahuContract]
+          public interface IScreen { IOahuKeyedList<Row> Rows { get; } }
+          CS
+          echo 'public sealed record Row(string Key) : AdamE.Oahu.IOahuKeyed;' > Row.cs
+          dotnet build -c Release --no-restore
+          echo 'public sealed record Row(string Key, int Id) : AdamE.Oahu.IOahuKeyed;' > Row.cs
+          if dotnet build -c Release --no-restore > invalid.log 2>&1; then
+            echo "::error::The packed analyzer accepted a row with a reserved Id field"
+            exit 1
+          fi
+          cat invalid.log
+          grep -E 'Row\.cs\([^)]*\): error OAHU037:' invalid.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
