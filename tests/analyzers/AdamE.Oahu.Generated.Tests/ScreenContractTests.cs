@@ -125,9 +125,44 @@ public sealed class ScreenContractTests
         loop.Finish();
     }
 
+    [Fact]
+    public void Registration_selects_the_declared_contract_and_creates_an_independent_exporter_for_each_call()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        using var first = OahuExporter.Create<IItemViewModel>(model);
+        using var second = OahuExporter.Create<IItemViewModel>(model);
+        using var empty = OahuExporter.Create<App.Outer.IEmptyViewModel>(model);
+
+        Assert.Equal("ItemViewModel", first.ContractName);
+        Assert.Equal(ProviderHash, first.ContractHash);
+        Assert.Equal("EmptyViewModel", empty.ContractName);
+        Assert.NotEqual(first.ContractHash, empty.ContractHash);
+        Assert.NotSame(first, second);
+        first.Dispose();
+
+        var provider = new Provider(ProviderHash);
+        var handle = second.CreateScreen(provider);
+        model.Source.Set(new Item("B"));
+        loop.RunPosted();
+        Assert.Equal(new byte[] { 1, (byte)'B' }, handle.Messages.Last().Bytes);
+        loop.Finish();
+    }
+
+    [Fact]
+    public void Lookup_names_an_unregistered_type_even_when_the_model_implements_a_registered_contract()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create(model));
+        Assert.Contains(typeof(ViewModel).FullName!, error.Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentNullException>(() => OahuExporter.Create<IItemViewModel>(null!));
+        loop.Finish();
+    }
+
     private sealed record Controller(RecordingSink Content);
 
-    private sealed class ViewModel : IItemViewModel
+    private sealed class ViewModel : IItemViewModel, App.Outer.IEmptyViewModel
     {
         public StateSource<Item> Source { get; } = new(new Item("A"));
         public IOahuState<Item> Item => Source;

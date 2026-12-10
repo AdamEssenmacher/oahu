@@ -5,6 +5,8 @@
 #pragma warning disable
 #nullable enable
 
+[assembly: global::App.Screens.ClockViewModelExporter.RegistrationAttribute]
+
 namespace App.Screens
 {
     /// <summary>
@@ -14,6 +16,11 @@ namespace App.Screens
     [global::System.CodeDom.Compiler.GeneratedCodeAttribute("AdamE.Oahu", "VERSION")]
     public sealed class ClockViewModelExporter : global::AdamE.Oahu.Hosting.OahuExporter
     {
+        internal sealed class RegistrationAttribute : global::AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<global::App.Screens.IClockViewModel>
+        {
+            public override global::AdamE.Oahu.Hosting.OahuExporter CreateExporter(global::App.Screens.IClockViewModel viewModel) => new global::App.Screens.ClockViewModelExporter(viewModel);
+        }
+
         private readonly global::App.Screens.IClockViewModel _viewModel;
 
         /// <summary>Creates the exporter of a view model.</summary>

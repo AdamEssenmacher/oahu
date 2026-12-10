@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Reflection;
 using AdamE.Oahu.Wire;
 
 namespace AdamE.Oahu.Hosting;
@@ -89,6 +90,26 @@ public abstract class OahuExporter : IDisposable
     private Dictionary<int, PendingEdit>? _settling;
 
     private readonly record struct PendingEdit(object? CommonSource, Action<OahuExporter, int, object?> Check);
+
+    /// <summary>Creates the exporter registered for the selected contract on the calling thread's loop.</summary>
+    /// <typeparam name="TContract">The contract interface to present.</typeparam>
+    /// <param name="viewModel">The instance whose streams and members the exporter exposes.</param>
+    /// <returns>A fresh exporter owned by the caller.</returns>
+    /// <exception cref="ArgumentNullException">The view model is null.</exception>
+    /// <exception cref="InvalidOperationException">The contract has no registration or the calling thread has no loop.</exception>
+    public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
+    {
+        ArgumentNullException.ThrowIfNull(viewModel);
+        var factory = Registration<TContract>.Factory ??
+            throw new InvalidOperationException($"No exporter is registered for contract '{typeof(TContract)}'.");
+        return factory.CreateExporter(viewModel);
+    }
+
+    private static class Registration<TContract> where TContract : class
+    {
+        internal static readonly OahuExporterRegistrationAttribute<TContract>? Factory =
+            typeof(TContract).Assembly.GetCustomAttribute<OahuExporterRegistrationAttribute<TContract>>();
+    }
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>

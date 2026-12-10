@@ -666,14 +666,14 @@ public sealed class ExternAliasTests
                 [Library("Lib", library, "global", "Models")]);
             var (guidedRun, guidedModel) = Generate(guided);
             Assert.Equal("@Models::App.ScreenExporter.Point", Assert.Single(guidedModel.Types).QualifiedName);
-            guidedRun.AssertCompilesClean();
+            AssertRegistrationBindsToLocalExporter(guidedRun);
             return;
         }
 
         Assert.Empty(problems);
         Assert.Equal(named, Assert.Single(model!.Types).QualifiedName);
         Assert.Equal([alias], model.ExternAliases);
-        run.AssertCompilesClean();
+        AssertRegistrationBindsToLocalExporter(run);
 
         // The analyzer reads the compilation with the exporter the generator wrote, and names the type alike.
         Assert.Empty(analyzed);
@@ -699,7 +699,7 @@ public sealed class ExternAliasTests
         var (run, model) = Generate(compilation);
 
         Assert.Equal("@Models::App.OtherExporter.Point", Assert.Single(model.Types).QualifiedName);
-        run.AssertCompilesClean();
+        AssertRegistrationBindsToLocalExporter(run);
     }
 
     // An exporter is in its contract's namespace, a nested contract's too, and hides a name there alone. An interface
@@ -725,7 +725,7 @@ public sealed class ExternAliasTests
         var (run, model) = Generate(compilation);
 
         Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
-        run.AssertCompilesClean();
+        AssertRegistrationBindsToLocalExporter(run);
     }
 
     // A contract in the global namespace has its exporter there, and hides a name there. A value that has an exporter's
@@ -744,7 +744,26 @@ public sealed class ExternAliasTests
         var (run, model) = Generate(compilation, space.Length == 0 ? "IScreen" : "App.IScreen");
 
         Assert.Equal(named, Assert.Single(model.Types).QualifiedName);
-        run.AssertCompilesClean();
+        AssertRegistrationBindsToLocalExporter(run);
+    }
+
+    // Registration names the local exporter in the assembly attribute and the factory. With warnings forced on,
+    // Roslyn reports that this local type wins over the imported type or namespace of exactly the same name.
+    private static void AssertRegistrationBindsToLocalExporter(Generated run)
+    {
+        run.AssertCompilesClean(alsoWithWarningsOn: false);
+        foreach (var diagnostic in run.InGenerated(warningsOn: true))
+        {
+            Assert.True(diagnostic.Id is "CS0436" or "CS0437", diagnostic.ToString());
+            var location = diagnostic.Location;
+            var tree = location.SourceTree!;
+            var source = tree.GetText(TestContext.Current.CancellationToken);
+            var exporter = Path.GetFileNameWithoutExtension(Path.GetFileNameWithoutExtension(tree.FilePath));
+            Assert.Equal(exporter, source.ToString(location.SourceSpan));
+            var line = source.Lines.GetLineFromPosition(location.SourceSpan.Start).ToString().TrimStart();
+            Assert.True(line.StartsWith("[assembly: ", StringComparison.Ordinal) ||
+                line.StartsWith("public override global::AdamE.Oahu.Hosting.OahuExporter CreateExporter(", StringComparison.Ordinal), line);
+        }
     }
 
     // A type has a name for each scope a contract's file declares the aliases in, and one contract's does not answer for
