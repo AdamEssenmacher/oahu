@@ -2301,6 +2301,26 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(await Analyze(output, markInputs ? [edited] : [], build: true));
     }
 
+    // Two or more unmarked inputs are recorded packed in the discovery inventory. An edit in any of them can still
+    // produce the exporter, and a file the generator never saw cannot.
+    [Fact]
+    public async Task The_packed_inventory_keeps_every_unmarked_input_the_generator_saw()
+    {
+        var before = await RunWithDiscovery(["namespace App;", "namespace Other;"], null, build: true, markInputs: false);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.StartsWith("// !", inventory.GetText(TestContext.Current.CancellationToken).Lines[1].ToString(), StringComparison.Ordinal);
+
+        var source = before.ProjectSources.Last();
+        var contract = Contract("IOahuState<int> Value { get; }");
+        var edited = CSharpSyntaxTree.ParseText(contract, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(before.Output.ReplaceSyntaxTree(source, edited), [], build: true));
+
+        var added = CSharpSyntaxTree.ParseText(contract, (CSharpParseOptions)source.Options, "Added.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("OAHU051", Assert.Single(await Analyze(before.Output.AddSyntaxTrees(added), [], build: true)).Id);
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {
