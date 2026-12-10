@@ -28,7 +28,7 @@ internal sealed partial class ContractModelBuilder
         // report, or the analyzer's on the final compilation, where another generator's base can be read.
         if (kind != NamedKind.Enum && !_values.Compiles(type) && type.BaseType is { TypeKind: TypeKind.Error } unreadableBase)
         {
-            MeetDeclaration(unreadableBase, type);
+            MeetDeclaration(unreadableBase, type, baseUse: BaseUse.Record);
             return;
         }
 

@@ -98,6 +98,25 @@ public sealed partial class OneProblemPerCauseTests
             await Message(compilation), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_keyed_list_row_with_a_missing_ancestor_names_the_key_requirement(bool compiled)
+    {
+        var detail = Library("Detail", "public abstract record KeyedBase(string Key) : IOahuKeyed;");
+        const string types = "public abstract record Parent(string Key) : KeyedBase(Key); " +
+            "public sealed record Row(string Key) : Parent(Key);";
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuKeyedList<Row> Rows { get; } }", values);
+
+        Assert.Equal(["OAHU045 Rows"], await Diagnostics(compilation));
+        Assert.EndsWith(
+            ": KeyedBase, which Parent in Values names in its base list, cannot be read: the compiler looked for it in the assembly " +
+            "Detail. Reference that assembly from the contract's project, in a version that declares the type. " +
+            "The base may provide Row's implementation of IOahuKeyed, which the keyed list requires.",
+            await Message(compilation), StringComparison.Ordinal);
+    }
+
     // Generate with the dependency present, then remove it and compile the actual exporter. That establishes
     // independently which overload signatures Roslyn must resolve for the positional call.
     private static readonly (string What, string Contract, string Types, string Use)[] Called =

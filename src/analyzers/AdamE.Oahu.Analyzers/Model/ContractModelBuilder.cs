@@ -906,10 +906,11 @@ internal sealed partial class ContractModelBuilder
     // Reads only the declaration of a stream type, method return type or potential row base or interface. Its type
     // arguments cannot change which declaration it is. Writer names the declaration that refers to the type when it
     // differs from the symbol being checked, such as an interface that extends another interface.
-    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null)
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null,
+        BaseUse baseUse = BaseUse.None)
     {
         if (type.TypeKind == TypeKind.Error)
-            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex));
+            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex, Base: baseUse));
     }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
@@ -1168,7 +1169,7 @@ internal sealed partial class ContractModelBuilder
         {
             writers.Add(at);
             if (at.BaseType is { } next)
-                MeetDeclaration(next, type, at);
+                MeetDeclaration(next, type, at, baseUse: BaseUse.KeyedRow);
         }
 
         foreach (var writer in writers.Concat(type.AllInterfaces))
