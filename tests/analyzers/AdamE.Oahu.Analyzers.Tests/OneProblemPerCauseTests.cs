@@ -1264,12 +1264,11 @@ public sealed class OneProblemPerCauseTests
 
     // A type behind an extern alias that nothing defines: Roslyn puts it in an assembly of its own, but the compilation's
     // own source writes it, and the compiler reports it there, wherever a rule reads it: a stream's type, a method's
-    // return type, an interface a contract extends, a record's base, an interface it implements, a union's nested type's
+    // return type, a record's base, an interface it implements, a union's nested type's
     // base, and a field.
     [Theory]
     [InlineData("[OahuContract] public interface IScreen { ghost::Gone Value { get; } }")]
     [InlineData("[OahuContract] public interface IScreen { ghost::Gone Make(); }")]
-    [InlineData("[OahuContract] public interface IScreen : ghost::IGone { IOahuState<int> Value { get; } }")]
     [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : ghost::Gone;")]
     [InlineData("[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(int N) : ghost::IGone;")]
     [InlineData("[OahuContract] public interface IScreen { IOahuState<Shape> Shape { get; } }\n" +
@@ -1281,6 +1280,16 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Contains("CS0430", Errors(compilation));
         Assert.Empty(await Diagnostics(compilation));
+    }
+
+    [Fact]
+    public async Task A_contract_extending_an_interface_behind_an_undefined_alias_still_breaks_the_base_interface_rule()
+    {
+        var compilation = Compile("extern alias ghost;\n" + Head +
+            "[OahuContract] public interface IScreen : ghost::IGone { IOahuState<int> Value { get; } }");
+
+        Assert.Contains("CS0430", Errors(compilation));
+        Assert.Equal(["OAHU007 IScreen"], await Diagnostics(compilation));
     }
 
     // A case that does not take one of its union's fields is told so once, and is asked to pass only the fields it takes.
@@ -1558,19 +1567,52 @@ public sealed class OneProblemPerCauseTests
             Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    // A generic type the contract's project does not reference is one problem whatever its type arguments: one reference
-    // gives every use of it.
     [Fact]
-    public async Task A_generic_type_whose_assembly_is_not_referenced_is_one_problem_for_all_its_type_arguments()
+    public async Task A_retargeted_project_reports_its_own_unresolved_fields_once()
     {
-        var gone = Library("Gone", "public sealed record Missing<T>(T Value);");
-        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
-            Library("Values", "public sealed record Holder(Missing<int> Count, Missing<string> Name);", gone));
+        var values = Project("Values", "public sealed record Holder(Missing A, Another B);", allowErrors: true,
+            Library("OnlyInValues", "public class Marker { }"));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
 
         Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 Value"], await Diagnostics(compilation));
-        Assert.Contains(" The contract has 1 problem.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
-            StringComparison.Ordinal);
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("The contract has 1 problem.", message, StringComparison.Ordinal);
+        Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_missing_name_in_a_merged_namespace_is_reported_for_each_broken_project()
+    {
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
+            Project("Values", "public sealed record Holder(System.NoSuch A);", allowErrors: true),
+            Project("Others", "public sealed record Keeper(System.NoSuch B);", allowErrors: true));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first", "OAHU045 second"], await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("The contract has 2 problems.", message, StringComparison.Ordinal);
+        Assert.Contains("Values does not compile.", message, StringComparison.Ordinal);
+        Assert.Contains("Others does not compile.", message, StringComparison.Ordinal);
+    }
+
+    // Type arguments do not change the missing definition, including those of its containing type. Two distinct
+    // nested definitions with the same simple name must still be reported separately.
+    [Theory]
+    [InlineData("Missing<int>", "Missing<string>", 1)]
+    [InlineData("Outer<int>.Item", "Outer<string>.Item", 1)]
+    [InlineData("Outer<int>.Item", "Other<int>.Item", 2)]
+    public async Task A_missing_reference_is_reported_once_per_type_definition(string first, string second, int count)
+    {
+        var gone = Library("Gone", "public sealed record Missing<T>(T Value); " +
+            "public class Outer<T> { public sealed record Item(int N); } public class Other<T> { public sealed record Item(int N); }");
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            Library("Values", $"public sealed record Holder({first} Count, {second} Name);", gone));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(Enumerable.Repeat("OAHU045 Value", count), await Diagnostics(compilation));
+        var message = Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(count == 1 ? "The contract has 1 problem." : "The contract has 2 problems.", message, StringComparison.Ordinal);
     }
 
     // Two projects that do not compile are two problems, one for each project, though their names are ambiguous between

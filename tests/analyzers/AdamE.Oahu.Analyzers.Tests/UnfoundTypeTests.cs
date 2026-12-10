@@ -23,7 +23,6 @@ public sealed partial class UnfoundTypeTests
         ("a method's return type", "[OahuContract] public interface IScreen { Missing Make(); }"),
         ("a method's parameter", "[OahuContract] public interface IScreen { void Pick(Missing value); }"),
         ("a method's token", "[OahuContract] public interface IScreen { Task Save(CancelationToken token); }"),
-        ("an interface the contract extends", "[OahuContract] public interface IScreen : IMissing { IOahuState<int> Value { get; } }"),
         ("a record's field", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(Missing M);"),
         ("a list's item", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(OahuList<Missing> Ms);"),
         ("a nullable field", "[OahuContract] public interface IScreen { IOahuState<R> Value { get; } }\npublic sealed record R(Missing? M);"),

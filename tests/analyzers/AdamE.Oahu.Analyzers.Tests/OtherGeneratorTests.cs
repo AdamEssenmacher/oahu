@@ -52,6 +52,21 @@ public sealed class OtherGeneratorTests
             error.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    [Fact]
+    public async Task A_contract_extending_an_interface_another_generator_writes_is_refused_for_inheritance()
+    {
+        var contract = Usings + "namespace App; [OahuContract] public interface IScreen : IGenerated { }";
+        var run = await Run([contract], new Writes("namespace App; public interface IGenerated { }"));
+
+        Assert.Equal(["Detail.g.cs"], run.Files);
+        Assert.Empty(run.Compiler);
+        Assert.Equal(ContractRules.OneDeclaration, Assert.Single(run.Analyzer).Id);
+        var error = Assert.Single(run.Generator);
+        Assert.Equal(NoExporter.Id, error.Id);
+        Assert.Contains("OAHU007", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("A contract extends no interface", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // Another generator may write only the using directive a type in source is named through: the generator cannot find
     // the type either, the error says so, and naming the type in full gives the contract its exporter.
     [Theory]

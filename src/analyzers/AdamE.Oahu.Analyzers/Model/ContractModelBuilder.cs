@@ -361,7 +361,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var extended in contract.Interfaces)
         {
-            MeetDeclaration(extended, contract);
+            // Listing a base interface breaks this rule even if its declaration cannot be found.
             Problem(ContractRules.OneDeclaration, contract,
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
@@ -805,11 +805,9 @@ internal sealed partial class ContractModelBuilder
             _unfound.Add(new Unfound(unfound, where, where));
     }
 
-    // Notes a type that cannot be found, for a rule whose verdict depends only on which declaration a type is: a
-    // stream's, what a method returns, an interface the contract extends, what a record derives from, an interface it
-    // implements, or a union's nested type's base. One that can be found with a type argument that cannot is still that
-    // declaration, and the rule reads no further. Writer is the declaration that names the type, where it is not the
-    // symbol the rule read: a base's base, or an interface an interface extends.
+    // Reads only the declaration of a stream type, method return type or potential row base or interface. Its type
+    // arguments cannot change which declaration it is. Writer names the declaration that refers to the type when it
+    // differs from the symbol being checked, such as an interface that extends another interface.
     private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null)
     {
         if (type.TypeKind == TypeKind.Error)

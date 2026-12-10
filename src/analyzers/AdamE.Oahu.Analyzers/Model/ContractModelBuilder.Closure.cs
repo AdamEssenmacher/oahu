@@ -89,18 +89,21 @@ internal sealed partial class ContractModelBuilder
 
     // Whether a type that cannot be found is the error of the assembly that writes it, which then does not compile: an
     // omitted type argument, a name that is ambiguous, inaccessible, of another arity or no type, or a type its own
-    // compiler could not find in it, which Roslyn places in that assembly. Such errors are one cause for each assembly,
+    // compiler could not find in it. A merged namespace can have no owning assembly, and a project reference can
+    // retarget an assembly symbol while preserving its identity. Such errors are one cause for each assembly,
     // as dotnet build and editors report a project that does not compile: its own build names each error where it is,
     // and what the contract's compilation would make of each is that compiler's to say. Only a referenced project's
     // source can hold one: a compiled assembly or module with such an error would not have been compiled.
     private static bool OwnError(ITypeSymbol type, ISymbol writer) =>
         IsOmitted(type) || type is IErrorTypeSymbol { CandidateReason: not CandidateReason.None } ||
-        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, writer.ContainingAssembly);
+        (type.ContainingAssembly is { } assembly
+            ? assembly.Identity.Equals(writer.ContainingAssembly?.Identity)
+            : (writer as INamedTypeSymbol ?? writer.ContainingType)?.DeclaringSyntaxReferences.Length > 0);
 
     // Any other type that cannot be found is one the assembly that writes it was built against and the contract's project
     // does not reference: one reference gives it to every declaration that uses it, whatever its type arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>
-        (type.ContainingSymbol?.ToDisplayString(), type.MetadataName, type.ContainingAssembly?.Identity.ToString());
+        (type.OriginalDefinition.ContainingSymbol?.ToDisplayString(), type.MetadataName, type.ContainingAssembly?.Identity.ToString());
 
     // Whether a type is what the compiler puts where a type argument is omitted, as in IOahuState<>, which is CS7003
     // where it is written, and named as the type parameter it stands for: it is no type, and no other generator can
