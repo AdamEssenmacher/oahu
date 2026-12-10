@@ -160,6 +160,26 @@ public sealed class ScreenContractTests
         loop.Finish();
     }
 
+    [Fact]
+    public void Lookup_names_each_registration_of_a_contract_registered_twice_on_every_call()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new TwiceRegistered();
+        const string expected = "2 exporters are registered for contract 'App.Twice.ITwiceRegisteredViewModel': " +
+            "'App.Twice.TwiceRegisteredViewModelExporter+RegistrationAttribute', 'App.Twice.UserRegistrationAttribute'.";
+
+        // A second call reports the same, so the lookup did not fail the registration's initialization.
+        for (var call = 0; call < 2; call++)
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create<App.Twice.ITwiceRegisteredViewModel>(model));
+            Assert.Equal(expected, error.Message);
+        }
+
+        loop.Finish();
+    }
+
+    private sealed class TwiceRegistered : App.Twice.ITwiceRegisteredViewModel;
+
     private sealed record Controller(RecordingSink Content);
 
     private sealed class ViewModel : IItemViewModel, App.Outer.IEmptyViewModel

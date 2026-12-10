@@ -96,19 +96,32 @@ public abstract class OahuExporter : IDisposable
     /// <param name="viewModel">The instance whose streams and members the exporter exposes.</param>
     /// <returns>A fresh exporter owned by the caller.</returns>
     /// <exception cref="ArgumentNullException">The view model is null.</exception>
-    /// <exception cref="InvalidOperationException">The contract has no registration or the calling thread has no loop.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The contract has no registration or more than one, or the calling thread has no loop.
+    /// </exception>
     public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
     {
         ArgumentNullException.ThrowIfNull(viewModel);
-        var factory = Registration<TContract>.Factory ??
-            throw new InvalidOperationException($"No exporter is registered for contract '{typeof(TContract)}'.");
+        var factory = Registration<TContract>.Factories switch
+        {
+            [var only] => only,
+            [] => throw new InvalidOperationException($"No exporter is registered for contract '{typeof(TContract)}'."),
+            var several => throw new InvalidOperationException(
+                $"{several.Length} exporters are registered for contract '{typeof(TContract)}': " +
+                string.Join(", ", several.Select(registration => $"'{registration.GetType()}'")) + "."),
+        };
         return factory.CreateExporter(viewModel);
     }
 
+    // Every registration is read, so that more than one is reported on each call rather than failing the type's
+    // initialization, which would stay failed. They are in the order of their type's full name.
     private static class Registration<TContract> where TContract : class
     {
-        internal static readonly OahuExporterRegistrationAttribute<TContract>? Factory =
-            typeof(TContract).Assembly.GetCustomAttribute<OahuExporterRegistrationAttribute<TContract>>();
+        internal static readonly OahuExporterRegistrationAttribute<TContract>[] Factories =
+        [
+            .. typeof(TContract).Assembly.GetCustomAttributes<OahuExporterRegistrationAttribute<TContract>>()
+                .OrderBy(registration => registration.GetType().FullName, StringComparer.Ordinal),
+        ];
     }
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
