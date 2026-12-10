@@ -14,8 +14,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
-    /// <summary>An enum, record or union a contract uses, with the contract member that reaches it and the symbol that directly uses it.</summary>
-    internal readonly record struct TypeUse(INamedTypeSymbol Type, ISymbol Use, ISymbol DirectUse);
+    /// <summary>An enum, record or union a contract uses, with the contract's own stream or parameter that reaches it.</summary>
+    internal readonly record struct TypeUse(INamedTypeSymbol Type, ISymbol Use);
 
     /// <summary>
     /// The problems of the contracts of a compilation with each other. Every contract's native model is in one generated
@@ -80,7 +80,7 @@ internal sealed partial class ContractModelBuilder
             var mine = new HashSet<INamedTypeSymbol>(types.Select(type => type.Type), SymbolEqualityComparer.Default);
             var mineOfName = ContractNames.Group(mine, type => type.Name)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-            foreach (var (type, use, _) in types)
+            foreach (var (type, use) in types)
             {
                 // A type with the contract's own native name is OAHU022, of the contract alone. Every clash it has with
                 // another contract's native name or types follows from that one and the contracts' own clash.

@@ -5,8 +5,6 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
@@ -359,17 +357,20 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        ModelProblem[] fieldErrors = [];
+        FieldCodecs.FieldChange[] fieldErrors = [];
         if (exporter.GetMembers(FieldCodecs.Signature).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string signature &&
             signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
         {
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, compilation, options, cancellationToken))
-                yield return problem;
-
-            if (FieldCodecs.HasFields(original))
+            if (FieldCodecs.HasFields(original) || !exporter.GetMembers(ExporterEmitter.ClassesWithoutBase).IsEmpty)
             {
                 fieldErrors = FieldCodecs.Changed(exporter, contract, model, original, types, values, compilation, options, cancellationToken).ToArray();
-                foreach (var problem in fieldErrors)
+                foreach (var change in fieldErrors)
+                    yield return change.Problem;
+            }
+
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, compilation, options, cancellationToken))
+            {
+                if (!fieldErrors.Any(change => change.BaseChangedType is { } type && SymbolEqualityComparer.Default.Equals(type, problem.Symbol)))
                     yield return problem;
             }
         }
@@ -382,7 +383,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
         var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
-        var reportedFields = fieldErrors.ToLookup(problem => problem.Symbol.ContainingType, problem => problem.Symbol.Name, SymbolEqualityComparer.Default);
+        var reportedFields = fieldErrors.ToLookup(change => change.Field.ContainingType, change => change.Field.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -430,8 +431,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // Each reachable record, union or enum needs a named writer or reader. A generated nested type or base
-    // class can change name lookup, leaving a codec for a different type or no codec with the new type's name.
+    // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
+    // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
         ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, Compilation compilation,
@@ -439,15 +440,18 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     {
         // Compile items were inputs to the generator, even those marked false for diagnostic placement.
         // An editor can add a project file and analyze it before regenerating the exporter.
-        var classesWithoutBase = NamesIn(ExporterEmitter.ClassesWithoutBase);
-        var candidates = types.Where(use => classesWithoutBase.Count > 0 || CouldBeGeneratedNested(use.Type)).ToArray();
+        var inputs = FieldCodecs.InputsOf(exporter);
+        var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
+            !use.Type.DeclaringSyntaxReferences.Any(part => FieldCodecs.IsInput(compilation, part.SyntaxTree, inputs, options))).ToArray();
         if (candidates.Length == 0)
             yield break;
 
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
-        var referenced = NamesIn(ExporterEmitter.ReferencedTypes);
+        var referenced = exporter.GetMembers(ExporterEmitter.ReferencedTypes).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
+            ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal)
+            : [];
         var rebound = new Dictionary<string, ITypeSymbol?>(System.StringComparer.Ordinal);
-        foreach (var (type, _, _) in types)
+        foreach (var (type, _) in types)
         {
             var writer = codecs?.GetMembers(ValueCode.WriterName(type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
             var codecType = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
@@ -464,13 +468,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             yield break;
 
         var changed = ChangedWireUses(model, original, rebound, cancellationToken);
-        var bases = GeneratedBases(candidates.Where(use => changed.ContainsKey(use.Type.Name)), classesWithoutBase, compilation, options, cancellationToken);
         foreach (var use in candidates)
         {
             if (!changed.TryGetValue(use.Type.Name, out var at))
-                continue;
-
-            if (!bases.TryGetValue(use.Type.Name, out var inherited) && !CouldBeGeneratedNested(use.Type))
                 continue;
 
             var codecType = rebound[use.Type.Name];
@@ -483,99 +483,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             };
             var member = contract.GetMembers(at.Member).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
             var location = member is IMethodSymbol method ? method.Parameters[0] : member;
-            var declaration = inherited is null ? "the nested type" : $"the base class ({inherited.Name} : {inherited.BaseType!.Name})";
-            yield return new ModelProblem(ContractRules.UnseenParts, inherited ?? use.Type,
+            yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
-                $"Declare {declaration} in source, or have its generator write it in " +
+                "Declare the nested type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [location]);
         }
-
-        bool CouldBeGeneratedNested(INamedTypeSymbol type) => type.ContainingType is not null && values.Declares(type) &&
-            !type.DeclaringSyntaxReferences.Any(part => options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _));
-
-        HashSet<string> NamesIn(string constant) =>
-            exporter.GetMembers(constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
-                ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal) : [];
-    }
-
-    // For each changed wire use, let the compiler bind the field in the same project without the added base.
-    // This catches both a newly inherited name and a name that stops being inherited. Using directives,
-    // handwritten base lists and all other generated declarations still take part in lookup.
-    private static Dictionary<string, INamedTypeSymbol> GeneratedBases(IEnumerable<ContractModelBuilder.TypeUse> uses, HashSet<string> classesWithoutBase,
-        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
-    {
-        var found = new Dictionary<string, INamedTypeSymbol>(System.StringComparer.Ordinal);
-        if (classesWithoutBase.Count == 0)
-            return found;
-
-        var fields = new List<(INamedTypeSymbol Type, TypeSyntax Syntax)>();
-        foreach (var use in uses)
-        {
-            if (use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is { } reference && compilation.ContainsSyntaxTree(reference.SyntaxTree) &&
-                reference.GetSyntax(cancellationToken) is ParameterSyntax { Type: { } field })
-                fields.Add((use.Type, field));
-        }
-
-        var lookup = new TypeLookup(compilation, cancellationToken);
-        foreach (var name in classesWithoutBase)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (found.Count == fields.Count)
-                break;
-            if (compilation.Assembly.GetTypeByMetadataName(name) is not { BaseType: { SpecialType: not SpecialType.System_Object } parent } derived)
-                continue;
-
-            var remove = new List<SyntaxNode>();
-            foreach (var part in derived.DeclaringSyntaxReferences)
-            {
-                if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { Types.Count: > 0 } list } ||
-                    !SymbolEqualityComparer.Default.Equals(parent, lookup.Model(part.SyntaxTree).GetTypeInfo(list.Types[0].Type, cancellationToken).Type))
-                    continue;
-                // A project declaration can also appear in an editor before the exporter is regenerated.
-                if (options.GetOptions(part.SyntaxTree).TryGetValue(ProjectSource, out _))
-                {
-                    remove.Clear();
-                    break;
-                }
-                remove.Add(list.Types.Count == 1 ? list : list.Types[0]);
-            }
-
-            if (remove.Count == 0)
-                continue;
-
-            var before = compilation;
-            var moved = new Dictionary<TypeSyntax, TypeSyntax>();
-            foreach (var group in remove.GroupBy(node => node.SyntaxTree))
-            {
-                var tree = group.Key;
-                var inTree = fields.Select(field => field.Syntax).Where(field => field.SyntaxTree == tree).ToArray();
-                // A generator can write the field in the same file as the base. Track it across the edit.
-                var root = tree.GetRoot(cancellationToken).TrackNodes(group.Concat(inTree));
-                var edited = root.RemoveNodes(root.GetCurrentNodes(group), SyntaxRemoveOptions.KeepNoTrivia)!;
-                var replacement = tree.WithRootAndOptions(edited, tree.Options);
-                before = before.ReplaceSyntaxTree(tree, replacement);
-                foreach (var field in inTree)
-                    moved.Add(field, replacement.GetRoot(cancellationToken).GetCurrentNode(field)!);
-            }
-
-            var previous = new TypeLookup(before, cancellationToken);
-            foreach (var (type, field) in fields)
-            {
-                if (found.ContainsKey(type.Name))
-                    continue;
-                var syntax = moved.TryGetValue(field, out var edited) ? edited : field;
-                var original = previous.Model(syntax.SyntaxTree).GetTypeInfo(syntax, cancellationToken).Type;
-                // TypeUse names the value inside any list or nullable wrappers. Symbols declared in the two
-                // compilations have different identities, so compare the defining assembly and metadata name.
-                while (original is INamedTypeSymbol { TypeArguments.Length: 1 } wrapper)
-                    original = wrapper.TypeArguments[0];
-                if (original is INamedTypeSymbol value && (value.TypeKind == TypeKind.Error ||
-                    !Equals(value.ContainingAssembly?.Identity, type.ContainingAssembly.Identity) ||
-                    ExporterGenerator.MetadataName(value) != ExporterGenerator.MetadataName(type)))
-                    found.Add(type.Name, derived);
-            }
-        }
-        return found;
     }
 
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the

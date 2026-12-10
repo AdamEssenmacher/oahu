@@ -168,7 +168,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         var reachedFrom = builder.ReachedFrom();
-        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type], builder._reachedThrough[type].Through)).ToImmutableArray();
+        var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type])).ToImmutableArray();
         return builder._problems.Count == 0 && builder._left.Count == 0
             ? (model, ImmutableArray<ModelProblem>.Empty, types, ImmutableArray<ISymbol>.Empty, ImmutableArray<string>.Empty)
             : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
@@ -383,7 +383,7 @@ internal sealed partial class ContractModelBuilder
                 {
                     if (part.GetSyntax(_cancellationToken) is TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
                     {
-                        foreach (var qualifier in Qualifiers(bases[0].Type, type.ContainingType))
+                        foreach (var qualifier in Qualifiers(bases[0].Type))
                             scopes.Push(qualifier);
                     }
                 }
@@ -397,9 +397,9 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A qualified name can inherit a member through a class outside the field's enclosing types.
-    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type, INamedTypeSymbol? enclosing)
+    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type)
     {
-        foreach (var (name, model) in _lookup.Names(type, enclosing))
+        foreach (var (name, model) in _lookup.Names(type))
         {
             if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name &&
                 model.GetSymbolInfo(qualified.Left, _cancellationToken).Symbol is INamedTypeSymbol scope)
@@ -814,6 +814,10 @@ internal sealed partial class ContractModelBuilder
 
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
+        if (where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
+            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
+            _qualifiedScopes.UnionWith(Qualifiers(field));
+
         Meet(type, where);
         return ReadValue(type, where, unitAllowed, 0);
     }
@@ -956,10 +960,6 @@ internal sealed partial class ContractModelBuilder
     // reporting why the type is none of them.
     private string? Named(INamedTypeSymbol type, ISymbol where)
     {
-        if (type.ContainingType is not null && where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
-            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
-            _qualifiedScopes.UnionWith(Qualifiers(field, parameter.ContainingType));
-
         if (_types.ContainsKey(type))
             return type.Name;
 

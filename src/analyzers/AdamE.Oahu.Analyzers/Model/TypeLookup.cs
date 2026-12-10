@@ -25,42 +25,8 @@ internal sealed class TypeLookup(Compilation compilation, CancellationToken canc
         return model;
     }
 
-    // A static import brings in nested types declared directly by its target. A written qualifier
-    // or a member found in an enclosing type takes precedence over that import.
-    private TypeSyntax? UsingTarget(SimpleNameSyntax name, SemanticModel model, INamedTypeSymbol? enclosing)
-    {
-        if (model.GetAliasInfo(name, cancellationToken)?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
-            is UsingDirectiveSyntax alias)
-            return alias.NamespaceOrType;
-
-        if (name.Parent is AliasQualifiedNameSyntax || name.Parent is QualifiedNameSyntax path && path.Right == name ||
-            model.GetSymbolInfo(name, cancellationToken).Symbol is not INamedTypeSymbol { ContainingType: { } owner })
-            return null;
-
-        for (var scope = enclosing; scope is not null; scope = scope.ContainingType)
-        {
-            for (var type = scope; type is not null; type = type.BaseType)
-            {
-                if (SymbolEqualityComparer.Default.Equals(type, owner))
-                    return null;
-            }
-        }
-
-        foreach (var scope in model.GetImportScopes(name.SpanStart, cancellationToken))
-        {
-            foreach (var import in scope.Imports)
-            {
-                if (SymbolEqualityComparer.Default.Equals(import.NamespaceOrType, owner) &&
-                    import.DeclaringSyntaxReference?.GetSyntax(cancellationToken) is UsingDirectiveSyntax directive)
-                    return directive.NamespaceOrType;
-            }
-        }
-
-        return null;
-    }
-
     // Include names inside a list or nullable field, including when an alias stands for the whole field type.
-    internal IEnumerable<(SimpleNameSyntax Name, SemanticModel Model)> Names(TypeSyntax type, INamedTypeSymbol? enclosing)
+    internal IEnumerable<(SimpleNameSyntax Name, SemanticModel Model)> Names(TypeSyntax type)
     {
         var pending = new Stack<TypeSyntax>();
         var seen = new HashSet<TypeSyntax>();
@@ -71,11 +37,27 @@ internal sealed class TypeLookup(Compilation compilation, CancellationToken canc
             if (!seen.Add(next))
                 continue;
             var model = Model(next.SyntaxTree);
+            var checkedImports = false;
             foreach (var name in next.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (UsingTarget(name, model, next == type ? enclosing : null) is { } target)
-                    pending.Push(target);
+                if (model.GetAliasInfo(name, cancellationToken)?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is UsingDirectiveSyntax alias)
+                    pending.Push(alias.NamespaceOrType);
+                else if (!checkedImports && name.Parent is not AliasQualifiedNameSyntax && !(name.Parent is QualifiedNameSyntax path && path.Right == name))
+                {
+                    // An import which supplies nothing today may acquire a nested type before compilation.
+                    // All names within this type syntax share its using scopes.
+                    checkedImports = true;
+                    foreach (var scope in model.GetImportScopes(name.SpanStart, cancellationToken))
+                    {
+                        foreach (var import in scope.Imports)
+                        {
+                            if (import.NamespaceOrType is INamedTypeSymbol &&
+                                import.DeclaringSyntaxReference?.GetSyntax(cancellationToken) is UsingDirectiveSyntax directive)
+                                pending.Push(directive.NamespaceOrType);
+                        }
+                    }
+                }
                 yield return (name, model);
             }
         }
