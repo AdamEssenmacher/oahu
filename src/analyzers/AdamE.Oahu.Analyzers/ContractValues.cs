@@ -74,17 +74,6 @@ internal sealed class ContractValues
         SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
 
     /// <summary>
-    /// The compilation of the referenced project that declares a symbol, as an editor gives a project reference, or null
-    /// for a symbol of a compiled assembly or of the compilation being read.
-    /// </summary>
-    /// <param name="symbol">A type, or a member or parameter of one.</param>
-    /// <returns>The project's compilation, which holds the symbol's syntax.</returns>
-    internal Compilation? ProjectOf(ISymbol symbol) =>
-        symbol.ContainingAssembly is { } assembly && _compilation.GetMetadataReference(assembly) is CompilationReference reference
-            ? reference.Compilation
-            : null;
-
-    /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
     /// project is not one of them: it is read in its own compilation. Each type's attributes are bound to tell, so a
     /// cancellation is honoured between types.

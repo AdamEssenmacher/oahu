@@ -909,7 +909,7 @@ public sealed class OneProblemPerCauseTests
     }
 
     // A referenced project that omits a type argument does not compile, and its error is its own: here, OAHU045 at the
-    // contract's use says that it omits one, and to supply it there, not to reference an assembly for the type
+    // contract's use says that it omits one, and to fix the project's errors, not to reference an assembly for the type
     // parameter's name. A reference assembly cannot omit one: a project that does is not built.
     [Theory]
     [InlineData("[OahuContract] public interface IScreen { void Save(Holder value); }", "value")]
@@ -925,7 +925,7 @@ public sealed class OneProblemPerCauseTests
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
         Assert.EndsWith(
             ": Values leaves out a type argument here, for the type parameter T, so the type cannot be read, and Values " +
-            "does not compile. Supply the type argument in Values: the type may be a value once it can be read.",
+            "does not compile." + OwnErrors,
             reported.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Empty(Generated.Run(compilation).Files);
     }
@@ -1122,8 +1122,8 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": Missing, which Values uses here, cannot be read: the compiler looked for it in the assembly Values.", message, StringComparison.Ordinal);
-        Assert.Contains("or fix the errors of Values if it does not compile", message, StringComparison.Ordinal);
+        Assert.EndsWith(": Missing, which Values uses here, cannot be found in Values, so the type cannot be read, and Values does not compile." + OwnErrors,
+            message, StringComparison.Ordinal);
     }
 
     // A record a local record derives from, whose base cannot be found: what it derives from is not read, and the local
@@ -1211,8 +1211,8 @@ public sealed class OneProblemPerCauseTests
     // A type the compiler found in a referenced project, but ambiguous or inaccessible there: the project does not
     // compile, the message says what the compiler found, and the fix is the project's own errors.
     [Theory]
-    [InlineData("using A;\nusing B;\npublic sealed record Holder(Item Value);", "A.Item, which Values uses here, cannot be read: it is ambiguous in Values.")]
-    [InlineData("public sealed record Holder(A.Hidden Value);", "A.Hidden, which Values uses here, cannot be read: it is inaccessible in Values.")]
+    [InlineData("using A;\nusing B;\npublic sealed record Holder(Item Value);", "A.Item, which Values uses here, is ambiguous in Values, so the type cannot be read, and Values does not compile.")]
+    [InlineData("public sealed record Holder(A.Hidden Value);", "A.Hidden, which Values uses here, is inaccessible in Values, so the type cannot be read, and Values does not compile.")]
     public async Task A_type_ambiguous_or_inaccessible_in_a_referenced_project_says_so(string types, string wording)
     {
         var a = Library("A", "namespace A { public sealed record Item(int N); internal sealed record Hidden(int N); }");
@@ -1224,7 +1224,7 @@ public sealed class OneProblemPerCauseTests
 
         Assert.Empty(Errors(compilation));
         var message = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(": " + wording + " Fix the errors of Values: the type may be a value once it can be read.", message, StringComparison.Ordinal);
+        Assert.Contains(": " + wording + OwnErrors, message, StringComparison.Ordinal);
     }
 
     // A type behind an extern alias that nothing defines: Roslyn puts it in an assembly of its own, but the compilation's
@@ -1384,6 +1384,9 @@ public sealed class OneProblemPerCauseTests
         return module ? ModuleMetadata.CreateFromImage(image).GetReference() : AssemblyMetadata.CreateFromImage(image).GetReference();
     }
 
+    // The fix the message gives for a referenced project that does not compile.
+    private const string OwnErrors = " Fix the errors that Values's own build reports, each where it reports it: the types Values declares may be values once they can be read.";
+
     // A project's compilation, as an editor gives a project reference, of the types, built against the references given.
     private static MetadataReference Project(string name, string types, params MetadataReference[] more) =>
         Project(name, types, allowErrors: false, more);
@@ -1479,26 +1482,34 @@ public sealed class OneProblemPerCauseTests
             StringComparison.Ordinal);
     }
 
-    // What tells one cause in a referenced project from another. A name the project's compiler refused is its error where
-    // it is written, each its own fix: in each declaration that writes it, or once in the alias that declarations write
-    // it through. A type the project cannot find is one fix, in the project, however many declarations use it.
+    // A referenced project that does not compile is one problem, however many of its errors the contract meets and
+    // however they are written: its own build names each error where it is, as dotnet build and editors report such a
+    // project, and what the contract's compilation would make of each is that project's compiler's to say.
     [Theory]
     [InlineData("an omitted type argument in two declarations",
-        "public sealed record Holder(OahuList<> Items);\npublic sealed record Keeper(OahuList<> Items);", null, 2)]
+        "public sealed record Holder(OahuList<> Items);\npublic sealed record Keeper(OahuList<> Items);", null)]
     [InlineData("an omitted type argument in one alias two declarations use",
-        "public sealed record Holder(ItemsType Items);\npublic sealed record Keeper(ItemsType Data);", "using ItemsType = AdamE.Oahu.OahuList<>;\n", 1)]
+        "public sealed record Holder(ItemsType Items);\npublic sealed record Keeper(ItemsType Data);", "using ItemsType = AdamE.Oahu.OahuList<>;\n")]
     [InlineData("an ambiguous name in two declarations",
         "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; public sealed record Holder(Item Items); public sealed record Keeper(Item Data); }",
-        "using V;\n", 2)]
+        "using V;\n")]
     [InlineData("an ambiguous name in one alias two declarations use",
         "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using It = Item; public sealed record Holder(It Items); public sealed record Keeper(It Data); }",
-        "using V;\n", 1)]
+        "using V;\n")]
     [InlineData("an inaccessible name written as a member, beside an alias of that name",
         "public class Outer { private sealed record It(int N); }\npublic sealed record Holder(Outer.It Items);\npublic sealed record Keeper(It Data);",
-        "using It = Outer.It;\n", 2)]
+        "using It = Outer.It;\n")]
     [InlineData("a type that does not exist in two declarations",
-        "public sealed record Holder(Missing Items);\npublic sealed record Keeper(Missing Data);", null, 1)]
-    public async Task A_cause_in_a_referenced_project_is_one_problem_for_each_fix(string what, string types, string? usings, int problems)
+        "public sealed record Holder(Missing Items);\npublic sealed record Keeper(Missing Data);", null)]
+    [InlineData("an alias of an ambiguous name beside a type argument the same declaration omits",
+        "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\n" +
+        "namespace V { using It = Item; public sealed record Holder(System.Collections.Generic.Dictionary<It, OahuList<>> Items); public sealed record Keeper(It Data); }",
+        "using V;\n")]
+    [InlineData("two ambiguous names in one alias, and an omitted argument beside it",
+        "using A;\nusing B;\nnamespace A { public sealed record Item(int N); public sealed record Other(int N); }\nnamespace B { public sealed record Item(int N); public sealed record Other(int N); }\n" +
+        "namespace V { using Pair = System.Collections.Generic.Dictionary<Item, Other>; using It = AdamE.Oahu.OahuList<>; public sealed record Holder(Pair Items); public sealed record Keeper(System.Collections.Generic.Dictionary<It, OahuList<>> Data); }",
+        "using V;\n")]
+    public async Task A_project_that_does_not_compile_is_one_problem_however_many_errors_the_contract_meets(string what, string types, string? usings)
     {
         _ = what;
         var head = usings is not null && usings.StartsWith("using V", StringComparison.Ordinal) ? Head + usings : Head;
@@ -1507,29 +1518,28 @@ public sealed class OneProblemPerCauseTests
             Project("Values", project, allowErrors: true));
 
         Assert.Empty(Errors(compilation));
-        Assert.Equal(problems == 2 ? ["OAHU045 first", "OAHU045 second"] : ["OAHU045 first"], await Diagnostics(compilation));
-        Assert.Contains($" The contract has {problems} problem{(problems == 1 ? "" : "s")}.",
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Contains(" The contract has 1 problem.",
             Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    // A declaration that writes an alias of an ambiguous name beside a type argument it omits itself has two errors: the
-    // alias's, which the other declaration shares, and its own.
+    // A generic type the contract's project does not reference is one problem whatever its type arguments: one reference
+    // gives every use of it.
     [Fact]
-    public async Task A_type_argument_omitted_beside_an_alias_is_a_cause_of_its_own()
+    public async Task A_generic_type_whose_assembly_is_not_referenced_is_one_problem_for_all_its_type_arguments()
     {
-        var compilation = Compile(Head + "using V;\n[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper second); }",
-            Project("Values", "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\n" +
-                "namespace V { using It = Item; public sealed record Holder(System.Collections.Generic.Dictionary<It, OahuList<>> Items); public sealed record Keeper(It Data); }",
-                allowErrors: true));
+        var gone = Library("Gone", "public sealed record Missing<T>(T Value);");
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }",
+            Library("Values", "public sealed record Holder(Missing<int> Count, Missing<string> Name);", gone));
 
         Assert.Empty(Errors(compilation));
-        Assert.Equal(["OAHU045 first", "OAHU045 first"], await Diagnostics(compilation));
-        Assert.Contains(" The contract has 2 problems.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
+        Assert.Equal(["OAHU045 Value"], await Diagnostics(compilation));
+        Assert.Contains(" The contract has 1 problem.", Assert.Single(Generated.Run(compilation).Diagnostics).GetMessage(CultureInfo.InvariantCulture),
             StringComparison.Ordinal);
     }
 
-    // Two projects' names that are each ambiguous are two errors, though both are ambiguous between the same two types,
-    // of a library both reference, and Roslyn takes the same first candidate for both.
+    // Two projects that do not compile are two problems, one for each project, though their names are ambiguous between
+    // the same two types, of a library both reference, and Roslyn takes the same first candidate for both.
     [Fact]
     public async Task A_name_two_referenced_projects_find_ambiguous_is_OAHU045_for_each()
     {
@@ -1546,8 +1556,8 @@ public sealed class OneProblemPerCauseTests
     // A name a referenced project gives the wrong number of type arguments, or that is no type, is that project's error,
     // and no assembly the contract's project could reference holds a type for it.
     [Theory]
-    [InlineData("OahuList<int, string>", "AdamE.Oahu.OahuList<int, string>, which Values uses here, cannot be read: Values gives it a number of type arguments it does not take. Fix the errors of Values")]
-    [InlineData("System", "System, which Values uses here, cannot be read: what Values names there is not a type. Fix the errors of Values")]
+    [InlineData("OahuList<int, string>", "AdamE.Oahu.OahuList<int, string>, which Values uses here, is given a number of type arguments it does not take, so the type cannot be read, and Values does not compile.")]
+    [InlineData("System", "System, which Values uses here, is not a type, so the type cannot be read, and Values does not compile.")]
     public async Task A_name_a_referenced_project_cannot_use_as_a_type_is_its_error_to_fix(string written, string said)
     {
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }",
@@ -1556,7 +1566,7 @@ public sealed class OneProblemPerCauseTests
         var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
 
         Assert.Equal("OAHU045", diagnostic.Id);
-        Assert.Contains(said, message, StringComparison.Ordinal);
+        Assert.EndsWith(said + OwnErrors, message, StringComparison.Ordinal);
         Assert.DoesNotContain("Reference", message, StringComparison.Ordinal);
     }
 
