@@ -8,10 +8,10 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     private OahuExporter? _exporter;
     private TScreen? _handle;
     private Action<TScreen>? _closeScreen;
-    private Action? _releaseUnreturnedController;
+    private Action? _releasePresentation;
     private IDisposable? _owned;
     private bool _closeRequested;
-    private bool _containerRequested;
+    private bool _presentationRequested;
 
     internal OahuScreen(OahuLoop loop, OahuExporter exporter, TScreen handle, Action<TScreen> closeScreen, IDisposable? owned)
     {
@@ -55,30 +55,56 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         _loop.CheckExporterCall("A container must be created on its screen's UI thread.");
         ArgumentNullException.ThrowIfNull(createController);
         ArgumentNullException.ThrowIfNull(releaseUnreturnedController);
-        var handle = CheckContainerLifetime();
-        if (_containerRequested)
-            throw new InvalidOperationException("This screen already has a container or is creating one.");
+        return Present(createController, releaseUnreturnedController, releaseOnClose: false);
+    }
 
-        _containerRequested = true;
+    /// <summary>Registers the checked native screen on the UI thread and returns the native registry's ID.</summary>
+    /// <typeparam name="TId">The platform registry's non-null ID type.</typeparam>
+    /// <param name="register">Registers the handle and returns its ID. Roll back partial registration if this throws.</param>
+    /// <param name="unregister">Removes the returned ID on the UI thread before the native screen closes.</param>
+    /// <returns>The ID the app's native view hierarchy uses to find this screen.</returns>
+    /// <remarks>
+    /// Call once on an owned screen, as an alternative to creating a container. Keep the owner until unmount
+    /// and dispose it then. After registration returns a valid ID, teardown attempts removal once, even if close
+    /// or shutdown prevents handoff to the caller. A registration error requests close and reaches the caller.
+    /// Removal errors join the other teardown failures. Deferred close follows the rules of <see cref="Dispose"/>.
+    /// </remarks>
+    public TId RegisterMount<TId>(Func<TScreen, TId> register, Action<TId> unregister) where TId : notnull
+    {
+        _loop.CheckExporterCall("A mount must be registered on its screen's UI thread.");
+        ArgumentNullException.ThrowIfNull(register);
+        ArgumentNullException.ThrowIfNull(unregister);
+        return Present(register, unregister, releaseOnClose: true);
+    }
+
+    private TResult Present<TResult>(Func<TScreen, TResult> create, Action<TResult> release, bool releaseOnClose)
+        where TResult : notnull
+    {
+        var handle = CheckPresentationLifetime();
+        if (_presentationRequested)
+            throw new InvalidOperationException("Presentation has already started for this screen.");
+
+        _presentationRequested = true;
         try
         {
-            TController controller;
+            TResult result;
             var outermost = _loop.EnterNativeCall();
             try
             {
-                controller = createController(handle)
-                    ?? throw new InvalidOperationException("The platform returned a null container.");
-                _releaseUnreturnedController = () => releaseUnreturnedController(controller);
+                result = create(handle)
+                    ?? throw new InvalidOperationException("The platform returned a null presentation result.");
+                _releasePresentation = () => release(result);
             }
             finally
             {
                 _loop.ExitNativeCall(outermost);
             }
 
-            // Controller construction and the outermost delivery can both run host code.
-            CheckContainerLifetime();
-            _releaseUnreturnedController = null;
-            return controller;
+            // Both the adapter and the outermost delivery can request close.
+            CheckPresentationLifetime();
+            if (!releaseOnClose)
+                _releasePresentation = null;
+            return result;
         }
         catch
         {
@@ -87,11 +113,11 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         }
     }
 
-    private TScreen CheckContainerLifetime()
+    private TScreen CheckPresentationLifetime()
     {
         ObjectDisposedException.ThrowIf(_closeRequested || _handle is null, this);
         if (!_loop.TakesWork)
-            throw new InvalidOperationException("A container cannot be created after the screen's loop has ended.");
+            throw new InvalidOperationException("A screen cannot be presented after its loop has ended.");
         return _handle;
     }
 
@@ -137,12 +163,12 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         if (_handle is not { } handle)
             return;
 
-        var releaseController = _releaseUnreturnedController;
+        var releasePresentation = _releasePresentation;
         var closeScreen = _closeScreen!;
         var exporter = _exporter!;
         var owned = _owned;
         _handle = null;
-        _releaseUnreturnedController = null;
+        _releasePresentation = null;
         _closeScreen = null;
         _exporter = null;
         _owned = null;
@@ -160,7 +186,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         {
             try
             {
-                releaseController?.Invoke();
+                releasePresentation?.Invoke();
             }
             catch (Exception failure)
             {

@@ -597,6 +597,102 @@ public sealed class ScreenOwnershipTests
         Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_mount_and_a_container_cannot_claim_the_same_screen(bool mountFirst)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => log.Add("close"));
+        void CheckClaim()
+        {
+            Assert.Throws<InvalidOperationException>(() => screen.RegisterMount(_ => 0, _ => { }));
+            Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object(), _ => { }));
+        }
+
+        if (mountFirst)
+            Assert.Equal(71, screen.RegisterMount(_ => { CheckClaim(); return 71; }, id => log.Add($"remove {id}")));
+        else
+            screen.CreateContainer(_ => { CheckClaim(); return new object(); }, _ => log.Add("release"));
+        CheckClaim();
+        screen.Dispose();
+        screen.Dispose();
+
+        string[] expected = mountFirst ? ["remove 71", "close"] : ["close"];
+        Assert.Equal(expected, log);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Theory]
+    [InlineData("registered")]
+    [InlineData("close during registration")]
+    [InlineData("shutdown during registration")]
+    [InlineData("registration throws")]
+    [InlineData("null ID")]
+    public void Mount_cleanup_preserves_registration_errors_and_attempts_every_step_in_order(string scenario)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var registration = new FormatException();
+        var removal = new InvalidOperationException();
+        var native = new Exception();
+        var exporter = new Exporter { UnsubscribeAction = () => log.Add("unsubscribe") };
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ =>
+        {
+            log.Add("native");
+            throw native;
+        }, new Cleanup(() => log.Add("owned")));
+        exporter.Subscribe(0);
+
+        var error = Record.Exception(() =>
+        {
+            var id = screen.RegisterMount(_ =>
+            {
+                if (scenario == "registration throws") throw registration;
+                if (scenario == "null ID") return null!;
+                if (scenario == "close during registration") screen.Dispose();
+                if (scenario == "shutdown during registration") host.Loop.Dispose();
+                return "detail";
+            }, key =>
+            {
+                log.Add(key);
+                throw removal;
+            });
+            Assert.Equal("detail", id);
+        });
+
+        if (scenario == "close during registration")
+        {
+            Assert.IsType<ObjectDisposedException>(error);
+            Assert.Empty(log);
+            host.Dispatcher.RunPosted();
+        }
+        else if (scenario == "registration throws") Assert.Same(registration, error);
+        else if (scenario == "registered") Assert.Null(error);
+        else Assert.IsType<InvalidOperationException>(error);
+        screen.Dispose();
+        screen.Dispose();
+        bool receivedId = scenario is not ("registration throws" or "null ID");
+        string[] steps = receivedId ? ["detail", "native", "unsubscribe", "owned"] : ["native", "unsubscribe", "owned"];
+        Exception[] failures = receivedId ? [removal, native] : [native];
+        Assert.Equal(steps, log);
+        Assert.Equal(failures, Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures)).InnerExceptions);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_worker_cannot_register_a_mount()
+    {
+        using var host = new LoopHarness();
+        using var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
+        var registered = false;
+        var error = OtherThread.Catch(() => screen.RegisterMount(_ => registered = true, _ => { }));
+        Assert.False(registered);
+        Assert.IsType<OahuFaultException>(error);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+    }
+
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();
