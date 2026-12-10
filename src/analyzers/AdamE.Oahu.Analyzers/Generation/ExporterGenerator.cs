@@ -8,6 +8,7 @@ using System.Threading;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers.Generation;
 
@@ -96,45 +97,24 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         // A global alias already visible to this run cannot be an unseen alias, even if the editor later changes
         // a field to use it before running generators again. Alias names are identifiers, so spaces separate them.
         var globalAliases = context.SyntaxProvider.CreateSyntaxProvider(
-                static (node, _) => node is UsingDirectiveSyntax { GlobalKeyword.RawKind: not 0, Alias: not null },
-                static (syntax, _) => ((UsingDirectiveSyntax)syntax.Node).Alias!.Name.Identifier.ValueText)
+                static (node, _) => node is CompilationUnitSyntax { Usings.Count: > 0 },
+                static (syntax, _) => GlobalAliasesIn((CompilationUnitSyntax)syntax.Node).ToImmutableArray())
+            .SelectMany(static (names, _) => names)
             .Collect()
-            .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
+            .Select(static (names, _) => FormatAliases(names));
 
         // Text edits replace trees but usually preserve their paths. Keep the paths as a value so a change
         // to source text alone can reuse the fingerprints of the last input list.
         var inputPaths = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
-            .Select(static (pair, cancellation) =>
-            {
-                var paths = ImmutableArray.CreateBuilder<string>();
-                foreach (var tree in pair.Left.SyntaxTrees)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                        paths.Add(FieldCodecs.InputPath(pair.Left, tree));
-                }
-                return new EquatableArray<string>(paths.ToImmutable());
-            });
-        var inputFiles = inputPaths.Select(static (paths, cancellation) =>
-        {
-            var files = new SortedSet<string>(StringComparer.Ordinal);
-            foreach (var path in paths)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                files.Add(FieldCodecs.FileId(path));
-            }
-            return string.Join(" ", files);
-        }).WithTrackingName(InputFileHashesStep);
+            .Select(static (pair, cancellation) => InputPaths(pair.Left, pair.Right, cancellation));
+        var inputFiles = inputPaths.Select(static (paths, cancellation) => InputFiles(paths, cancellation))
+            .WithTrackingName(InputFileHashesStep);
 
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
             .Combine(globalAliases.Combine(inputFiles))
-            .Select(static (pair, _) => FieldCodecs.NeedsSignature(pair.Left) ? pair.Left with
-            {
-                GlobalAliases = FieldCodecs.HasFields(pair.Left) ? pair.Right.Left : "",
-                InputFiles = pair.Right.Right
-            } : pair.Left)
+            .Select(static (pair, _) => WithInputs(pair.Left, pair.Right.Left, pair.Right.Right))
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.
@@ -171,6 +151,39 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 output.ReportDiagnostic(error);
         });
     }
+
+    internal static EquatableArray<string> InputPaths(Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellation)
+    {
+        var paths = ImmutableArray.CreateBuilder<string>();
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                paths.Add(FieldCodecs.InputPath(compilation, tree));
+        }
+        return new EquatableArray<string>(paths.ToImmutable());
+    }
+
+    internal static string InputFiles(EquatableArray<string> paths, CancellationToken cancellation)
+    {
+        var files = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            files.Add(FieldCodecs.FileId(path));
+        }
+        return string.Join(" ", files);
+    }
+
+    internal static IEnumerable<string> GlobalAliasesIn(CompilationUnitSyntax root) =>
+        root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 && directive.Alias is not null)
+            .Select(directive => directive.Alias!.Name.Identifier.ValueText);
+
+    internal static string FormatAliases(IEnumerable<string> names) =>
+        string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
+
+    internal static ContractModel WithInputs(ContractModel model, string aliases, string inputs) =>
+        model with { GlobalAliases = FieldCodecs.HasFields(model) ? aliases : "", InputFiles = inputs };
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
     // only their text goes on. A failure in the reading is that contract's error, and the others are read.

@@ -20,6 +20,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     private readonly Dictionary<(string Aliases, string Inputs), (Compilation Compilation, string Aliases, ContractValues? Values)> _withoutAliases = [];
     private readonly Dictionary<string, (Compilation Compilation, ContractValues? Values)> _generatorInputs = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<string, (string Aliases, string Files)> _inputMetadata = new(StringComparer.Ordinal);
+
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
     internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
@@ -32,9 +34,6 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
 
     internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
-
-    internal static bool NeedsSignature(ContractModel model) =>
-        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken);
 
     internal static string Recorded(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
@@ -283,6 +282,28 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             _withoutAliases.Add(key, comparison);
         }
         return comparison;
+    }
+
+    // An edit can preserve the wire signature but change the generated C# (for instance by adding a
+    // screen token). Compare the exporter that today's inputs would produce before reporting a mismatch.
+    internal bool WouldGenerateSameExporter(INamedTypeSymbol contract, INamedTypeSymbol exporter, string signature, string inputs, CancellationToken cancellationToken)
+    {
+        var (previous, values) = GeneratorInputs(inputs);
+        if (values is null || exporter.DeclaringSyntaxReferences.FirstOrDefault()?.SyntaxTree is not { } tree ||
+            previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+            ContractModelBuilder.Build(inputContract, values, cancellationToken).Model is not { } model || model.Signature != signature)
+            return false;
+
+        if (!_inputMetadata.TryGetValue(inputs, out var metadata))
+        {
+            var aliases = ExporterGenerator.FormatAliases(previous.SyntaxTrees.SelectMany(input =>
+                ExporterGenerator.GlobalAliasesIn(input.GetCompilationUnitRoot(cancellationToken))));
+            var paths = ExporterGenerator.InputPaths(previous, options, cancellationToken);
+            metadata = (aliases, ExporterGenerator.InputFiles(paths, cancellationToken));
+            _inputMetadata.Add(inputs, metadata);
+        }
+        var expected = ExporterEmitter.Emit(ExporterGenerator.WithInputs(model, metadata.Aliases, metadata.Files));
+        return expected == tree.GetText(cancellationToken).ToString();
     }
 
     private (Compilation Compilation, ContractValues? Values) GeneratorInputs(string inputs)

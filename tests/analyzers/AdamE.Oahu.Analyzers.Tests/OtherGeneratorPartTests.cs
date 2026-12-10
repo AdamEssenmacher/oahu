@@ -803,6 +803,111 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_generated_base_can_turn_a_screen_token_into_a_wire_parameter()
+    {
+        const string source = """
+            using AdamE.Oahu;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace App;
+            public partial class Outer { [OahuContract] public interface IScreen { Task Apply(CancellationToken item); } }
+            public class Parent { public sealed record CancellationToken(int X); }
+            public static class Extensions
+            {
+                public static Task Apply(this Outer.IScreen screen, System.Threading.CancellationToken item) => Task.CompletedTask;
+            }
+            """;
+        var seen = await Run([source], new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(seen.Compiler);
+        Assert.Empty(seen.Generator);
+        Assert.Empty(seen.Analyzer);
+        Assert.Contains("Codec.ReadCancellationToken", seen.Exporter, StringComparison.Ordinal);
+        var run = await Run([source], new Writes(OuterBase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("CallTask(argument, _viewModel.Apply)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("Codec.ReadCancellationToken", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("member 0 method Apply()", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains("member 0 method Apply(item: CancellationToken)", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_generated_base_can_remove_the_last_named_type_from_the_contract()
+    {
+        const string source = """
+            using AdamE.Oahu;
+            using System;
+            namespace App;
+            public class Group { public sealed record TimeSpan(int X); }
+            public partial class Outer { public class Middle : Group { } }
+            public class Parent { public class Group { } }
+            public class Leaf : Outer.Middle { [OahuContract] public interface IScreen { void Apply(TimeSpan item); } }
+            public static class Extensions
+            {
+                public static void Apply(this Leaf.IScreen screen, Group.TimeSpan item) => screen.Apply(System.TimeSpan.FromSeconds(item.X));
+            }
+            """;
+        var seen = await Run([source], new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(seen.Compiler);
+        Assert.Empty(seen.Generator);
+        Assert.Empty(seen.Analyzer);
+        Assert.Contains("ReadDuration()", seen.Exporter, StringComparison.Ordinal);
+        var run = await Run([source], new Writes(OuterBase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("Codec.ReadTimeSpan", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadDuration()", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_base_and_alias_can_independently_supply_the_same_rebound_field_type(bool markInputs)
+    {
+        const string source = """
+            using Fallback;
+            namespace Fallback { public sealed record Detail(int X); }
+            namespace App
+            {
+                public partial class Outer { public sealed record Shape(Detail Item); }
+                public class Parent
+                {
+                    public sealed record Detail(int X, int Y)
+                    {
+                        public static implicit operator Fallback.Detail(Detail value) => new(value.X);
+                    }
+                }
+            }
+            """;
+        const string addition = "global using Detail = App.Parent.Detail; namespace App; public partial class Outer : Parent { }";
+        var sources = new[] { Contract("IOahuState<Outer.Shape> Value { get; }"), source };
+        var seen = await Run(sources, markInputs, new Writes(addition, Output.Initialization));
+        Assert.Empty(seen.Compiler);
+        Assert.Empty(seen.Generator);
+        Assert.Empty(seen.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", seen.Exporter, StringComparison.Ordinal);
+        var run = await Run(sources, markInputs, new Writes(addition));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("type Detail = record {X: int}", message, StringComparison.Ordinal);
+        Assert.Contains("type Detail = record {X: int, Y: int}", message, StringComparison.Ordinal);
+        if (!markInputs)
+            Assert.Equal(Location.None, error.Location);
+        else
+            Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
     private const string InheritedDetail = """
         namespace App;
         public sealed record Detail(int X);
@@ -2624,6 +2729,20 @@ public sealed class OtherGeneratorPartTests
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+        var diagnostics = await Analyze(output, marked, includeSuppressed: true);
+        // Across fresh generator runs, a valid contract must agree with its exporter or have OAHU047.
+        // Include suppressed diagnostics here so each fixture can still check the user's effective result.
+        if (!diagnostics.Any(diagnostic => diagnostic.Id == ContractRules.UnseenParts) && ContractValues.Create(output) is { } values)
+        {
+            var token = TestContext.Current.CancellationToken;
+            foreach (var contract in values.Contracts(token))
+            {
+                if (ContractModelBuilder.Build(contract, values, token).Model is { } model &&
+                    contract.ContainingNamespace.GetTypeMembers(ExporterEmitter.ClassName(model)).FirstOrDefault(type =>
+                        type.DeclaringSyntaxReferences.Any(part => files.Contains(part.SyntaxTree))) is { } generated)
+                    Assert.Equal(model.Signature, FieldCodecs.Recorded(generated, FieldCodecs.Signature));
+            }
+        }
         return new Ran(
             output,
             compilation.SyntaxTrees,
@@ -2632,7 +2751,7 @@ public sealed class OtherGeneratorPartTests
             [.. generator.Select(diagnostic => diagnostic.Id)],
             [.. generator.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))],
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id)],
-            await Analyze(output, marked));
+            [.. diagnostics.Where(diagnostic => !diagnostic.IsSuppressed)]);
     }
 
     // A referenced project of these sources under the alias Lib, as a project or as its assembly.
@@ -2649,10 +2768,11 @@ public sealed class OtherGeneratorPartTests
 
     private static async Task<IReadOnlyList<Diagnostic>> Analyze(
         Compilation compilation, IEnumerable<SyntaxTree>? projectSources = null, SyntaxTree? document = null,
-        IEnumerable<SyntaxTree>? notProjectSources = null)
+        IEnumerable<SyntaxTree>? notProjectSources = null, bool includeSuppressed = false)
     {
         var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources ?? compilation.SyntaxTrees, notProjectSources ?? []));
-        var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()], options);
+        var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
+            options, onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: includeSuppressed));
         return document is null
             ? await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)
             : await analyzed.GetAnalyzerSemanticDiagnosticsAsync(analyzed.Compilation.GetSemanticModel(document), null, TestContext.Current.CancellationToken);

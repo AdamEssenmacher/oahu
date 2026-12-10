@@ -348,9 +348,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
-        if (model.Types.IsEmpty)
-            yield break;
-
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&
@@ -358,11 +355,44 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        FieldCodecs.FieldChange[] fieldErrors = [];
-        if (exporter.GetMembers(FieldCodecs.Signature).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string signature &&
-            signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
+        var signature = FieldCodecs.Recorded(exporter, FieldCodecs.Signature);
+        var built = model.Signature;
+        var inputs = FieldCodecs.Recorded(exporter, FieldCodecs.InputFiles);
+        var explained = false;
+        foreach (var problem in ExplainUnseenParts(contract, exporter, model, types, values, fieldCodecs,
+            signature != built && signature.Length > 0 ? ContractSignature.Parse(signature).Model : null, inputs, cancellationToken))
         {
-            var inputs = FieldCodecs.Recorded(exporter, FieldCodecs.InputFiles);
+            explained = true;
+            yield return problem;
+        }
+
+        // If today's generator inputs still produce this exporter, regenerating cannot clear the mismatch.
+        // Report the wire difference even when no individual declaration explains how it arose.
+        if (!explained && signature.Length > 0 && signature != built &&
+            fieldCodecs.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken))
+        {
+            var generatedLines = signature.Split('\n');
+            var builtLines = built.Split('\n');
+            var line = 0;
+            while (line < generatedLines.Length && line < builtLines.Length && generatedLines[line] == builtLines[line])
+                line++;
+            var was = line < generatedLines.Length ? generatedLines[line] : "(end of contract)";
+            var now = line < builtLines.Length ? builtLines[line] : "(end of contract)";
+            yield return new ModelProblem(ContractRules.UnseenParts, contract,
+                $"The exporter of {model.NativeName} and the built contract have different wire signatures. " +
+                $"Their first difference is '{was}' in the exporter and '{now}' in the built contract. " +
+                "Regenerate after a source edit. If another generator changes the contract, move its declaration to project source or post-initialization output.",
+                [contract]);
+        }
+    }
+
+    private static IEnumerable<ModelProblem> ExplainUnseenParts(INamedTypeSymbol contract, INamedTypeSymbol exporter,
+        ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        FieldCodecs fieldCodecs, ContractModel? original, string inputs, CancellationToken cancellationToken)
+    {
+        FieldCodecs.FieldChange[] fieldErrors = [];
+        if (original is not null)
+        {
             if (FieldCodecs.HasFields(original) || !exporter.GetMembers(ExporterEmitter.ClassesWithoutBase).IsEmpty)
             {
                 fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
