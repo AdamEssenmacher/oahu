@@ -61,6 +61,19 @@ jobs:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
 
+      - name: Test core edits with production defaults
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        env:
+          OAHU_TEST_PRODUCTION_DEFAULTS: '1'
+        run: |
+          tests=tests/core/AdamE.Oahu.Tests/bin/Release/net11.0
+          defaults="$RUNNER_TEMP/oahu-default-edits"
+          config=AdamE.Oahu.Tests.runtimeconfig.json
+          cp -R "$tests" "$defaults"
+          jq -e '.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"] == true' "$tests/$config"
+          jq 'del(.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"])' "$tests/$config" > "$defaults/$config"
+          dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-trait EditSettlement=BothModes
+
       # The runtime compiles a method a second time once it has run often, and a test can depend on which of the two
       # is running: on the size of a frame, or on a method that the second one compiles into its caller. With tiered
       # compilation off every method is compiled that second way from its first call. It runs whenever the build it
