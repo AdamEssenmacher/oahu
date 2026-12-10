@@ -719,6 +719,22 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("CS7036", run.Compiler);
     }
 
+    // A record struct has a parameterless constructor, so an exporter that reads one without the field the generator did
+    // not see compiles, and reads the value without it: OAHU047 is what reports it.
+    [Fact]
+    public async Task An_exporter_that_reads_a_record_struct_with_a_field_it_did_not_see_compiles_without_it()
+    {
+        var run = await Run(
+            [Contract("void Apply(Shape value);"), "namespace App;\npublic readonly partial record struct Shape;"],
+            new Writes("namespace App;\npublic readonly partial record struct Shape(int Count);"));
+
+        Assert.Equal([ContractRules.UnseenParts], run.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("new global::App.Shape();", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("Count", run.Exporter, StringComparison.Ordinal);
+    }
+
     // A keyed list takes only rows: a record that is a row only through a part of an interface another generator writes
     // is no row to Oahu's generator, which refuses the list and writes no exporter. The analyzer sees the row.
     [Fact]
