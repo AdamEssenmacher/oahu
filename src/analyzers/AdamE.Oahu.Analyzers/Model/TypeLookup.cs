@@ -25,12 +25,42 @@ internal sealed class TypeLookup(Compilation compilation, CancellationToken canc
         return model;
     }
 
-    internal TypeSyntax? AliasTarget(SimpleNameSyntax name, SemanticModel model) =>
-        model.GetAliasInfo(name, cancellationToken)?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
-            is UsingDirectiveSyntax directive ? directive.NamespaceOrType : null;
+    // A static import brings in nested types declared directly by its target. A written qualifier
+    // or a member found in an enclosing type takes precedence over that import.
+    internal TypeSyntax? UsingTarget(SimpleNameSyntax name, SemanticModel model, INamedTypeSymbol? enclosing)
+    {
+        if (model.GetAliasInfo(name, cancellationToken)?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken)
+            is UsingDirectiveSyntax alias)
+            return alias.NamespaceOrType;
+
+        if (name.Parent is AliasQualifiedNameSyntax || name.Parent is QualifiedNameSyntax path && path.Right == name ||
+            model.GetSymbolInfo(name, cancellationToken).Symbol is not INamedTypeSymbol { ContainingType: { } owner })
+            return null;
+
+        for (var scope = enclosing; scope is not null; scope = scope.ContainingType)
+        {
+            for (var type = scope; type is not null; type = type.BaseType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(type, owner))
+                    return null;
+            }
+        }
+
+        foreach (var scope in model.GetImportScopes(name.SpanStart, cancellationToken))
+        {
+            foreach (var import in scope.Imports)
+            {
+                if (SymbolEqualityComparer.Default.Equals(import.NamespaceOrType, owner) &&
+                    import.DeclaringSyntaxReference?.GetSyntax(cancellationToken) is UsingDirectiveSyntax directive)
+                    return directive.NamespaceOrType;
+            }
+        }
+
+        return null;
+    }
 
     // Include names inside a list or nullable field, including when an alias stands for the whole field type.
-    internal IEnumerable<(SimpleNameSyntax Name, SemanticModel Model)> Names(TypeSyntax type)
+    internal IEnumerable<(SimpleNameSyntax Name, SemanticModel Model)> Names(TypeSyntax type, INamedTypeSymbol? enclosing)
     {
         var pending = new Stack<TypeSyntax>();
         var seen = new HashSet<TypeSyntax>();
@@ -44,7 +74,7 @@ internal sealed class TypeLookup(Compilation compilation, CancellationToken canc
             foreach (var name in next.DescendantNodesAndSelf().OfType<SimpleNameSyntax>())
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (AliasTarget(name, model) is { } target)
+                if (UsingTarget(name, model, next == type ? enclosing : null) is { } target)
                     pending.Push(target);
                 yield return (name, model);
             }

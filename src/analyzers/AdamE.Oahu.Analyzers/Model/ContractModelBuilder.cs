@@ -306,7 +306,7 @@ internal sealed partial class ContractModelBuilder
                 {
                     if (part.GetSyntax(_cancellationToken) is TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
                     {
-                        foreach (var qualifier in Qualifiers(bases[0].Type))
+                        foreach (var qualifier in Qualifiers(bases[0].Type, type.ContainingType))
                             scopes.Push(qualifier);
                     }
                 }
@@ -320,9 +320,9 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A qualified name can inherit a member through a class outside the field's enclosing types.
-    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type)
+    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type, INamedTypeSymbol? enclosing)
     {
-        foreach (var (name, model) in _lookup.Names(type))
+        foreach (var (name, model) in _lookup.Names(type, enclosing))
         {
             if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name &&
                 model.GetSymbolInfo(qualified.Left, _cancellationToken).Symbol is INamedTypeSymbol scope)
@@ -796,7 +796,7 @@ internal sealed partial class ContractModelBuilder
     {
         if (type.ContainingType is not null && where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
             parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
-            _qualifiedScopes.UnionWith(Qualifiers(field));
+            _qualifiedScopes.UnionWith(Qualifiers(field, parameter.ContainingType));
 
         if (_types.ContainsKey(type))
             return type.Name;

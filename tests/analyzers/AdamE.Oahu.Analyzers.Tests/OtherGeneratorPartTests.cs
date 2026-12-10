@@ -489,28 +489,84 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(visible.Analyzer);
     }
 
-    [Fact]
-    public async Task A_handwritten_base_list_can_use_an_alias_whose_target_inherits_a_different_type()
-    {
-        const string source = """
-            namespace App;
-            public class Group { public class Box { public sealed record Detail(int X); } }
-            public partial class Outer { public class Middle : Group { } }
-            public class Leaf : SelectedBox { public sealed record Shape(Detail Item); }
-            public class Parent
+    private const string InheritedBox = """
+        namespace App;
+        public class Group { public class Box { public sealed record Detail(int X); } }
+        public partial class Outer { public class Middle : Group { } }
+        public class Parent
+        {
+            public class Group
             {
-                public class Group
+                public class Box
                 {
-                    public class Box
+                    public sealed record Detail(int X, int Y)
                     {
-                        public sealed record Detail(int X, int Y)
-                        {
-                            public static implicit operator global::App.Group.Box.Detail(Detail d) => new(d.X);
-                        }
+                        public static implicit operator global::App.Group.Box.Detail(Detail d) => new(d.X);
                     }
                 }
             }
+        }
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_static_import_can_supply_a_field_type_through_a_generated_base(bool globalImport)
+    {
+        const string import = "using static App.Outer.Middle.Box;";
+        const string shape = "namespace App; public sealed record Shape(Detail Item);";
+        string[] sources = globalImport ? [Contract(), InheritedBox, "global " + import, shape]
+            : [Contract(), InheritedBox, import + "\n" + shape];
+
+        var ordinary = await Run(sources, new Writes(OuterBase));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(ordinary.Output.GetTypeByMetadataName("App.Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Group.Box.Detail", item.Type.ToDisplayString());
+        Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var visible = await Run(sources, new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_edit_that_uses_an_inherited_name_does_not_blame_a_shadowed_static_import()
+    {
+        const string before = """
+            using static App.Outer.Middle.Box;
+            namespace App;
+            public class Holder : Parent.Group.Box { public sealed record Shape(global::App.Group.Box.Detail Item); }
             """;
+        const string contract = "IOahuState<Holder.Shape> Value { get; } IOahuState<Outer.Marker> Marker { get; }";
+        var run = await Run([Contract(contract), InheritedBox + "\npublic partial class Outer { public sealed record Marker; }", before],
+            new Writes(OuterBase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+
+        // Outer was recorded through Marker. The edit changes the field to the same type the import
+        // would supply, but Holder already inherits Detail from the base written in project source.
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source2.cs");
+        var edited = CSharpSyntaxTree.ParseText(before.Replace("global::App.Group.Box.Detail Item", "Detail Item", StringComparison.Ordinal),
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        var output = run.Output.ReplaceSyntaxTree(source, edited);
+        var item = Assert.IsAssignableFrom<IPropertySymbol>(Assert.Single(output.GetTypeByMetadataName("App.Holder+Shape")!.GetMembers("Item")));
+        Assert.Equal("App.Parent.Group.Box.Detail", item.Type.ToDisplayString());
+        Assert.Empty(await Analyze(output, run.ProjectSources));
+    }
+
+    [Fact]
+    public async Task A_handwritten_base_list_can_use_an_alias_whose_target_inherits_a_different_type()
+    {
+        const string source = InheritedBox + "\npublic class Leaf : SelectedBox { public sealed record Shape(Detail Item); }";
         var run = await Run([Contract("IOahuState<Leaf.Shape> Value { get; }"), source, "global using SelectedBox = App.Outer.Middle.Box;"],
             new Writes(OuterBase));
 

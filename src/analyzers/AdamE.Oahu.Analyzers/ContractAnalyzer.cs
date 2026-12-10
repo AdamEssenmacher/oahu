@@ -484,7 +484,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var pending = new Queue<INamedTypeSymbol>();
         var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var lookup = new TypeLookup(compilation, cancellationToken);
-        foreach (var (name, semantic) in lookup.Names(fieldType))
+        foreach (var (name, semantic) in lookup.Names(fieldType, use.DirectUse.ContainingType))
         {
             if (name.Identifier.ValueText != use.Type.Name ||
                 !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
@@ -524,12 +524,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         return null;
 
         // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
-        // Walk the written name back to its root, continuing at the target of a using alias.
+        // Walk the written name back to its root, continuing at the using directive that supplied it.
         void TraceName(SimpleNameSyntax? component, INamedTypeSymbol? enclosing, SemanticModel model)
         {
             while (component is not null && component.Parent is not AliasQualifiedNameSyntax)
             {
-                if (lookup.AliasTarget(component, model) is { } target)
+                if (lookup.UsingTarget(component, model, enclosing) is { } target)
                 {
                     component = Rightmost(target);
                     model = lookup.Model(target.SyntaxTree);
