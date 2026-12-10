@@ -155,9 +155,11 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 SameBinding(previousType, currentType) || Difference(old, before, now, built, cancellationToken) is not { } difference)
                 return null;
 
-            // Apply current editor edits on both sides so a previously generated signature alone cannot cause an error.
-            var unaliased = ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken)
-                ?? CodecInGeneratorInputs(current);
+            // Use current edits to the generator's inputs. Removing only the alias can leave an ordinary
+            // generated part on the original record, giving it the same fields or row identity as the new one.
+            // A declaration unavailable in those inputs can still be compared with just the alias removed.
+            var unaliased = CodecInGeneratorInputs(current)
+                ?? ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken);
             if (unaliased is null || (unaliased.Value.Type is null) != (old is null) ||
                 Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
                 return null;

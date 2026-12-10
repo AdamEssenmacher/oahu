@@ -369,6 +369,44 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Theory]
+    [InlineData("", "(int X)", "(int X = 0)", "record {}", "record {X: int}")]
+    [InlineData("(string Key)", "(string Key) : IOahuKeyed", " : IOahuKeyed", "record {Key: string}", "keyed record {Key: string}")]
+    public async Task A_generated_part_of_the_original_record_cannot_hide_an_aliased_parameter_codec(
+        string oldDeclaration, string newDeclaration, string generatedPart, string oldDefinition, string newDefinition)
+    {
+        var contract = "using Old; " + Contract("void Apply(Detail item);");
+        var source = $$"""
+            using AdamE.Oahu;
+            namespace Old { public sealed partial record Detail{{oldDeclaration}}; }
+            namespace New { public sealed record Detail{{newDeclaration}}; }
+            namespace App { public static class Extensions { public static void Apply(this IScreen screen, Old.Detail item) { } } }
+            """;
+        var generated = $$"""
+            global using Detail = New.Detail;
+            using AdamE.Oahu;
+            namespace Old { public sealed partial record Detail{{generatedPart}}; }
+            """;
+
+        var late = await Run([contract, source], new Writes(generated));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.NotNull(Dispatch(late.Output).ReducedFrom);
+        Assert.Contains($"type Detail = {oldDefinition}", late.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains($"type Detail = {oldDefinition} for App.IScreen.Apply parameter item, but the built contract uses type Detail = {newDefinition}",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var visible = await Run([contract, source, generated]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+        Assert.Contains($"type Detail = {newDefinition}", visible.Exporter, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_generated_nested_type_is_reported_once_per_rebound_use_with_or_without_an_alias()
     {
