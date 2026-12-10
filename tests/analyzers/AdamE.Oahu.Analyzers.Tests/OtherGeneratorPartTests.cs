@@ -374,6 +374,65 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Theory]
+    [InlineData(Output.Ordinary, false)]
+    [InlineData(Output.Ordinary, true)]
+    [InlineData(Output.Initialization, false)]
+    public async Task A_generated_base_can_rebind_the_qualifier_of_a_field_type(Output output, bool throughAncestor)
+    {
+        var source = """
+            namespace App;
+            public class Group { public sealed record Detail(int X); }
+            public partial class Outer { public sealed record Shape(Group.Detail Item); }
+            public class Parent
+            {
+                public class Group
+                {
+                    public sealed record Detail(int X, int Y)
+                    {
+                        public static implicit operator global::App.Group.Detail(Detail d) => new(d.X);
+                    }
+                }
+            }
+            """;
+        var derived = throughAncestor ? "Middle" : "Outer";
+        if (throughAncestor)
+            source += "\npublic partial class Middle { } public partial class Outer : Middle { }";
+        var generated = $"namespace App; public partial class {derived} : Parent {{ }}";
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), source], new Writes(generated, output));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        if (output == Output.Ordinary)
+        {
+            Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            var message = error.GetMessage(CultureInfo.InvariantCulture);
+            Assert.Contains("App.Parent.Group.Detail", message, StringComparison.Ordinal);
+            Assert.Contains($"{derived} : Parent", message, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+        }
+    }
+
+    [Fact]
+    public async Task Editing_a_field_does_not_blame_a_base_already_visible_in_post_initialization()
+    {
+        var before = InheritedDetail.Replace("Shape(Detail Item)", "Shape(global::App.Detail Item)", StringComparison.Ordinal);
+        var run = await Run([Contract("IOahuState<Outer.Shape> Value { get; }"), before], new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText(InheritedDetail, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
     [Fact]
     public async Task A_base_class_added_in_project_source_before_generators_run_again_is_not_reported()
     {

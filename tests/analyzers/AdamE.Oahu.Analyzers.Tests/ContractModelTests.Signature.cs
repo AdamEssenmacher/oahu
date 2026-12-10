@@ -87,7 +87,12 @@ public sealed partial class ContractModelTests
 
         // Base is source alone, so none of its types is of an assembly referenced by an alias: the model is given one,
         // as such a reference gives it.
-        model = model with { ExternAliases = ImmutableArray.Create("Models"), ReferencedTypes = ImmutableArray.Create(model.Types[0].Name) };
+        model = model with
+        {
+            ExternAliases = ImmutableArray.Create("Models"),
+            ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
+            ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
+        };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
         Assert.All(MarkedFacts(), fact => Assert.NotEqual(model, Rewrite(model, fact, Emptied)));

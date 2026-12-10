@@ -19,6 +19,9 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
     internal const string ReferencedTypes = "OahuReferencedTypes";
 
+    /// <summary>The exporter constant listing partial classes that could acquire a base after generation.</summary>
+    internal const string ClassesWithoutBase = "OahuClassesWithoutBase";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -81,6 +84,12 @@ internal static class ExporterEmitter
         if (!model.ReferencedTypes.IsEmpty)
         {
             code.Line($"private const string {ReferencedTypes} = \"{string.Join(",", model.ReferencedTypes)}\";");
+            code.Line();
+        }
+
+        if (!model.ClassesWithoutBase.IsEmpty)
+        {
+            code.Line($"private const string {ClassesWithoutBase} = \"{string.Join(",", model.ClassesWithoutBase)}\";");
             code.Line();
         }
 

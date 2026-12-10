@@ -271,7 +271,30 @@ internal sealed partial class ContractModelBuilder
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
+            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes, ClassesWithoutBase());
+    }
+
+    // A base added to a partial class can change the lookup of a name inside a record or its containing types.
+    // Record where a base chain could grow, including a partial ancestor reached through a source-declared base.
+    private ImmutableArray<string> ClassesWithoutBase()
+    {
+        var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var names = new List<string>();
+        foreach (var used in _order.Append(_contract))
+        {
+            for (var scope = used.ContainingType; scope is not null; scope = scope.ContainingType)
+            {
+                for (var type = scope.OriginalDefinition; type is not null && _values.Declares(type) && visited.Add(type);
+                    type = type.BaseType?.OriginalDefinition)
+                {
+                    if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
+                        IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
+                        names.Add(ExporterGenerator.MetadataName(type));
+                }
+            }
+        }
+
+        return [.. names.OrderBy(name => name, StringComparer.Ordinal)];
     }
 
     private void CheckInterface(INamedTypeSymbol contract)

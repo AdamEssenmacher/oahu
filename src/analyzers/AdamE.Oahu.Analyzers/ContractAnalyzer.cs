@@ -415,9 +415,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
-        var referenced = exporter.GetMembers(ExporterEmitter.ReferencedTypes).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
-            ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal)
-            : [];
+        var referenced = NamesIn(ExporterEmitter.ReferencedTypes);
+        var classesWithoutBase = NamesIn(ExporterEmitter.ClassesWithoutBase);
         bool? differentContract = null;
         foreach (var use in types)
         {
@@ -438,7 +437,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (!differentContract.Value)
                 yield break;
 
-            var inherited = GeneratedBase(use, compilation, options, cancellationToken);
+            var inherited = GeneratedBase(use, classesWithoutBase, compilation, options, cancellationToken);
             // A Compile item was an input even when marked false for diagnostic placement. An editor can
             // analyze a new project declaration with an old exporter before the generators run again.
             if (inherited is null && (!inProject ||
@@ -459,6 +458,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 $"Declare {declaration} in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [use.Use]);
         }
+
+        HashSet<string> NamesIn(string constant) =>
+            exporter.GetMembers(constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
+                ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal) : [];
     }
 
     // Follow lookup at the field itself: an unqualified name can be inherited by an enclosing type,
@@ -466,10 +469,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Only reached after a codec and hash mismatch. The field and the base lists may be in different
     // syntax trees, and a symbol action has no semantic model for either declaration.
 #pragma warning disable RS1030
-    private static INamedTypeSymbol? GeneratedBase(ContractModelBuilder.TypeUse use, Compilation compilation,
+    private static INamedTypeSymbol? GeneratedBase(ContractModelBuilder.TypeUse use, HashSet<string> classesWithoutBase, Compilation compilation,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        if (use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference ||
+        if (classesWithoutBase.Count == 0 || use.DirectUse.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference ||
             !compilation.ContainsSyntaxTree(reference.SyntaxTree) ||
             reference.GetSyntax(cancellationToken) is not ParameterSyntax { Type: { } fieldType })
             return null;
@@ -477,37 +480,52 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
         foreach (var name in fieldType.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
         {
-            if (name.Identifier.ValueText != use.Type.Name || semantic.GetAliasInfo(name, cancellationToken) is not null ||
+            if (name.Identifier.ValueText != use.Type.Name ||
                 !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
                 continue;
 
-            if (name.Parent is AliasQualifiedNameSyntax)
-                continue;
+            // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
+            // Walk the written name back to its root. An alias supplies its target independently of this lookup.
+            SimpleNameSyntax? component = name;
+            while (component is not null && component.Parent is not AliasQualifiedNameSyntax &&
+                semantic.GetAliasInfo(component, cancellationToken) is null)
+            {
+                var qualifier = component.Parent is QualifiedNameSyntax qualified && qualified.Right == component ? qualified.Left : null;
+                if (semantic.GetSymbolInfo(component, cancellationToken).Symbol is INamedTypeSymbol { ContainingType: { } owner } &&
+                    InheritedBase(owner, qualifier) is { } inherited)
+                    return inherited;
 
-            var qualifier = name.Parent is QualifiedNameSyntax qualified && qualified.Right == name ? qualified.Left : null;
+                component = qualifier is QualifiedNameSyntax path ? path.Right : qualifier as SimpleNameSyntax;
+            }
+        }
+
+        return null;
+
+        INamedTypeSymbol? InheritedBase(INamedTypeSymbol owner, NameSyntax? qualifier)
+        {
             var scope = qualifier is null ? use.DirectUse.ContainingType :
                 semantic.GetSymbolInfo(qualifier, cancellationToken).Symbol as INamedTypeSymbol;
-
             for (; scope is not null; scope = qualifier is null ? scope.ContainingType : null)
             {
                 INamedTypeSymbol? generated = null;
                 for (var type = scope; type is not null; type = type.BaseType)
                 {
-                    if (SymbolEqualityComparer.Default.Equals(type, use.Type.ContainingType))
+                    if (SymbolEqualityComparer.Default.Equals(type, owner))
                         return generated;
 
                     if (generated is null && HasGeneratedBase(type))
                         generated = type;
                 }
             }
-        }
 
-        return null;
+            return null;
+        }
 
         bool HasGeneratedBase(INamedTypeSymbol type)
         {
             if (type.BaseType is not { SpecialType: not SpecialType.System_Object } ||
-                !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly))
+                !SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, compilation.Assembly) ||
+                !classesWithoutBase.Contains(ExporterGenerator.MetadataName(type)))
                 return false;
 
             var found = false;

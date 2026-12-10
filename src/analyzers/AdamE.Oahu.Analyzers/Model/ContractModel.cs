@@ -30,6 +30,7 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
 /// <param name="ReferencedTypes">The names of the records, unions and enums read from a referenced assembly.</param>
+/// <param name="ClassesWithoutBase">Partial classes in the contract's type lookup scopes that derived directly from object when read.</param>
 internal sealed record ContractModel(
     string NativeName,
     EquatableArray<StreamModel> Streams,
@@ -39,7 +40,8 @@ internal sealed record ContractModel(
     [property: CSharpOnly] string Namespace,
     [property: CSharpOnly] bool IsPublic,
     [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
-    [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default)
+    [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default,
+    [property: CSharpOnly] EquatableArray<string> ClassesWithoutBase = default)
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);
