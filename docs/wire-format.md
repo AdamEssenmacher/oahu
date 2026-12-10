@@ -460,6 +460,8 @@ A union value and the case it holds are one level, not two. In a contract a unio
 
 The largest nesting depth is 64. A value at depth 65 is not valid in the format. A writer refuses to write it, and a reader rejects it as malformed. Every implementation accepts depth 64 and rejects depth 65.
 
+A recursive Kotlin codec can use a `DeepRecursiveFunction` and read child values with `callRecursive` inside the reader’s list, nullable, batch and record callbacks. Kotlin then keeps pending reads on the heap and finishes decoding on the thread that owns the message buffer.
+
 For these types, in the notation of [Records](#records) and [Unions](#unions):
 
 ```text

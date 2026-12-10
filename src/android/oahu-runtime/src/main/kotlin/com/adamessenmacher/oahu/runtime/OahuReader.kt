@@ -130,7 +130,9 @@ internal class OahuReader(message: ByteBuffer) {
         return value
     }
 
-    fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
+    // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
+    // while a field, item or row is being read. All reads still finish on the calling thread.
+    inline fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
         if (readFlag("presence-invalid", "presence-invalid")) read(this) else null
 
     private fun readSequenceCount(batch: Boolean): Int {
@@ -147,19 +149,19 @@ internal class OahuReader(message: ByteBuffer) {
         throw OahuFormatException(reason, start)
     }
 
-    private fun <T> readItem(read: (OahuReader) -> T): T {
+    private inline fun <T> readItem(read: (OahuReader) -> T): T {
         val before = remaining
         val item = read(this)
         check(remaining < before) { "A list item must consume at least one byte." }
         return item
     }
 
-    fun <T> readList(read: (OahuReader) -> T): List<T> {
+    inline fun <T> readList(read: (OahuReader) -> T): List<T> {
         val count = readSequenceCount(batch = false)
         return buildList(count) { repeat(count) { add(readItem(read)) } }
     }
 
-    fun <T : Any> readBatch(readRow: (OahuReader) -> T): List<ListOp<T>> {
+    inline fun <T : Any> readBatch(readRow: (OahuReader) -> T): List<ListOp<T>> {
         val count = readSequenceCount(batch = true)
         return buildList(count) {
             repeat(count) {
@@ -176,7 +178,7 @@ internal class OahuReader(message: ByteBuffer) {
     }
 
     /** One level for each record or union, including a record with no fields. */
-    fun <T> nested(read: () -> T): T {
+    inline fun <T> nested(read: () -> T): T {
         if (depth == MAX_NESTING_DEPTH) throw OahuFormatException("too-deep", input.position())
         depth++
         try {
