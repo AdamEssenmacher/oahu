@@ -424,6 +424,85 @@ public sealed partial class OneProblemPerCauseTests
         await TheCallDecides(compilation, detail, reads: true, "value");
     }
 
+    // The helper may share its name with an extern alias: an alias is only ever followed by ::, and the helper never is.
+    [Theory]
+    [InlineData("")]
+    [InlineData("namespace App { ")]
+    public async Task An_extern_alias_of_the_helper_s_name_leaves_the_call_as_it_is(string space)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", "public sealed record Entry(int N) : IDetail; " +
+            "public sealed record Holder(Entry N) { public Holder(System.IDisposable value) : this(new Entry(0)) { } }", detail).WithAliases(["OahuCalls0"]);
+        var compilation = Compile("extern alias OahuCalls0;\n" + Head + space +
+            "[OahuContract] public interface IScreen { void Save(OahuCalls0::Holder value); }" + (space.Length > 0 ? " }" : ""), values);
+
+        await TheCallDecides(compilation, detail, reads: true, "value");
+    }
+
+    // One error the compiler gives two calls in the same words, and which names no one declaration, is one cause.
+    // Where a field needs one of the declarations it might name, the field's is its own cause: the call may need the
+    // other one.
+    [Fact]
+    public async Task An_ambiguous_error_two_calls_share_is_one_cause_and_not_a_field_s()
+    {
+        var detail = Library("Detail", "namespace A { public interface ITag { } } namespace B { public interface ITag { } }");
+        var values = Library("Values", "public sealed record First(int N) : A.ITag; public sealed record Second(int N) : B.ITag; " +
+            "public sealed record Holder(First A, Second B) { public Holder(IDisposable a, Exception b) : this(new First(0), new Second(0)) { } } " +
+            "public sealed record Other(First A, Second B) { public Other(IDisposable a, Exception b) : this(new First(0), new Second(0)) { } } " +
+            "public sealed record Keeper(A.ITag T);", detail);
+        var calls = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); void Keep(Other other); }", values);
+        var field = Compile(Head + "[OahuContract] public interface IScreen { void Keep(Keeper next); void Save(Holder value); }", values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(calls));
+        Assert.Equal(["OAHU045 next", "OAHU045 value"], await Diagnostics(field));
+        Assert.Empty(Generated.Run(calls).Files);
+        Assert.Empty(Generated.Run(field).Files);
+    }
+
+    // A referenced project's compilation can give the call its own symbols, and the call then shows no error: the
+    // constructor the call could take is named, with the project's errors to fix. A constructor the generated code
+    // cannot call is not one it could take, however the project's symbols reach the call.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_broken_project_s_constructor_is_one_the_call_could_take(bool retarget)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var marker = retarget ? " public class Marker { public Detail? Item => null; }" : "";
+        var open = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }",
+            retarget ? Project("Values", "public sealed record Holder(int N) { public Holder(Missing m) : this(0) { } }" + marker, true, detail)
+                : Project("Values", "public sealed record Holder(int N) { public Holder(Missing m) : this(0) { } }", true));
+        var closed = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }",
+            retarget ? Project("Values", "public sealed record Holder(int N) { public Holder(object o) : this(0) { } private Holder(Missing m) : this(0) { } }" + marker, true, detail)
+                : Project("Values", "public sealed record Holder(int N) { public Holder(object o) : this(0) { } private Holder(Missing m) : this(0) { } }", true));
+
+        Assert.Equal(["OAHU045 first"], await Diagnostics(open));
+        Assert.Equal(retarget
+            ? "Holder, in Values: The generated call that constructs Holder does not compile here: CS0246: The type or namespace name 'Missing' could not be found (are you missing a using directive or an assembly reference?)" + OwnErrors
+            : "Holder, in Values: Missing, which the constructor Holder.Holder(Missing) in Values takes, cannot be found in Values, so the type cannot be read, and Values does not compile." + OwnErrors,
+            await Message(open));
+        Assert.Empty(await Diagnostics(closed));
+        Assert.Empty(Errors(Generated.Run(closed).Output));
+        Assert.Single(Generated.Run(closed).Files);
+    }
+
+    // A constructor that takes __arglist after its parameters is one the call could take with one more argument than
+    // it has parameters: a type it takes is the one a field also needs, one cause, at the first use of either.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_type_an_arglist_constructor_and_a_field_need_is_one_cause(bool callFirst)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", "public sealed record Holder(int N, int M) { public Holder(Detail d, __arglist) : this(0, 0) { } } " +
+            "public sealed record Keeper(Detail D);", detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { " +
+            (callFirst ? "void Save(Holder value); void Keep(Keeper next);" : "void Keep(Keeper next); void Save(Holder value);") + " }", values);
+
+        Assert.Equal([callFirst ? "OAHU045 value" : "OAHU045 next"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

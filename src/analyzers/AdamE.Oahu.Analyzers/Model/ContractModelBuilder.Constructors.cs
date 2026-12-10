@@ -24,7 +24,7 @@ internal sealed partial class ContractModelBuilder
         var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
         var scope = compilation.GetCompilationNamespace(_contract.ContainingNamespace)!;
         var helper = Enumerable.Range(0, int.MaxValue).Select(i => "OahuCalls" + i.ToString(CultureInfo.InvariantCulture))
-            .First(name => !scope.GetMembers(name).Any() && !model.ExternAliases.Contains("@" + name));
+            .First(name => !scope.GetMembers(name).Any());
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
