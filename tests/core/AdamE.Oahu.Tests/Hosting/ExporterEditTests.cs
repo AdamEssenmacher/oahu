@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
 using AdamE.Oahu.Tests.Sources;
@@ -41,6 +42,7 @@ public sealed class ExporterEditTests
     private const string LateMessage = "The edit of stream 1 returned before its value settled";
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void An_accepted_edit_reaches_the_screen_before_the_call_returns()
     {
         using var host = new LoopHarness();
@@ -324,6 +326,40 @@ public sealed class ExporterEditTests
         Assert.StartsWith(LateMessage, fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
+
+    [Fact]
+    [Trait("EditSettlement", "BothModes")]
+    public void An_edit_rereads_Current_only_for_verification_and_releases_the_previous_value_by_default()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        var editable = screen.ViewModel.Touchies;
+        screen.Exporter.Subscribe(Touchies);
+        var replayed = WeakCurrent(editable);
+        var reads = 0;
+        editable.Reading = () => reads++;
+
+        // Replace the replayed object with a distinct, equal value. The screen needs no further notification.
+        editable.Delivers = Delivery.Never;
+        screen.Exporter.Run(EditTouchies, IntBytes(0));
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        var verifies = AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
+        var productionDefaults = Environment.GetEnvironmentVariable("OAHU_TEST_PRODUCTION_DEFAULTS") == "1";
+        Assert.Equal(!productionDefaults, verifies);
+        Assert.Equal(productionDefaults ? 0 : 1, reads);
+        if (productionDefaults)
+            Assert.False(replayed.IsAlive);
+        Assert.Equal([0], screen.Sink.Ints(Touchies));
+        AssertNothingWentWrong(host);
+        GC.KeepAlive(screen);
+    }
+
+    // Keep the reference read from Current out of the frame that forces collection.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference WeakCurrent(CustomEditable<Touchy> editable) => new(editable.Current);
 
     [Fact]
     public void The_settlement_is_checked_after_an_edit_that_threw_too()
@@ -867,7 +903,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_fault_raised_as_an_editables_current_is_read_does_not_stop_the_comparison_and_reports_no_mismatch()
+    public void A_fault_in_the_settlement_read_skips_the_comparison()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -890,9 +926,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
-        // A faulted loop goes on, as a turn does. 6 is not the value last sent, but nothing is delivered after a
-        // fault either, so no late settlement is reported.
-        Assert.Equal(1, compared);
+        Assert.Equal(0, compared);
         Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
     }
 
@@ -916,7 +950,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
-    public void A_check_that_throws_does_not_stop_the_check_of_another_editable()
+    public void A_fault_in_one_settlement_check_stops_the_remaining_checks()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -937,9 +971,7 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditCustom, IntBytes(5));
 
-        Assert.Equal(2, host.Sink.Faults.Count);
-        Assert.Contains(host.Sink.Faults, fault => fault.Message == "Broke during the check.");
-        Assert.Contains(host.Sink.Faults, fault => fault.Message.StartsWith("The edit of stream 4 returned", StringComparison.Ordinal));
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message);
     }
 
     [Fact]
@@ -1102,6 +1134,7 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "BothModes")]
     public void A_stream_subscribed_during_the_edit_that_forwards_another_object_is_a_fault_when_the_edit_is_checked()
     {
         using var host = new LoopHarness();

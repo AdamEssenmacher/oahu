@@ -818,7 +818,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_faulting_turn_finishes_its_queued_derived_delivery_over_a_custom_input()
+    public void A_fault_drops_queued_derived_delivery_and_leaves_its_subscription_owned()
     {
         using var host = new LoopHarness();
         var input = new HandWrittenState<int>(1);
@@ -836,8 +836,8 @@ public sealed class DerivedStateTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal([2, 4], observer.Values);
-        Assert.Equal(1, observersDuringDelivery);
+        Assert.Equal([2], observer.Values);
+        Assert.Equal(0, observersDuringDelivery);
         Assert.Equal(1, input.Observers);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
     }
@@ -1287,7 +1287,7 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void An_observer_that_throws_is_a_fault_and_the_others_still_receive_the_value()
+    public void A_throwing_observer_stops_delivery_to_the_remaining_observers()
     {
         using var host = new LoopHarness();
         var count = new StateSource<int>(1);
@@ -1305,7 +1305,7 @@ public sealed class DerivedStateTests
         host.Dispatcher.RunNext();
 
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Equal([2, 4], observer.Values);
+        Assert.Equal([2], observer.Values);
     }
 
     [Fact]
@@ -1353,7 +1353,29 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
-    public void A_derived_delivery_already_queued_runs_after_an_earlier_entry_faults()
+    public void A_worker_fault_during_the_derived_read_skips_the_observers_comparison()
+    {
+        using var host = new LoopHarness();
+        var source = new HandWrittenState<int>(0);
+        var fault = new InvalidOperationException("Worker fault");
+        var graph = OahuState.Derive(source, value =>
+        {
+            if (value == 1)
+                OtherThread.Run(() => host.Loop.RaiseFault(fault));
+            return new Touchy(value, Throws: true);
+        });
+        var observer = new RecordingObserver<Touchy>();
+        using var subscription = graph.Subscribe(observer);
+
+        source.SetAndDeliver(1);
+        host.Dispatcher.RunPosted();
+
+        Assert.Same(fault, Assert.Single(host.Sink.Faults));
+        Assert.Equal(0, Assert.Single(observer.Values).Number);
+    }
+
+    [Fact]
+    public void A_queued_derived_delivery_is_dropped_after_an_earlier_entry_faults()
     {
         using var host = new LoopHarness();
         var count = new StateSource<int>(1);
@@ -1373,8 +1395,8 @@ public sealed class DerivedStateTests
 
         Assert.True(host.Loop.IsFaulted);
         Assert.Same(failure, Assert.Single(host.Sink.Faults));
-        Assert.Equal([2, 4], observer.Values);
-        Assert.True(wasFaultedDuringDelivery);
+        Assert.Equal([2], observer.Values);
+        Assert.False(wasFaultedDuringDelivery);
     }
 
     [Theory]

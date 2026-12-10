@@ -85,9 +85,9 @@ namespace AdamE.Oahu;
 /// Its <see cref="IOahuState{T}.Current"/> still computes from the inputs' current values.
 /// A loop that ends releases no input watch: a derived state stops watching its inputs when its last observer
 /// leaves, whether or not its loop has ended, so whoever made a subscription disposes it.
-/// A new subscription after the loop has ended, to a state with an input that is not Oahu's own, replays the
+/// A new subscription outside a turn after the loop has ended, to a state with an input that is not Oahu's own, replays the
 /// computed value without starting new input watches.
-/// The loop still finishes any deliveries allowed by its usual rules.
+/// A fault during a turn stops the remaining observers and queued deliveries. A fresh subscription outside the turn can replay.
 /// </para>
 /// <para>
 /// <b>Inputs that are not Oahu's own.</b> Starting and stopping to watch such an input calls its
