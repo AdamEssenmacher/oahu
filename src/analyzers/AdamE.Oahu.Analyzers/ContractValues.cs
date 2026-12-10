@@ -464,7 +464,7 @@ internal sealed class ContractValues
 
     // A valid case has one declaration, with its non-generic union base first. A qualifier can have type
     // arguments when an inherited nested type is named through a derived type. Ignore trivia between tokens.
-    internal static string? CaseBaseEntry(string unionName, INamedTypeSymbol nested, CancellationToken cancellationToken)
+    internal CaseBase? ReadCaseBase(string unionName, INamedTypeSymbol nested, CancellationToken cancellationToken)
     {
         var references = nested.DeclaringSyntaxReferences;
         if (references.Length != 1 || references[0].GetSyntax(cancellationToken) is not RecordDeclarationSyntax declaration ||
@@ -473,7 +473,23 @@ internal sealed class ContractValues
             return null;
         }
 
-        return unionName + "." + nested.Name + " " + string.Concat(name.DescendantTokens().Select(token => token.Text));
+        var entry = unionName + "." + nested.Name + " " + TokenText(name);
+        // Only the first identifier of a qualified type name can be a using alias. Look in the import
+        // scopes even when a type currently hides that alias. A generated declaration can change the binding.
+        var alias = name.GetFirstToken().Parent is IdentifierNameSyntax first
+            ? _compilation.GetSemanticModel(name.SyntaxTree).GetImportScopes(name.SpanStart, cancellationToken)
+                .SelectMany(scope => scope.Aliases).FirstOrDefault(each => each.Name == first.Identifier.ValueText)
+                ?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) as UsingDirectiveSyntax
+            : null;
+        return new CaseBase(entry, alias);
+    }
+
+    private static string TokenText(SyntaxNode syntax) => string.Concat(syntax.DescendantTokens().Select(token => token.Text));
+
+    internal sealed record CaseBase(string Declaration, UsingDirectiveSyntax? Alias)
+    {
+        // Compare the written target. Its binding can legitimately change when another generator adds a type.
+        internal string Entry => Alias is null ? Declaration : Declaration + "=" + TokenText(Alias.NamespaceOrType);
     }
 
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates

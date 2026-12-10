@@ -1038,7 +1038,7 @@ internal sealed partial class ContractModelBuilder
         private ImmutableArray<string> CaseCandidates(CancellationToken cancellationToken) => !values.Declares(type) ? [] :
             [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: true, Arity: 0 } &&
                     !SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
-                .Select(nested => ContractValues.CaseBaseEntry(name, nested, cancellationToken)).OfType<string>()];
+                .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

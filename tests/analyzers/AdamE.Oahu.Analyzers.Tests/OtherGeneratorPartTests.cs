@@ -1283,6 +1283,58 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("case global::App.Shape.Helper ", saved.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("global using RootAlias = Fallback.RootAlias;")]
+    [InlineData("")]
+    public async Task Editing_a_handwritten_alias_leaves_a_stale_exporter_quiet(string originalAlias)
+    {
+        const string Shape = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : RootAlias; }";
+        const string Fallback = "namespace Fallback; public abstract record RootAlias;";
+        var run = await Run([Contract(), Shape, Fallback, originalAlias]);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("case global::App.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source3.cs");
+        var edited = CSharpSyntaxTree.ParseText(RootAlias, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal("App.Shape", stale.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.Empty(await Analyze(stale, run.ProjectSources));
+
+        var saved = await Run([Contract(), Shape, Fallback, RootAlias]);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", saved.Exporter, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "Generated.Shape")]
+    [InlineData("global using Parent = App.Generated;", "Parent.Shape")]
+    public async Task A_generated_qualifier_can_be_replaced_by_naming_the_union_directly(string alias, string baseName)
+    {
+        var shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            $"public sealed record Extra : {baseName}; }} }}";
+        var other = new Writes("namespace App; public class Generated : Holder {}");
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        var run = await Run([contract, shape, alias], other);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Contains("Name the union directly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var direct = await Run([contract, shape.Replace(baseName, "Shape", StringComparison.Ordinal), alias], other);
+        Assert.Empty(direct.Compiler);
+        Assert.Empty(direct.Generator);
+        Assert.Empty(direct.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", direct.Exporter, StringComparison.Ordinal);
+    }
+
     private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
