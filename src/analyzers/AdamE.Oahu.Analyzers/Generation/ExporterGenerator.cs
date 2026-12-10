@@ -83,6 +83,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Where(static reading => reading is not null)
             .Select(static (reading, _) => reading!);
 
+        ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name));
+
         // The contracts whose names clash with another contract's: every contract's native model is in one generated
         // module, with the types the contracts use, so a name there is one thing. The analyzer reports each such
         // problem, with or without a model, so a contract that has one gets no exporter.

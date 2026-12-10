@@ -536,6 +536,7 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
+        [ContractRules.UnseenContract] = "when the exporter generator discovered a contract",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
 
