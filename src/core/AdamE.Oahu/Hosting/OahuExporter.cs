@@ -286,8 +286,8 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
     /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
-    /// <see cref="Dispose()"/>. Subscribing to an <see cref="EditableSource{T}"/> bound to a different loop
-    /// raises a fault before the current value is replayed.
+    /// <see cref="Dispose()"/>. If a built-in source or any built-in input of a derived state belongs to a different
+    /// loop, the exporter reports a fault before that stream sends a message.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -620,9 +620,7 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
-        return source is IOahuExporterEditable<T> editable
-            ? editable.SubscribeToExporter(observer, _loop, stream)
-            : source.Subscribe(observer);
+        return SubscribeSource(source, observer, stream);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
@@ -646,8 +644,13 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new BatchObserver<T>(subscription, stream, writeRow);
         subscription.Forwards(observer, list);
-        return list.Subscribe(observer);
+        return SubscribeSource(list, observer, stream);
     }
+
+    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
+        source is IOahuExporterSource<T> builtIn
+            ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
+            : source.Subscribe(observer);
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or
