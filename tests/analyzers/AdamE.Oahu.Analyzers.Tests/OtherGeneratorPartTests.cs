@@ -868,31 +868,56 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task A_base_and_alias_can_independently_supply_the_same_rebound_field_type(bool markInputs)
+    public async Task A_generated_base_and_an_independent_nested_type_are_reported_at_their_own_uses(bool baseFirst)
     {
         const string source = """
-            using Fallback;
-            namespace Fallback { public sealed record Detail(int X); }
-            namespace App
+            namespace App;
+            public sealed record Detail(int X);
+            public partial class Parent { public sealed record Existing(Detail Item); }
+            #pragma warning disable OAHU047
+            public partial class Outer { public sealed record SecondShape(Detail Item); }
+            #pragma warning restore OAHU047
+            """;
+        const string added = """
+            namespace App;
+            public partial class Outer : Parent { }
+            public partial class Parent
             {
-                public partial class Outer { public sealed record Shape(Detail Item); }
-                public class Parent
+                public sealed record Detail(int X, int Y)
                 {
-                    public sealed record Detail(int X, int Y)
-                    {
-                        public static implicit operator Fallback.Detail(Detail value) => new(value.X);
-                    }
+                    public static implicit operator global::App.Detail(Detail d) => new(d.X);
                 }
             }
             """;
-        const string addition = "global using Detail = App.Parent.Detail; namespace App; public partial class Outer : Parent { }";
-        var sources = new[] { Contract("IOahuState<Outer.Shape> Value { get; }"), source };
-        var seen = await Run(sources, markInputs, new Writes(addition, Output.Initialization));
+        const string nestedStream = "IOahuState<Parent.Existing> First { get; }";
+        const string inheritedStream = "IOahuState<Outer.SecondShape> Second { get; }";
+        var sources = new[] { Contract(baseFirst ? inheritedStream + nestedStream : nestedStream + inheritedStream), source };
+        var visible = await Run(sources, new Writes(added, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        var run = await Run(sources, new Writes(added));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("First", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_base_and_alias_can_independently_supply_the_same_rebound_field_type(bool markInputs)
+    {
+        var sources = new[] { Contract("IOahuState<Outer.Shape> Value { get; }"), AliasedDetail };
+        var seen = await Run(sources, markInputs, new Writes(AliasedBase, Output.Initialization));
         Assert.Empty(seen.Compiler);
         Assert.Empty(seen.Generator);
         Assert.Empty(seen.Analyzer);
         Assert.Contains("writer.WriteInt(value.Y)", seen.Exporter, StringComparison.Ordinal);
-        var run = await Run(sources, markInputs, new Writes(addition));
+        var run = await Run(sources, markInputs, new Writes(AliasedBase));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
         Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
@@ -907,6 +932,53 @@ public sealed class OtherGeneratorPartTests
         else
             Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_suppressed_partial_record_omission_leaves_an_independent_signature_difference(bool suppressOther)
+    {
+        const string streams = "IOahuState<Other> Extra { get; } IOahuState<Outer.Shape> Value { get; }";
+        var other = (suppressOther ? "#pragma warning disable OAHU047\n" : "") + "namespace App; public sealed partial record Other;";
+        var sources = new[] { Contract(streams), AliasedDetail, other };
+        const string addition = AliasedBase + "\npublic sealed partial record Other(int Count);";
+        var visible = await Run(sources, new Writes(addition, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Count)", visible.Exporter, StringComparison.Ordinal);
+
+        var run = await Run(sources, new Writes(addition));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Count)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("type Detail = record {X: int, Y: int}", StringComparison.Ordinal));
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("IScreen", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        if (suppressOther)
+            Assert.Single(run.Analyzer);
+        else
+            Assert.Contains("field Count", Assert.Single(run.Analyzer, otherError => otherError != error).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    private const string AliasedDetail = """
+        using Fallback;
+        namespace Fallback { public sealed record Detail(int X); }
+        namespace App
+        {
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            public class Parent
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator Fallback.Detail(Detail value) => new(value.X);
+                }
+            }
+        }
+        """;
+    private const string AliasedBase = "global using Detail = App.Parent.Detail; namespace App; public partial class Outer : Parent { }";
 
     private const string InheritedDetail = """
         namespace App;
