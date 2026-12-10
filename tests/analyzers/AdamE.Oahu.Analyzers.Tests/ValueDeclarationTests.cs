@@ -575,6 +575,39 @@ public sealed class ValueDeclarationTests
         Assert.Contains($"{expected} A row's key is a string, never null.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A union whose keyed case passes its own Key to the union's holds a row's key, so [AllowNull] on the union's Key
+    // parameter is a row's problem, OAHU037, as it is for the union's Key property, and not OAHU038. A compiled assembly
+    // keeps the attribute on the union's protected constructor.
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task A_referenced_union_key_parameter_of_a_keyed_case_that_accepts_null_is_a_row_problem(Referenced how)
+    {
+        var values = Library("""
+            namespace Referenced;
+
+            public abstract record Choice([System.Diagnostics.CodeAnalysis.AllowNull] string Key)
+            {
+                public sealed record One(string Key, int Count) : Choice(Key), AdamE.Oahu.IOahuKeyed;
+            }
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Choice> Choice { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU037 Choice", Described(diagnostic));
+        Assert.Contains("Choice's Key parameter accepts null. A row's key is a string, never null.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // A compiled assembly does not tell an auto-property an author declared for a positional parameter from the one the
     // compiler generates, so a referenced row's Key of that shape is read as the generated property, with [MaybeNull] on
     // what its getter returns and [AllowNull] on what its setter takes. A Key with accessor bodies is told apart, and is

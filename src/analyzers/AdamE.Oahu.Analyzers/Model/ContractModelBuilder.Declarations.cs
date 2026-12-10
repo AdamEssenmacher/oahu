@@ -388,7 +388,7 @@ internal sealed partial class ContractModelBuilder
         // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
         foreach (var input in taken.Where(input => HasAllowNull(input.GetAttributes())))
         {
-            if (input.Name == "Key" && IsKeyed(record))
+            if (input.Name == "Key" && HoldsRowKey(record))
             {
                 if (input.Type.SpecialType == SpecialType.System_String && input.Type.NullableAnnotation != NullableAnnotation.Annotated)
                     Problem(ContractRules.Rows, input, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
@@ -464,14 +464,19 @@ internal sealed partial class ContractModelBuilder
             return;
 
         // CheckRow reports an invalid key once, including a shared property that a keyed case inherits.
-        if (property.Name == "Key" && (IsKeyed(record) ||
-            (record.IsAbstract && ReadCases(record).Any(@case => IsKeyed(@case) &&
-                _values.PositionalParameters(@case, _cancellationToken).Any(parameter => parameter.Name == "Key")))))
+        if (property.Name == "Key" && HoldsRowKey(record))
             return;
 
         ConflictingNullability(property, $"Field {record.Name}.{property.Name}",
             accepts && returns ? "accepts and may return" : accepts ? "accepts" : "may return");
     }
+
+    // Whether the record's positional Key is a row's key: the record is a row, or it is a union with a keyed case that
+    // passes its own positional Key to the union's. A null its Key accepts or returns is then a row's, OAHU037.
+    private bool HoldsRowKey(INamedTypeSymbol record) =>
+        IsKeyed(record) ||
+        (record.IsAbstract && ReadCases(record).Any(@case => IsKeyed(@case) &&
+            _values.PositionalParameters(@case, _cancellationToken).Any(parameter => parameter.Name == "Key")));
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
         Problem(ContractRules.RecordState, field,
