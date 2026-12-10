@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
-/// <summary>Compares the wire types of fields in the exporter's signature with their types in the built contract.</summary>
+/// <summary>Compares the exporter's stream, method argument and positional field codecs with the built contract.</summary>
 internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptionsProvider options)
 {
     // An analyzer pass can see exporters generated before different edits. Reuse a compilation only when the
@@ -32,8 +32,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
     internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
 
-    internal static bool HasFields(ContractModel model) =>
-        model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
+    internal static bool HasValues(ContractModel model) =>
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null);
 
     internal IEnumerable<ModelProblem> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
@@ -50,6 +50,29 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
+        var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
+        foreach (var stream in model.Streams)
+        {
+            if (oldStreams.TryGetValue(stream.Name, out var old) && old.Kind == stream.Kind &&
+                contract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property &&
+                previousContract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } previous &&
+                ChangedValue(property, previous, old.Type, stream.Type, property.ToDisplayString(), contract) is { } problem)
+                yield return problem;
+        }
+
+        var oldMethods = read.Members.Where(member => member.Value is not null).ToDictionary(member => member.Name, StringComparer.Ordinal);
+        foreach (var member in model.Members)
+        {
+            if (member.Value is not { } value || !oldMethods.TryGetValue(member.Name, out var old) || old.Value!.Name != value.Name)
+                continue;
+
+            IParameterSymbol? Parameter(INamedTypeSymbol owner) => owner.GetMembers(member.Name).OfType<IMethodSymbol>()
+                .SelectMany(method => method.Parameters).FirstOrDefault(parameter => parameter.Name == value.Name);
+            if (Parameter(contract) is { } parameter && Parameter(previousContract) is { } previous &&
+                ChangedValue(parameter, previous, old.Value.Type, value.Type, $"{contract.ToDisplayString()}.{member.Name} parameter {value.Name}", contract) is { } problem)
+                yield return problem;
+        }
+
         foreach (var type in model.Types)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -93,30 +116,33 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 if (!previous.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                     continue;
 
-                // Removing using directives keeps each record declaration and its parameter order. If the parameter
-                // still binds to the same type, an edit or a change inside that type owns the signature difference.
-                var parameter = parameters[i];
-                if (SameBinding(rebound[i].Type, parameter.Type) ||
-                    Difference(old.Type, before, field.Type, built, cancellationToken) is not { } difference)
-                    continue;
-
-                // Two distinct C# types can have the same wire definition. Confirm the aliases change this field's
-                // encoding even with any pending editor edits applied on both sides.
-                var unaliased = ContractModelBuilder.FieldCodec(previousContract, rebound[i], previousValues, cancellationToken)
-                    ?? CodecInGeneratorInputs(parameter);
-                if (unaliased is null || Difference(unaliased.Value.Type, unaliased.Value.Definitions, field.Type, built, cancellationToken) is null)
-                    continue;
-
-                yield return new ModelProblem(ContractRules.UnseenParts, parameter,
-                    $"The exporter uses {difference.Old} for {holder.ToDisplayString()}.{field.Name}, but the built contract uses " +
-                    $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                    "use project source or post-initialization output so Oahu sees the same aliases.", [use]);
+                if (ChangedValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", use) is { } problem)
+                    yield return problem;
             }
+        }
+
+        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use)
+        {
+            if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
+                ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
+                SameBinding(previousType, currentType) || Difference(old, before, now, built, cancellationToken) is not { } difference)
+                return null;
+
+            // Apply current editor edits on both sides so a previously generated signature alone cannot cause an error.
+            var unaliased = ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken)
+                ?? CodecInGeneratorInputs(current);
+            if (unaliased is null || Difference(unaliased.Value.Type, unaliased.Value.Definitions, now, built, cancellationToken) is null)
+                return null;
+
+            return new ModelProblem(ContractRules.UnseenParts, current,
+                $"The exporter uses {difference.Old} for {name}, but the built contract uses " +
+                $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
+                "use project source or post-initialization output so Oahu sees the same aliases.", [use]);
         }
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
-        (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
+        (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = GeneratorInputs(inputs);
             if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
@@ -124,8 +150,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 return null;
 
             var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
-            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is IParameterSymbol input
-                ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
+            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is { } input
+                ? ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken) : null;
         }
     }
 

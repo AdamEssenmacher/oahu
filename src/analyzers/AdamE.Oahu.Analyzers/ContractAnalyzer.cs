@@ -341,9 +341,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
-        if (model.Types.IsEmpty)
-            yield break;
-
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
             type.BaseType?.ToDisplayString() == ExporterEmitter.BaseClass &&

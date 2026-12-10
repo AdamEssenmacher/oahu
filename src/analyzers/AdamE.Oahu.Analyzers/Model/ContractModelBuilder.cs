@@ -171,13 +171,20 @@ internal sealed partial class ContractModelBuilder
             : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
     }
 
-    // Read just the field being rebound. Other generated declarations may depend on a removed global alias, so
+    internal static ITypeSymbol? ContractValueType(ISymbol symbol) => symbol switch
+    {
+        IParameterSymbol parameter => parameter.Type,
+        IPropertySymbol { Type: INamedTypeSymbol { TypeArguments.Length: 1 } stream } => stream.TypeArguments[0],
+        _ => null
+    };
+
+    // Read just the value being rebound. Other generated declarations may depend on a removed global alias, so
     // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
-    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
-        INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
+    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? ValueCodec(
+        INamedTypeSymbol contract, ISymbol use, ContractValues values, CancellationToken cancellationToken)
     {
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
-        if (builder.Value(field.Type, field, unitAllowed: false) is not { } type ||
+        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed: use is IPropertySymbol) is not { } type ||
             builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
             return null;
 

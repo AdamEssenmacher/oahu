@@ -76,7 +76,7 @@ internal static class ExporterEmitter
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
         var signature = model.Signature;
-        if (FieldCodecs.HasFields(model))
+        if (FieldCodecs.HasValues(model))
         {
             code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.InputFiles.Length > 0)

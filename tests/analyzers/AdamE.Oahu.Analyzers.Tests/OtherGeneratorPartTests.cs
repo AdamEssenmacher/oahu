@@ -210,6 +210,32 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(Location.None, error.Location);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_generated_alias_changes_a_contract_member_codec(bool method)
+    {
+        var member = method ? "void Apply(Double item);" : "IOahuState<Double> Count { get; }";
+        var contract = "using System; " + Contract(member);
+        const string support = """
+            namespace New.Models { public sealed record Double(int X); }
+            namespace App { public static class Extensions { public static void Apply(this IScreen screen, double item) { } } }
+            """;
+        var alias = method ? "global using Double = New.Models.Double;" : CountAlias;
+        var ordinary = await Run([contract, support], new Writes(alias));
+        Assert.Empty(ordinary.Generator);
+        if (method)
+            Assert.Empty(ordinary.Compiler); // The stale double binds the extension method instead.
+        else
+            Assert.Contains(ordinary.Compiler, error => error.Id == "CS1503"); // Forward<double> cannot take IOahuState<int>.
+        var diagnostic = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, diagnostic.Id);
+        Assert.Equal(method ? "item" : "Count", diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+        var visible = await Run([contract, support, alias]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Analyzer);
+    }
+
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
 
