@@ -3,8 +3,9 @@ namespace AdamE.Oahu;
 /// <summary>States computed from other states.</summary>
 /// <remarks>
 /// <para>
-/// A forwarding <see cref="IOahuStateAdapter{T}"/> supplies its backing state as the input. The rules below apply
-/// to that state, including its depth, the value a derived state keeps and when its delivery is queued.
+/// A forwarding <see cref="IOahuStateAdapter{T}"/> with a single compatible observable view supplies its backing
+/// state as the input. The rules below apply to that state, including its depth, the value a derived state keeps
+/// and when its delivery is queued. A state with several compatible views follows the rules for custom inputs.
 /// </para>
 /// <para>
 /// <b>Values.</b> A derived state computes from its inputs' current values, so it changes as soon as an input

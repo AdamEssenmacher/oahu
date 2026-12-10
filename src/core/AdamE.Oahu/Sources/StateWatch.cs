@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -122,7 +124,7 @@ internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, I
 {
     private IOahuState<T> State { get; } = state;
 
-    public IStateBacking<T>? Next => State.BackingForDerivation;
+    public IStateBacking<T>? Next => StateWatch.BackingFor(State);
 
     // Built-in states have a single value interface and the graph needs their watch, version and depth.
     // For a custom state, dispatch both operations through the interface the adapter actually forwards to.
@@ -330,10 +332,49 @@ internal static class StateWatch
     /// </summary>
     internal const int MaxDepth = 256;
 
+    internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input) =>
+        input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter) : null;
+
+    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter)
+    {
+        // Current and Subscribe can dispatch to different implementations when several views widen to T.
+        // Only unwrap a view when both operations have a single compatible interface.
+        Type? declaredAdapter = null;
+        var foundObservable = false;
+        foreach (var view in adapter.GetType().GetInterfaces())
+        {
+            if (!view.IsGenericType)
+                continue;
+
+            var definition = view.GetGenericTypeDefinition();
+            if (definition == typeof(IOahuStateAdapter<>) &&
+                typeof(IOahuStateAdapter<T>).IsAssignableFrom(view))
+                declaredAdapter = view;
+            if (definition != typeof(IObservable<>) || !typeof(IObservable<T>).IsAssignableFrom(view))
+                continue;
+
+            if (foundObservable)
+                return null;
+            foundObservable = true;
+        }
+
+        if (declaredAdapter is null)
+            return null;
+        if (declaredAdapter == typeof(IOahuStateAdapter<T>))
+            return adapter.CaptureBacking();
+
+        // Bind the same nonvirtual helper on the declared adapter interface so the next hop retains its value type.
+        var capture = typeof(IOahuStateAdapter<T>).GetMethod(nameof(adapter.CaptureBacking),
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var declaredCapture = (MethodInfo)declaredAdapter.GetMemberWithSameMetadataDefinitionAs(capture);
+        return declaredCapture.CreateDelegate<Func<IStateBacking<T>>>(adapter)();
+    }
+
     /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
     internal static IOahuState<T> ResolveInput<T>(IOahuState<T> input)
     {
-        if (input.BackingForDerivation is not { } backing)
+        if (BackingFor(input) is not { } backing)
             return input;
 
         HashSet<IStateBacking<T>>? visited = null;

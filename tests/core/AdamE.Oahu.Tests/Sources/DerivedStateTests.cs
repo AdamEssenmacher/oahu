@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
@@ -2142,6 +2143,82 @@ public sealed class DerivedStateTests
         host.Dispatcher.RunPosted();
         Assert.Equal("published", derived.Current);
         Assert.Equal(["draft", "published"], observer.Values);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void State_proxies_can_be_created_and_used_as_derived_inputs(bool forwards)
+    {
+        IOahuState<object> input = forwards
+            ? DispatchProxy.Create<IOahuStateAdapter<string>, TitleProxy>()
+            : DispatchProxy.Create<IOahuState<string>, TitleProxy>();
+        var proxy = (TitleProxy)input;
+        var calls = 0;
+        var derived = OahuState.Derive(input, value =>
+        {
+            calls++;
+            return value;
+        });
+
+        Assert.Equal("draft", input.Current);
+        Assert.Equal(input.Current, derived.Current);
+        Assert.Equal(input.Current, derived.Current);
+        Assert.Equal(forwards ? 1 : 2, calls);
+        proxy.Title.Set("published");
+        Assert.Equal("published", derived.Current);
+    }
+
+    public class TitleProxy : DispatchProxy
+    {
+        internal StateSource<string> Title { get; } = new("draft");
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_Current" => Title.Current,
+            "get_BackingState" => Title,
+            _ => throw new NotSupportedException(),
+        };
+    }
+
+    [Fact]
+    public void A_widened_input_with_two_compatible_views_preserves_direct_reads_and_subscriptions()
+    {
+        using var host = new LoopHarness();
+        var title = new StateSource<string>("draft");
+        var count = new StateSource<Count>(new Count(42));
+        IOahuState<object> input = new TitleAndCountAdapter(title, count);
+        var derived = OahuState.Derive(input, static value => value);
+        var direct = new RecordingObserver<object>();
+        var observed = new RecordingObserver<object>();
+
+        Assert.Equal(input.Current, derived.Current);
+        using var directWatch = input.Subscribe(direct);
+        using var derivedWatch = derived.Subscribe(observed);
+        title.Set("published");
+        host.Dispatcher.RunPosted();
+        Assert.Equal(direct.Values, observed.Values);
+        count.Set(new Count(43));
+        host.Dispatcher.RunPosted();
+        Assert.Equal(input.Current, derived.Current);
+        Assert.Equal(2, direct.Values.Count);
+        Assert.Equal(direct.Values, observed.Values);
+    }
+
+    private sealed record Count(int Value);
+
+    private interface IForwardTitle : IOahuStateAdapter<string>
+    {
+        string IOahuState<string>.Current => BackingState.Current;
+        IDisposable IObservable<string>.Subscribe(IObserver<string> observer) => BackingState.Subscribe(observer);
+    }
+
+    private sealed class TitleAndCountAdapter(IOahuState<string> title, IOahuState<Count> count)
+        : IForwardTitle, IOahuState<Count>
+    {
+        public IOahuState<string> BackingState => title;
+        public Count Current => count.Current;
+        public IDisposable Subscribe(IObserver<Count> observer) => count.Subscribe(observer);
     }
 
     private sealed class TitleAdapterWithObjectState(IOahuState<string> title, IOahuState<object> count)
