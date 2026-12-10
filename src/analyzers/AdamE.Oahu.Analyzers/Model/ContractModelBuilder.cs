@@ -590,7 +590,8 @@ internal sealed partial class ContractModelBuilder
         if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !IsTypeParameter(method.ReturnType)))
         {
             Problem(ContractRules.MethodReturns, method, maybeNullTask && !method.ReturnsByRef && !method.ReturnsByRefReadonly
-                ? $"Method {method.Name} may return null. A Task method returns a non-nullable Task: remove [MaybeNull]."
+                ? $"Method {method.Name} may return null. A Task method returns a non-nullable Task: remove [MaybeNull]" +
+                    (method.ReturnNullableAnnotation == NullableAnnotation.Annotated ? " and the `?` on Task." : ".")
                 : $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
                 "A method returns void or Task: publish a result through a stream.");
             kept = false;
