@@ -83,7 +83,8 @@ public sealed class EventSourceTests
 
         Assert.Equal(Enumerable.Range(0, count), early.Values);
         Assert.All(late, observer => Assert.Empty(observer.Values));
-        Assert.InRange(source.EligibilityChecks, count, 2L * count);
+        // Each occurrence inspects the early observer, then stops at the first late one.
+        Assert.Equal(2L * count, source.EligibilityChecks);
 
         source.Publish(count);
         host.Dispatcher.RunPosted();

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -383,6 +384,10 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
             }
         }
 
+        // Run stops at the first subscription whose Since is too great, so the list must stay in Since order.
+        Debug.Assert(
+            _subscriptions.Count == 0 || _subscriptions[^1].Since <= since,
+            "Subscriptions are appended in nondecreasing Since order.");
         var subscription = new Subscription(this, observer, since);
         _subscriptions.Add(subscription);
         _live++;
