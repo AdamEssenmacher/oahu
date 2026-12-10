@@ -39,7 +39,7 @@ The Kotlin runtime builds separately with JDK 17 or 21. From the repository root
 ./src/android/gradlew -p src/android :oahu-runtime:build
 ```
 
-The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The build checks the compiled runtime against the Android 9 (API 28) platform signature. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
 
 The `Build the Android JNI smoke APK` job builds the managed Android binding and packages it with the Kotlin runtime and test fixture. Workload-specific Android projects build separately from `Oahu.slnx`. See the [Android smoke test](tests/android/README.md) to build the APK locally and run it on an emulator.
 

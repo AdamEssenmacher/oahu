@@ -85,10 +85,11 @@ public abstract class OahuExporter : IDisposable
     private static readonly bool VerifyEditSettlement =
         AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
 
-    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits.
+    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits, and
+    // CommonValueType once edits have used distinct value types.
     private Dictionary<int, PendingEdit>? _settling;
 
-    private readonly record struct PendingEdit(object? CommonSource, Action<OahuExporter, int, object?> Check);
+    private readonly record struct PendingEdit(object? CommonSource, Type? CommonValueType, Action<OahuExporter, int, PendingEdit> Check);
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>
@@ -888,8 +889,11 @@ public abstract class OahuExporter : IDisposable
     /// even when the stream has no subscription. A mismatch raises a fault naming the stream on the exporter's
     /// loop before the accept function runs. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
-    /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
-    /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
+    /// opened during an edit, and the value type that subscription forwards: while a subscription is in effect when
+    /// delivery finishes, one object edited as editables of different value types in that delivery is a fault. If the
+    /// stream has no subscription then, there is nothing to compare with. Both identity checks apply regardless of the settlement
+    /// verification switch. A null <paramref name="editable"/> is a fault that names the stream, as a null stream is
+    /// for <see cref="Forward"/>.
     /// </para>
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
@@ -969,12 +973,19 @@ public abstract class OahuExporter : IDisposable
         if (_settling is null)
             return;
 
-        // A single subscription cannot match two distinct editables. Remember the mismatch until delivery finishes.
-        var commonSource = _settling.TryGetValue(stream, out var previous) && !ReferenceEquals(previous.CommonSource, editable)
-            ? null
-            : editable;
-        _settling[stream] = new PendingEdit(commonSource, static (exporter, number, source) =>
-            exporter.CheckSettled(number, (IOahuEditable<T>?)source));
+        // A subscription has one source and one value type. Keep each mismatch until delivery finishes.
+        object? commonSource = editable;
+        Type? commonValueType = typeof(T);
+        if (_settling.TryGetValue(stream, out var previous))
+        {
+            if (!ReferenceEquals(previous.CommonSource, editable))
+                commonSource = null;
+            if (previous.CommonValueType != typeof(T))
+                commonValueType = null;
+        }
+
+        _settling[stream] = new PendingEdit(commonSource, commonValueType, static (exporter, number, edit) =>
+            exporter.CheckSettled<T>(number, edit));
     }
 
     // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
@@ -999,7 +1010,7 @@ public abstract class OahuExporter : IDisposable
 
             try
             {
-                edit.Check(this, stream, edit.CommonSource);
+                edit.Check(this, stream, edit);
             }
             catch (Exception fault)
             {
@@ -1008,11 +1019,21 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    private void CheckSettled<T>(int stream, IOahuEditable<T>? editable)
+    private void CheckSettled<T>(int stream, PendingEdit edit)
     {
         // Nothing of the view model's runs for a stream that has been sent nothing to compare with. The stream can
         // have been subscribed since the edit, so what it forwards is looked at again.
-        if (EditedSender(stream, editable) is not { HasSent: true } sender || !VerifyEditSettlement)
+        var editable = (IOahuEditable<T>?)edit.CommonSource;
+        if (EditedSender(stream, editable) is not { } sender)
+            return;
+        if (edit.CommonValueType is null)
+        {
+            throw new OahuFaultException(
+                $"Edits of stream {Number(stream)} used different value types during one delivery. " +
+                "Every edit must use the value type the stream forwards when delivery finishes.");
+        }
+
+        if (!sender.HasSent || !VerifyEditSettlement)
             return;
         Debug.Assert(editable is not null, "A subscribed sender matched this editable.");
 

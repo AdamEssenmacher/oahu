@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles, strings, instants, durations and colors. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -205,6 +205,8 @@ A color is four bytes: its red, green, blue and alpha components, in that order,
 Every four bytes are a valid color. A writer writes the components it is given, and a reader produces the components it read; neither changes one. So a transparent color keeps its red, green and blue: transparent white and transparent black are different colors, although neither can be seen, and red at half opacity is `ff 00 00 80`, not the premultiplied `80 00 00 80`. A reader rejects a color only when fewer than four bytes remain.
 
 In C#, a color is an `OahuColor`, in the `AdamE.Oahu` namespace, as [Contracts](contracts.md#colors) says. `OahuWriter.WriteColor` writes one and `OahuReader.ReadColor` reads one. Both allocate nothing, and every `OahuColor` round-trips exactly. `OahuColor` is not a record: its codec is these two methods alone, and it adds no nesting depth.
+
+In Swift, `OahuColor(red:green:blue:alpha:)` takes four `UInt8` components. Omitting alpha produces an opaque color. `writeColor(_:)` writes those bytes unchanged, and `readColor()` returns the same components even when alpha is zero. A truncated color throws `OahuFormatError` with reason `.truncatedColor` and leaves the cursor at the start of the color.
 
 The format fixes only the bytes. How a native codec turns the four bytes into its platform's own color type, and that type back into four bytes, is specified with that codec.
 

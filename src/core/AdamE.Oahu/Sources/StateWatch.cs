@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using AdamE.Oahu.Hosting;
 
 namespace AdamE.Oahu;
@@ -189,7 +190,15 @@ internal static class StateWatch
     /// a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
-    internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
+    /// <param name="state">The state that stops watching <paramref name="inputs"/>.</param>
+    /// <param name="inputs">The state's input watches, released in order.</param>
+    /// <param name="insert">
+    /// For tests only: puts each state this call releases on the list in place of <see cref="List{T}.Add"/>. It
+    /// must either add the entry or throw without adding it, as <see cref="List{T}.Add"/> does when it cannot grow
+    /// the list. A state it adds and then throws for would be told twice that its release was left.
+    /// </param>
+    internal static void Release(
+        IOahuReleasing state, IDisposable?[] inputs, Action<List<Releasing>, Releasing>? insert = null)
     {
         var outer = t_releasing?.Count ?? 0;
         IOahuReleasing? pending = state;
@@ -205,7 +214,12 @@ internal static class StateWatch
             {
                 if (pending is not null)
                 {
-                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    // Tests can interrupt this call's insertion without exhausting memory or affecting other releases.
+                    var entry = new Releasing(pending, pendingInputs!);
+                    if (insert is null)
+                        releasing.Add(entry);
+                    else
+                        insert(releasing, entry);
                     pending = null;
                 }
 
@@ -242,7 +256,7 @@ internal static class StateWatch
         }
     }
 
-    private readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
+    internal readonly record struct Releasing(IOahuReleasing State, IDisposable?[] Inputs, int Next = 0);
 
     /// <summary>The largest struct a derived state's value, or one of its inputs' values, may be, in bytes.</summary>
     internal const int MaxValueSize = 4096;
@@ -348,8 +362,24 @@ internal static class StateWatch
     internal static IStateBacking<T>? BackingFor<T>(IOahuState<T> input, bool atLimit) =>
         input is IOahuStateAdapter<T> adapter ? CaptureBacking(adapter, atLimit) : null;
 
-    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    // A runtime type can have one compatible view for one T and several for another.
+    private static class AdapterCaptures<T>
+    {
+        internal static readonly ConditionalWeakTable<Type, Func<IOahuStateAdapter<T>, IStateBacking<T>>?> ByType = new();
+    }
+
     private static IStateBacking<T>? CaptureBacking<T>(IOahuStateAdapter<T> adapter, bool atLimit)
+    {
+        var capture = AdapterCaptures<T>.ByType.GetOrAdd(adapter.GetType(), static (_, instance) => FindCapture(instance), adapter);
+        if (capture is null)
+            return null;
+        if (atLimit)
+            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
+        return capture(adapter);
+    }
+
+    [DynamicDependency(nameof(IOahuStateAdapter<>.CaptureBacking), typeof(IOahuStateAdapter<>))]
+    private static Func<IOahuStateAdapter<T>, IStateBacking<T>>? FindCapture<T>(IOahuStateAdapter<T> adapter)
     {
         // Current and Subscribe can dispatch to different implementations when several views widen to T.
         // Only unwrap a view when both operations have a single compatible interface.
@@ -374,17 +404,15 @@ internal static class StateWatch
 
         if (declaredAdapter is null)
             return null;
-        if (atLimit)
-            throw new InvalidOperationException($"A backing chain can have at most {MaxDepth} forwarding adapters.");
-
         if (declaredAdapter == typeof(IOahuStateAdapter<T>))
-            return adapter.CaptureBacking();
+            return static instance => instance.CaptureBacking();
 
         // Bind the same nonvirtual helper on the declared adapter interface so the next hop retains its value type.
         var capture = typeof(IOahuStateAdapter<T>).GetMethod(nameof(adapter.CaptureBacking),
             BindingFlags.NonPublic | BindingFlags.Instance)!;
         var declaredCapture = (MethodInfo)declaredAdapter.GetMemberWithSameMetadataDefinitionAs(capture);
-        return declaredCapture.CreateDelegate<Func<IStateBacking<T>>>(adapter)();
+        var invoker = MethodInvoker.Create(declaredCapture);
+        return instance => (IStateBacking<T>)invoker.Invoke(instance)!;
     }
 
     /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
