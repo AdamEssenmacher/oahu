@@ -857,6 +857,26 @@ public sealed partial class OneProblemPerCauseTests
             "post-initialization output, which Oahu's generator sees.", text, StringComparison.Ordinal);
     }
 
+    // A base named through an alias whose target cannot be found is the compiler's error at the alias, not in the
+    // nested type: the analyzer leaves it to that, as it does a base mistyped in the type, and the generator names the
+    // type with the base the alias gives.
+    [Fact]
+    public async Task A_nested_type_whose_base_is_an_alias_of_a_type_that_cannot_be_found_is_the_compiler_s_error_at_the_alias()
+    {
+        var compilation = Compile("using RootAlias = App.Shap;\n" + Head +
+            "namespace App;\n[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
+            "public abstract record Shape { public sealed record End : RootAlias; }");
+
+        Assert.Equal(["CS0234"], Errors(compilation));
+        Assert.Empty(await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        Assert.Empty(await Diagnostics(run.Output));
+        var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(" Problem: OAHU030 on record App.Shape at ", text, StringComparison.Ordinal);
+        Assert.Contains(" Shape.End, which derives from App.Shap, is not read as a case: its base cannot be found here.", text, StringComparison.Ordinal);
+    }
+
     // A union with no case beside a nested type whose base binds is reported as main reports it, with no type named:
     // the analyzer sees the same as the generator.
     [Fact]

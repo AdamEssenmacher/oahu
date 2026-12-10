@@ -266,7 +266,8 @@ public sealed class NoExporterTests
 
                 // The error counts the builder's problems as the builder gives them, and quotes the first of them. A
                 // union's problem beside a nested type whose base the compiler cannot bind is the generator's alone:
-                // the analyzer sees the build, where that base is the compiler's error there, and reports nothing of it.
+                // the analyzer sees the build, where that base is the compiler's error, and reports nothing of it. The
+                // compiler reports it in the type's declaration, or at the alias its base list names.
                 var contract = Assert.Single(contracts, contract => contract.ToDisplayString() == reading.Contract);
                 var built = ContractModelBuilder.Build(contract, ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken).Problems;
                 counted++;
@@ -281,7 +282,7 @@ public sealed class NoExporterTests
                         Assert.DoesNotContain(reported, diagnostic => Quotes(problem, diagnostic));
                         Assert.All(built[index].Unbound, nested => Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken),
                             error => error.Severity == DiagnosticSeverity.Error && error.Location.SourceTree is { } tree &&
-                                nested.DeclaringSyntaxReferences.Any(declaration => declaration.SyntaxTree == tree && declaration.Span.Contains(error.Location.SourceSpan.Start))));
+                                Unbinding(run.Input, nested).Any(declaration => declaration.SyntaxTree == tree && declaration.Span.Contains(error.Location.SourceSpan.Start))));
                         continue;
                     }
 
@@ -313,6 +314,24 @@ public sealed class NoExporterTests
         Assert.True(left >= 3, found);
         Assert.True(named >= 50, found);
         Assert.True(unbound >= 1, found);
+    }
+
+    // Where the compiler can report that a nested type's base cannot be bound: the type's declarations, and each using
+    // directive that declares an alias of the name its base list gives, which the semantic model does not give for an
+    // alias whose target cannot be bound.
+    private static IEnumerable<SyntaxReference> Unbinding(Compilation compilation, INamedTypeSymbol nested)
+    {
+        var names = nested.DeclaringSyntaxReferences
+            .Select(declaration => declaration.GetSyntax(TestContext.Current.CancellationToken))
+            .OfType<TypeDeclarationSyntax>()
+            .SelectMany(declaration => declaration.BaseList?.Types ?? [])
+            .Select(type => type.Type).OfType<IdentifierNameSyntax>()
+            .Select(name => name.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
+        var aliases = compilation.SyntaxTrees
+            .SelectMany(tree => tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<UsingDirectiveSyntax>())
+            .Where(directive => directive.Alias is { } alias && names.Contains(alias.Name.Identifier.ValueText))
+            .Select(directive => directive.GetReference());
+        return nested.DeclaringSyntaxReferences.Concat(aliases);
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
