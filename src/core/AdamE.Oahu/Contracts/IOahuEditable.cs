@@ -76,10 +76,11 @@ public interface IOahuEditable<T> : IOahuState<T>
     /// <para>
     /// An exception thrown by <see cref="Edit"/> is a failure, as one thrown by a method of a contract is: the exporter
     /// reports it to the host, and the app continues. After it throws, <see cref="IOahuState{T}.Current"/> must still be
-    /// a value the implementation could have settled on, because the exporter checks the settlement all the same.
+    /// a value the implementation could have settled on.
     /// </para>
     /// <para>
-    /// The exporter checks the settlement once it has delivered the result: the value it last sent to the screen must
+    /// With the <c>AdamE.Oahu.VerifyEditSettlement</c> switch enabled in the test executable, the exporter checks
+    /// the settlement after delivery. The value it last sent to the screen must
     /// then be equal to <see cref="IOahuState{T}.Current"/>, and if it is not, that is a fault. The check reads
     /// <see cref="IOahuState{T}.Current"/> and compares with the value's own equality, so neither may run a nested run
     /// loop, such as a modal dialog. If one does, work the run loop reaches waits until the check has ended.
