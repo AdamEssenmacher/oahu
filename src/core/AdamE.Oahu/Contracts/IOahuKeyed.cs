@@ -13,14 +13,15 @@ namespace AdamE.Oahu;
 /// row's fields, and it crosses the seam like any other field. In a union, each case passes its own <c>Key</c>
 /// parameter, unchanged, to the union's base record, as in <c>Card(string Key, string Text) : BoardRow(Key)</c>, so
 /// that the interface's <see cref="Key"/> is the case's <c>Key</c> field. <c>Card(string Key, string Text) :
-/// BoardRow(Text)</c> is a mistake that the compiler reports only as warning CS8907, an unread parameter. Where
-/// warnings are not errors it builds, and then <see cref="Key"/> returns the text. A row has no field named <c>Id</c>,
+/// BoardRow(Text)</c> makes <see cref="Key"/> return the text. The C# compiler warns that the key parameter is
+/// unread (CS8907). A row has no field named <c>Id</c>,
 /// compared ignoring letter case and underscores, so no field named, for example, <c>ID</c>, <c>id</c>, <c>iD</c>,
 /// <c>I_d</c> or <c>Id_</c> either: a native row can be identified by its key under the name <c>id</c>, as a Swift
 /// <c>Identifiable</c> is, and native code writes field names in its own casing and splits and joins their words, so a
 /// field with any of these names could take that name too. Names in docs/contracts.md says how names are compared.
-/// Analyzer checks for the positional key, its forwarding in union cases and reserved field names are planned.
-/// The analyzer included in <c>AdamE.Oahu</c> already checks instance setters, declared <c>init</c> accessors
+/// The analyzer included in <c>AdamE.Oahu</c> checks the positional key and reserved row field names
+/// (<c>OAHU037</c>). It checks that a union case in project source forwards its parameters unchanged
+/// (<c>OAHU027</c>), including <c>Key</c>. It also checks instance setters, declared <c>init</c> accessors
 /// and the <c>readonly</c> requirement on contract record structs. See Rules for values in docs/contracts.md.
 /// </para>
 /// <para>
