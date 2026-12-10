@@ -1,0 +1,185 @@
+package com.adamessenmacher.oahu.runtime
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class OahuKeyedListTest {
+    private data class Row(val key: String, val title: String = key)
+
+    private val port = TestPort()
+    private val connection = OahuConnection(port)
+
+    private fun writeRow(writer: OahuWriter, row: Row) = writer.nested {
+        writer.writeString(row.key)
+        writer.writeString(row.title)
+    }
+
+    private fun readRow(reader: OahuReader) = reader.nested {
+        Row(reader.readString(), reader.readString())
+    }
+
+    private fun send(vararg operations: ListOp<Row>) {
+        port.send(4) { it.writeBatch(operations.asList(), Row::key, ::writeRow) }
+    }
+
+    private fun subscribe(vararg rows: Row): StateFlow<List<Row>> {
+        port.replay = {
+            val inserts = rows.mapIndexed { index, row -> ListOp.Insert(index, row) }
+            send(ListOp.Clear, *inserts.toTypedArray())
+        }
+        return connection.subscribeKeyedList(4, Row::key, ::readRow)
+    }
+
+    @Test
+    fun aBadSecondOperationReportsOnceInsideDeliveryAndPublishesNothing() = runBlocking {
+        val rows = subscribe(Row("a"))
+        val original = rows.value
+        val observed = mutableListOf<List<Row>>()
+        val collector = launch(Dispatchers.Unconfined) { rows.collect { observed.add(it) } }
+        var delivering = false
+        var synchronous = false
+        port.onFault = {
+            synchronous = delivering && connection.isClosed && rows.value === original
+            // A returning test port must not be able to restart delivery while reporting.
+            send(ListOp.Clear)
+        }
+        try {
+            delivering = true
+            send(ListOp.Insert(1, Row("b")), ListOp.Remove(2))
+            delivering = false
+            send(ListOp.Remove(0))
+            assertTrue(synchronous)
+            assertSame(original, rows.value)
+            assertEquals(listOf(original), observed)
+            val diagnostic = port.faults.single()
+            assertTrue(diagnostic, diagnostic.contains("Stream 4"))
+            assertTrue(diagnostic, diagnostic.contains("position 1"))
+            assertTrue(diagnostic, diagnostic.contains("list size 2"))
+            assertTrue(diagnostic, diagnostic.contains("Remove index 2"))
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun publishesOnlyTheFinalSnapshotAndKeepsEarlierSnapshotsImmutable() = runBlocking {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"))
+        val first = rows.value
+        val observed = mutableListOf<List<Row>>()
+        val collector = launch(Dispatchers.Unconfined) { rows.collect { observed.add(it) } }
+        try {
+            send(
+                ListOp.Move(0, 2),
+                ListOp.Replace(1, Row("c", "Updated")),
+                ListOp.Remove(0),
+                ListOp.Insert(2, Row("b", "Reused")),
+            )
+            val second = listOf(Row("c", "Updated"), Row("a"), Row("b", "Reused"))
+            assertEquals(second, rows.value)
+            send(ListOp.Clear, ListOp.Insert(0, Row("a")))
+            assertEquals(listOf(Row("a"), Row("b"), Row("c")), first)
+            assertEquals(listOf(first, second, listOf(Row("a"))), observed)
+            assertTrue(port.faults.isEmpty())
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun duplicateKeysAreRejectedEvenIfRemovedLaterAndTheirTextIsPrivate() {
+        val rows = subscribe()
+        send(ListOp.Insert(0, Row("private")), ListOp.Insert(1, Row("private")), ListOp.Remove(0))
+        assertTrue(rows.value.isEmpty())
+        val diagnostic = port.faults.single()
+        assertTrue(diagnostic.contains("repeats an existing key"))
+        assertFalse(diagnostic.contains("private"))
+    }
+
+    @Test
+    fun distinctOrdinalKeysSurviveAcrossBatches() {
+        val distinct = listOf("", "e\u0301", "é", "É", "🍍", "\uFFFD").map { Row(it) }
+        val rows = subscribe(*distinct.toTypedArray())
+        assertEquals(distinct, rows.value)
+        send(ListOp.Move(5, 0), ListOp.Move(2, 2))
+        assertEquals(listOf(distinct.last()) + distinct.dropLast(1), rows.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun aReplacementCannotChangeIdentity() {
+        val rows = subscribe(Row("a"))
+        val original = rows.value
+        send(ListOp.Replace(0, Row("b")))
+        assertSame(original, rows.value)
+        assertTrue(port.faults.single().contains("Replace changes"))
+    }
+
+    @Test
+    fun everyOperationChecksItsIndicesAgainstTheCurrentSize() {
+        val invalid = listOf(
+            ListOp.Insert(2, Row("b")), ListOp.Remove(1), ListOp.Move(1, 0),
+            ListOp.Move(0, 1), ListOp.Replace(1, Row("a")),
+        )
+        for (op in invalid) {
+            val host = TestPort()
+            val link = OahuConnection(host)
+            host.replay = { s ->
+                host.send(s) { it.writeBatch(listOf(ListOp.Clear, ListOp.Insert(0, Row("a"))), Row::key, ::writeRow) }
+            }
+            val rows = link.subscribeKeyedList(7, Row::key, ::readRow)
+            host.send(7) { it.writeBatch(listOf(op), Row::key, ::writeRow) }
+            assertEquals(listOf(Row("a")), rows.value)
+            assertTrue(host.faults.single().contains("list size 1"))
+        }
+    }
+
+    @Test
+    fun wireErrorsTakePrecedenceOverAnImpossibleOperation() {
+        val rows = subscribe()
+        port.send(4) {
+            it.writeBatch(listOf(ListOp.Remove(0)), Row::key, ::writeRow)
+            it.writeBool(false)
+        }
+        assertTrue(rows.value.isEmpty())
+        assertTrue(port.faults.single().contains("leftover-bytes"))
+    }
+
+    @Test
+    fun aWellFormedStringContainingNulIsStillAnInvalidKey() {
+        val rows = subscribe()
+        port.send(4) {
+            it.writeCount(1)
+            it.writeVarUInt(0uL)
+            it.writeCount(0)
+            writeRow(it, Row("a\u0000b"))
+        }
+        assertTrue(rows.value.isEmpty())
+        assertTrue(port.faults.single().contains("invalid row key"))
+    }
+
+    @Test
+    fun replayMustStartWithClearAndAppendEachRowInOrder() {
+        port.replay = { send(ListOp.Insert(0, Row("a"))) }
+        assertThrows(IllegalStateException::class.java) { connection.subscribeKeyedList(4, Row::key, ::readRow) }
+        assertTrue(port.faults.single().contains("start with Clear"))
+
+        val host = TestPort()
+        val link = OahuConnection(host)
+        host.replay = { s ->
+            host.send(s) {
+                it.writeBatch(listOf(ListOp.Clear, ListOp.Insert(0, Row("a")), ListOp.Clear), Row::key, ::writeRow)
+            }
+        }
+        assertThrows(IllegalStateException::class.java) { link.subscribeKeyedList(4, Row::key, ::readRow) }
+        assertTrue(host.faults.single().contains("position 2"))
+    }
+}

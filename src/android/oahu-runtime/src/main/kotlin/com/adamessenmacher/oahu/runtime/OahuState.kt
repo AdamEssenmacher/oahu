@@ -39,6 +39,7 @@ internal fun <M, T> OahuConnection.subscribeCurrent(
     subscribe(stream, read) { message ->
         val current = state
         val next = reduce(current, message)
+        if (isClosed) return@subscribe
         if (current == null) state = MutableStateFlow(next) else current.value = next
     }
     val replay = state

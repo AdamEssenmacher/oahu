@@ -117,6 +117,10 @@ Closing the connection detaches all handlers before unsubscribing the streams. A
 
 The [state adapter](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuState.kt) creates a read-only `StateFlow` from the synchronous replay. A replayed null is a current value. If no current value arrives, the connection closes and refuses the screen. An editable sends each proposal as a member call and exposes only what the exporter publishes. An event handler receives each occurrence separately, including consecutive equal values.
 
+The [keyed-list adapter](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuKeyedList.kt) expects a replay to clear the list and append its rows in order. It checks each later batch against a working copy and publishes the resulting list only after every operation succeeds. Previously published snapshots never change. A batch starting with a clear can skip copying the old rows. For other batches the adapter copies the rows and rebuilds the key set once per batch.
+
+If an operation fails, the port receives the stream number, the zero-based position of the operation, the list size after the preceding operations and the reason. For example, if a one-row list receives an insert at index 1 followed by a remove at index 2, the report names position 1 and size 2. The screen still holds its original row. The connection reports the fault inside the sink call and accepts no more messages.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.

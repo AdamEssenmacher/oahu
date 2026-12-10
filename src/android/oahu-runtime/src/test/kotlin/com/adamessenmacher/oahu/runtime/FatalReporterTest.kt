@@ -14,7 +14,7 @@ class FatalReporterTest {
             .joinToString(File.pathSeparator) { File(it.protectionDomain.codeSource.location.toURI()).path }
         val java = File(System.getProperty("java.home"), "bin/java").path
         val process = ProcessBuilder(java, "-cp", classpath, ReporterProbe::class.java.name)
-            .redirectErrorStream(true).start()
+            .redirectError(ProcessBuilder.Redirect.INHERIT).start()
         try {
             assertTrue("Probe did not halt", process.waitFor(15, TimeUnit.SECONDS))
             assertEquals("reporting", process.inputStream.bufferedReader().readText().trim())

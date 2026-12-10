@@ -76,6 +76,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             // Only inspect messages produced by the runtime. A custom Throwable can run code in getMessage().
             val detail = when (failure) {
                 is OahuFormatException -> failure.message
+                is BatchRejection -> failure.message
                 else -> failure.javaClass.name
             }
             fault(host, "Stream $stream failed during delivery: $detail")

@@ -97,7 +97,7 @@ internal class OahuWriter private constructor() {
         writeCount(count)
 
         fun row(tag: Int, index: Int, item: T) {
-            checkKey(key(item))
+            if (!key(item).isValidRowKey()) throw OahuEncodingException("row-key")
             output.write(tag)
             writeCount(index)
             writeItem(item, writeRow)
@@ -117,19 +117,6 @@ internal class OahuWriter private constructor() {
                 }
                 is ListOp.Replace -> row(3, op.index, op.item)
                 ListOp.Clear -> output.write(4)
-            }
-        }
-    }
-
-    // Replacing a lone surrogate or a NUL on either platform could merge two distinct keys.
-    private fun checkKey(key: String) {
-        var index = 0
-        while (index < key.length) {
-            val char = key[index++]
-            if (char == '\u0000' || char.isLowSurrogate()) throw OahuEncodingException("row-key")
-            if (char.isHighSurrogate()) {
-                if (index == key.length || !key[index].isLowSurrogate()) throw OahuEncodingException("row-key")
-                index++
             }
         }
     }
