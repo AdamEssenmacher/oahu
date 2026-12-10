@@ -282,6 +282,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
+                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
+                    Add(contract, problem);
+
                 if (discovered is not null && discovered.Missed(contract, compilation, options))
                 {
                     Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
@@ -289,9 +292,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                         $"{NoExporter.Exporter(model.NativeName)}. Declare the interface and its [OahuContract] attribute or alias in " +
                         "project source or in the other generator's post-initialization output.", [contract]));
                 }
-
-                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
-                    Add(contract, problem);
             }
         }
 
