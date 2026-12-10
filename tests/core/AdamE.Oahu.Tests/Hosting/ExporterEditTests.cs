@@ -1459,8 +1459,6 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
-    // Makes an edit whose check runs at the exit named: the end of the outermost native call, or the end of the delivery
-    // turn running, for an edit the screen makes as it receives the title "Draft".
     [Fact]
     public void Disposing_a_child_after_a_worker_faults_the_loop_releases_it_inside_the_parent_callback()
     {
@@ -1490,6 +1488,8 @@ public sealed class ExporterEditTests
         return new WeakReference(child.Exporter);
     }
 
+    // Makes an edit whose check runs at the exit named: the end of the outermost native call, or the end of the delivery
+    // turn running, for an edit the screen makes as it receives the title "Draft".
     private static void EditAt(string exit, LoopHarness host, Screen screen, int member, byte[] argument)
     {
         if (exit == "the outermost call")
