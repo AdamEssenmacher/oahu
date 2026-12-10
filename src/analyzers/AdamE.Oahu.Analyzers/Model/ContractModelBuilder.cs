@@ -1282,7 +1282,9 @@ internal sealed partial class ContractModelBuilder
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
-    // verdict may rest on named: each declared in this compilation's source whose base the compiler cannot bind.
+    // verdict may rest on named: each declared in this compilation's source whose base the compiler cannot bind. Only a
+    // base with no type arguments can name the union, which is not generic, through an alias, so only such a base is
+    // said to be one that another generator may declare.
     private void UnionProblem(string rule, INamedTypeSymbol union, string message)
     {
         ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
@@ -1293,9 +1295,13 @@ internal sealed partial class ContractModelBuilder
             var each = unbound.Select(nested => $"{union.Name}.{nested.Name}, which derives from {nested.BaseType!.ToDisplayString()}").ToArray();
             var names = one ? each[0] : string.Join(", ", each.Take(each.Length - 1)) + ", and " + each[each.Length - 1];
             message += $" {names}, {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: {(one ? "its base" : "their bases")} " +
-                $"cannot be found here. If {(one ? unbound[0].BaseType!.ToDisplayString() : "one of them")} names the union through " +
-                "another generator's output, declare it in source or in a generator's post-initialization output, which " +
-                "Oahu's generator sees.";
+                "cannot be found here.";
+            var aliases = unbound.Where(nested => nested.BaseType!.Arity == 0).Select(nested => nested.BaseType!.ToDisplayString()).ToArray();
+            if (aliases.Length > 0)
+            {
+                message += $" If {string.Join(" or ", aliases)} names the union through another generator's output, declare it in " +
+                    "source or in a generator's post-initialization output, which Oahu's generator sees.";
+            }
         }
 
         _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });

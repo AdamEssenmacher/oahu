@@ -237,7 +237,9 @@ public sealed class OtherGeneratorTests
             (await output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)).Select(error => error.Id));
         var text = Assert.Single(diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains($" Problem: {rule} on record App.Shape at ", text, StringComparison.Ordinal);
-        Assert.Contains($" Shape.{record}, which derives from {@base}, is not read as a case: its base cannot be found here. If {@base} names the union",
+        var hint = @base.Contains('<', StringComparison.Ordinal) ? "" : $" If {@base} names the union through another generator's output, " +
+            "declare it in source or in a generator's post-initialization output, which Oahu's generator sees.";
+        Assert.EndsWith($" Shape.{record}, which derives from {@base}, is not read as a case: its base cannot be found here.{hint}",
             text, StringComparison.Ordinal);
     }
 
