@@ -103,8 +103,6 @@ A NaN is written and read with its bits unchanged too. But a language runtime ma
 
 ## Strings
 
-In Swift, `try writer.writeString(value)` writes the UTF-8 byte count and payload. `try reader.readString()` validates the count, the available bytes and the UTF-8 in that order. If validation fails, the reader reports the offset of the length prefix and leaves the cursor there. Both codecs preserve embedded U+0000, leading U+FEFF and the original Unicode scalar sequence.
-
 A string is its length as a count, then that many bytes of UTF-8. The length is the number of UTF-8 bytes, not the number of characters. There is no terminator and no byte-order mark.
 
 A reader reads the length as a count first, and only then compares it with the bytes that remain, as [Counts](#counts) says. So a length above 2,147,483,647 is rejected as a count that is too large, whatever follows.
@@ -142,6 +140,8 @@ The exception: a runtime whose string type cannot hold U+0000, such as a C strin
 In C#, `OahuWriter.WriteString` throws `ArgumentNullException` for `null`. A string's UTF-8 bytes, its length and the bytes written before it must fit in the writer's buffer, which holds at most `Array.MaxLength` bytes; beyond that, the writer throws `InvalidOperationException` and writes nothing. That limit is below the largest count, so a string the writer writes always has a valid length.
 
 Notes for implementers. On the JVM, the default conversions do not follow these rules: `String.getBytes(UTF_8)` writes `?` for a lone surrogate, and `String(bytes, UTF_8)` silently replaces ill-formed bytes with U+FFFD. So a Kotlin codec must encode with a `CharsetEncoder` set to replace malformed input with the bytes `ef bf bd`, and decode with a `CharsetDecoder` set to report errors. A Swift string cannot hold a lone surrogate, so a Swift writer has nothing to replace. A Swift reader must not decode through a NUL-terminated C string, because U+0000 is an ordinary character.
+
+In Swift, `try writer.writeString(value)` writes the UTF-8 byte count and payload. `try reader.readString()` validates the count, the available bytes and the UTF-8 in that order. If validation fails, the reader reports the offset of the length prefix and leaves the cursor there. Both codecs preserve embedded U+0000, leading U+FEFF and the original Unicode scalar sequence.
 
 ## Instants and durations
 

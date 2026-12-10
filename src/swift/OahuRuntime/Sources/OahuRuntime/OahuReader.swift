@@ -126,24 +126,15 @@ public struct OahuReader {
         }
         let end = offset + length
         let payload = UnsafeRawBufferPointer(rebasing: input[offset..<end])
-        guard Self.isValidUTF8(payload) else {
+        // Decoding repairs ill-formed UTF-8 with U+FFFD, so the payload was valid only if
+        // its bytes come back unchanged. String(validating:) needs macOS 15.
+        let text = String(decoding: payload, as: UTF8.self)
+        guard text.utf8.elementsEqual(payload) else {
             offset = start
             throw OahuFormatError(reason: .invalidUTF8, offset: start)
         }
         offset = end
-        return String(decoding: payload, as: UTF8.self)
-    }
-
-    private static func isValidUTF8(_ payload: UnsafeRawBufferPointer) -> Bool {
-        var decoder = UTF8()
-        var bytes = payload.makeIterator()
-        while true {
-            switch decoder.decode(&bytes) {
-            case .scalarValue: continue
-            case .emptyInput: return true
-            case .error: return false
-            }
-        }
+        return text
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
