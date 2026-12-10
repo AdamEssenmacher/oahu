@@ -99,8 +99,10 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // Generated code builds a record it reads by calling the constructor that takes its fields. The compiler binds that
-    // call against every accessible constructor that can take as many arguments, at any priority, and needs the type of
-    // each of their parameters: one it cannot find is CS0012 in the generated file. So each is read where the exporter
+    // call against every accessible constructor whose normal form can take as many arguments, at any priority: they fill
+    // its first parameters, and each parameter past them has a default, where a params parameter takes one argument, its
+    // array. It needs the type of each of their parameters: one it cannot find is CS0012 in the generated file. It binds
+    // no expanded form against a parameter it cannot find. So each is read where the exporter
     // reads the record: from what a method takes, or an editable stream's edit, through every field and case.
     private static readonly (string What, string Contract, string Types, string Use)[] Called =
     [
@@ -108,10 +110,14 @@ public sealed partial class OneProblemPerCauseTests
         ("with an optional parameter", "void Save(Holder value);",
             "public sealed record Holder(int N) { public Holder(int n, Detail? item = null) : this(n) { } }", "value"),
         ("with params", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(params Detail[] items) : this(0) { } }", "value"),
-        ("with params, of fewer parameters than the fields", "void Save(Holder value);",
-            "public sealed record Holder(int N, int M) { public Holder(params Detail[] items) : this(0, 0) { } }", "value"),
-        ("with params after fewer parameters", "void Save(Holder value);",
-            "public sealed record Holder(int N, int M, int K) { public Holder(int n, params Detail[] items) : this(n, 0, 0) { } }", "value"),
+        ("with params after another parameter", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(int n, params Detail[] items) : this(n, 0) { } }", "value"),
+        ("with params collection", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(params System.Collections.Generic.List<Detail> items) : this(0) { } }", "value"),
+        ("with two optional parameters", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(int n, int m = 0, Detail? item = null) : this(n) { } }", "value"),
+        ("with an optional parameter, of a record with no fields", "void Save(Holder value);",
+            "public sealed record Holder() { public Holder(Detail? item = null) : this() { } }", "value"),
         ("of a lower priority", "void Save(Holder value);",
             "public sealed record Holder(int N) { [System.Runtime.CompilerServices.OverloadResolutionPriority(-1)] public Holder(Detail item) : this(item.N) { } }", "value"),
         ("of a union's case", "void Save(Shape value);",
@@ -128,6 +134,16 @@ public sealed partial class OneProblemPerCauseTests
         ("of another arity", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(int n, Detail item) : this(n) { } }"),
         ("of fewer parameters than the fields", "void Save(Holder value);",
             "public sealed record Holder(int N, int M) { public Holder(Detail item) : this(item.N, 0) { } }"),
+        ("with params, of fewer parameters than the fields", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(params Detail[] items) : this(0, 0) { } }"),
+        ("with params after as many parameters as the fields", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(int n, params Detail[] items) : this(n) { } }"),
+        ("with params, of a record with no fields", "void Save(Holder value);",
+            "public sealed record Holder() { public Holder(params Detail[] items) : this() { } }"),
+        ("with params collection, of fewer parameters than the fields", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(params System.Collections.Generic.List<Detail> items) : this(0, 0) { } }"),
+        ("with an optional parameter before params", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(int n, Detail? item = null, params int[] more) : this(n, 0) { } }"),
         ("that is internal", "void Save(Holder value);", "public sealed record Holder(int N) { internal Holder(Detail item) : this(item.N) { } }"),
         ("that is private", "void Save(Holder value);", "public sealed record Holder(int N) { private Holder(Detail item) : this(item.N) { } }"),
         ("of a record the exporter only writes", "IOahuState<Holder> Value { get; }",

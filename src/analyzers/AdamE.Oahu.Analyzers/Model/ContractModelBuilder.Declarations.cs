@@ -391,8 +391,8 @@ internal sealed partial class ContractModelBuilder
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
         // itself is reported as that. Where the exporter reads the record, the compiler binds that call against every
-        // accessible constructor that can take as many arguments, at any [OverloadResolutionPriority], and needs each
-        // parameter's type to: one that cannot be found is CS0012 in the generated file, so it is read, once what the
+        // accessible constructor whose normal form can take as many arguments (CanTake), at any
+        // [OverloadResolutionPriority], and needs each parameter's type to: one that cannot be found is CS0012 in the generated file, so it is read, once what the
         // exporter reads is known (MeetDecodedConstructors). The one that takes the fields is among them, and its types
         // are the fields', met already. A constructor of another arity is not weighed, and a record
         // the exporter only writes is built by no call. A constructor the project declares is not read: a type its
@@ -449,15 +449,11 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // Whether a call with the number of arguments given can bind to the constructor: each parameter without a default
-    // takes one, and a params parameter takes any number of the rest.
-    private static bool CanTake(IMethodSymbol constructor, int arguments)
-    {
-        var parameters = constructor.Parameters;
-        var spread = parameters.Length > 0 && parameters[parameters.Length - 1].IsParams;
-        var named = spread ? parameters.Length - 1 : parameters.Length;
-        return arguments >= parameters.Take(named).Count(parameter => !parameter.IsOptional) && (spread || arguments <= named);
-    }
+    // Whether the compiler weighs the constructor, in its normal form, for a call that passes the number of arguments
+    // given by position: they fill its first parameters, and each parameter past them has a default. A params
+    // parameter takes one of them, the array: the compiler binds no expanded form against a parameter it cannot find.
+    private static bool CanTake(IMethodSymbol constructor, int arguments) =>
+        arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
         Problem(ContractRules.RecordState, field,
