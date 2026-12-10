@@ -505,6 +505,28 @@ public sealed class ValueDeclarationTests
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Parameter One.Text accepts null", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_required_positional_property_that_accepts_and_may_return_null_reports_both_directions()
+    {
+        var diagnostics = await Diagnostics("""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen { IOahuState<Item> State { get; } }
+
+            public sealed record Item([property: AllowNull, MaybeNull] string Name);
+            """);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU038 Name", Described(diagnostic));
+        Assert.Equal(
+            "Field Item.Name accepts and may return null, but its wire type has no ?. " +
+            "Declare a nullable type to carry null, or remove the nullability attribute.",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
     [Theory]
     [InlineData("[AllowNull] string Name", "[property: MaybeNull] string Text", true)]
     [InlineData("[AllowNull] string? Name", "[property: MaybeNull] string? Text", false)]
