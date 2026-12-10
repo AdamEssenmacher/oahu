@@ -1187,19 +1187,26 @@ public sealed class OahuTestLoopTests
     [InlineData("Finish")]
     public void A_test_loop_that_has_ended_is_not_named_when_another_loop_blocks_the_next(string ends)
     {
-        using var first = new OahuTestLoop();
-        EndTestLoop(first, ends);
-
-        var host = new LoopHost();
-        using (new OahuLoop(host, host, host))
+        // Give the loops their own thread so an ending that fails to free the thread cannot leave a loop registered on
+        // the test runner's thread.
+        var failure = OnOtherThread(() =>
         {
-            var error = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
-            Assert.StartsWith("This thread already has an Oahu loop or is creating one.", error.Message);
-            Assert.Null(error.InnerException);
-        }
+            using var first = new OahuTestLoop();
+            EndTestLoop(first, ends);
 
-        using var next = new OahuTestLoop();
-        next.Finish();
+            var host = new LoopHost();
+            using (new OahuLoop(host, host, host))
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
+                Assert.StartsWith("This thread already has an Oahu loop or is creating one.", error.Message);
+                Assert.Null(error.InnerException);
+            }
+
+            using var next = new OahuTestLoop();
+            next.Finish();
+        });
+        if (failure is not null)
+            ExceptionDispatchInfo.Throw(failure);
     }
 
     // Recovery lets go of the abandoned test loop's context too: a context a run captured, which the test still holds,
