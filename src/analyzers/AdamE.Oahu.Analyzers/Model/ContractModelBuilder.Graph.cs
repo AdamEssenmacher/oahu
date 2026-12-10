@@ -130,7 +130,9 @@ internal sealed partial class ContractModelBuilder
                 UnionProblem(ContractRules.Buildable, type,
                     $"Union {type.Name} has no case that can be built: each holds a value that cannot be built, through " +
                     $"{string.Join(", ", blocked)}. No value of it could ever be sent. Add a case that ends it, or make a " +
-                    "field on the way nullable or a list.");
+                    "field on the way nullable or a list.",
+                    stuck.Where(pair => pair.Value == stuck[type] && pair.Key.IsAbstract).Select(pair => pair.Key)
+                        .OrderBy(held => held.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal));
             }
         }
 
