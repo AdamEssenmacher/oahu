@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using Microsoft.CodeAnalysis;
@@ -119,8 +117,8 @@ internal sealed partial class ContractModelBuilder
     private readonly List<Unfound> _unfound = [];
 
     // The referenced records the exporter may build whose call can read more than their fields, each with the union of
-    // a case, or itself, and the number of fields the call passes.
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Fields)> _referencedRecords = [];
+    // a case, or itself, and the bound positional parameters the call passes.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, ImmutableArray<IParameterSymbol> Fields)> _referencedRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
@@ -1135,77 +1133,6 @@ internal sealed partial class ContractModelBuilder
             [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: true, Arity: 0 } &&
                     !SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
-    }
-
-    // The errors that say a type the call reads but does not name cannot be read: one in an assembly the compilation
-    // does not reference, one a project that does not compile cannot find, one missing from the version referenced or
-    // from a module of it, or one C# cannot use. A type the call names is the record, which the contract's source names,
-    // or a field's, which a rule reads: the compiler's errors for those, as CS0234 and CS1068 to CS1070, are theirs.
-    // Any other error of the call is one a rule or the compiler reports where the contract's project writes it.
-    private static readonly HashSet<string> Unreadable =
-        new(["CS0012", "CS0246", "CS0570", "CS0648", "CS7069", "CS7079"], StringComparer.Ordinal);
-
-    // The exporter builds each referenced record it decodes with a call to its constructor, and the compiler reads, to
-    // bind it, what any constructor the call could take needs: a parameter's type, or an interface of an argument's
-    // type, which it reads to convert the argument. So the call itself is bound, as the generated file writes it, and
-    // each error that says a type cannot be read is the contract's, at the first use that decodes the record.
-    private void MeetDecodedConstructors(ContractModel model)
-    {
-        // Two types of one name are a clash a rule reports, and generated code names neither: there is no call to bind.
-        if (_referencedRecords.Count == 0 ||
-            model.Types.Select(type => type.Name).Distinct(StringComparer.Ordinal).Count() != model.Types.Length)
-            return;
-
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
-        var calls = new List<(INamedTypeSymbol Record, string Call, BoundValue Reader)>();
-        var values = new ValueCode(model);
-        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
-            value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
-            symbol => _types[symbol]!, SymbolEqualityComparer.Default, Call, _cancellationToken);
-        if (calls.Count == 0)
-            return;
-
-        var source = new StringBuilder("#nullable enable\n");
-        foreach (var alias in model.ExternAliases)
-            source.Append("extern alias ").Append(alias).Append(";\n");
-        source.Append("file static class OahuCalls\n{\n");
-        for (var index = 0; index < calls.Count; index++)
-            source.Append("    static object Call").Append(index.ToString(CultureInfo.InvariantCulture)).Append("() => ").Append(calls[index].Call).Append(";\n");
-        source.Append("}\n");
-
-        foreach (var error in _values.CallErrors(source.ToString(), _cancellationToken).Where(error => Unreadable.Contains(error.Id)))
-        {
-            var method = error.Location.SourceTree?.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
-                .FirstAncestorOrSelf<MethodDeclarationSyntax>();
-            if (method is null || !int.TryParse(method.Identifier.ValueText.Substring("Call".Length), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
-                continue;
-
-            var (record, _, reader) = calls[index];
-            _unfound.Add(new Unfound(record, record, record, Reader: reader, Call: error));
-        }
-
-        // The call, once, for the first use that decodes the record, as the generated file makes it: each argument of the
-        // type the field is, as the generated file names it. A record a rule refused a field of has no call to bind: the
-        // model leaves the field out, so the call would pass fewer arguments than the generated file does.
-        void Call(INamedTypeSymbol owner, ValueTypeModel root)
-        {
-            if (!_bindings.TryGetValue(root, out var binding) || _types[owner] is not { } read)
-                return;
-
-            foreach (var (_, record, count) in records[owner])
-            {
-                if (calls.Any(call => SymbolEqualityComparer.Default.Equals(call.Record, record)))
-                    continue;
-
-                var (type, fields) = SymbolEqualityComparer.Default.Equals(owner, record)
-                    ? (read.QualifiedName, read.Fields)
-                    : read.Cases.FirstOrDefault(@case => @case.Name == record.Name) is { } @case ? (@case.QualifiedName, @case.Fields) : ("", default);
-                if (type.Length == 0 || fields.Length != count)
-                    continue;
-
-                calls.Add((record, $"new {type}({string.Join(", ", fields.Select(field => $"default({values.TypeName(field.Type)})!"))})", binding));
-            }
-        }
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

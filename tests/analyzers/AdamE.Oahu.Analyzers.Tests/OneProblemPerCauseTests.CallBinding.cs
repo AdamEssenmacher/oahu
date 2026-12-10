@@ -1,7 +1,4 @@
 using System.Globalization;
-using System.Reflection;
-using AdamE.Oahu.Analyzers;
-using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
@@ -137,26 +134,20 @@ public sealed partial class OneProblemPerCauseTests
         await TheCallDecides(compilation, detail, reads, "value");
     }
 
-    // The call is bound only for a record with a constructor it could take besides the one that takes its fields: with
-    // none, the call reads only the fields, which the rules read. The parameterless constructor of a struct, a sealed
-    // record's copy constructor and a constructor generated code cannot see are none.
     [Theory]
-    [InlineData("public sealed record Holder(Entry N);", false)]
-    [InlineData("public readonly record struct Holder(Entry N);", false)]
-    [InlineData("public sealed record Holder(Entry N) { private Holder(System.IDisposable value) : this(new Entry(0)) { } }", false)]
-    [InlineData("public sealed record Holder(Entry N) { internal Holder(System.IDisposable value) : this(new Entry(0)) { } }", false)]
-    [InlineData("public sealed record Holder(Entry N) { public Holder(object value) : this(new Entry(0)) { } }", true)]
-    [InlineData("public readonly record struct Holder(Entry N) { public Holder() : this(new Entry(0)) { } }", true)]
-    public void The_call_is_bound_only_where_another_constructor_could_take_it(string holder, bool bound)
+    [InlineData("public sealed record Holder(Entry N);")]
+    [InlineData("public readonly record struct Holder(Entry N);")]
+    [InlineData("public sealed record Holder(Entry N) { private Holder(System.IDisposable value) : this(new Entry(0)) { } }")]
+    [InlineData("public sealed record Holder(Entry N) { internal Holder(System.IDisposable value) : this(new Entry(0)) { } }")]
+    [InlineData("public sealed record Holder(Entry N) { public Holder(object value) : this(new Entry(0)) { } }")]
+    [InlineData("public readonly record struct Holder(Entry N) { public Holder() : this(new Entry(0)) { } }")]
+    public async Task A_constructor_that_does_not_need_an_interface_leaves_the_exporter(string holder)
     {
         var detail = Library("Detail", DetailTypes);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
             Library("Values", "public sealed record Entry(int N) : IDetail; " + holder, detail));
-        var values = ContractValues.Create(compilation)!;
 
-        Assert.NotNull(ContractModelBuilder.Build(Assert.Single(values.Contracts(TestContext.Current.CancellationToken)), values,
-            TestContext.Current.CancellationToken).Model);
-        Assert.Equal(bound, typeof(ContractValues).GetField("_calls", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(values) is not null);
+        await TheCallDecides(compilation, detail, reads: false, "value");
     }
 
     // A record a rule refuses a field of has that problem, not the call's: without the field, the call would pass fewer
@@ -318,6 +309,119 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(allowed));
         Assert.Equal("ScreenExporter.g.cs", Assert.Single(run.Files).HintName);
         Assert.Empty(Errors(run.Output));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_runtime_int_cannot_convert_to_a_byte_in_a_constructor_call(bool storage)
+    {
+        var detail = Library("Detail", DetailTypes);
+        // An inline record struct makes the exporter pass storage slots. A class makes it pass reader calls.
+        var entry = storage ? "readonly record struct" : "sealed record";
+        var values = Library("Values", $"public {entry} Entry(int N) : IDetail; " +
+            "public sealed record Holder(int N, Entry E) { public Holder(byte n, IDisposable e) : this(0, new Entry(0)) { } }", detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        await TheCallDecides(compilation, detail, reads: false, "value");
+    }
+
+    [Theory]
+    [InlineData("OahuCalls")]
+    [InlineData("OahuCalls0")]
+    public async Task A_probe_cannot_hide_a_referenced_type(string name)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", $"public sealed record {name}(int N) {{ public {name}(int n, Detail? d = null) : this(n) {{ }} }}", detail);
+        var compilation = Compile(Head + $"[OahuContract] public interface IScreen {{ void Save({name} value); }}", values);
+
+        await TheCallDecides(compilation, detail, reads: true, "value");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task One_broken_project_is_one_constructor_cause_with_either_symbol_representation(bool retarget)
+    {
+        var types = "public sealed record Holder(int N) { public Holder(Missing m) : this(0) { } } " +
+            "public sealed record Keeper(int N) { public Keeper(Absent m) : this(0) { } }";
+        var project = retarget
+            ? Project("Values", types + " public class Marker { public Detail? Item => null; }", true, Library("Detail", DetailTypes))
+            : Project("Values", types, true);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }", project);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.EndsWith(OwnErrors, await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_unrelated_project_error_does_not_own_a_version_mismatch(bool broken)
+    {
+        var before = Library("Detail", "public class Missing { }");
+        var after = Library("Detail", "public class Other { }");
+        var project = Project("Values", "public sealed record Holder(int N) { public Holder(Missing item) : this(0) { } }" +
+            (broken ? " public class Marker { public Unrelated? M => null; }" : ""), broken, before);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", project, after);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Contains("in a version that declares the type", await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Fact]
+    public async Task An_unrelated_name_clash_preserves_the_constructor_dependency()
+    {
+        var values = Library("Values", "public sealed record Holder(int N) { public Holder(int n, Detail? d = null) : this(n) { } }",
+            Library("Detail", DetailTypes));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); void First(A.Order a); void Second(B.Order b); } " +
+            "namespace A { public sealed record Order(int N); } namespace B { public sealed record Order(int N); }", values);
+
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_namespaced_type_needed_by_a_call_and_a_field_is_one_definition(bool throughInterface)
+    {
+        var detail = Library("Detail", "namespace Data { public interface IToken { } }");
+        var types = "public sealed record Keeper(Data.IToken T); public sealed record Entry(int N) : Data.IToken; " +
+            (throughInterface
+                ? "public sealed record Holder(Entry E) { public Holder(IDisposable d) : this(new Entry(0)) { } }"
+                : "public sealed record Holder(int N) { public Holder(int n, Data.IToken? d = null) : this(n) { } }");
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Second(Keeper next); }", Library("Values", types, detail));
+
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    [Theory]
+    [InlineData("namespace Data { public class Token<T> { } }", "Data.Token")]
+    [InlineData("public class Outer { public class Token<T> { } }", "Outer.Token")]
+    public async Task Different_arguments_of_one_missing_generic_definition_are_one_cause(string declaration, string token)
+    {
+        var detail = Library("Detail", declaration);
+        var values = Library("Values", $"public sealed record Holder(int N) {{ public Holder({token}<int> item) : this(0) {{ }} }} " +
+            $"public sealed record Keeper({token}<string> Item);", detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Next(Keeper next); }", values);
+
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+    }
+
+    [Fact]
+    public async Task An_ambiguous_short_name_in_one_compiler_error_does_not_create_two_causes()
+    {
+        var detail = Library("Detail", "namespace A { public interface ITag { } } namespace B { public interface ITag { } }");
+        var values = Library("Values", "public sealed record First(int N) : A.ITag; public sealed record Second(int N) : B.ITag; " +
+            "public sealed record Holder(First A, Second B) { public Holder(IDisposable a, Exception b) : this(new First(0), new Second(0)) { } }", detail);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", values);
+
+        await TheCallDecides(compilation, detail, reads: true, "value");
     }
 
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;

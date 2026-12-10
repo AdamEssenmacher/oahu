@@ -20,7 +20,7 @@ internal sealed partial class ContractModelBuilder
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
     /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
-    /// exporter's call that builds the record Type, which names the type itself.
+    /// exporter's call that builds the record Where. If the compiler gives no matching declaration, Type is the record.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
         ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
@@ -45,28 +45,9 @@ internal sealed partial class ContractModelBuilder
         // declarations read for that use. The stable ordering keeps field causes first on a tie.
         var inUseOrder = _unfound.Select((cause, index) => (Cause: cause, Order: cause.Reader?.UnfoundCount ?? index + 1))
             .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
-        foreach (var (type, where, writer, path, interfaceIndex, reader, baseUse, call) in inUseOrder)
+        foreach (var entry in inUseOrder)
         {
-            // The compiler's own words name the type and where it looked for it. One type two calls need is one cause.
-            if (call is not null)
-            {
-                var said = call.GetMessage(CultureInfo.InvariantCulture);
-                if (!given.Add(CallCause(writer, said) ?? (call.Id, said, null)))
-                    continue;
-
-                // CS0012 names the assembly to reference. Otherwise the type is missing from the version referenced, or
-                // the project that declares the record does not compile.
-                var from = writer.ContainingAssembly?.Name ?? "the assembly that declares it";
-                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
-                    $"The generated call that constructs {writer.ToDisplayString()} does not compile here: {call.Id}: {said}" +
-                    (said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".") +
-                    (call.Id == "CS0012" ? "" : values.InProjectThatDoesNotCompile(writer, _cancellationToken)
-                        ? $" Fix the errors that {from}'s own build reports, each where it reports it: the types {from} declares may be values once they can be read."
-                        : " Reference the assembly the compiler names from the contract's project, in a version that declares the type."),
-                    [reader!.Use]));
-                continue;
-            }
-
+            var (type, where, writer, _, _, reader, baseUse, call) = entry;
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
             if (values.Compiles(writer))
@@ -80,22 +61,26 @@ internal sealed partial class ContractModelBuilder
             // The message gives what the compiler gives, and no guess at the cause. What uses the type is named as the
             // compiler names it: the assembly, or a linked module, which the compilation's assembly would not name.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
-            var original = values.TypeInDeclaringProject(writer, type, interfaceIndex, _cancellationToken);
-            if (path is not null)
-            {
-                foreach (var index in path)
-                {
-                    if (original is null)
-                        break;
-                    original = TypeParts(original).ElementAtOrDefault(index);
-                }
-            }
-
+            var original = type is IErrorTypeSymbol ? OriginalType(entry) : null;
             var cause = original is IErrorTypeSymbol
                 ? (writer.ContainingAssembly?.Identity.ToString(), writer.ContainingModule.Name, null)
-                : Definition(type);
+                : call is not null && type is not IErrorTypeSymbol
+                    ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), null)
+                    : Definition(type);
             if (!given.Add(cause))
                 continue;
+
+            if (call is not null)
+            {
+                var said = call.GetMessage(CultureInfo.InvariantCulture);
+                var stop = said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".";
+                var advice = original is IErrorTypeSymbol
+                    ? $" Fix the errors that {user}'s own build reports, each where it reports it: the types {user} declares may be values once they can be read."
+                    : call.Id == "CS7069" ? " Reference the assembly the compiler names from the contract's project, in a version that declares the type." : "";
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                    $"The generated call that constructs {where.ToDisplayString()} does not compile here: {call.Id}: {said}{stop}{advice}", [reader!.Use]));
+                continue;
+            }
 
             if (original is IErrorTypeSymbol error)
             {
@@ -136,6 +121,8 @@ internal sealed partial class ContractModelBuilder
     // linked module's record shows its fields only as its constructors' parameters, so those are where it uses the type.
     private static string Role(string shown, ISymbol writer, BaseUse baseUse, string user, ContractValues values) => writer switch
     {
+        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } when !values.Declares(writer) =>
+            $"{shown}, which the constructor {constructor.ToDisplayString()} in {user} takes",
         INamedTypeSymbol type when baseUse == BaseUse.KeyedRow => $"{shown}, which {type.Name} in {user} names in its base list",
         INamedTypeSymbol type when baseUse == BaseUse.Record => $"{shown}, which {type.Name} in {user} derives from",
         _ => $"{shown}, which {user} uses here",
@@ -150,14 +137,19 @@ internal sealed partial class ContractModelBuilder
         _ => "",
     };
 
-    // The type a call's error names, so that a type a field and a call both need is one cause: the compiler names it as C#
-    // displays it, and it is one that a constructor of the record takes. Any other, as an interface of an argument's
-    // type, no rule reads of a referenced record, and two calls that need it give the same words: those are the cause.
-    private static (string?, string?, string?)? CallCause(ISymbol record, string said) =>
-        record is INamedTypeSymbol named && named.InstanceConstructors.SelectMany(constructor => constructor.Parameters)
-            .SelectMany(parameter => UnfoundIn(parameter.Type))
-            .FirstOrDefault(type => said.Contains($"'{type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString()}'"))
-            is { } type ? Definition(type) : null;
+    // Follow the same path through the declaring project's original symbol, before consumer retargeting.
+    private ITypeSymbol? OriginalType(Unfound cause)
+    {
+        var original = _values.TypeInDeclaringProject(cause.Writer, cause.Type, cause.InterfaceIndex, _cancellationToken);
+        if (cause.Path is not null)
+            foreach (var index in cause.Path)
+            {
+                if (original is null)
+                    break;
+                original = TypeParts(original).ElementAtOrDefault(index);
+            }
+        return original;
+    }
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>
