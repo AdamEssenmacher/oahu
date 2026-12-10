@@ -235,6 +235,25 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun interleavedInsertsKeepRetainedRowsAndValidateTheNextOperationAgainstTheMergedList() {
+        val rows = subscribe(Row("a"), Row("b"), Row("c"), Row("d"))
+        val original = rows.value
+        send(
+            ListOp.Insert(0, Row("x")), ListOp.Insert(2, Row("y")), ListOp.Insert(5, Row("z")),
+            ListOp.Insert(7, Row("tail")), ListOp.Replace(4, Row("c", "updated")),
+        )
+        val accepted = rows.value
+        assertEquals(listOf(Row("x"), Row("a"), Row("y"), Row("b"), Row("c", "updated"),
+            Row("z"), Row("d"), Row("tail")), accepted)
+        assertEquals(listOf(Row("a"), Row("b"), Row("c"), Row("d")), original)
+        send(ListOp.Insert(1, Row("new")), ListOp.Insert(3, Row("other")), ListOp.Insert(6, Row("new")))
+        assertSame(accepted, rows.value)
+        val diagnostic = port.faults.single()
+        assertTrue(diagnostic, diagnostic.contains("position 2"))
+        assertTrue(diagnostic, diagnostic.contains("list size 10"))
+    }
+
+    @Test
     fun anInsertOutsideTheRunStartsANewRun() {
         val rows = subscribe(Row("x"), Row("y"))
         send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))

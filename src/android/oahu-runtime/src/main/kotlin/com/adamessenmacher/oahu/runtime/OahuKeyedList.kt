@@ -58,17 +58,26 @@ private fun <T : Any> applyBatch(
     if (previous != null && operations.first() !== ListOp.Clear) addAll(previous)
     var keys: MutableSet<String>? = null
 
-    // Stage consecutive interior inserts in wire order and shift the retained suffix once.
-    var insertAt = 0
-    val inserted = ArrayList<T>()
+    // Later inserts at increasing indices preserve the final index of every earlier insert.
+    // Merge such a run backwards, moving each retained row at most once.
+    val inserted = ArrayList<ListOp.Insert<T>>()
     fun flushInserts() {
         if (inserted.isEmpty()) return
-        addAll(insertAt, inserted)
+        var retained = lastIndex
+        for (insert in inserted) add(insert.item)
+        var destination = lastIndex
+        for (i in inserted.indices.reversed()) {
+            val insert = inserted[i]
+            while (destination > insert.index) {
+                this[destination--] = this[retained--]
+            }
+            this[destination--] = insert.item
+        }
         inserted.clear()
     }
 
     for ((position, op) in operations.withIndex()) {
-        if (op !is ListOp.Insert || op.index != insertAt + inserted.size) flushInserts()
+        if (inserted.isNotEmpty() && (op !is ListOp.Insert || op.index <= inserted.last().index)) flushInserts()
         val workingSize = size + inserted.size
         fun reject(reason: String): Nothing = throw BatchRejection(position, workingSize, reason)
 
@@ -89,11 +98,10 @@ private fun <T : Any> applyBatch(
                 // complete working list because no earlier rows have been staged yet.
                 val existingKeys = keys ?: mapTo(HashSet(), keyOf).also { keys = it }
                 if (!existingKeys.add(key)) reject("Insert repeats an existing key.")
-                if (op.index == workingSize) {
+                if (inserted.isEmpty() && op.index == workingSize) {
                     add(op.item)
                 } else {
-                    if (inserted.isEmpty()) insertAt = op.index
-                    inserted.add(op.item)
+                    inserted.add(op)
                 }
             }
             is ListOp.Remove -> {
