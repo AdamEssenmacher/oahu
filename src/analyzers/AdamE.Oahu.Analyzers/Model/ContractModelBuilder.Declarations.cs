@@ -703,7 +703,10 @@ internal sealed partial class ContractModelBuilder
             _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
                 ? union
                 : type;
-        if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty)
+        // A Key redeclared in a way the analyzer can tell is OAHU025 alone. One a compiled assembly cannot tell apart from
+        // the generated property, such as an auto-property with attributes on its accessors, is read as that property.
+        if (accepted && holder.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault(property => !property.IsStatic) is { } keyProperty &&
+            IsGenerated(keyProperty, _values.PositionalParameters(holder, _cancellationToken)))
         {
             if (MayReturnNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
