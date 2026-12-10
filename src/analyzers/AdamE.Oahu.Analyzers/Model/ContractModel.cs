@@ -31,6 +31,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </param>
 /// <param name="ReferencedTypes">The names of the records, unions and enums read from a referenced assembly.</param>
 /// <param name="ClassesWithoutBase">Partial classes in the contract's type lookup scopes that derived directly from object when read.</param>
+/// <param name="GlobalAliases">The global using alias names visible when this exporter was generated, separated by spaces.</param>
+/// <param name="InputFiles">The path fingerprints of generator inputs without MSBuild source markers.</param>
 internal sealed record ContractModel(
     string NativeName,
     EquatableArray<StreamModel> Streams,
@@ -41,7 +43,9 @@ internal sealed record ContractModel(
     [property: CSharpOnly] bool IsPublic,
     [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
     [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default,
-    [property: CSharpOnly] EquatableArray<string> ClassesWithoutBase = default)
+    [property: CSharpOnly] EquatableArray<string> ClassesWithoutBase = default,
+    [property: CSharpOnly] string GlobalAliases = "",
+    [property: CSharpOnly] string InputFiles = "")
 {
     /// <summary>The canonical signature: what the native code is generated from, as text.</summary>
     public string Signature => ContractSignature.Of(this);

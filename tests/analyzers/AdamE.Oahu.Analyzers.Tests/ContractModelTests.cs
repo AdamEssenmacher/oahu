@@ -286,11 +286,11 @@ public sealed partial class ContractModelTests
         { "IOahuState<float> Ratio { get; }", "OAHU019", "float is not a type a contract value may have." },
         { "IOahuState<System.Guid> Id { get; }", "OAHU019", "System.Guid is not a type a contract value may have." },
         { "IOahuState<System.DateOnly> Day { get; }", "OAHU019", "System.DateOnly is not a type a contract value may have." },
-        { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Case Result.Done is generic. A union's case is not generic." },
+        { "IOahuState<Other.Result> Outcome { get; }", "OAHU023", "Other.Result.Done<T> is generic, or declared in a generic type." },
         { "static abstract string Shown { get; }", "OAHU008", "Property Shown is not a stream." },
         {
             "IOahuState<Other.Outer<int>.Mode> Mode { get; }", "OAHU023",
-            "Other.Outer<int>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
+            "Other.Outer<T>.Mode is generic, or declared in a generic type. A record, a union, a union's case and an enum " +
             "are neither: declare one for each type."
         },
         { "IOahuState<int[]> Numbers { get; }", "OAHU019", "int[] is not a type a contract value may have." },
@@ -796,7 +796,7 @@ public sealed partial class ContractModelTests
     public void The_facts_marked_as_the_CSharp_generators_alone_are_the_ones_the_page_lists() =>
         Assert.Equal(
             [
-                "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
                 "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",

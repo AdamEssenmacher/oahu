@@ -43,7 +43,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of a row: a record, or a union of records, with a key.</typeparam>
-public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
+public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry, IOahuExporterSource<IReadOnlyList<ListOp<T>>>
     where T : IOahuKeyed
 {
     private const string NoLoopMessage =
@@ -348,7 +348,12 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer)
+    public IDisposable Subscribe(IObserver<IReadOnlyList<ListOp<T>>> observer) => SubscribeCore(observer, null);
+
+    IDisposable IOahuExporterSource<IReadOnlyList<ListOp<T>>>.SubscribeToExporter(IObserver<IReadOnlyList<ListOp<T>>> observer, ExporterStream stream) =>
+        SubscribeCore(observer, stream);
+
+    private IDisposable SubscribeCore(IObserver<IReadOnlyList<ListOp<T>>> observer, ExporterStream? stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
         ThrowIfBusy();
@@ -356,6 +361,8 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
+        // Ownership first: a source bound on another thread must fault the screen's loop, not its own.
+        stream?.CheckLoop(loop);
         loop.CheckThread(SubscribedOffThreadMessage);
 
         // Added before the replay, so that a batch applied from inside it is delivered to this observer later. The

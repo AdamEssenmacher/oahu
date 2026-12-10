@@ -53,10 +53,21 @@ public sealed class OahuTestLoopFailureTests
         test.Run(() => screen.Run(FailsLater));
         Assert.Empty(test.TakeFailures());
 
-        screen.ViewModel.Pending.SetException(new InvalidOperationException("Load broke."));
-        test.RunPosted();
+        var failure = new InvalidOperationException("Load broke.");
+        screen.ViewModel.Pending.SetException(failure);
+        Assert.Empty(test.TakeFailures());
 
-        Assert.Equal("Load broke.", Assert.Single(test.TakeFailures()).Message);
+        // The task is complete, but its continuation may still be waiting to post the report.
+        // RunPosted drains only work already queued. Keep pumping until the report arrives.
+        IReadOnlyList<Exception> failures = [];
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            test.RunPosted();
+            failures = test.TakeFailures();
+            return failures.Count != 0;
+        }, test.RunTimeout), "The exporter did not report the completed task's failure.");
+
+        Assert.Same(failure, Assert.Single(failures));
         test.Finish();
     }
 

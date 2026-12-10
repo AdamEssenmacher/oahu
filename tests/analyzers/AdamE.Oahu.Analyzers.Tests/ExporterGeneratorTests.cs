@@ -311,9 +311,10 @@ public sealed class ExporterGeneratorTests
         Assert.True(reported.IsEmpty, Generated.Lines(reported));
         var text = Assert.Single(run.Files).Text;
         Assert.Contains("new global::App.Swapped(\n", text, StringComparison.Ordinal);
-        var generated = Assert.Single(run.Output.SyntaxTrees.Except(run.Input.SyntaxTrees));
-        Assert.DoesNotContain(generated.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ArgumentSyntax>(),
-            argument => argument.NameColon is not null);
+        var tree = Assert.Single(run.GeneratedTrees);
+        var arguments = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>()
+            .SelectMany(creation => creation.ArgumentList!.Arguments);
+        Assert.All(arguments, argument => Assert.Null(argument.NameColon));
         AssertCompilesClean(run);
     }
 
@@ -352,7 +353,7 @@ public sealed class ExporterGeneratorTests
 
         Assert.Empty(run.Files);
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(" The contract has 2 problems, and gets its exporter when they are fixed. ", text, StringComparison.Ordinal);
+        Assert.Contains(" The contract has 2 problems. ", text, StringComparison.Ordinal);
         Assert.Contains(
             " Problem 1 of 2: OAHU028 on constructor App.Reading.Reading(long) at Source0.cs(17,12): Reading has the " +
             "constructor App.Reading.Reading(long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
@@ -1061,6 +1062,7 @@ internal sealed record Generated(
     {
         driver ??= CSharpGeneratorDriver.Create(
             [new ExporterGenerator().AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(

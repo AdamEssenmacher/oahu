@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Unicode;
 
@@ -440,6 +441,69 @@ public ref struct OahuReader
     {
         ArgumentNullException.ThrowIfNull(readItem);
 
+        return ReadListCore<T, ReturningItemReader<T>>(new(readItem));
+    }
+
+    /// <summary>Reads a list by decoding each item directly into its slot in the result array.</summary>
+    /// <inheritdoc cref="ReadList{T}"/>
+    public OahuList<T> ReadListInto<T>(OahuReadInto<T> readItem)
+    {
+        ArgumentNullException.ThrowIfNull(readItem);
+        return ReadListCore<T, DestinationItemReader<T>>(new(readItem));
+    }
+
+    /// <summary>Reads a list of nullable structs, invoking the item reader only for present values.</summary>
+    /// <remarks>Present items share one temporary heap slot per list. Count, depth and progress checks match
+    /// <see cref="ReadList{T}"/>.</remarks>
+    /// <typeparam name="T">The struct type of the present items.</typeparam>
+    /// <param name="readItem">Reads one present item from the reader it is given, into the destination.</param>
+    /// <returns>The items read, in order, with <see langword="null"/> for each absent item.</returns>
+    /// <inheritdoc cref="ReadList{T}" path="/exception"/>
+    public OahuList<T?> ReadNullableListInto<T>(OahuReadInto<T> readItem) where T : struct
+    {
+        ArgumentNullException.ThrowIfNull(readItem);
+        return ReadListCore<T?, NullableItemReader<T>>(new(readItem));
+    }
+
+    private interface IListItemReader<T>
+    {
+        void Read(ref OahuReader reader, out T item);
+    }
+
+    private readonly struct ReturningItemReader<T>(OahuReadFunc<T> read) : IListItemReader<T>
+    {
+        public void Read(ref OahuReader reader, out T item) => item = read(ref reader);
+    }
+
+    private readonly struct DestinationItemReader<T>(OahuReadInto<T> read) : IListItemReader<T>
+    {
+        public void Read(ref OahuReader reader, out T item) => read(ref reader, out item);
+    }
+
+    private struct NullableItemReader<T>(OahuReadInto<T> read) : IListItemReader<T?> where T : struct
+    {
+        private StrongBox<T>? _scratch;
+
+        public void Read(ref OahuReader reader, out T? item)
+        {
+            if (!reader.ReadPresence())
+            {
+                item = null;
+                return;
+            }
+
+            _scratch ??= new StrongBox<T>();
+            read(ref reader, out _scratch.Value);
+            StorePresent(ref _scratch.Value, out item);
+        }
+
+        // Reserve space for constructing the nullable only after its nested fields have been read.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StorePresent(ref T value, out T? item) => item = value;
+    }
+
+    private OahuList<T> ReadListCore<T, TReader>(TReader readItem) where TReader : struct, IListItemReader<T>
+    {
         var start = _offset;
         var count = ReadCount();
         if (count == 0)
@@ -463,7 +527,7 @@ public ref struct OahuReader
         for (var i = 0; i < items.Length; i++)
         {
             var itemStart = _offset;
-            items[i] = readItem(ref this);
+            readItem.Read(ref this, out items[i]);
             if (_depth != depth)
             {
                 throw new InvalidOperationException(

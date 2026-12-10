@@ -69,6 +69,7 @@ public abstract class OahuExporter : IDisposable
     private Subscription? _opening;
     private bool _disposed;
     private ScreenCreation _screenCreation;
+    private Action? _requestScreenClose;
 
     // Where the call from the native side is, and the member it runs, so that a method is called from CallMember, and
     // once. The state moves on before the argument is read and the method runs, and a call the native side makes from
@@ -216,21 +217,34 @@ public abstract class OahuExporter : IDisposable
     /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
     /// <remarks>
     /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
-    /// From then on, dispose the returned owner to close the screen and its exporter.
-    /// If creation fails, the caller still owns the exporter and any resource it supplied.
+    /// From then on, disposing either the owner or the exporter requests the same ordered screen close.
+    /// If creation fails, the caller still owns the exporter and any resource it supplied. If the exporter
+    /// was disposed during creation, a handle returned by the provider is closed under the usual deferral
+    /// rules. If shutdown prevents a deferred close, call <see cref="Dispose()"/> again on the UI thread
+    /// after native calls return.
     /// </remarks>
     /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
     /// <param name="provider">The platform adapter for the native provider.</param>
     /// <param name="closeScreen">Closes the native handle on the UI thread.</param>
     /// <param name="owned">An optional resource the host owns for the view model.</param>
     /// <returns>The screen owner. Dispose it to close the screen.</returns>
+    /// <exception cref="ObjectDisposedException">The exporter was disposed before ownership transferred.</exception>
     public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
         Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
         ArgumentNullException.ThrowIfNull(closeScreen);
         var handle = CreateScreenCore(provider);
-        return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+        // The provider or the final delivery turn can dispose this exporter before handoff.
+        var owner = new OahuScreen<TScreen>(_loop, this, handle, closeScreen, _disposed ? null : owned);
+        _requestScreenClose = owner.RequestClose;
+        if (_disposed)
+        {
+            // Only the unreturned handle needs cleanup. A nested close can be retried through this exporter.
+            owner.RequestClose();
+            throw new ObjectDisposedException(GetType().FullName);
+        }
+        return owner;
     }
 
     // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
@@ -247,7 +261,8 @@ public abstract class OahuExporter : IDisposable
     }
 
     /// <summary>Gives the exporter its screen's sink. Called once, before any stream is subscribed.</summary>
-    /// <remarks>A second call, a null sink and a call after <see cref="Dispose()"/> are faults.</remarks>
+    /// <remarks>A second call, a null sink and a call after exporter teardown begins are faults.
+    /// While an owned close is deferred, the screen can still make its first connection.</remarks>
     /// <param name="sink">The screen's sink.</param>
     public void Connect(IOahuSink sink)
     {
@@ -285,9 +300,11 @@ public abstract class OahuExporter : IDisposable
     /// </para>
     /// <para>
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
-    /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
-    /// <see cref="Dispose()"/>. Subscribing to an <see cref="EditableSource{T}"/> bound to a different loop
-    /// raises a fault before the current value is replayed.
+    /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after exporter
+    /// teardown begins. While an owned close is deferred, the screen can still subscribe. If a built-in source or
+    /// any built-in input of a derived state belongs to a different loop, the exporter reports a fault naming the
+    /// stream before that stream sends a message. The exporter's loop reports it even when the source belongs to a
+    /// loop on another thread, and that loop is not faulted.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -369,7 +386,8 @@ public abstract class OahuExporter : IDisposable
     /// The argument is read completely before the method is called, so the native side may release its bytes when the
     /// call returns. A method that takes no value has an empty argument. These are faults, and call nothing: bytes
     /// that are not the method's argument in the wire format, a number that names no member, and a call after
-    /// <see cref="Dispose()"/>. A call before <see cref="Connect"/> runs the method: a method does not need the sink.
+    /// exporter teardown begins. While an owned close is deferred, the screen can still run members.
+    /// A call before <see cref="Connect"/> runs the method: a method does not need the sink.
     /// </para>
     /// <para>
     /// An edit is run as a method is. Its argument is the value it proposes, read completely before
@@ -432,10 +450,17 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    /// <summary>Ends the exporter: every stream still subscribed is unsubscribed, and nothing more reaches the sink.</summary>
+    /// <summary>Requests teardown through the screen owner, or ends a standalone exporter.</summary>
     /// <remarks>
     /// <para>
-    /// The host disposes it after the native screen has closed. Streams that are still subscribed then are ended
+    /// After <see cref="CreateOwnedScreen{TScreen}"/> succeeds, this requests the same ordered teardown as
+    /// disposing the returned owner. A request inside a native call waits for a later UI pass. The usual
+    /// rules for native calls still apply until exporter teardown begins, after native close returns. Cleanup
+    /// failures reach the failure sink together after teardown. The owner also handles a repeated request
+    /// after shutdown if a deferred close still needs to run.
+    /// </para>
+    /// <para>
+    /// For a standalone exporter, the host disposes it after the native screen has closed. Streams that are still subscribed then are ended
     /// quietly. Then the screen's <see cref="CancellationToken"/>, which methods that take one were given, is
     /// cancelled, here, on this thread: what is registered on it runs before this returns, on this thread, unless it
     /// was registered to run in a <see cref="SynchronizationContext"/>, as the next paragraph says. A call on another
@@ -497,13 +522,18 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
-        DisposeCore(_loop.ReportFailure);
+        if (_requestScreenClose is { } requestClose)
+            requestClose();
+        else
+            DisposeCore(_loop.ReportFailure);
     }
 
-    // The public Dispose reports each cancellation failure as it happens. A screen owner collects them
+    // Standalone disposal reports each cancellation failure as it happens. A screen owner collects them
     // alongside its other cleanup failures. Subscription faults still follow the loop's fatal path.
     internal void DisposeCore(Action<Exception> reportFailure)
     {
+        // Keep routing through the owner until its native close callback has returned.
+        _requestScreenClose = null;
         if (_disposed)
             return;
 
@@ -620,9 +650,7 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
-        return source is IOahuExporterEditable<T> editable
-            ? editable.SubscribeToExporter(observer, _loop, stream)
-            : source.Subscribe(observer);
+        return SubscribeSource(source, observer, stream);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
@@ -646,8 +674,13 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new BatchObserver<T>(subscription, stream, writeRow);
         subscription.Forwards(observer, list);
-        return list.Subscribe(observer);
+        return SubscribeSource(list, observer, stream);
     }
+
+    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
+        source is IOahuExporterSource<T> builtIn
+            ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
+            : source.Subscribe(observer);
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or
@@ -843,7 +876,8 @@ public abstract class OahuExporter : IDisposable
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
     /// same object at every read. A built-in <see cref="EditableSource{T}"/> must belong to this exporter's loop,
-    /// even when the stream has no subscription. An unbound source binds on its first edit. When delivery
+    /// even when the stream has no subscription. A mismatch raises a fault naming the stream on the exporter's
+    /// loop before the accept function runs. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
     /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
     /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
@@ -858,8 +892,9 @@ public abstract class OahuExporter : IDisposable
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
     /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
-    /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
-    /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
+    /// stream that is not subscribed or has sent nothing yet, once exporter teardown begins, or once the loop ends.
+    /// If an edit requests an owned screen's close, teardown waits for native close to return. Verification can
+    /// still read <see cref="IOahuState{T}.Current"/> in the meantime. Reading it and comparing the values is
     /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec. That code
     /// can still end the loop, and so can another thread while it runs. Once the loop ends, the exporter skips any remaining comparisons.
     /// </para>

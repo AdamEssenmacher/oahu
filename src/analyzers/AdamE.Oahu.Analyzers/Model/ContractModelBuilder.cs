@@ -109,6 +109,13 @@ internal sealed partial class ContractModelBuilder
     // long chain of types cannot run the thread out of stack.
     private readonly Stack<Reading> _reading = new();
 
+    // What the contract leaves to the compiler, as LeaveToCompiler says. Then there is no model, though there may be no
+    // problem: the compiler reports why, in the declaration of each of these.
+    private readonly List<ISymbol> _left = [];
+
+    // The types that cannot be found that the rules met, in the order they met them, as Meet says.
+    private readonly List<Unfound> _unfound = [];
+
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
         _contract = contract;
@@ -128,16 +135,20 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var (model, problems, _) = BuildWithTypes(contract, values, cancellationToken);
+        var (model, problems, _, _, _) = BuildWithTypes(contract, values, cancellationToken);
         return (model, problems);
     }
 
     /// <summary>
     /// As <see cref="Build"/>, and also the enums, records and unions the contract uses, which the generated module
     /// declares beside its native model, each with the contract's own stream or parameter through which it is first
-    /// reached. What compares the contracts of a compilation with each other asks for these.
+    /// reached. What compares the contracts of a compilation with each other asks for these: a contract whose rules met
+    /// a type that cannot be found uses none, as what they read of it is not known. Left gives what the contract has no
+    /// model for that the compiler reports, each a symbol in whose declaration the compiler reports it: with no problem,
+    /// the compiler's errors there give the cause, and nothing of the analyzer's does. Unfound names the types the rules
+    /// met that cannot be found and that the compiler reports, each once, in the order they were met.
     /// </summary>
-    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types) BuildWithTypes(
+    internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) BuildWithTypes(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
@@ -150,16 +161,82 @@ internal sealed partial class ContractModelBuilder
 
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var model = builder.Read(contract);
+        if (builder._unfound.Count > 0)
+        {
+            var (problems, names, writers) = builder.Unknown(values);
+            return (null, problems, ImmutableArray<TypeUse>.Empty, [.. builder._left, .. writers], names);
+        }
+
         var reachedFrom = builder.ReachedFrom();
         var types = builder._order.Select(type => new TypeUse(type, reachedFrom[type], builder._reachedThrough[type].Through)).ToImmutableArray();
-        return builder._problems.Count == 0
-            ? (model, ImmutableArray<ModelProblem>.Empty, types)
-            : (null, Once(builder._problems), types);
+        return builder._problems.Count == 0 && builder._left.Count == 0
+            ? (model, ImmutableArray<ModelProblem>.Empty, types, ImmutableArray<ISymbol>.Empty, ImmutableArray<string>.Empty)
+            : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
     }
 
-    // Each problem once: one rule, on one symbol, with one message. A symbol can have two declarations, as a partial type
-    // has and as source that does not compile can give any type, and a rule that reads each declaration finds the same
-    // thing wrong at both.
+    // Read just the field being rebound. Other generated declarations may depend on a removed global alias, so
+    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
+    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
+        INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
+    {
+        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        if (builder.Value(field.Type, field, unitAllowed: false) is not { } type ||
+            builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
+            return null;
+
+        var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
+        foreach (var definition in builder._types.Values)
+        {
+            if (definition is null || definitions.ContainsKey(definition.Name))
+                return null;
+            definitions.Add(definition.Name, definition);
+        }
+        return (type, definitions);
+    }
+
+    // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.
+    // A rule reads only what the rules beneath it accept. What one of them refuses is unknown to every rule that reads
+    // it, and those report nothing that depends on it; every other rule still reads the rest of that declaration. A
+    // check that would conclude something of what is unknown takes it to be what reports nothing. The compiler is a rule
+    // beneath only where it certainly reports the error, in the compilation's own source: where the analyzer cannot be
+    // sure that the compiler refuses something, it reports it, even beside the compiler's error. So a contract with no
+    // model always has a diagnostic, the compiler's or the analyzer's.
+    //
+    // A refused type, one that is not a value, is unknown as a whole: nothing in its declaration is read. A refused
+    // member, name, annotation or key is unknown only to the checks that read it. Here:
+    // - A type that cannot be found makes its whole contract unknown. Each rule reads a type through Meet, which notes
+    //   one that is or holds a type that cannot be found, where the rule's verdict depends on the whole type, or through
+    //   MeetDeclaration, which notes one that is such a type, where the verdict depends only on which declaration it is.
+    //   A contract whose rules met one has no model, and none of its other problems is reported: it is OAHU045 where the
+    //   compiler does not report the type, as Unknown says. A rule that refuses a type reads no further, so a type behind
+    //   it is met once that problem is fixed; the contract has a diagnostic all the while.
+    // - A type that is refused as a value is not read further: Value and Named return null, and a generic record or
+    //   union is refused before its fields are read. A union's generic case is refused, once, whether reached through
+    //   its union or alone (NotGeneric), and no rule reads it: ReadCases gives the cases that are read, to the fields,
+    //   the rows and the case checks. The graph takes it as a case with no fields, which ends its union (Parts).
+    // - A type parameter is refused by OAHU017 or OAHU004, where the generic method or contract is declared, the only
+    //   places one can be met: a generic record, union or case is refused before it is read. Nothing else reads it: not
+    //   a value's rules, a stream's, OAHU008, a parameter's name or OAHU013's count (IsTypeParameter).
+    // - What the compiler certainly reports is left to it through LeaveToCompiler, which asks whether the compilation
+    //   declares the symbol, as ModelProblem.Place does: is it in the compilation's own assembly? There, an empty name
+    //   and a token's empty name are the compiler's. Anywhere else, as in a referenced project that does not compile or
+    //   a file linked into one, each is the analyzer's, reported at the use.
+    // - A name CheckName refuses by what it is made of, missing, not ASCII or not starting with a letter, takes part in
+    //   no comparison: it has no key (ContractNames.Key), every grouping and lookup leaves it out, and a check that
+    //   matches a C# name matches no missing one (ContractNames.Same). A token's empty name is not compared either
+    //   (ReadMethod). A name declared twice is compared, and
+    //   reported beside the compiler's error, as two streams, methods, fields or enum members, or a case with its
+    //   union's name or its union's field's name: which of two members the compiler takes for one is its comparison,
+    //   which this does not repeat, and the same names are reported where the compiler does not see them.
+    // - CheckName reports the first rule a name breaks, and no other.
+    // - Nullability is compared only where both sides have an annotation (SameType), and Held takes a field without one
+    //   to hold nothing: OAHU038 reports the type that has none.
+    // - CheckRow asks how a row implements its key only of a key it accepts.
+    // - A type with its own contract's native name is OAHU022 there, and NativeNameClashes leaves that use out of both
+    //   sides of its comparisons.
+    // That leaves the duplicates: a symbol can have two declarations, as a partial type has and as source that does not
+    // compile can give any type, and a rule that reads each declaration finds the same thing wrong at both. Each problem
+    // is kept here once: one rule, on one symbol, with one message. So a message never names what reached the symbol.
     private static ImmutableArray<ModelProblem> Once(List<ModelProblem> problems)
     {
         var given = new Dictionary<ISymbol, HashSet<(string Rule, string Message)>>(SymbolEqualityComparer.Default);
@@ -362,6 +439,7 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var extended in contract.Interfaces)
         {
+            // Listing a base interface breaks this rule even if its declaration cannot be found.
             Problem(ContractRules.OneDeclaration, contract,
                 $"Contract {contract.Name} extends {extended.ToDisplayString()}. A contract extends no interface: " +
                 "declare every member on the contract itself.");
@@ -440,7 +518,8 @@ internal sealed partial class ContractModelBuilder
         return kept;
     }
 
-    // Reads a stream, and lists an editable's edit among the members. Returns whether it is a stream, whatever its value.
+    // Reads a stream, and lists an editable's edit among the members. Returns whether it is known to be a stream,
+    // whatever its value: only then is its name one of the members' names.
     private bool ReadStream(
         IPropertySymbol property, ImmutableArray<StreamModel>.Builder streams, List<(ISymbol Member, int EditedStream)> declared)
     {
@@ -448,6 +527,16 @@ internal sealed partial class ContractModelBuilder
         {
             Problem(ContractRules.StreamsAndMethodsOnly, property,
                 "A contract declares no indexer. Use a keyed list or a method.");
+            return false;
+        }
+
+        // A type parameter is refused where it is declared, and not judged: neither its name nor its name beside the
+        // other members' is read. What every member keeps does not depend on the type, and is still read. The stream's
+        // kind is which declaration its type is, and its value is read as a value.
+        MeetDeclaration(property.Type, property);
+        if (IsTypeParameter(property.Type))
+        {
+            CheckMember(property, "Property");
             return false;
         }
 
@@ -518,6 +607,7 @@ internal sealed partial class ContractModelBuilder
                 : of.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
             if (!IsKeyed(row))
             {
+                MeetInterfaces(row);
                 Problem(ContractRules.Rows, property,
                     $"Keyed list {property.Name}'s row is {row.ToDisplayString()}, which is not a row. A keyed list's row " +
                     "is a record or a union that implements IOahuKeyed, whose Key tells one row from another.");
@@ -560,8 +650,11 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
+        // What a method returns is void, Task or something else, which declaration it is. Its values are read as values.
+        MeetDeclaration(method.ReturnType, method);
+
         var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
-        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask))
+        if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !IsTypeParameter(method.ReturnType)))
         {
             Problem(ContractRules.MethodReturns, method,
                 $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
@@ -573,6 +666,12 @@ internal sealed partial class ContractModelBuilder
         var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
         foreach (var token in tokens)
         {
+            // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is
+            // always the compilation's own. No rule of names reads a token's name, which native code never sees, so this
+            // is the one that withholds the model.
+            if (token.Name.Length == 0)
+                LeaveToCompiler(token);
+
             string? why = null;
             if (tokens.Length > 1)
                 why = "takes more than one token";
@@ -613,7 +712,9 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var parameter in values)
         {
-            CheckName(parameter, "Parameter");
+            if (!IsTypeParameter(parameter.Type))
+                CheckName(parameter, "Parameter");
+
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {
                 Problem(ContractRules.NoOptionalParameters, parameter,
@@ -623,10 +724,11 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (values.Length > 1)
+        var known = values.Count(parameter => !IsTypeParameter(parameter.Type));
+        if (known > 1)
         {
             Problem(ContractRules.OneValue, method,
-                $"Method {method.Name} takes {values.Length} values. A method takes one value at most: take a record of them.");
+                $"Method {method.Name} takes {known} values. A method takes one value at most: take a record of them.");
             kept = false;
         }
 
@@ -644,10 +746,12 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // No two streams or methods have equal names, compared ignoring letter case and underscores.
+    // No two streams or methods have equal names, compared ignoring letter case and underscores. Two the compiler
+    // refuses as one member declared twice are reported too, beside its error: overloads, which compile, are reported
+    // all the same, and telling them from a duplicate is the compiler's comparison, which this does not repeat.
     private void CheckMemberNames(List<ISymbol> named)
     {
-        foreach (var group in named.GroupBy(member => ContractNames.Key(member.Name), StringComparer.Ordinal))
+        foreach (var group in ContractNames.Group(named, member => member.Name))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
@@ -671,7 +775,7 @@ internal sealed partial class ContractModelBuilder
         var native = NativeName(_contract.Name);
         var nativeKey = ContractNames.Key(native);
         Dictionary<INamedTypeSymbol, ISymbol>? reachedFrom = null;
-        foreach (var group in _order.GroupBy(type => ContractNames.Key(type.Name), StringComparer.Ordinal))
+        foreach (var group in ContractNames.Group(_order, type => type.Name))
         {
             var first = group.First();
             if (group.Key == nativeKey)
@@ -708,16 +812,24 @@ internal sealed partial class ContractModelBuilder
         return reachedFrom;
     }
 
-    // The type of a value, or null when it is not one, after reporting why. `lists` is how many lists the type is
-    // inside. One list too many is reported where it is met, and what it holds is not read.
-    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists = 0)
+    private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    {
+        Meet(type, where);
+        return ReadValue(type, where, unitAllowed, 0);
+    }
+
+    // One list too many is reported where it is met, and what it holds is not read.
+    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists)
     {
         _cancellationToken.ThrowIfCancellationRequested();
+        if (IsTypeParameter(type))
+            return null;
+
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(Value(nullable.TypeArguments[0], where, unitAllowed: false, lists));
+            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(Value(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
+            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
 
         switch (type.SpecialType)
         {
@@ -760,7 +872,7 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 _lists.Add((named.TypeArguments[0], where));
-                return Value(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
+                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
@@ -774,6 +886,42 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
+    // Leaves what is wrong with a symbol to the compiler, which reports it, where the compiler checks the symbol: in the
+    // contract's own source module, not in a module linked into its assembly, which was compiled on its own. The contract
+    // then has no model, and the compiler's error says why. Every check that defers to the compiler asks here, and one
+    // that is told no reports the problem itself.
+    private bool LeaveToCompiler(ISymbol symbol)
+    {
+        if (!_values.Compiles(symbol))
+            return false;
+
+        _left.Add(symbol);
+        return true;
+    }
+
+    // Whether a type is a type parameter, which a rule beneath every rule that would read it refuses, so that none of
+    // them reads it: OAHU017 where a generic method declares it, and OAHU004 where a generic contract does.
+    private static bool IsTypeParameter(ITypeSymbol type) => type.TypeKind == TypeKind.TypeParameter;
+
+    // Notes each type that cannot be found that a type a rule reads is or has inside it, for a rule whose verdict
+    // depends on the whole type: a value's, a union's own parameter's, or a constructor's parameter's. Where is the symbol the rule
+    // read the type of.
+    private void Meet(ITypeSymbol type, ISymbol where)
+    {
+        _cancellationToken.ThrowIfCancellationRequested();
+        foreach (var (unfound, path) in UnfoundParts(type, _values.List))
+            _unfound.Add(new Unfound(unfound, where, where, path));
+    }
+
+    // Reads only the declaration of a stream type, method return type or potential row base or interface. Its type
+    // arguments cannot change which declaration it is. Writer names the declaration that refers to the type when it
+    // differs from the symbol being checked, such as an interface that extends another interface.
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null)
+    {
+        if (type.TypeKind == TypeKind.Error)
+            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex));
+    }
+
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
     private static ValueTypeModel? Nullable(ValueTypeModel? value) => value is null ? null : value with { IsNullable = true };
 
@@ -784,11 +932,25 @@ internal sealed partial class ContractModelBuilder
             "values, or a nullable value of one of them.");
 
     // A record, a union, a union's case and an enum are not generic. An enum cannot be, but Roslyn calls a type
-    // declared in a generic type generic, and that is what both branches ask.
-    private void NotGeneric(INamedTypeSymbol type, ISymbol where) =>
-        Problem(ContractRules.NotGenericValues, where,
-            $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
-            "an enum are neither: declare one for each type.");
+    // declared in a generic type generic, and that is what both branches ask. The declaration breaks the rule, however
+    // many uses reach it: one the compilation declares is reported there, once. Any other is reported at each use, as a
+    // problem of what is not in the compilation is, so that a referenced project and its reference assembly agree.
+    private void NotGeneric(INamedTypeSymbol type, ISymbol where)
+    {
+        var declaration = type.OriginalDefinition;
+        if (_values.Declares(declaration))
+        {
+            Problem(ContractRules.NotGenericValues, declaration,
+                $"{declaration.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's " +
+                "case and an enum are neither: declare one for each type.");
+        }
+        else
+        {
+            Problem(ContractRules.NotGenericValues, where,
+                $"{type.ToDisplayString()} is generic, or declared in a generic type. A record, a union, a union's case and " +
+                "an enum are neither: declare one for each type.");
+        }
+    }
 
     // The name of an enum, a record or a union, which is read and listed the first time it is reached; or null after
     // reporting why the type is none of them.
@@ -845,11 +1007,9 @@ internal sealed partial class ContractModelBuilder
         {
             foreach (var @case in ContractValues.UnionCases(type))
             {
+                // One message, as when the case is reached alone, so that the two are one problem.
                 if (@case.IsGenericType)
-                {
-                    Problem(ContractRules.NotGenericValues, @case,
-                        $"Case {type.Name}.{@case.Name} is generic. A union's case is not generic.");
-                }
+                    NotGeneric(@case, where);
             }
         }
 
@@ -907,9 +1067,9 @@ internal sealed partial class ContractModelBuilder
     private sealed class Reading(
         INamedTypeSymbol type, NamedKind kind, bool keyed, int parts, ImmutableArray<InterfaceParts> interfaces, ContractValues values, string name)
     {
-        // What has the fields: the record itself, or each of the union's cases.
+        // What has the fields: the record itself, or each of the union's cases that is read.
         private readonly ImmutableArray<INamedTypeSymbol> _holders =
-            kind == NamedKind.Record ? [type] : [.. ContractValues.UnionCases(type)];
+            kind == NamedKind.Record ? [type] : [.. ReadCases(type)];
 
         private readonly ImmutableArray<CaseModel>.Builder _read = ImmutableArray.CreateBuilder<CaseModel>();
         private readonly ImmutableArray<FieldModel>.Builder _fields = ImmutableArray.CreateBuilder<FieldModel>();
@@ -955,9 +1115,35 @@ internal sealed partial class ContractModelBuilder
                 keyed, name, type.IsValueType, parts, interfaces);
     }
 
+    // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
+    // unknown as a whole: no rule reads its fields, its key or its name.
+    private static IEnumerable<INamedTypeSymbol> ReadCases(INamedTypeSymbol union) =>
+        ContractValues.UnionCases(union).Where(@case => !@case.IsGenericType);
+
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
+
+    // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
+    // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it. The
+    // first type a declaration's base list names is its base when it cannot be found, though it may be an interface, so
+    // a base that cannot be found is noted too.
+    private void MeetInterfaces(ITypeSymbol type)
+    {
+        var writers = new List<ITypeSymbol>();
+        for (var at = type; at is not null; at = at.BaseType)
+        {
+            writers.Add(at);
+            if (at.BaseType is { } next)
+                MeetDeclaration(next, type, at);
+        }
+
+        foreach (var writer in writers.Concat(type.AllInterfaces))
+        {
+            for (var i = 0; i < writer.Interfaces.Length; i++)
+                MeetDeclaration(writer.Interfaces[i], type, writer, i);
+        }
+    }
 
     // A type as generated C# writes it, as ContractValues.QualifiedName finds it for the scope the contract's file
     // declares extern aliases in; empty when nothing names it, which CheckQualifiedNames reports.

@@ -92,6 +92,8 @@ public sealed partial class ContractModelTests
             ExternAliases = ImmutableArray.Create("Models"),
             ReferencedTypes = ImmutableArray.Create(model.Types[0].Name),
             ClassesWithoutBase = ImmutableArray.Create("App.Outer"),
+            GlobalAliases = "Double",
+            InputFiles = "1234",
         };
 
         // Base has each marked fact with a value that is not empty or false, so reading it back loses each of them.
@@ -539,6 +541,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = "the declarations a union's cases are in",
         [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
         [ContractRules.NativeNames] = "the other contracts of an assembly",
+        [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
