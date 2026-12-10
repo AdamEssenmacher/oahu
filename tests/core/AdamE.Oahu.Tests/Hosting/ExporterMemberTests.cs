@@ -639,7 +639,7 @@ public sealed class ExporterMemberTests
     [InlineData("faulted")]
     public void A_task_that_fails_after_the_loop_has_ended_is_not_reported(string how)
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var screen = new Screen();
         var pending = new TaskCompletionSource();
         screen.ViewModel.SaveTask = () => pending.Task;
@@ -668,7 +668,6 @@ public sealed class ExporterMemberTests
 
         Assert.Empty(host.Failures.Failures);
         Assert.Equal(how == "faulted" ? 1 : 0, host.Sink.Faults.Count);
-        host.Dispose();
     }
 
     [Fact]
