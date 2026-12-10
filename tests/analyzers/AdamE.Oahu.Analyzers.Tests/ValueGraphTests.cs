@@ -488,7 +488,7 @@ public sealed class ValueGraphTests
         var (ended, endedBytes) = Read($"int End, T{Length}? Again");
 
         Assert.Equal([$"{ContractRules.Cycles} T{Length}"], looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
-        Assert.Empty(ended);
+        Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(ended).Rule);
         Assert.True(loopedBytes < 3 * endedBytes, $"The chain that loops allocated {loopedBytes} bytes, and the one that ends {endedBytes}.");
 
         static (ImmutableArray<ModelProblem> Problems, long Allocated) Read(string end)

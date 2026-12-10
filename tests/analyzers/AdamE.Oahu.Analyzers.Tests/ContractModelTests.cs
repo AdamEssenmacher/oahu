@@ -704,6 +704,12 @@ public sealed partial class ContractModelTests
         foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
             var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
+            if (chain == "records through a field")
+            {
+                Assert.Null(model);
+                Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(problems).Rule);
+                continue;
+            }
 
             Assert.Empty(problems);
             Assert.Equal(signature.ToString(), model!.Signature);

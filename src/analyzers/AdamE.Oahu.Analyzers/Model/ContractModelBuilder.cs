@@ -447,7 +447,7 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
-        var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+        var value = MemberValue(of, property, unitAllowed: kind == StreamKind.Events);
 
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
         // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
@@ -574,7 +574,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Every value is read, so that each one that is not a value is reported, whatever else is wrong.
-        var types = values.Select(parameter => Value(parameter.Type, parameter, unitAllowed: false)).ToArray();
+        var types = values.Select(parameter => MemberValue(parameter.Type, parameter, unitAllowed: false)).ToArray();
         if (types.Any(type => type is null))
             kept = false;
 

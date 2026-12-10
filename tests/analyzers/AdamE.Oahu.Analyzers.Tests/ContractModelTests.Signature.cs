@@ -333,6 +333,11 @@ public sealed partial class ContractModelTests
                 """,
             "public sealed record Query(string Text);", OverBudgetRecords
         },
+        {
+            ContractRules.MinimumWireDepth, "a method argument with 65 required levels",
+            "{Text: string}", "{Next: D1}\n" + string.Join("\n", Enumerable.Range(1, 63).Select(i => $"type D{i} = record {{Next: D{i + 1}}}")) + "\ntype D64 = record {N: int}",
+            "public sealed record Query(string Text);", "public sealed record Query(D1 Next);\n" + WireDepthTests.Records(1)
+        },
         { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark;" },
         { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<OahuList<Mark>?> Marks);\n\npublic sealed record Mark;" },
         { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark(Middle Middle, Blank Other);\n\npublic sealed record Middle(Blank Blank);\n\npublic sealed record Blank;" },

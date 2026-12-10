@@ -53,6 +53,7 @@ internal static class ContractRules
     internal const string QualifiedNames = "OAHU046";
     internal const string UnseenParts = "OAHU047";
     internal const string ZeroByteConstruction = "OAHU048";
+    internal const string MinimumWireDepth = "OAHU049";
 }
 
 /// <summary>How contract names compare: ignoring ASCII letter case and underscores.</summary>
