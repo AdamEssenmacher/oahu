@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using AdamE.Oahu.Analyzers.Generation;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -46,6 +48,29 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         """;
 
     private const string Quoted = "Problem: OAHU012 on method App.IScreen.Count() at ";
+
+    // A contract with no problem whose value's type another source generator writes, which Oahu's generator does not
+    // see, and an app that names the exporter in a declaration, as the type of a property.
+    private const string UsesAnotherGeneratorsType = """
+        using AdamE.Oahu;
+
+        namespace App;
+
+        [OahuContract]
+        public interface IScreen
+        {
+            IOahuState<Detail> Value { get; }
+        }
+        """;
+
+    private const string DeclaresTheExporter = """
+        namespace App;
+
+        public sealed class Shell
+        {
+            public ScreenExporter? Exporter { get; }
+        }
+        """;
 
     [Fact]
     public async Task With_the_exporter_in_a_field_the_build_prints_the_generators_error_and_not_the_analyzers()
@@ -138,6 +163,23 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
     [GeneratedRegex(@"^```(?<language>\w+)\r?\n(?<body>.*?)^```\r?$", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex FencedBlock();
 
+    // The compiler finds the other generator's type, so none of its errors gives the cause, and it stops before it
+    // prints the analyzer's: the generator's error is what the log has, and it names the type.
+    [Fact]
+    public async Task With_a_type_another_generator_writes_the_build_prints_the_generators_error_which_names_it()
+    {
+        var build = await builds.Of("other generator");
+
+        Assert.NotEqual(0, build.ExitCode);
+        Assert.Equal(["CS0246", NoExporter.Id], build.Errors.Select(error => error.Id).Distinct().Order());
+        Assert.All(build.Errors.Where(other => other.Id == "CS0246"), missing => Assert.Contains("'ScreenExporter'", missing.Message));
+        var error = Assert.Single(build.Errors, error => error.Id == NoExporter.Id);
+        Assert.Equal(
+            "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
+            "cause of each compiler error that names it, such as CS0246." + OtherGeneratorTests.Unfound,
+            error.Message);
+    }
+
     // The generator's error is on the contract's name, and its text has the problem's rule, what it is on, its file and
     // line, and the builder's message: a reader of the log needs no editor and no second build.
     private static void AssertGivesTheReason(Build build)
@@ -147,8 +189,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
         Assert.Equal((6, 18), (error.Line, error.Column));
         Assert.StartsWith(
             "No exporter is generated for contract App.IScreen, so the type ScreenExporter does not exist, and that is the " +
-            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem, and gets its " +
-            "exporter when it is fixed. " + Quoted,
+            "cause of each compiler error that names it, such as CS0246. The contract has 1 problem. " + Quoted,
             error.Message);
         var place = error.Message[error.Message.IndexOf(Quoted, StringComparison.Ordinal)..][Quoted.Length..];
         Assert.Matches(@"^.*Contract\.cs\(8,9\): Method Count returns int\. ", place);
@@ -178,6 +219,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                 Contract.Replace("[OahuContract]", $"#pragma warning disable {NoExporter.Id}\n[OahuContract]", StringComparison.Ordinal),
                 HeldInAField),
             ["fixed"] = Run("fixed", Contract.Replace("int Count();", "void Count();", StringComparison.Ordinal), HeldInAField),
+            ["other generator"] = Run("other-generator", UsesAnotherGeneratorsType, DeclaresTheExporter, OtherGenerator(), []),
         });
 
         public Task<Build> Of(string name) => _builds.Value[name];
@@ -194,7 +236,38 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
             }
         }
 
-        private async Task<Build> Run(string name, string contract, string app, params string[] properties)
+        private Task<Build> Run(string name, string contract, string app, params string[] properties) =>
+            Run(name, contract, app, null, properties);
+
+        // Another package's generator, which writes Detail in its ordinary output, built for the compiler to load.
+        private string OtherGenerator()
+        {
+            const string source = """
+                using Microsoft.CodeAnalysis;
+
+                [Generator]
+                public sealed class DetailWriter : IIncrementalGenerator
+                {
+                    public void Initialize(IncrementalGeneratorInitializationContext context) =>
+                        context.RegisterSourceOutput(context.CompilationProvider, static (output, _) =>
+                            output.AddSource("Detail.g.cs", "namespace App;\npublic sealed record Detail(int N);"));
+                }
+                """;
+            var generator = CSharpCompilation.Create(
+                "DetailWriter",
+                [CSharpSyntaxTree.ParseText(source)],
+                [
+                    .. Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "refs"), "*.dll").Select(path => MetadataReference.CreateFromFile(path)),
+                    MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
+                ],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+            var path = Path.Combine(_directory.FullName, "DetailWriter.dll");
+            var emitted = generator.Emit(path);
+            Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+            return path;
+        }
+
+        private async Task<Build> Run(string name, string contract, string app, string? generator, string[] properties)
         {
             var project = _directory.CreateSubdirectory(name);
             await File.WriteAllTextAsync(Path.Combine(project.FullName, "App.csproj"), $"""
@@ -207,6 +280,7 @@ public sealed partial class NoExporterBuildTests(NoExporterBuildTests.Builds bui
                   <ItemGroup>
                     <Reference Include="{typeof(OahuContractAttribute).Assembly.Location}" />
                     <Analyzer Include="{typeof(ExporterGenerator).Assembly.Location}" />
+                    {(generator is null ? "" : $"<Analyzer Include=\"{generator}\" />")}
                   </ItemGroup>
                 </Project>
                 """);

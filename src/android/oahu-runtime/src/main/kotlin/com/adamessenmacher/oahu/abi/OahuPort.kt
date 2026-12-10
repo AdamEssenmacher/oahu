@@ -10,6 +10,7 @@ internal interface OahuPort {
     /** Current values and rows are delivered through the sink within this call. */
     fun subscribe(stream: Int)
 
+    /** Detach the stream. A retry after an exception must succeed if the stream is already detached. */
     fun unsubscribe(stream: Int)
 
     /** Consume the remaining bytes before returning. A member may cause nested delivery. */
