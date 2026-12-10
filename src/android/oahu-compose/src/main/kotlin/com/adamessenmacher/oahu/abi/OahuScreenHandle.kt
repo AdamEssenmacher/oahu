@@ -6,7 +6,9 @@ import android.view.View
 public interface OahuScreenHandle {
     /**
      * Set a distinct, stable view ID before attaching each placement that uses saved state.
-     * After a temporary detach, reattach under the same view-tree saved-state owner in the same window.
+     * To retain remembered state and effects across a detach, keep the activity content root that owns
+     * the window recomposer attached. Remove and re-add this view beneath that root, in the same
+     * window under the same view-tree saved-state owner.
      */
     public val view: View
 
