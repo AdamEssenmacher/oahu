@@ -205,6 +205,67 @@ public sealed class ContractAnalyzerTests
         await AssertLookupWarnings(compilation, "WrongKey<T, U>", "WrongEntries<T, U>", "WrongVariance<T, U>", "WrongBase<T, U>");
     }
 
+    [Theory]
+    [InlineData("List<string>", true)]
+    [InlineData("List<int>", false)]
+    public async Task Exporter_lookup_validates_type_parameters_bound_by_an_interface(string registered, bool warns)
+    {
+        var compilation = Compiled($$"""
+            using System.Collections.Generic;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public class Factory : OahuExporterRegistrationAttribute<Model<{{registered}}>>
+            {
+                public override OahuExporter CreateExporter(Model<{{registered}}> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Forward<T, U>(Model<T> m) where T : IList<U> where U : struct => OahuExporter.Create(m);
+                public OahuExporter NestedList<T, U>(Model<T> m) where T : IEnumerable<List<U>> => OahuExporter.Create(m);
+                public OahuExporter AnyElement<T, U>(Model<T> m) where T : IList<U> => OahuExporter.Create(m);
+            }
+            """);
+        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>", "NestedList<T, U>"] : ["NestedList<T, U>"]);
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_preserves_nested_types_in_variant_constraints()
+    {
+        var compilation = Compiled("""
+            using System.Collections.Generic;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Model<T> { }
+            public class Entries : List<string> { }
+            public interface IConsumer<in T> { }
+            public interface ISource<out T> { }
+            public interface ISlot<T> { }
+            public class DerivedList<T> : List<T> { }
+            public class Screen : List<Entries>, IComparer<object>, IConsumer<List<string>>, ISource<Entries[]>, ISlot<string>, ISlot<int>
+            {
+                public int Compare(object x, object y) => 0;
+            }
+            public class Factory : OahuExporterRegistrationAttribute<Model<Screen>>
+            {
+                public override OahuExporter CreateExporter(Model<Screen> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Derived<T, U>(Model<T> m) where T : IEnumerable<List<U>> => OahuExporter.Create(m);
+                public OahuExporter Nested<T, U>(Model<T> m) where T : IEnumerable<IEnumerable<U>> => OahuExporter.Create(m);
+                public OahuExporter WrongElement<T, U>(Model<T> m) where T : IEnumerable<Dictionary<int, U>> => OahuExporter.Create(m);
+                public OahuExporter DerivedInput<T, U>(Model<T> m) where T : IConsumer<DerivedList<U>> => OahuExporter.Create(m);
+                public OahuExporter Array<T, U>(Model<T> m) where T : ISource<List<U>[]> => OahuExporter.Create(m);
+                public OahuExporter WrongRank<T, U>(Model<T> m) where T : ISource<List<U>[,]> => OahuExporter.Create(m);
+                public OahuExporter EitherSlot<T, U>(Model<T> m) where T : ISlot<U> where U : struct => OahuExporter.Create(m);
+                public OahuExporter WrongInput<T, U>(Model<T> m) where T : IConsumer<Dictionary<int, U>> => OahuExporter.Create(m);
+                public OahuExporter WiderInput<T, U>(Model<T> m) where T : IComparer<List<U>> => OahuExporter.Create(m);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "WrongElement<T, U>", "WrongInput<T, U>", "WrongRank<T, U>");
+    }
+
     [Fact]
     public async Task Exporter_lookup_matches_pointer_elements_in_generic_model_arguments()
     {

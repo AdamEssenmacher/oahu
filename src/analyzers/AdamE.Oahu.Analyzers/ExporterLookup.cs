@@ -151,7 +151,7 @@ internal static class ExporterLookup
             }
             if (CloseConstraint(constraint, compilation, arguments) is not { } bound)
             {
-                if (constraint is INamedTypeSymbol open && !CanSatisfyOpenConstraint(argument, open, compilation, arguments))
+                if (constraint is INamedTypeSymbol open && !CanConvertOpenType(open, argument, openIsSource: false, compilation, arguments))
                     return false;
 
                 continue;
@@ -163,47 +163,86 @@ internal static class ExporterLookup
         return true;
     }
 
-    private static bool CanSatisfyOpenConstraint(ITypeSymbol argument, INamedTypeSymbol constraint, Compilation compilation,
+    // Compare the open and registered types in conversion order. An "in" parameter reverses that order.
+    private static bool CanConvertOpenType(ITypeSymbol open, ITypeSymbol registered, bool openIsSource, Compilation compilation,
         Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
     {
-        for (ITypeSymbol? type = argument; type is not null; type = type.BaseType)
+        var closed = CloseConstraint(open, compilation, arguments);
+        var source = openIsSource ? closed ?? open : registered;
+        var target = openIsSource ? registered : closed ?? open;
+        var conversion = compilation.ClassifyConversion(source, target);
+        if (conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference))
+            return true;
+        if (closed is not null)
+            return false;
+
+        // A free parameter in a variant position can be wider or narrower than the registered argument.
+        if (open is ITypeParameterSymbol)
+            return true;
+
+        if (target is IArrayTypeSymbol targetArray)
+        {
+            if (source is not IArrayTypeSymbol sourceArray || sourceArray.Rank != targetArray.Rank || sourceArray.IsSZArray != targetArray.IsSZArray)
+                return false;
+
+            var element = ((IArrayTypeSymbol)open).ElementType;
+            var actual = ((IArrayTypeSymbol)registered).ElementType;
+            if (element.IsValueType || !actual.IsReferenceType)
+            {
+                var bindings = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(arguments, SymbolEqualityComparer.Default);
+                return CanMatch(element, actual, compilation, bindings) && NewBindingsSatisfyConstraints(bindings);
+            }
+
+            return CanConvertOpenType(element, actual, openIsSource, compilation, arguments);
+        }
+
+        if (target is not INamedTypeSymbol namedTarget)
+            return false;
+
+        for (ITypeSymbol? type = source; type is not null; type = type.BaseType)
         {
             if (type is INamedTypeSymbol named && Matches(named))
                 return true;
         }
-        return argument.AllInterfaces.Any(Matches);
+        return source.AllInterfaces.Any(Matches);
 
         bool Matches(INamedTypeSymbol candidate)
         {
-            if (!SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, constraint.OriginalDefinition))
+            if (!SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, namedTarget.OriginalDefinition))
                 return false;
 
-            // Each implementation can supply different bindings for parameters absent from the model.
+            var pattern = openIsSource ? candidate : namedTarget;
+            var actual = openIsSource ? namedTarget : candidate;
+            // Bind exact positions first. Each implemented interface gets its own possible substitution.
             var bindings = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(arguments, SymbolEqualityComparer.Default);
-            if (constraint.ContainingType is { } outer && !CanMatch(outer, candidate.ContainingType!, compilation, bindings))
+            if (pattern.ContainingType is { } outer && !CanMatch(outer, actual.ContainingType!, compilation, bindings))
                 return false;
 
-            for (var i = 0; i < constraint.Arity; i++)
+            bool IsExact(int i) => (pattern.TypeParameters[i].Variance == VarianceKind.None && source is not IArrayTypeSymbol) ||
+                pattern.TypeArguments[i].IsValueType || actual.TypeArguments[i].IsValueType;
+
+            for (var i = 0; i < pattern.Arity; i++)
             {
-                // A vector also supports reference conversions to IList<T> and ICollection<T> for a wider T.
-                var invariant = constraint.TypeParameters[i].Variance == VarianceKind.None && argument is not IArrayTypeSymbol;
-                var part = constraint.TypeArguments[i];
-                var actual = candidate.TypeArguments[i];
-                if ((invariant || part.IsValueType || actual.IsValueType) && !CanMatch(part, actual, compilation, bindings))
+                if (IsExact(i) && !CanMatch(pattern.TypeArguments[i], actual.TypeArguments[i], compilation, bindings))
                     return false;
             }
 
-            // Let the compiler check variance for the known arguments. Where a variant argument still depends
-            // on the caller, keep the candidate's argument so this position alone cannot rule out the factory.
-            var bound = candidate;
-            if (constraint.Arity != 0)
+            for (var i = 0; i < pattern.Arity; i++)
             {
-                var parts = constraint.TypeArguments.Select((part, i) =>
-                    CloseConstraint(part, compilation, bindings) ?? candidate.TypeArguments[i]).ToArray();
-                bound = candidate.ConstructedFrom.Construct(parts);
+                if (IsExact(i))
+                    continue;
+
+                // Vectors also convert to IList<T> and ICollection<T> of a wider element type.
+                var reversed = pattern.TypeParameters[i].Variance == VarianceKind.In;
+                if (!CanConvertOpenType(pattern.TypeArguments[i], actual.TypeArguments[i], openIsSource != reversed, compilation, bindings))
+                    return false;
             }
-            return ConvertsToBound(argument, bound, compilation);
+
+            return NewBindingsSatisfyConstraints(bindings);
         }
+
+        bool NewBindingsSatisfyConstraints(Dictionary<ITypeParameterSymbol, ITypeSymbol> bindings) =>
+            bindings.All(pair => arguments.ContainsKey(pair.Key) || SatisfiesConstraints(pair.Key, pair.Value, compilation, bindings));
     }
 
     private static bool ConvertsToBound(ITypeSymbol argument, ITypeSymbol bound, Compilation compilation)
