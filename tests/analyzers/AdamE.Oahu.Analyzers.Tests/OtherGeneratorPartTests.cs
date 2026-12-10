@@ -1464,6 +1464,19 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(project.Analyzer);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_edit_in_a_generator_input_can_still_produce_the_exporter(bool markInputs)
+    {
+        var before = await RunWithDiscovery(["namespace App;"], null, build: true, markInputs);
+        var source = Assert.Single(before.ProjectSources);
+        var edited = CSharpSyntaxTree.ParseText(Contract("IOahuState<int> Value { get; }"), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(await Analyze(output, markInputs ? [edited] : [], build: true));
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {

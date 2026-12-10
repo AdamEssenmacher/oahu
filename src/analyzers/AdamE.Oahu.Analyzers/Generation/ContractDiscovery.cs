@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -12,21 +13,22 @@ internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> i
 {
     private const string Hint = "Oahu.ContractDiscovery.g.cs";
     private const string Header = "// Oahu contract discovery v1";
-    private (Compilation Compilation, ContractValues? Values)? _generatorInputs;
-
     private const string Option = "build_property.OahuCheckContractDiscovery";
 
-    internal static void Register(IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<string> contractNames, IncrementalValueProvider<string> inputFiles)
+    private (Compilation Compilation, ContractValues? Values)? _generatorInputs;
+
+    internal static void Register(
+        IncrementalGeneratorInitializationContext context, IncrementalValuesProvider<string> contractNames, IncrementalValueProvider<string> inputFiles)
     {
-        var enabled = context.AnalyzerConfigOptionsProvider.Select(static (options, _) => Enabled(options));
-        context.RegisterImplementationSourceOutput(enabled.Combine(contractNames.Collect().Combine(inputFiles)), static (output, pair) =>
+        var builds = context.AnalyzerConfigOptionsProvider.SelectMany(static (options, _) =>
+            Enabled(options) ? ImmutableArray.Create(true) : []);
+        var inventory = builds.Combine(contractNames.Collect().Combine(inputFiles)).Select(static (pair, _) => pair.Right);
+        context.RegisterImplementationSourceOutput(inventory, static (output, contents) =>
         {
-            if (pair.Left)
-            {
-                // Comments keep the inventory out of the assembly. Even the empty set records that the generator ran.
-                output.AddSource(Hint, Header + "\n// " + pair.Right.Right + "\n" + string.Join("", pair.Right.Left.OrderBy(name => name, StringComparer.Ordinal)
-                    .Select(name => "// " + name + "\n")));
-            }
+            // Comments keep the inventory out of the assembly. Even the empty set records that the generator ran.
+            var (read, files) = contents;
+            var entries = read.OrderBy(name => name, StringComparer.Ordinal).Select(name => "// " + name + "\n");
+            output.AddSource(Hint, Header + "\n// " + files + "\n" + string.Concat(entries));
         });
     }
 
