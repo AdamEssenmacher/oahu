@@ -37,7 +37,7 @@ xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 
 dotnet publish "$probe" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
 ```
 
-For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag.
+For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag. If `am start` reports an error, the commands stop there and do not wait on the log.
 
 ```sh
 probe=tests/analyzers/RegistrationProbe
@@ -46,7 +46,7 @@ package=com.adamessenmacher.oahu.registrationprobe
 dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:AndroidPackageFormats=apk
 adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk"
 since=$(adb shell date '+%m-%d\ %H:%M:%S.000')
-adb shell am start -S -n "$package/.Main"
+! adb shell am start -S -n "$package/.Main" 2>&1 | grep -F 'Error' && \
 adb logcat -T "$since" -m 1 -e 'PASS registered ItemViewModel|FATAL EXCEPTION' -s OahuRegistration:I AndroidRuntime:E | \
     grep -F 'PASS registered ItemViewModel'
 ```

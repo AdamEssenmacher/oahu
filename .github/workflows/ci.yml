@@ -72,16 +72,6 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
-      - name: Check exporter registration after full trimming and NativeAOT
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          probe=tests/analyzers/RegistrationProbe
-          dotnet publish "$probe" -c Release -r linux-x64 --self-contained -o artifacts/registration-trimmed
-          artifacts/registration-trimmed/RegistrationProbe
-          dotnet publish "$probe" -c Release -r linux-x64 -p:ProbeAot=true -o artifacts/registration-aot
-          artifacts/registration-aot/RegistrationProbe
-
       # The tests of a fault's real end run this build as well as the CoreCLR one.
       - name: Publish the end-process probe with NativeAOT
         id: probe
@@ -91,6 +81,18 @@ jobs:
         env:
           OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe${{ runner.os == 'Windows' && '.exe' || '' }}
         run: dotnet test Oahu.slnx -c Release --no-build
+
+      # It runs after the tests and whenever the build succeeded, so a failure here does not skip them, and a failed
+      # Test step does not hide one here.
+      - name: Check exporter registration after full trimming and NativeAOT
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        shell: bash
+        run: |
+          probe=tests/analyzers/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 --self-contained -o artifacts/registration-trimmed
+          artifacts/registration-trimmed/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 -p:ProbeAot=true -o artifacts/registration-aot
+          artifacts/registration-aot/RegistrationProbe
 
       - name: Test the core with production defaults
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
