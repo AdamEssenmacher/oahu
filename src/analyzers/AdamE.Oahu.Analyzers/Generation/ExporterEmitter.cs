@@ -16,7 +16,7 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
-    internal const string UnresolvedCases = "OahuUnresolvedCases";
+    internal const string CaseCandidates = "OahuCaseCandidates";
 
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
@@ -85,10 +85,10 @@ internal static class ExporterEmitter
             code.Line();
         }
 
-        var unresolved = model.Types.SelectMany(type => type.UnresolvedCases).ToArray();
-        if (unresolved.Length > 0)
+        var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
+        if (candidates.Length > 0)
         {
-            code.Line($"private const string {UnresolvedCases} = {SymbolDisplay.FormatLiteral(string.Join("\n", unresolved), true)};");
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
             code.Line();
         }
 

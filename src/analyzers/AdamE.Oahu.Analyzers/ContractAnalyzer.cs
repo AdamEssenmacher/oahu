@@ -354,30 +354,38 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        if (exporter.GetMembers(ExporterEmitter.UnresolvedCases).OfType<IFieldSymbol>().FirstOrDefault() is { ConstantValue: string names })
+        var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        if (entries is null && parts is null)
+            yield break;
+
+        // Each type a contract with a model uses has a name of its own in it, as a rule says.
+        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        if (entries is not null)
         {
-            var unresolved = new HashSet<string>(names.Split('\n'), System.StringComparer.Ordinal);
+            var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
             foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
             {
-                foreach (var @case in union.Cases.Where(each => unresolved.Contains(each.QualifiedName)))
+                var use = uses[union.Name];
+                if (!values.Declares(use.Type))
+                    continue;
+
+                foreach (var @case in ContractValues.UnionCases(use.Type))
                 {
-                    var use = types.First(each => each.Type.Name == union.Name);
+                    if (ContractValues.CaseBaseEntry(union.QualifiedName, @case, cancellationToken) is not { } entry || !candidates.Contains(entry))
+                        continue;
+
                     yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
                         $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                        "Its base could not be resolved when Oahu generated the exporter. Declare the base alias in source " +
+                        "Its base did not bind to the union when Oahu generated the exporter. Declare the base alias in source " +
                         "or have its generator write it in post-initialization output.", [use.Use]);
                 }
             }
         }
 
-        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
-            PartsRead.Read(text) is not { } read)
-        {
+        if (parts is null || PartsRead.Read(parts) is not { } read)
             yield break;
-        }
 
-        // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
-        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)

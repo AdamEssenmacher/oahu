@@ -462,6 +462,20 @@ internal sealed class ContractValues
     internal static IEnumerable<INamedTypeSymbol> MeantCases(INamedTypeSymbol record) =>
         record.GetTypeMembers().Where(nested => !nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
+    // A valid case has one declaration, with its non-generic union base first. A qualifier can have type
+    // arguments when an inherited nested type is named through a derived type. Ignore trivia between tokens.
+    internal static string? CaseBaseEntry(string unionName, INamedTypeSymbol nested, CancellationToken cancellationToken)
+    {
+        var references = nested.DeclaringSyntaxReferences;
+        if (references.Length != 1 || references[0].GetSyntax(cancellationToken) is not RecordDeclarationSyntax declaration ||
+            declaration.BaseList?.Types.FirstOrDefault()?.Type is not NameSyntax { Arity: 0 } name)
+        {
+            return null;
+        }
+
+        return unionName + "." + nested.Name + " " + string.Concat(name.DescendantTokens().Select(token => token.Text));
+    }
+
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
     // struct that is not readonly, and nothing a parameter cannot give its property.

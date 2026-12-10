@@ -1229,12 +1229,58 @@ public sealed class OtherGeneratorPartTests
             "public sealed record Helper : GeneratedBase; }";
         var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
         Assert.Empty(run.Analyzer);
-        Assert.Contains(ExporterEmitter.UnresolvedCases, run.Exporter, StringComparison.Ordinal);
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
 
         var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
         var edited = CSharpSyntaxTree.ParseText(Shape.Replace("record End", "record Extra : Shape; public sealed record End", StringComparison.Ordinal),
             (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
+    [Fact]
+    public async Task An_alias_that_replaces_an_imported_base_is_reported()
+    {
+        const string Shape = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : RootAlias; }";
+        const string Fallback = "namespace Fallback; public abstract record RootAlias;";
+
+        var late = await Run([Contract(), Shape, Fallback], new Writes(RootAlias));
+        var early = await Run([Contract(), Shape, Fallback, RootAlias]);
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal("App.Shape", late.Output.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.DoesNotContain("case global::App.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Contains("ScreenExporter omits union case Shape.Extra", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Editing_a_helpers_base_to_the_union_is_not_reported_against_a_stale_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var other = new Writes("namespace App; public abstract record GeneratedBase;");
+        var run = await Run([Contract(), Shape], other);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var changed = Shape.Replace("Helper : GeneratedBase", "Helper : Shape", StringComparison.Ordinal);
+        var edited = CSharpSyntaxTree.ParseText(changed, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+
+        var saved = await Run([Contract(), changed], other);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Shape.Helper ", saved.Exporter, StringComparison.Ordinal);
     }
 
     private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)

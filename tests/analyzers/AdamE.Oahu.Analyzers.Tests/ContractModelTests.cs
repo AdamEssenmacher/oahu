@@ -798,8 +798,8 @@ public sealed partial class ContractModelTests
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
-                "NamedTypeModel.QualifiedName", "NamedTypeModel.UnresolvedCases",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
                 .SelectMany(type => type.GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
