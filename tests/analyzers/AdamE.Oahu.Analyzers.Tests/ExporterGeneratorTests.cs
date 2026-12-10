@@ -863,6 +863,33 @@ public sealed class ExporterGeneratorTests
     private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
 
     [Fact]
+    public void Text_edits_reuse_unmarked_file_hashes_and_renames_change_the_exporter_metadata()
+    {
+        const string contract = Usings + "namespace A; [OahuContract] public interface IOne { void Take(Row row); }";
+        const string row = "namespace A; public sealed record Row(int X);";
+        var marked = Generated.Run(contract, row, Two);
+        var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        Assert.Contains(FieldCodecs.FileId(first.Input.SyntaxTrees[1].FilePath),
+            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+
+        var original = first.Input.SyntaxTrees[1];
+        var edited = Parse(row + " // edit", original);
+        var second = Generated.Run(first.Input.ReplaceSyntaxTree(original, edited), first.Driver);
+        Assert.Equal(IncrementalStepRunReason.Cached, Assert.Single(second.Reasons(ExporterGenerator.InputFileHashesStep)));
+        Assert.Equal(first.Files, second.Files);
+
+        var renamed = edited.WithFilePath("Moved.cs");
+        var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
+        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
+        Assert.Contains(FieldCodecs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(FieldCodecs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+
+        var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
+        Assert.DoesNotContain(FieldCodecs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_edit_in_another_file_runs_no_output_again()
     {
         var first = Generated.Run(One, Two, "namespace C; public static class Helper { public static int Value => 1; }");

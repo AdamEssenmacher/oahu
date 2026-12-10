@@ -20,11 +20,12 @@ internal static class FieldCodecs
     internal const string InputFiles = "OahuInputFiles";
 
     // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
-    internal static string FileId(Compilation compilation, SyntaxTree tree)
-    {
-        var path = compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
-        return ContractSignature.HashText(ContractSignature.Hash(path));
-    }
+    private static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
+
+    internal static string InputPath(Compilation compilation, SyntaxTree tree) =>
+        compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
+
+    internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
 
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
