@@ -28,6 +28,8 @@ public struct OahuFormatError: Error, Equatable {
         case instantOutOfRange
         /// Fewer than four bytes remained for the color.
         case truncatedColor
+        /// A nullable field's presence byte was missing or outside 0...1.
+        case invalidPresence
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -173,6 +175,16 @@ public struct OahuReader {
             red: input[offset], green: input[offset + 1], blue: input[offset + 2], alpha: input[offset + 3])
         offset += 4
         return color
+    }
+
+    /// Reads one nullable presence byte. When true, read the payload with its usual codec.
+    public mutating func readPresence() throws(OahuFormatError) -> Bool {
+        guard remaining > 0, input[offset] <= 1 else {
+            throw OahuFormatError(reason: .invalidPresence, offset: offset)
+        }
+        let present = input[offset] == 1
+        offset += 1
+        return present
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
