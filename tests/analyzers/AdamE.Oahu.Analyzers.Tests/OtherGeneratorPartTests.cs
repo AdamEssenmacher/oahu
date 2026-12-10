@@ -278,6 +278,69 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
+    public async Task A_generated_nested_record_can_hide_an_alias_for_a_differently_named_record()
+    {
+        const string source = """
+            using Detail = App.Legacy;
+            namespace App;
+            public sealed record Legacy(int X);
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            """;
+        const string added = """
+            namespace App;
+            public partial class Outer
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator Legacy(Detail value) => new(value.X);
+                }
+            }
+            """;
+        await AssertMissingCodec(source, added, "WriteLegacy(", "App.Outer.Detail");
+    }
+
+    [Fact]
+    public async Task A_generated_nested_record_can_hide_a_builtin_with_no_named_codec()
+    {
+        const string source = """
+            using System;
+            namespace App;
+            public partial class Outer { public sealed record Shape(TimeSpan Item); }
+            """;
+        const string added = """
+            namespace App;
+            public partial class Outer
+            {
+                public sealed record TimeSpan(int X, int Y)
+                {
+                    public static implicit operator global::System.TimeSpan(TimeSpan value) =>
+                        global::System.TimeSpan.FromTicks(value.X);
+                }
+            }
+            """;
+        await AssertMissingCodec(source, added, "writer.WriteDuration(value.Item)", "App.Outer.TimeSpan");
+    }
+
+    private static async Task AssertMissingCodec(string source, string added, string oldWriter, string nestedType)
+    {
+        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var generated = await Run([contract, source], new Writes(added));
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Contains(oldWriter, generated.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", generated.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains(nestedType, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var inSource = await Run([contract, source, added]);
+        Assert.Empty(inSource.Compiler);
+        Assert.Empty(inSource.Generator);
+        Assert.Empty(inSource.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", inSource.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_reader_only_exporter_is_compared_when_a_generated_nested_type_changes_its_contract()
     {
         const string added = """

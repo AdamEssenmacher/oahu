@@ -403,17 +403,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    // A newly declared nested type can change what an existing field names. Its short name on the wire stays the
-    // same. The codec's parameter or return type preserves the generator's binding even when an implicit conversion
-    // lets the exporter compile. Only check the wire hash once a different binding has actually been found.
+    // Each reachable record, union or enum needs a named writer or reader. A generated nested type can replace
+    // the type Oahu saw, leaving a codec for a different type or no codec with the nested type's name.
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol exporter, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
-        if (codecs is null)
-            yield break;
-
         bool? differentContract = null;
         foreach (var use in types)
         {
@@ -425,22 +421,22 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 continue;
             }
 
-            var writer = codecs.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
+            var writer = codecs?.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
             var original = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
-                codecs.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault()?.ReturnType;
-            if (original is not INamedTypeSymbol { TypeKind: not TypeKind.Error } seen ||
-                seen.Name != use.Type.Name || SymbolEqualityComparer.Default.Equals(seen, use.Type))
-            {
+                codecs?.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault()?.ReturnType;
+            if (original?.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(original, use.Type))
                 continue;
-            }
 
             differentContract ??= ExportedHash(exporter, cancellationToken) is { } hash && hash != model.Hash;
             if (!differentContract.Value)
                 yield break;
 
+            var binding = original is null
+                ? $"has no codec for {use.Type.ToDisplayString()}"
+                : $"uses {original.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}";
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
-                $"The exporter of {model.NativeName} uses {seen.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()} " +
-                "and has a different wire signature. Declare the nested type in source, or have its generator write it in " +
+                $"The exporter of {model.NativeName} {binding}. Its wire signature differs from the built contract's. " +
+                "Declare the nested type in source, or have its generator write it in " +
                 "post-initialization output so Oahu's generator sees it.", [use.Use]);
         }
     }
