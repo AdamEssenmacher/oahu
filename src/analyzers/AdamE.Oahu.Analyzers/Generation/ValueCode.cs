@@ -12,7 +12,7 @@ namespace AdamE.Oahu.Analyzers.Generation;
 /// nullable default is written out, so nothing depends on a <c>using</c>, on type inference or on what the app has
 /// named its own types.
 /// </summary>
-internal sealed class ValueCode(ContractModel model)
+internal sealed class ValueCode(IEnumerable<NamedTypeModel> types)
 {
     /// <summary>The writer's type, as generated code names it.</summary>
     public const string Writer = "global::AdamE.Oahu.Wire.OahuWriter";
@@ -21,7 +21,7 @@ internal sealed class ValueCode(ContractModel model)
     public const string Reader = "global::AdamE.Oahu.Wire.OahuReader";
 
     private readonly Dictionary<string, NamedTypeModel> _types =
-        model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
+        types.ToDictionary(type => type.Name, StringComparer.Ordinal);
 
     /// <summary>The record, union or enum a value's type names.</summary>
     public NamedTypeModel Named(ValueTypeModel type) => Named(type.Name!);
