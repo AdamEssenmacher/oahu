@@ -22,15 +22,6 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
-    internal const string InputFiles = "OahuInputFiles";
-
-    // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
-    private static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
-
-    internal static string InputPath(Compilation compilation, SyntaxTree tree) =>
-        compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
-
-    internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
 
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
@@ -42,7 +33,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         if (Constant(Signature) is not { } text || text == model.Signature || ContractSignature.Parse(text).Model is not { } read)
             yield break;
 
-        var inputs = Constant(InputFiles) ?? "";
+        var inputs = GeneratorInputs.Read(exporter);
         var (withoutAliases, alias, previousValues) = Comparison(Constant(Aliases) ?? "", inputs, cancellationToken);
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
@@ -118,7 +109,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
         (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
         {
-            var (generatorInputs, inputValues) = GeneratorInputs(inputs);
+            var (generatorInputs, inputValues) = InputsFor(inputs);
             if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
                 inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract)
                 return null;
@@ -128,9 +119,6 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
         }
     }
-
-    internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
-        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
@@ -145,7 +133,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             var root = tree.GetCompilationUnitRoot(cancellationToken);
             var unseen = root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 &&
                 directive.Alias is { } alias && !visible.Contains(alias.Name.Identifier.ValueText)).ToArray();
-            if (unseen.Length == 0 || IsInput(compilation, tree, inputs, options))
+            if (unseen.Length == 0 || GeneratorInputs.IsInput(compilation, tree, inputs, options))
                 continue;
 
             foreach (var directive in unseen)
@@ -222,12 +210,11 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         return comparison;
     }
 
-    private (Compilation Compilation, ContractValues? Values) GeneratorInputs(string inputs)
+    internal (Compilation Compilation, ContractValues? Values) InputsFor(string inputs)
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
-            var files = RecordedSet(inputs);
-            var previous = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, files, options)));
+            var previous = GeneratorInputs.Current(compilation, options, RecordedSet(inputs));
             comparison = (previous, ContractValues.Create(previous));
             _generatorInputs.Add(inputs, comparison);
         }

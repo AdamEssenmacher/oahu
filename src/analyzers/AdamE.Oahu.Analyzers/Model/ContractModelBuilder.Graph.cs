@@ -12,10 +12,25 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
+    // The runtime's OahuFormat.MaxNestingDepth. The analyzer runs independently of the runtime assembly, so a test
+    // keeps the two equal.
+    internal const int MaxWireDepth = 64;
     private const int MaxZeroByteConstructions = 256;
 
     // The item type of every list the contract's values have, with what has the list.
     private readonly List<(ITypeSymbol Item, ISymbol Where)> _lists = [];
+
+    // Only a whole stream value, keyed-list row or method argument must have some representation.
+    // A nullable can send null and a list can send an empty list, even when its item is too deep.
+    private readonly List<(INamedTypeSymbol Type, ISymbol Where)> _requiredValues = [];
+
+    private ValueTypeModel? MemberValue(ITypeSymbol type, ISymbol where, bool unitAllowed)
+    {
+        var value = Value(type, where, unitAllowed);
+        if (value is { Kind: ValueKind.Named, IsNullable: false } && Held(type) is { } held)
+            _requiredValues.Add((held, where));
+        return value;
+    }
 
     private void CheckAcrossTypes()
     {
@@ -49,8 +64,29 @@ internal sealed partial class ContractModelBuilder
         }
 
         // The records and unions that can be built: a record when everything it holds can, and a union when one of its
-        // cases can; and the records that hold themselves, taken as built.
-        var built = Closure(parts, cycles.Keys, part => part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>());
+        // cases can; and the records that hold themselves, taken as built, since their cycle is reported on its own.
+        // The queue visits types in increasing depth. A part becomes possible when its deepest required field
+        // is ready. For a union the first such part is its shallowest case, including when other cases recur.
+        // A record on a cycle is taken at depth 1, the least it can have however its cycle is fixed, so a depth
+        // past the limit is one that no fix of the cycle brings back within it.
+        var tooDeep = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
+        var built = Closure(parts, cycles.Keys, HeldFields, (type, depth) =>
+        {
+            if (depth > MaxWireDepth)
+                tooDeep.Add(type, depth);
+        });
+        foreach (var (type, where) in _requiredValues)
+        {
+            if (tooDeep.TryGetValue(type, out var depth))
+            {
+                Problem(ContractRules.MinimumWireDepth, where,
+                    $"{where.Name} requires a {type.Name} value of nesting depth {depth} or more. The wire limit is " +
+                    $"{MaxWireDepth}. Shorten the required fields or provide a shallower value.");
+            }
+        }
+
+        static IEnumerable<INamedTypeSymbol> HeldFields(Part part) =>
+            part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>();
 
         // A way back through a type that can be built is broken there: that type has a case that ends it. So a union
         // that cannot be built is a cause, and not only a type that holds one, when it is on a cycle of the types that
@@ -111,7 +147,7 @@ internal sealed partial class ContractModelBuilder
 
         // The closure visits a zero-byte record after every field type has its cost. Each field occurrence
         // constructs its own value. Report the first record over budget on each path through the graph.
-        void CountConstructions(INamedTypeSymbol record)
+        void CountConstructions(INamedTypeSymbol record, int _)
         {
             var count = 1;
             foreach (var field in parts[record][0].Fields)
@@ -168,10 +204,10 @@ internal sealed partial class ContractModelBuilder
     // the rule comes to hold for is taken off the count of the parts that wait for it, so every field is looked at once.
     private HashSet<INamedTypeSymbol> Closure(
         IEnumerable<KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>> parts, IEnumerable<INamedTypeSymbol> taken,
-        Func<Part, IEnumerable<INamedTypeSymbol>?> needs, Action<INamedTypeSymbol>? visit = null)
+        Func<Part, IEnumerable<INamedTypeSymbol>?> needs, Action<INamedTypeSymbol, int>? visit = null)
     {
         var holds = new HashSet<INamedTypeSymbol>(taken, SymbolEqualityComparer.Default);
-        var found = new Queue<INamedTypeSymbol>(holds);
+        var found = new Queue<(INamedTypeSymbol Type, int Depth)>(holds.Select(type => (type, 1)));
         var waiting = new Dictionary<INamedTypeSymbol, List<Waiting>>(SymbolEqualityComparer.Default);
         foreach (var pair in parts)
         {
@@ -190,22 +226,22 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 if (waits.For == 0 && holds.Add(pair.Key))
-                    found.Enqueue(pair.Key);
+                    found.Enqueue((pair.Key, 1));
             }
         }
 
         while (found.Count > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var type = found.Dequeue();
-            visit?.Invoke(type);
+            var (type, depth) = found.Dequeue();
+            visit?.Invoke(type, depth);
             if (!waiting.TryGetValue(type, out var forIt))
                 continue;
 
             foreach (var waits in forIt)
             {
                 if (--waits.For == 0 && holds.Add(waits.Type))
-                    found.Enqueue(waits.Type);
+                    found.Enqueue((waits.Type, depth + 1));
             }
         }
 

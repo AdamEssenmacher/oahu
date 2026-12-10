@@ -200,6 +200,7 @@ internal enum NamedKind
 /// writes can make the type a row, as a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not
 /// see.
 /// </param>
+/// <param name="CaseCandidates">Qualified names and written base names of nested records that could become cases after generation.</param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
@@ -210,7 +211,8 @@ internal sealed record NamedTypeModel(
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] bool IsValueType,
     [property: CSharpOnly] int Parts = 0,
-    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default);
+    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default,
+    [property: CSharpOnly] EquatableArray<string> CaseCandidates = default);
 
 /// <summary>
 /// A partial interface a record or union implements, by its namespaces, the types it is nested in and its metadata
