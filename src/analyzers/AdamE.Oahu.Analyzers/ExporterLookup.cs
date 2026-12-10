@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection.Metadata;
 using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -81,6 +82,9 @@ internal static class ExporterLookup
         if (inferred is IPointerTypeSymbol pointer && registered is IPointerTypeSymbol otherPointer)
             return CanMatch(pointer.PointedAtType, otherPointer.PointedAtType, compilation, arguments);
 
+        if (inferred is IFunctionPointerTypeSymbol function && registered is IFunctionPointerTypeSymbol otherFunction)
+            return CanMatchSignature(function.Signature, otherFunction.Signature, compilation, arguments);
+
         if (inferred is not INamedTypeSymbol named || registered is not INamedTypeSymbol other ||
             !SymbolEqualityComparer.Default.Equals(named.OriginalDefinition, other.OriginalDefinition))
             return false;
@@ -96,6 +100,27 @@ internal static class ExporterLookup
         return true;
     }
 
+    private static bool CanMatchSignature(IMethodSymbol signature, IMethodSymbol other, Compilation compilation,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        // CLR type identity distinguishes managed/unmanaged and by-value/by-reference. The specific unmanaged
+        // calling convention and the C# spelling of a by-reference parameter do not distinguish registrations.
+        if ((signature.CallingConvention == SignatureCallingConvention.Default) != (other.CallingConvention == SignatureCallingConvention.Default) ||
+            (signature.RefKind == RefKind.None) != (other.RefKind == RefKind.None) ||
+            signature.Parameters.Length != other.Parameters.Length || !CanMatch(signature.ReturnType, other.ReturnType, compilation, arguments))
+            return false;
+
+        for (var i = 0; i < signature.Parameters.Length; i++)
+        {
+            var parameter = signature.Parameters[i];
+            var otherParameter = other.Parameters[i];
+            if ((parameter.RefKind == RefKind.None) != (otherParameter.RefKind == RefKind.None) ||
+                !CanMatch(parameter.Type, otherParameter.Type, compilation, arguments))
+                return false;
+        }
+        return true;
+    }
+
     private static bool SatisfiesConstraints(ITypeParameterSymbol parameter, ITypeSymbol argument, Compilation compilation,
         Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
     {
@@ -105,20 +130,49 @@ internal static class ExporterLookup
             (parameter.HasUnmanagedTypeConstraint && !argument.IsUnmanagedType))
             return false;
 
-        if (parameter.HasConstructorConstraint && !argument.IsValueType &&
-            (argument is not INamedTypeSymbol { IsAbstract: false } named ||
-             !named.InstanceConstructors.Any(ctor => ctor.Parameters.IsEmpty && ctor.DeclaredAccessibility == Accessibility.Public)))
+        if (parameter.HasConstructorConstraint && !SatisfiesConstructorConstraint(argument))
             return false;
 
-        foreach (var constraint in parameter.ConstraintTypes)
+        var pending = new Stack<ITypeSymbol>(parameter.ConstraintTypes);
+        var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
+        while (pending.Count != 0)
         {
-            // A parameter used only in the constraint can still be chosen by the caller.
+            var constraint = pending.Pop();
+            // With T : U the caller can choose U, but T must still convert to each of U's type bounds.
+            // A constructor constraint on U applies only to U itself.
+            if (constraint is ITypeParameterSymbol unbound && !arguments.ContainsKey(unbound))
+            {
+                if (visited.Add(unbound))
+                {
+                    foreach (var upper in unbound.ConstraintTypes)
+                        pending.Push(upper);
+                }
+                continue;
+            }
             if (CloseConstraint(constraint, compilation, arguments) is not { } bound)
                 continue;
 
             var conversion = compilation.ClassifyConversion(argument, bound);
             if (!conversion.IsIdentity && !(conversion.IsImplicit && conversion.IsReference) && !(conversion.IsBoxing && !nullableValue))
                 return false;
+        }
+        return true;
+    }
+
+    private static bool SatisfiesConstructorConstraint(ITypeSymbol argument)
+    {
+        if (argument is not INamedTypeSymbol { IsAbstract: false } named)
+            return argument.TypeKind == TypeKind.Dynamic;
+
+        var constructor = named.InstanceConstructors.FirstOrDefault(ctor => ctor.Parameters.IsEmpty && ctor.DeclaredAccessibility == Accessibility.Public);
+        if (constructor is null && !named.IsValueType)
+            return false;
+
+        for (var type = named; type is not null; type = type.BaseType)
+        {
+            if (type.GetMembers().Any(member => member is IPropertySymbol { IsRequired: true } or IFieldSymbol { IsRequired: true }))
+                return constructor?.GetAttributes().Any(attribute =>
+                    attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.SetsRequiredMembersAttribute") == true;
         }
         return true;
     }

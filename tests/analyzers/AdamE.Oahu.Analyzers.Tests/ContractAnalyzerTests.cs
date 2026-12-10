@@ -175,6 +175,84 @@ public sealed class ContractAnalyzerTests
             "InvalidArgument<T>", "WrongElement(", "WrongDepth<T>");
     }
 
+    [Fact]
+    public async Task Exporter_lookup_matches_the_runtime_shape_of_function_pointers()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Box<T> { }
+            public unsafe class Factory : OahuExporterRegistrationAttribute<Box<delegate* unmanaged[Cdecl]<ref int, int>[]>>
+            {
+                public override OahuExporter CreateExporter(Box<delegate* unmanaged[Cdecl]<ref int, int>[]> model) => throw new System.NotImplementedException();
+            }
+            public unsafe class Host
+            {
+                public OahuExporter Forward<T>(Box<delegate* unmanaged[Cdecl]<ref T, T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter RuntimeAlias<T>(Box<delegate* unmanaged[Stdcall]<out T, T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter WrongReturn<T>(Box<delegate* unmanaged[Cdecl]<ref T, long>[]> model) => OahuExporter.Create(model);
+                public OahuExporter ByRefReturn<T>(Box<delegate* unmanaged[Cdecl]<ref T, ref T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter ByValue<T>(Box<delegate* unmanaged[Cdecl]<T, T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Arity<T>(Box<delegate* unmanaged[Cdecl]<ref T, T, T>[]> model) => OahuExporter.Create(model);
+                public OahuExporter Managed<T>(Box<delegate*<ref T, T>[]> model) => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation.WithOptions(compilation.Options.WithAllowUnsafe(true)),
+            "WrongReturn<T>", "ByRefReturn<T>", "ByValue<T>", "Arity<T>", "Managed<T>");
+    }
+
+    [Theory]
+    [InlineData("Uninitialized", true)]
+    [InlineData("Initialized", false)]
+    [InlineData("RequiredStruct", true)]
+    [InlineData("int", false)]
+    public async Task Exporter_lookup_checks_required_members_for_the_constructor_constraint(string registered, bool warns)
+    {
+        var compilation = Compiled($$"""
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Box<T> { }
+            public class Base { public required int Value { get; init; } }
+            public class Uninitialized : Base { }
+            public class Initialized : Base { [SetsRequiredMembers] public Initialized() { Value = 1; } }
+            public struct RequiredStruct { public required int Value; }
+            public class Factory : OahuExporterRegistrationAttribute<Box<{{registered}}>>
+            {
+                public override OahuExporter CreateExporter(Box<{{registered}}> model) => throw new System.NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Forward<T>(Box<T> model) where T : new() => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, warns ? ["Forward<T>"] : []);
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_follows_bounds_on_parameters_outside_the_model()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.IO;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Box<T> { }
+            public class Factory : OahuExporterRegistrationAttribute<Box<string>>
+            {
+                public override OahuExporter CreateExporter(Box<string> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter StreamOnly<T, U>(Box<T> model) where T : U where U : Stream => OahuExporter.Create(model);
+                public OahuExporter Chained<T, U, V>(Box<T> model) where T : U where U : V where V : IDisposable => OahuExporter.Create(model);
+                public OahuExporter Compatible<T, U>(Box<T> model) where T : U where U : IComparable => OahuExporter.Create(model);
+                public OahuExporter ConstructibleBase<T, U>(Box<T> model) where T : U where U : new() => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "StreamOnly<T, U>", "Chained<T, U, V>");
+    }
+
     [Theory]
     [InlineData("", false, false)]
     [InlineData("", true, true)]
