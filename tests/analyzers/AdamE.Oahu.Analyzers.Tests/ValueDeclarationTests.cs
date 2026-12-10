@@ -620,6 +620,141 @@ public sealed class ValueDeclarationTests
         }
     }
 
+    // An assembly built before [OverloadResolutionPriority] existed can declare an attribute of that name of its own,
+    // with a constructor that takes a params int[], an object, or nothing. The compiler takes a priority only from a
+    // constructor that takes one int, so such an attribute gives the constructor none, and the record is valid. The
+    // contract gets its exporter, and another contract's problem is still reported.
+    [Theory]
+    [InlineData("params int[] priority", "1", false)]
+    [InlineData("params int[] priority", "1", true)]
+    [InlineData("object priority", "1", false)]
+    [InlineData("object priority", "1", true)]
+    [InlineData("", "", false)]
+    [InlineData("", "", true)]
+    public async Task A_priority_attribute_whose_constructor_takes_no_one_int_gives_no_priority(string parameter, string argument, bool referenceOnly)
+    {
+        var record = $$"""
+            namespace System.Runtime.CompilerServices
+            {
+                [System.AttributeUsage(System.AttributeTargets.Method | System.AttributeTargets.Constructor | System.AttributeTargets.Property)]
+                public sealed class OverloadResolutionPriorityAttribute : System.Attribute
+                {
+                    public OverloadResolutionPriorityAttribute({{parameter}}) { }
+                }
+            }
+
+            namespace Referenced
+            {
+                public sealed record Shape(int Count)
+                {
+                    [System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute({{argument}})]
+                    public Shape(string s) : this(0) { }
+                }
+            }
+            """;
+        const string contracts = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Shape> Shape { get; }
+            }
+
+            [OahuContract]
+            public interface IOther
+            {
+                int Count();
+            }
+            """;
+        var library = BuiltBeforeThePriorityAttribute(record, referenceOnly);
+
+        Assert.Equal(["OAHU012 Count"], (await Diagnostics(contracts, library)).Select(Described));
+
+        var run = Generated.Run(GeneratorCompilations.Create(contracts).AddReferences(library));
+        Assert.Equal(["ScreenExporter.g.cs"], run.Files.Select(file => file.HintName));
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal("OAHU900", error.Id);
+        Assert.Contains("contract IOther", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    // Such an attribute can also allow more than one on a method, and the compiler then takes the first. With 1 and then
+    // -1, a constructor that takes a long is above the one that takes the fields, and takes the call that passes an int,
+    // so the record is refused. With -1 and then 1 it is below, and the record is valid.
+    [Theory]
+    [InlineData("1", "-1", true)]
+    [InlineData("-1", "1", false)]
+    public async Task Of_two_priorities_on_a_constructor_the_first_is_taken(string first, string second, bool refused)
+    {
+        var record = $$"""
+            namespace System.Runtime.CompilerServices
+            {
+                [System.AttributeUsage(System.AttributeTargets.Method | System.AttributeTargets.Constructor, AllowMultiple = true)]
+                public sealed class OverloadResolutionPriorityAttribute : System.Attribute
+                {
+                    public OverloadResolutionPriorityAttribute(int priority) { }
+                }
+            }
+
+            namespace Referenced
+            {
+                public sealed record Shape(int Count)
+                {
+                    [System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute({{first}})]
+                    [System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute({{second}})]
+                    public Shape(long count) : this(0) { }
+                }
+            }
+            """;
+        const string contract = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Referenced.Shape> Shape { get; }
+            }
+            """;
+        var library = BuiltBeforeThePriorityAttribute(record, referenceOnly: false);
+
+        var compilation = Compile("internal static class Built { internal static object Shape() => new Referenced.Shape(1); }", library);
+        var tree = compilation.SyntaxTrees.Single();
+        var call = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ObjectCreationExpressionSyntax>().Single();
+        var bound = (IMethodSymbol)compilation.GetSemanticModel(tree).GetSymbolInfo(call, TestContext.Current.CancellationToken).Symbol!;
+        Assert.Equal(refused ? SpecialType.System_Int64 : SpecialType.System_Int32, bound.Parameters.Single().Type.SpecialType);
+
+        Assert.Equal(refused ? ["OAHU028 Shape"] : [], (await Diagnostics(contract, library)).Select(Described));
+    }
+
+    // Only [OverloadResolutionPriority] gives a priority: another attribute whose constructor takes one int gives none.
+    [Fact]
+    public async Task Another_attribute_with_an_int_constructor_gives_no_priority()
+    {
+        const string source = """
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Shape> Shape { get; }
+            }
+
+            [System.AttributeUsage(System.AttributeTargets.Constructor)]
+            public sealed class MarkAttribute(int level) : System.Attribute
+            {
+                public int Level { get; } = level;
+            }
+
+            public sealed record Shape(int Count)
+            {
+                [Mark(1)]
+                public Shape(long count) : this(0) { }
+            }
+            """;
+
+        Assert.Empty(await Diagnostics(source));
+    }
+
     // So would a union's constructor of a higher priority take the call each case makes to it with its union's
     // parameters, here a string to an object. It is refused on the union's constructor.
     [Fact]
@@ -1081,6 +1216,29 @@ public sealed class ValueDeclarationTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(stream.ToArray());
+    }
+
+    // An assembly as a compiler from before [OverloadResolutionPriority] builds it, with its own attribute of that name.
+    // The compiler now fails on such an attribute in source, so the assembly is built with the attribute under a name of
+    // the same length, and that name is changed in the assembly's metadata, where it is written once. The source names
+    // the attribute in full, so that each use of it is of that one.
+    private static MetadataReference BuiltBeforeThePriorityAttribute(string source, bool referenceOnly)
+    {
+        const string Name = "OverloadResolutionPriorityAttribute";
+        const string Stand = "OverloadResolutionPriorityAttributX";
+        using var stream = new MemoryStream();
+        var emitted = Values(source.Replace(Name, Stand, StringComparison.Ordinal)).Emit(
+            stream,
+            options: referenceOnly ? new EmitOptions(metadataOnly: true, includePrivateMembers: false) : null,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+
+        var image = stream.ToArray();
+        var stand = System.Text.Encoding.ASCII.GetBytes(Stand);
+        var at = image.AsSpan().IndexOf(stand);
+        Assert.True(at >= 0 && image.AsSpan(at + 1).IndexOf(stand) < 0);
+        System.Text.Encoding.ASCII.GetBytes(Name).CopyTo(image, at);
+        return MetadataReference.CreateFromImage(image);
     }
 
     // A referenced project as an editor is handed it, with its source, or as one of its assemblies, as a build is.
