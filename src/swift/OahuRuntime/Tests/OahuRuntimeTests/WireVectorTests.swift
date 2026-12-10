@@ -4,7 +4,7 @@ import Testing
 
 private enum Primitive: String, CaseIterable {
     case varUInt = "varuint"
-    case count, bool, int, long, double, string, instant, duration
+    case count, bool, int, long, double, string, instant, duration, color
 }
 
 private struct VectorFile: Decodable {
@@ -51,9 +51,12 @@ private struct Vector: CustomTestStringConvertible {
         case stringUTF8([UInt8])
         case instant(Date)
         case durationTicks(Int64)
+        case color(OahuColor)
     }
 
     private enum Keys: CodingKey { case name, type, kind, hex, writes, reads, reason, value }
+
+    private enum ColorKeys: CodingKey { case red, green, blue, alpha }
 
     init?(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Keys.self)
@@ -92,6 +95,12 @@ private struct Vector: CustomTestStringConvertible {
             value = .instant(Date(timeIntervalSinceReferenceDate: (Double(milliseconds) - 978_307_200_000) / 1_000))
         case .duration: value = .durationTicks(try number(Int64.self))
         case .double: value = .doubleBits(try number(UInt64.self, radix: 16))
+        case .color:
+            let rgba = try fields.nestedContainer(keyedBy: ColorKeys.self, forKey: .value)
+            value = .color(
+                try OahuColor(
+                    red: rgba.decode(UInt8.self, forKey: .red), green: rgba.decode(UInt8.self, forKey: .green),
+                    blue: rgba.decode(UInt8.self, forKey: .blue), alpha: rgba.decode(UInt8.self, forKey: .alpha)))
         case .string:
             // Swift strings cannot contain the lone UTF-16 surrogates in encode-only inputs.
             // Those vectors specify the string Swift must read from the reference writer's bytes.
@@ -111,6 +120,7 @@ private struct Vector: CustomTestStringConvertible {
         case .double: result = .doubleBits(try reader.readDouble().bitPattern)
         case .instant: result = .instant(try reader.readInstant())
         case .duration: result = .durationTicks(try reader.readDurationTicks())
+        case .color: result = .color(try reader.readColor())
         case .string: result = .stringUTF8(Array(try reader.readString().utf8))
         }
         try reader.ensureEnd()
@@ -128,6 +138,7 @@ private struct Vector: CustomTestStringConvertible {
         case .doubleBits(let bits): writer.writeDouble(Double(bitPattern: bits))
         case .instant(let date): try writer.writeInstant(date)
         case .durationTicks(let ticks): writer.writeDurationTicks(ticks)
+        case .color(let color): writer.writeColor(color)
         case .stringUTF8(let bytes): try writer.writeString(String(decoding: bytes, as: UTF8.self))
         }
         return writer.withUnsafeBytes { Array($0) }
@@ -148,6 +159,7 @@ private func bytes(_ hex: String) throws -> [UInt8] {
 extension OahuFormatError.Reason {
     fileprivate var vectorCode: String {
         switch self {
+        case .truncatedColor: "color-truncated"
         case .truncatedVarUInt: "varuint-truncated"
         case .varUIntTooLong: "varuint-too-long"
         case .varUIntOverflow: "varuint-overflow"
@@ -188,6 +200,7 @@ struct WireVectorTests {
             if vector.reason == "leftover-bytes" {
                 switch vector.type {
                 case .bool: expectedOffset = 1
+                case .color: expectedOffset = 4
                 case .double: expectedOffset = 8
                 case .string:
                     let last = try #require(input.firstIndex { $0 < 0x80 })
