@@ -2918,6 +2918,59 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("Selected", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
     }
 
+    [Theory]
+    [InlineData(Output.Ordinary)]
+    [InlineData(Output.Initialization)]
+    public async Task A_record_keeps_its_field_diagnostic_when_aliases_swap_two_method_parameters(Output phase)
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Old;
+            namespace App;
+            [OahuContract] public interface IScreen
+            {
+            #pragma warning disable OAHU047
+                void First(Left value);
+                void Second(Right value);
+            #pragma warning restore OAHU047
+            }
+            """;
+        const string types = """
+            namespace Old
+            {
+                public readonly partial record struct Left;
+                public readonly record struct Right(long Value);
+            }
+            namespace App
+            {
+                public static class Extensions
+                {
+                    public static void First(this IScreen screen, Old.Left value) { }
+                    public static void Second(this IScreen screen, Old.Right value) { }
+                }
+            }
+            """;
+        const string generated = """
+            global using Left = Old.Right;
+            global using Right = Old.Left;
+            namespace Old;
+            public readonly partial record struct Left(int Count);
+            """;
+        var run = await Run([contract, types], new Writes(generated, phase));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        if (phase == Output.Initialization)
+        {
+            Assert.Contains("reader.ReadInt()", run.Exporter, StringComparison.Ordinal);
+            Assert.Empty(run.Analyzer);
+            return;
+        }
+
+        Assert.Contains("new global::Old.Left();", run.Exporter, StringComparison.Ordinal);
+        AssertLocations(run, ["Left"]);
+        Assert.Contains("field Count", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // A keyed list takes only rows: a record that is a row only through a part of an interface another generator writes
     // is no row to Oahu's generator, which refuses the list and writes no exporter. The analyzer sees the row.
     [Fact]

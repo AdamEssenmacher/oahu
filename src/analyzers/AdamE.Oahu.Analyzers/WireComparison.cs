@@ -58,17 +58,16 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
 
     internal IEnumerable<Member> OwnersOf(string type)
     {
-        // A rebind can move a type to a different path in the same member. Its exporter
-        // still has a codec for that type, and the built member still depends on it.
-        _owners ??= Members.Values.SelectMany(member => Reachable(member.Before, Before)
-            .Intersect(Reachable(member.After, After))
+        // The exporter still calls the codec from these members, even when rebinding moves
+        // the type to a different member in the built contract.
+        _owners ??= Members.Values.SelectMany(member => ExportedTypes(member)
             .Select(name => (name, member))).ToLookup(pair => pair.name, pair => pair.member);
         return _owners[type];
     }
 
-    private IEnumerable<string> Reachable(ContractModel member, Dictionary<string, NamedTypeModel> definitions)
+    private IEnumerable<string> ExportedTypes(Member member)
     {
-        if (NamedItem(Root(member)) is not { } root)
+        if (NamedItem(Root(member.Before)) is not { } root)
             yield break;
 
         var visited = new HashSet<string>();
@@ -81,7 +80,7 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
             if (!visited.Add(name))
                 continue;
             yield return name;
-            foreach (var (_, field) in Fields(definitions[name]))
+            foreach (var (_, field) in Fields(Before[name]))
             {
                 if (NamedItem(field.Type) is { } child)
                     pending.Push(child);
