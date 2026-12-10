@@ -73,8 +73,8 @@ internal sealed class ContractValues
     internal bool Compiles(ISymbol symbol) =>
         SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
 
-    // The field, base or interface as its declaring project bound it, before Roslyn substituted the consumer's
-    // references. A linked module or an emitted assembly has no source binding in this compilation.
+    // The field, constructor parameter, base or interface as its declaring project bound it, before Roslyn substituted
+    // the consumer's references. A linked module or an emitted assembly has no source binding in this compilation.
     internal ITypeSymbol? TypeInDeclaringProject(ISymbol writer, ITypeSymbol read, int? interfaceIndex, CancellationToken cancellationToken)
     {
         var owner = writer as INamedTypeSymbol ?? writer.ContainingType;
@@ -88,6 +88,12 @@ internal sealed class ContractValues
         var original = reference.Compilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(owner));
         if (original is null)
             return null;
+        if (writer is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } input)
+        {
+            return original.InstanceConstructors.FirstOrDefault(each => each.Parameters.Select(parameter => parameter.Name)
+                .SequenceEqual(constructor.Parameters.Select(parameter => parameter.Name), StringComparer.Ordinal))?.Parameters[input.Ordinal].Type;
+        }
+
         if (writer is IParameterSymbol parameter)
             return MarkedDeconstructs(original, cancellationToken).FirstOrDefault()?.Parameters.ElementAtOrDefault(parameter.Ordinal)?.Type;
         return interfaceIndex is { } index ? original.Interfaces.ElementAtOrDefault(index) : original.BaseType;

@@ -72,7 +72,7 @@ internal sealed partial class ContractModelBuilder
                 shown = error.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
                 var what = IsOmitted(error)
                     ? $"{user} leaves out a type argument here, for the type parameter {shown}"
-                    : $"{shown}, which {user} uses here, " + (error.CandidateReason switch
+                    : $"{Role(shown, writer, interfaceIndex, user, values)}, " + (error.CandidateReason switch
                     {
                         CandidateReason.None => $"cannot be found in {user}",
                         CandidateReason.Ambiguous => $"is ambiguous in {user}",
@@ -90,16 +90,36 @@ internal sealed partial class ContractModelBuilder
 
             // A compiled declaration can lose a type when the consumer binds its references, including a forwarder.
             problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
-                $"{shown}, which {user} uses here, cannot be read: " +
+                $"{Role(shown, writer, interfaceIndex, user, values)}, cannot be read: " +
                 (declaring is not null
                     ? $"the compiler looked for it in the assembly {declaring.Name}. Reference that assembly from "
                     : "the compiler found no assembly for it. Reference its assembly from ") +
-                "the contract's project, in a version that declares the type.",
+                "the contract's project, in a version that declares the type." + Why(writer, interfaceIndex, values),
                 Uses(where)));
         }
 
         return (problems.ToImmutable(), names.ToImmutableArray(), writers.ToImmutable());
     }
+
+    // The type, and what in the declaration that writes it holds it: a referenced record's constructor's parameter, or
+    // the base, which each matter for a reason of their own (Why); anything else is where the declaration uses it. A
+    // linked module's record shows its fields only as its constructors' parameters, so those are where it uses the type.
+    private static string Role(string shown, ISymbol writer, int? interfaceIndex, string user, ContractValues values) => writer switch
+    {
+        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } when !values.Declares(writer) =>
+            $"{shown}, which the constructor {constructor.ToDisplayString()} in {user} takes",
+        INamedTypeSymbol type when interfaceIndex is null => $"{shown}, which {type.Name} in {user} derives from",
+        _ => $"{shown}, which {user} uses here",
+    };
+
+    private static string Why(ISymbol writer, int? interfaceIndex, ContractValues values) => writer switch
+    {
+        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var record } } when !values.Declares(writer) =>
+            $" Generated code builds {record.Name} by a call this constructor can take, which the compiler binds only with the type.",
+        INamedTypeSymbol type when interfaceIndex is null =>
+            $" A record derives from no record, except a union's case from its union, and {type.Name} may hold the base's state.",
+        _ => "",
+    };
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>

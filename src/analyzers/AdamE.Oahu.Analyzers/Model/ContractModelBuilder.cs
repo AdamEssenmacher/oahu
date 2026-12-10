@@ -114,6 +114,10 @@ internal sealed partial class ContractModelBuilder
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
 
+    // The parameters of each referenced record's constructors that the call building it can bind, as CheckRecord gives
+    // them, which MeetDecodedConstructors reads where the exporter reads the record.
+    private readonly List<(INamedTypeSymbol Record, IParameterSymbol Input)> _built = [];
+
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
         _contract = contract;
@@ -322,6 +326,7 @@ internal sealed partial class ContractModelBuilder
         }));
 
         var types = _order.Select(type => _types[type]).Where(type => type is not null).Select(type => type!).ToImmutableArray();
+        MeetDecodedConstructors(streams, members, types);
         CheckTypeNames();
         CheckAcrossTypes();
         var qualifiedName = QualifiedName(contract);
@@ -1032,6 +1037,42 @@ internal sealed partial class ContractModelBuilder
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces);
+    }
+
+    // Meets the constructor parameters of each record the exporter reads, as the exporter reaches them: from an editable
+    // stream's value, which comes back as its edit, and from a method's value, through every field and case. A union's
+    // case is built by its own constructor, so a case is read where its union is.
+    private void MeetDecodedConstructors(IEnumerable<StreamModel> streams, IEnumerable<MemberModel> members, ImmutableArray<NamedTypeModel> types)
+    {
+        if (_built.Count == 0)
+            return;
+
+        var named = types.GroupBy(type => type.Name, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        var read = new HashSet<string>(StringComparer.Ordinal);
+        void Reach(ValueTypeModel type)
+        {
+            if (type.Kind == ValueKind.List)
+                Reach(type.Item!);
+            else if (type.Kind == ValueKind.Named && read.Add(type.Name!) && named.TryGetValue(type.Name!, out var model))
+            {
+                foreach (var field in model.Fields.Concat(model.Cases.SelectMany(@case => @case.Fields)))
+                    Reach(field.Type);
+            }
+        }
+
+        foreach (var stream in streams.Where(stream => stream.Kind == StreamKind.Editable))
+            Reach(stream.Type);
+        foreach (var member in members)
+        {
+            if (member.Value is { } value)
+                Reach(value.Type);
+        }
+
+        foreach (var (record, input) in _built)
+        {
+            if (read.Contains(record.Name) || (record.ContainingType is { } union && Is(record.BaseType, union) && read.Contains(union.Name)))
+                Meet(input.Type, input);
+        }
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

@@ -21,6 +21,16 @@ internal sealed partial class ContractModelBuilder
         CheckName(type, kind.ToString(), isType: true);
         CheckAccessible(type);
 
+        // A record's base is a record, so a record that is not a case and derives from one breaks OAHU027, whatever the
+        // base holds, and a field may be the base's own. One that cannot be read is then the reason given, OAHU045, in
+        // place of what the rules would conclude without it. A record the compilation compiles is the compiler's to
+        // report, or the analyzer's on the final compilation, where another generator's base can be read.
+        if (kind != NamedKind.Enum && !_values.Compiles(type) && type.BaseType is { TypeKind: TypeKind.Error } unreadableBase)
+        {
+            MeetDeclaration(unreadableBase, type);
+            return;
+        }
+
         // The other rules of a record or a union whose fields cannot be read wait until they can be.
         if (kind != NamedKind.Enum && _values.Unreadable(type, _cancellationToken) is { } unreadable)
         {
@@ -380,20 +390,32 @@ internal sealed partial class ContractModelBuilder
 
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. What a referenced record's other constructors take is not read: which of them
-        // the exporter needs is a question of its own. A constructor the project declares is not read either: a type its
-        // parameter names that cannot be found is the compiler's error there. A module linked into the contract's
-        // assembly is the assembly's but was compiled on its own, and its record shows no fields here, so what its
-        // constructors take is read: a type one of them names that cannot be found is then the reason given.
+        // itself is reported as that. Where the exporter reads the record, the compiler binds that call against every
+        // accessible constructor that can take as many arguments, at any [OverloadResolutionPriority], and needs each
+        // parameter's type to: one that cannot be found is CS0012 in the generated file, so it is read, once what the
+        // exporter reads is known (MeetDecodedConstructors). A constructor of another arity is not weighed, and a record
+        // the exporter only writes is built by no call. A constructor the project declares is not read: a type its
+        // parameter names that cannot be found is the compiler's error there, and one another generator writes is found
+        // by the time the call is bound. A module linked into the contract's assembly is the assembly's but was compiled
+        // on its own, and its record shows no fields here, so what all its constructors take is read.
         if (!record.IsAbstract)
         {
-            foreach (var constructor in record.InstanceConstructors.Where(constructor => _values.Declares(constructor) &&
-                !_values.Compiles(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            var linked = _values.Declares(record);
+            foreach (var constructor in record.InstanceConstructors.Where(constructor => !_values.Compiles(constructor) &&
+                _values.IsAccessibleToGeneratedCode(constructor, _contract) &&
+                (linked || (CanTake(constructor, positional.Length) && !Takes(constructor)))))
             {
                 foreach (var input in constructor.Parameters)
                 {
-                    foreach (var unfound in UnfoundIn(input.Type))
-                        _unfound.Add(new Unfound(unfound, input, input));
+                    if (linked)
+                    {
+                        foreach (var unfound in UnfoundIn(input.Type))
+                            _unfound.Add(new Unfound(unfound, input, input));
+                    }
+                    else
+                    {
+                        _built.Add((record, input));
+                    }
                 }
             }
         }
@@ -424,6 +446,16 @@ internal sealed partial class ContractModelBuilder
                     "underscores. Native code could not tell them apart.");
             }
         }
+    }
+
+    // Whether a call with the number of arguments given can bind to the constructor: each parameter without a default
+    // takes one, and a params parameter takes any number of the rest.
+    private static bool CanTake(IMethodSymbol constructor, int arguments)
+    {
+        var parameters = constructor.Parameters;
+        var spread = parameters.Length > 0 && parameters[parameters.Length - 1].IsParams;
+        var named = spread ? parameters.Length - 1 : parameters.Length;
+        return arguments >= parameters.Take(named).Count(parameter => !parameter.IsOptional) && (spread || arguments <= named);
     }
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
