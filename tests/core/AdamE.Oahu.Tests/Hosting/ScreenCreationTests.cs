@@ -173,6 +173,33 @@ public sealed class ScreenCreationTests
         Assert.Throws<InvalidOperationException>(() => unconnected.CreateScreen(UnusedProvider));
     }
 
+    // Inside an outer native call, a provider's hash read ends the loop, so the creation fails after the claim. The
+    // claim's release runs there and then, as the loop has ended: the loop keeps nothing of the exporter until the
+    // outer call ends.
+    [Theory]
+    [InlineData("the hash read disposes the loop")]
+    [InlineData("a worker stops the loop during the hash read")]
+    [InlineData("a worker faults the loop during the hash read")]
+    public void A_creation_that_fails_after_the_loop_ended_inside_another_native_call_leaves_the_loop_holding_nothing_of_the_exporter(
+        string ends)
+    {
+        using var host = new LoopHarness();
+        using var parent = new Exporter(1);
+        bool? keptInTheCall = null;
+        var provider = new TestScreenProvider(() => 1, _ =>
+        {
+            var child = FailToCreate(host, ends);
+            Assert.False(host.Loop.TakesWork);
+            keptInTheCall = IsAliveAfterCollecting(child);
+            return new object();
+        });
+
+        parent.CreateScreen(provider);
+
+        Assert.False(keptInTheCall);
+        Assert.Equal(ends.Contains("faults", StringComparison.Ordinal) ? 1 : 0, host.Sink.Faults.Count);
+    }
+
     [Fact]
     public void Calling_on_another_thread_raises_one_fault_before_asking_the_provider()
     {
@@ -192,6 +219,42 @@ public sealed class ScreenCreationTests
         using var exporter = new Exporter(1);
 
         Assert.Throws<ArgumentNullException>("provider", () => exporter.CreateScreen<object>(null!));
+    }
+
+    // A child exporter, which nothing else holds, whose provider ends the loop as it reads the hash.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference FailToCreate(LoopHarness host, string ends)
+    {
+        var child = new Exporter(1);
+        var provider = new TestScreenProvider(() =>
+        {
+            switch (ends)
+            {
+                case "the hash read disposes the loop":
+                    host.Loop.Dispose();
+                    break;
+                case "a worker stops the loop during the hash read":
+                    host.StopOnAWorker();
+                    break;
+                default:
+                    OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+                    break;
+            }
+
+            return 1;
+        }, _ => throw new NotSupportedException());
+
+        var error = Assert.Throws<InvalidOperationException>(() => child.CreateScreen(provider));
+        Assert.Equal("A screen cannot be created after the exporter's loop has ended.", error.Message);
+        return new WeakReference(child);
+    }
+
+    private static bool IsAliveAfterCollecting(WeakReference reference)
+    {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        return reference.IsAlive;
     }
 
     private static TestScreenProvider UnusedProvider => new(() => throw new NotSupportedException(), _ => throw new NotSupportedException());

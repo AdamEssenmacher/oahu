@@ -37,6 +37,44 @@ public sealed class DeliveryTurnTests
             Assert.Equal(["first", "second", "released", "next release"], log);
     }
 
+    // A release given to a loop that has ended runs before AfterDelivery returns, after the loop has dropped what it
+    // held, as an action given to WhenDelivered is dropped then. Nothing is left for the outermost call to release.
+    [Theory]
+    [InlineData("disposed")]
+    [InlineData("stopped")]
+    [InlineData("faulted")]
+    public void A_release_given_to_a_loop_that_has_ended_runs_at_once_after_what_the_loop_held(string ended)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var outermost = host.Loop.EnterNativeCall();
+        var inner = host.Loop.EnterNativeCall();
+        host.Loop.WhenDelivered(() => log.Add("run"), () => log.Add("dropped"));
+        host.Loop.AfterDelivery(() => log.Add("first release"));
+        switch (ended)
+        {
+            case "disposed":
+                host.Loop.Dispose();
+                log.Clear();
+                break;
+            case "stopped":
+                host.StopOnAWorker();
+                break;
+            default:
+                OtherThread.Run(() => host.Loop.RaiseFault(new InvalidOperationException("A fault.")));
+                break;
+        }
+
+        host.Loop.AfterDelivery(() => log.Add("second release"));
+
+        string[] expected = ended == "disposed" ? ["second release"] : ["dropped", "first release", "second release"];
+        Assert.Equal(expected, log);
+        host.Loop.ExitNativeCall(inner);
+        host.Loop.ExitNativeCall(outermost);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(expected, log);
+    }
+
     [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]
