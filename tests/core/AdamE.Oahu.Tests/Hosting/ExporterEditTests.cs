@@ -347,8 +347,10 @@ public sealed class ExporterEditTests
         GC.WaitForPendingFinalizers();
         GC.Collect();
         var verifies = AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
-        Assert.Equal(verifies ? 1 : 0, reads);
-        if (!verifies)
+        var productionDefaults = Environment.GetEnvironmentVariable("OAHU_TEST_PRODUCTION_DEFAULTS") == "1";
+        Assert.Equal(!productionDefaults, verifies);
+        Assert.Equal(productionDefaults ? 0 : 1, reads);
+        if (productionDefaults)
             Assert.False(replayed.IsAlive);
         Assert.Equal([0], screen.Sink.Ints(Touchies));
         AssertNothingWentWrong(host);

@@ -62,12 +62,15 @@ jobs:
         run: dotnet test Oahu.slnx -c Release --no-build
 
       - name: Test core edits with production defaults
-        if: runner.os == 'Linux'
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
+        env:
+          OAHU_TEST_PRODUCTION_DEFAULTS: '1'
         run: |
           tests=tests/core/AdamE.Oahu.Tests/bin/Release/net11.0
           defaults="$RUNNER_TEMP/oahu-default-edits"
           config=AdamE.Oahu.Tests.runtimeconfig.json
           cp -R "$tests" "$defaults"
+          jq -e '.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"] == true' "$tests/$config"
           jq 'del(.runtimeOptions.configProperties["AdamE.Oahu.VerifyEditSettlement"])' "$tests/$config" > "$defaults/$config"
           dotnet test --test-modules AdamE.Oahu.Tests.dll --root-directory "$defaults" -- --filter-trait EditSettlement=BothModes
 
