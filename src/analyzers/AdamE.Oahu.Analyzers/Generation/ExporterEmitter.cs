@@ -216,22 +216,8 @@ internal static class ExporterEmitter
     // the exporter's own.
     private static void Codecs(Code code, ValueCode values, ContractModel model)
     {
-        var written = new HashSet<string>(System.StringComparer.Ordinal);
-        var read = new HashSet<string>(System.StringComparer.Ordinal);
-        foreach (var stream in model.Streams)
-        {
-            Reach(values, stream.Type, written);
-
-            // An editable's value comes back from the screen as its edit.
-            if (stream.Kind == StreamKind.Editable)
-                Reach(values, stream.Type, read);
-        }
-
-        foreach (var member in model.Members)
-        {
-            if (member.Value is { } value)
-                Reach(values, value.Type, read);
-        }
+        var written = CodecUsage.Reached(model, reading: false, CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        var read = CodecUsage.Reached(model, reading: true, CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
 
         if (written.Count == 0 && read.Count == 0)
             return;
@@ -283,28 +269,6 @@ internal static class ExporterEmitter
         }
 
         code.Close();
-    }
-
-    // Adds the named types a value of the type holds, at any depth. A type that holds itself is entered once.
-    private static void Reach(ValueCode values, ValueTypeModel type, HashSet<string> reached)
-    {
-        if (type.Kind == ValueKind.List)
-        {
-            Reach(values, type.Item!, reached);
-            return;
-        }
-
-        if (type.Kind != ValueKind.Named || !reached.Add(type.Name!))
-            return;
-
-        var named = values.Named(type);
-        foreach (var field in named.Fields)
-            Reach(values, field.Type, reached);
-        foreach (var @case in named.Cases)
-        {
-            foreach (var field in @case.Fields)
-                Reach(values, field.Type, reached);
-        }
     }
 
     // A record enters, writes its fields in order, and exits. A record with no fields still enters and exits.

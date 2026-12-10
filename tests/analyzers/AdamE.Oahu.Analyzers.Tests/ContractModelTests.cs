@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Reflection;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -708,6 +709,26 @@ public sealed partial class ContractModelTests
             Assert.Empty(problems);
             Assert.Equal(signature.ToString(), model!.Signature);
         }
+    }
+
+    [Fact]
+    public void An_editable_over_a_long_referenced_record_chain_builds_both_codecs_on_a_small_stack()
+    {
+        const int length = 1_500;
+        var records = string.Concat(Enumerable.Range(0, length).Select(i => $"public sealed record T{i}(T{i + 1} Next);\n"));
+        var compilation = OverCompiledTypes("using AdamE.Oahu;\nnamespace Deep;\n" +
+            "[OahuContract] public interface IDeep { IOahuEditable<T0> Top { get; } }\n" +
+            records + $"public sealed record T{length}(int End);");
+
+        var text = OnASmallStack(() =>
+        {
+            var (model, problems) = Build(compilation, "Deep.IDeep");
+            Assert.Empty(problems);
+            return ExporterEmitter.Emit(model!);
+        });
+
+        Assert.Contains($" WriteT{length}(", text, StringComparison.Ordinal);
+        Assert.Contains($" ReadT{length}(", text, StringComparison.Ordinal);
     }
 
     internal static T OnASmallStack<T>(Func<T> read)

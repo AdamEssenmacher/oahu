@@ -98,14 +98,22 @@ public sealed partial class OneProblemPerCauseTests
             await Message(compilation), StringComparison.Ordinal);
     }
 
-    // Generated code builds a record it reads by calling the constructor that takes its fields. The compiler binds that
-    // call against every accessible constructor whose normal form can take as many arguments, at any priority: they fill
-    // its first parameters, and each parameter past them has a default, where a params parameter takes one argument, its
-    // array. It needs the type of each of their parameters: one it cannot find is CS0012 in the generated file. It binds
-    // no expanded form against a parameter it cannot find. So each is read where the exporter
-    // reads the record: from what a method takes, or an editable stream's edit, through every field and case.
+    // Generate with the dependency present, then remove it and compile the actual exporter. That establishes
+    // independently which overload signatures Roslyn must resolve for the positional call.
     private static readonly (string What, string Contract, string Types, string Use)[] Called =
     [
+        ("varargs including the argument-list slot", "void Save(Holder value);",
+            "public sealed record Holder(int N, int M) { public Holder(Detail item, __arglist) : this(0, 0) { } }", "value"),
+        ("by reference", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(ref Detail item) : this(0) { } }", "value"),
+        ("a signature deeper than a wire value", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(" + string.Concat(Enumerable.Repeat("OahuList<", 9)) +
+            "Detail" + new string('>', 9) + " item) : this(0) { } }", "value"),
+        ("at the first decoding use", "IOahuState<Holder> First { get; } void Save(OahuList<Box?> values); void Again(Holder another);",
+            "public sealed record Box(Holder Inner); public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } }", "values"),
+        ("one cause shared by two readers", "IOahuState<Later> First { get; } void Save(Holder value); void Again(Later another);",
+            "public sealed record Holder(int N) { public Holder(Detail item) : this(0) { } } " +
+            "public sealed record Later(int N) { public Later(Detail item) : this(0) { } }", "value"),
         ("of the same arity", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(Detail item) : this(item.N) { } }", "value"),
         ("with an optional parameter", "void Save(Holder value);",
             "public sealed record Holder(int N) { public Holder(int n, Detail? item = null) : this(n) { } }", "value"),
@@ -131,6 +139,11 @@ public sealed partial class OneProblemPerCauseTests
     // A constructor the call cannot bind, or a record the exporter only writes, is left as it was: the exporter compiles.
     private static readonly (string What, string Contract, string Types)[] NotCalled =
     [
+        ("varargs without the argument-list slot", "void Save(Holder value);",
+            "public sealed record Holder(int N) { public Holder(Detail item, __arglist) : this(0) { } }"),
+        ("send-only case sharing a decoded record's name", "IOahuState<Shape> Current { get; } void Save(Entry value);",
+            "public sealed record Entry(int N); public abstract record Shape { public sealed record Entry(int N) : Shape " +
+            "{ public Entry(Detail item) : this(0) { } } }"),
         ("of another arity", "void Save(Holder value);", "public sealed record Holder(int N) { public Holder(int n, Detail item) : this(n) { } }"),
         ("of fewer parameters than the fields", "void Save(Holder value);",
             "public sealed record Holder(int N, int M) { public Holder(Detail item) : this(item.N, 0) { } }"),
@@ -165,6 +178,9 @@ public sealed partial class OneProblemPerCauseTests
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { " + contract + " }",
             compiled ? Library("Values", types, detail) : Project("Values", types, detail));
 
+        var complete = Generated.Run(compilation.AddReferences(detail));
+        Assert.Empty(Errors(complete.Output));
+        Assert.Equal(["CS0012"], Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Empty(Errors(compilation));
         Assert.Equal([$"OAHU045 {use}"], await Diagnostics(compilation));
         await NoModelWithoutADiagnostic(compilation);
@@ -186,6 +202,8 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(compilation));
         var run = Generated.Run(compilation);
         Assert.Empty(run.Diagnostics);
+        var complete = Generated.Run(compilation.AddReferences(detail));
+        Assert.Equal(Assert.Single(complete.Files), Assert.Single(run.Files));
         Assert.Contains(run.Files, file => file.HintName == "ScreenExporter.g.cs");
         Assert.Empty(Errors(run.Output));
     }
@@ -200,8 +218,7 @@ public sealed partial class OneProblemPerCauseTests
         Assert.EndsWith(
             ": Detail, which the constructor Holder.Holder(int, Detail?) in Values takes, cannot be read: the compiler looked " +
             "for it in the assembly Detail. Reference that assembly from the contract's project, in a version that declares " +
-            "the type. Generated code builds Holder by a call this constructor can take, which the compiler binds only " +
-            "with the type.",
+            "the type. The compiler needs the type when binding the generated call that constructs Holder.",
             await Message(compilation), StringComparison.Ordinal);
     }
 
@@ -212,7 +229,7 @@ public sealed partial class OneProblemPerCauseTests
     {
         var detail = Library("Detail", DetailTypes);
         var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
-            Project("Values", "public sealed record Holder(int N) { public Holder(Missing item) : this(0) { } public Detail? Other => null; }",
+            Project("Values", "public sealed record Holder(int N) { public Holder(Missing N) : this(0) { } public Detail? Other => null; }",
                 allowErrors: true, detail));
 
         Assert.Empty(Errors(compilation));

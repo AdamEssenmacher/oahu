@@ -388,36 +388,24 @@ internal sealed partial class ContractModelBuilder
                 "generated code passes it as it is.");
         }
 
-        // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
-        // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that. Where the exporter reads the record, the compiler binds that call against every
-        // accessible constructor whose normal form can take as many arguments (CanTake), at any
-        // [OverloadResolutionPriority], and needs each parameter's type to: one that cannot be found is CS0012 in the generated file, so it is read, once what the
-        // exporter reads is known (MeetDecodedConstructors). The one that takes the fields is among them, and its types
-        // are the fields', met already. A constructor of another arity is not weighed, and a record
-        // the exporter only writes is built by no call. A constructor the project declares is not read: a type its
-        // parameter names that cannot be found is the compiler's error there, and one another generator writes is found
-        // by the time the call is bound. A module linked into the contract's assembly is the assembly's but was compiled
-        // on its own, and its record shows no fields here, so what all its constructors take is read.
-        if (!record.IsAbstract)
+        // A linked module can expose fields only as constructor parameters. Other referenced signatures
+        // matter only if the exporter constructs this record or this case of its union.
+        if (!record.IsAbstract && !_values.Compiles(record))
         {
-            var linked = _values.Declares(record);
-            foreach (var constructor in record.InstanceConstructors.Where(constructor => !_values.Compiles(constructor) &&
-                _values.IsAccessibleToGeneratedCode(constructor, _contract) &&
-                (linked || CanTake(constructor, positional.Length))))
+            if (_values.Declares(record))
             {
-                foreach (var input in constructor.Parameters)
+                foreach (var constructor in record.InstanceConstructors.Where(ctor => _values.IsAccessibleToGeneratedCode(ctor, _contract)))
                 {
-                    if (linked)
+                    foreach (var input in constructor.Parameters)
                     {
                         foreach (var unfound in UnfoundIn(input.Type))
                             _unfound.Add(new Unfound(unfound, input, input));
                     }
-                    else
-                    {
-                        _built.Add((record, input));
-                    }
                 }
+            }
+            else
+            {
+                _referencedRecords.Add((union ?? record, record, positional.Length));
             }
         }
 
@@ -448,12 +436,6 @@ internal sealed partial class ContractModelBuilder
             }
         }
     }
-
-    // Whether the compiler weighs the constructor, in its normal form, for a call that passes the number of arguments
-    // given by position: they fill its first parameters, and each parameter past them has a default. A params
-    // parameter takes one of them, the array: the compiler binds no expanded form against a parameter it cannot find.
-    private static bool CanTake(IMethodSymbol constructor, int arguments) =>
-        arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
         Problem(ContractRules.RecordState, field,

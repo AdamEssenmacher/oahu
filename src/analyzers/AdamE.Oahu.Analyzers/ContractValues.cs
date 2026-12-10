@@ -85,15 +85,17 @@ internal sealed class ContractValues
         if (SymbolEqualityComparer.Default.Equals(owner.ContainingAssembly, reference.Compilation.Assembly))
             return writer is IParameterSymbol field ? field.Type : read;
 
+        if (writer is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } } input)
+        {
+            if (input.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration)
+                return null;
+            var model = reference.Compilation.GetSemanticModel(declaration.SyntaxTree);
+            return (model.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) as IParameterSymbol)?.Type;
+        }
+
         var original = reference.Compilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(owner));
         if (original is null)
             return null;
-        if (writer is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } input)
-        {
-            return original.InstanceConstructors.FirstOrDefault(each => each.Parameters.Select(parameter => parameter.Name)
-                .SequenceEqual(constructor.Parameters.Select(parameter => parameter.Name), StringComparer.Ordinal))?.Parameters[input.Ordinal].Type;
-        }
-
         if (writer is IParameterSymbol parameter)
             return MarkedDeconstructs(original, cancellationToken).FirstOrDefault()?.Parameters.ElementAtOrDefault(parameter.Ordinal)?.Type;
         return interfaceIndex is { } index ? original.Interfaces.ElementAtOrDefault(index) : original.BaseType;

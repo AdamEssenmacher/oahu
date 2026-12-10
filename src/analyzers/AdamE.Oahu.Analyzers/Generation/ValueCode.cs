@@ -24,7 +24,9 @@ internal sealed class ValueCode(ContractModel model)
         model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
 
     /// <summary>The record, union or enum a value's type names.</summary>
-    public NamedTypeModel Named(ValueTypeModel type) => _types[type.Name!];
+    public NamedTypeModel Named(ValueTypeModel type) => Named(type.Name!);
+
+    public NamedTypeModel Named(string name) => _types[name];
 
     /// <summary>
     /// The class the exporter keeps its codecs in. Its methods are named after the contract's types, and the exporter's
