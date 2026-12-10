@@ -102,6 +102,7 @@ internal sealed partial class ContractModelBuilder
     private readonly Dictionary<INamedTypeSymbol, (ISymbol Through, INamedTypeSymbol? Reader)> _reachedThrough =
         new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
+    private readonly bool _recordCaseCandidates;
 
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
     // one below it. The types are walked with this stack, not with one call inside another for each type, so that a
@@ -127,9 +128,10 @@ internal sealed partial class ContractModelBuilder
     private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
     private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
-    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
+    private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken)
     {
         _contract = contract;
+        _recordCaseCandidates = recordCaseCandidates;
         _values = values;
         _cancellationToken = cancellationToken;
     }
@@ -145,7 +147,7 @@ internal sealed partial class ContractModelBuilder
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems) Build(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
     {
-        var (model, problems, _, _, _) = BuildWithTypes(contract, values, cancellationToken);
+        var (model, problems, _, _, _) = BuildWithTypes(contract, values, recordCaseCandidates: true, cancellationToken);
         return (model, problems);
     }
 
@@ -156,10 +158,11 @@ internal sealed partial class ContractModelBuilder
     /// a type that cannot be found uses none, as what they read of it is not known. Left gives what the contract has no
     /// model for that the compiler reports, each a symbol in whose declaration the compiler reports it: with no problem,
     /// the compiler's errors there give the cause, and nothing of the analyzer's does. Unfound names the types the rules
-    /// met that cannot be found and that the compiler reports, each once, in the order they were met.
+    /// met that cannot be found and that the compiler reports, each once, in the order they were met. Only an
+    /// exporter needs to record candidate case bases, so each caller says whether to. The analyzer reads the exporter's record of them.
     /// </summary>
     internal static (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) BuildWithTypes(
-        INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken = default)
+        INamedTypeSymbol contract, ContractValues values, bool recordCaseCandidates, CancellationToken cancellationToken = default)
     {
         if (!values.Declares(contract))
         {
@@ -169,7 +172,7 @@ internal sealed partial class ContractModelBuilder
                 nameof(contract));
         }
 
-        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        var builder = new ContractModelBuilder(contract, values, recordCaseCandidates, cancellationToken);
         var model = builder.Read(contract);
         if (builder._unfound.Count > 0)
         {
@@ -189,7 +192,7 @@ internal sealed partial class ContractModelBuilder
     internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
         INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
     {
-        var builder = new ContractModelBuilder(contract, values, cancellationToken);
+        var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
         if (builder.Value(field.Type, field, unitAllowed: false) is not { } type ||
             builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
             return null;
@@ -1049,7 +1052,7 @@ internal sealed partial class ContractModelBuilder
             }
             else
             {
-                _types[reading.Type] = reading.Model(_cancellationToken);
+                _types[reading.Type] = reading.Model(_recordCaseCandidates, _cancellationToken);
                 _reading.Pop();
             }
         }
@@ -1102,11 +1105,11 @@ internal sealed partial class ContractModelBuilder
         // Adds the field NextField gave last, once its type is read.
         internal void Add(FieldModel field) => _fields.Add(field);
 
-        internal NamedTypeModel Model(CancellationToken cancellationToken) => kind == NamedKind.Record
+        internal NamedTypeModel Model(bool recordCaseCandidates, CancellationToken cancellationToken) => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces, CaseCandidates(cancellationToken));
+                keyed, name, type.IsValueType, parts, interfaces, recordCaseCandidates ? CaseCandidates(cancellationToken) : []);
 
         // A late alias can replace an already bound base as well as supply a missing one. Record only nested
         // declarations the generator saw and omitted, so an entirely new case in the editor does not match.

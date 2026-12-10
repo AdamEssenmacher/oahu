@@ -53,23 +53,19 @@ internal static class ExporterEmitter
         code.Line();
 
         var inNamespace = model.Namespace.Length > 0;
+        var name = ClassName(model);
+        var exporter = inNamespace ? $"global::{model.Namespace}.{name}" : $"global::{name}";
+        if (!inNamespace)
+            ExternAliases(code, model);
+        code.Line($"[assembly: {exporter}.RegistrationAttribute]");
+        code.Line();
         if (inNamespace)
         {
             code.Line($"namespace {model.Namespace}");
             code.Open();
+            ExternAliases(code, model);
         }
 
-        // A type named from an extern alias needs the alias declared: in the namespace, where no global using alias of
-        // the project's has its name, and at file scope only for a contract in the global namespace.
-        if (!model.ExternAliases.IsEmpty)
-        {
-            foreach (var alias in model.ExternAliases)
-                code.Line($"extern alias {alias};");
-
-            code.Line();
-        }
-
-        var name = ClassName(model);
         code.Line("/// <summary>");
         code.Line($"/// The exporter of <see cref=\"{model.QualifiedName}\"/>. Construct it from the view model, on the UI");
         code.Line("/// thread, and hand it to the host.");
@@ -77,6 +73,12 @@ internal static class ExporterEmitter
         code.Line($"[global::System.CodeDom.Compiler.GeneratedCodeAttribute(\"{Tool}\", \"{Version}\")]");
         code.Line($"{(model.IsPublic ? "public" : "internal")} sealed class {name} : global::{BaseClass}");
         code.Open();
+
+        code.Line($"internal sealed class RegistrationAttribute : global::AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<{model.QualifiedName}>");
+        code.Open();
+        code.Line($"public override global::{BaseClass} CreateExporter({model.QualifiedName} viewModel) => new {exporter}(viewModel);");
+        code.Close();
+        code.Line();
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
@@ -139,6 +141,19 @@ internal static class ExporterEmitter
             code.Close();
 
         return code.ToString();
+    }
+
+    private static void ExternAliases(Code code, ContractModel model)
+    {
+        // A type named from an extern alias needs the alias declared: in the namespace, where no global using alias of
+        // the project's has its name, and at file scope only for a contract in the global namespace.
+        if (!model.ExternAliases.IsEmpty)
+        {
+            foreach (var alias in model.ExternAliases)
+                code.Line($"extern alias {alias};");
+
+            code.Line();
+        }
     }
 
     private static void OpenStream(Code code, ValueCode values, ContractModel model)
