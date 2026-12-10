@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <ApplicationId>com.adamessenmacher.oahu.jnismoke</ApplicationId>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" />
+        <AndroidLibrary Include="../../../src/android/oahu-runtime/build/libs/oahu-runtime-smoke.jar" />
+    </ItemGroup>
+
+    <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
+    </Target>
+</Project>

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <SupportedOSPlatformVersion>28</SupportedOSPlatformVersion>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <IsAotCompatible>true</IsAotCompatible>
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <!-- The binding has no Android resources, so it needs no public Resource class. -->
+        <AndroidGenerateResourceDesigner>false</AndroidGenerateResourceDesigner>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../core/AdamE.Oahu/AdamE.Oahu.csproj" />
+        <InternalsVisibleTo Include="AdamE.Oahu.Android.Smoke" />
+        <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+        <PackageReference Include="Xamarin.Kotlin.StdLib" />
+        <PackageReference Include="Xamarin.KotlinX.Coroutines.Core" />
+        <InputJar Include="../oahu-runtime/build/libs/oahu-runtime-abi.jar" />
+        <AndroidLibrary Include="../oahu-runtime/build/libs/oahu-runtime.jar" Bind="false" />
+    </ItemGroup>
+
+    <Target Name="BuildKotlinRuntime" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Exec WorkingDirectory=".." Command="./gradlew :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory=".." Command="gradlew.bat :oahu-runtime:jar :oahu-runtime:jniAbiJar" Condition="'$(OS)' == 'Windows_NT'" />
+    </Target>
+</Project>

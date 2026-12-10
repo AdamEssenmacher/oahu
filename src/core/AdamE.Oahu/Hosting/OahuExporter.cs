@@ -190,6 +190,21 @@ public abstract class OahuExporter : IDisposable
     /// <remarks>It never changes. It may be read on any thread, and after <see cref="Dispose()"/>.</remarks>
     public ulong ContractHash { get; }
 
+    /// <summary>Reports a terminal fault detected by the native connection, on the calling thread.</summary>
+    /// <remarks>
+    /// The platform port calls this synchronously, including for a message received off the UI thread.
+    /// The loop captures the managed stack while the native caller is still delivering the message
+    /// and passes the diagnostic to the host's fatal sink. In an app the sink ends the process here.
+    /// </remarks>
+    /// <param name="message">The native connection's diagnostic, without application values.</param>
+    public void ReportFault(string message) => _loop.RaiseTraced(message ?? "The native screen reported a fault.");
+
+    /// <summary>Reports a terminal platform fault and preserves its original exception for the host's fatal sink.</summary>
+    /// <param name="message">The platform port's diagnostic, without application values.</param>
+    /// <param name="cause">The exception caught by the port.</param>
+    public void ReportFault(string message, Exception cause) =>
+        _loop.RaiseTraced(message ?? "The native screen reported a fault.", cause);
+
     /// <summary>How many streams are subscribed now.</summary>
     internal int SubscribedCount => _subscriptions.Count;
 
