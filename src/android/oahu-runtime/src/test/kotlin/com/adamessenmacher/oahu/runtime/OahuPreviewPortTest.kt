@@ -498,6 +498,20 @@ class OahuPreviewPortTest {
     }
 
     @Test
+    fun instantsCompareByWholeTicks() {
+        val preview = OahuPreviewPort()
+        val base = Instant.EPOCH.plusMillis(1)
+        preview.setState(0) { it.writeInstant(base) }
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<Instant>()
+        screen.subscribe(0, OahuReader::readInstant) { seen += it }
+        preview.setState(0) { it.writeInstant(base.plusNanos(99)) }
+        preview.setState(0) { it.writeInstant(base.plusNanos(100)) }
+        preview.setState(0) { it.writeInstant(base.plusNanos(199)) }
+        assertEquals(listOf(base, base), seen)
+    }
+
+    @Test
     fun distinctSourceValuesCanDeliverIdenticalWireBytes() {
         val preview = OahuPreviewPort()
         val epoch = Instant.EPOCH

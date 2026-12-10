@@ -10,7 +10,8 @@ internal class OahuPreviewPort : OahuPort {
     data class Call(val member: Int, val arguments: List<Byte>)
 
     // A new identity on every subscribe keeps a pending event from reaching a replacement observer.
-    private class Observer(val stream: Int, val source: PreviewStream)
+    // A list seed replaces the source, codecs included, under the same observer.
+    private class Observer(val stream: Int, var source: PreviewStream)
 
     private enum class Phase { Idle, Call, Replay, Drain }
 
@@ -42,7 +43,10 @@ internal class OahuPreviewPort : OahuPort {
         publish(stream, source, write)
     }
 
-    /** Supply both row codecs so later encoded deltas also update the rows used for replay. */
+    /**
+     * Supply both row codecs so later encoded deltas also update the rows used for replay. Each
+     * successful seed replaces the rows and their codecs. A failed seed leaves both unchanged.
+     */
     fun <T : Any> setList(
         stream: Int,
         items: List<T>,
@@ -50,8 +54,8 @@ internal class OahuPreviewPort : OahuPort {
         readRow: (OahuReader) -> T,
         writeRow: (OahuWriter, T) -> Unit,
     ) = turn {
-        val source = streams[stream] ?: PreviewRows(keyOf, readRow, writeRow)
-        require(source is PreviewRows<*>) { "Stream $stream is not a list." }
+        require(streams[stream].let { it == null || it is PreviewRows<*> }) { "Stream $stream is not a list." }
+        val source = PreviewRows(keyOf, readRow, writeRow)
         publish(stream, source) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
     }
 
@@ -73,8 +77,9 @@ internal class OahuPreviewPort : OahuPort {
             publishingStream = null
             throwIfFaulted() // Row readers and key accessors also run during publication.
         } ?: return
-        // A failed first seed leaves the stream available for corrected codecs.
+        // Commit a new list source only after its seed succeeds. Its Clear supersedes pending deltas.
         streams[stream] = source
+        observers[stream]?.source = source
         if (phase == Phase.Replay || phase == Phase.Drain) {
             listOperations += added
             if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")

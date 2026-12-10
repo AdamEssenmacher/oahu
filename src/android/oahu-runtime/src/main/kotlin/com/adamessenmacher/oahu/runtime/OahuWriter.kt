@@ -81,8 +81,10 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         }
         val start = output.size()
         writeLong(value.toEpochMilli())
-        if (previewFields != null && value.nano % 1_000_000 != 0) {
-            previewFields.add(PreviewField(start, output.size(), value))
+        // C# compares instants by 100 ns tick. Keep the ticks the wire drops within the millisecond.
+        val ticks = value.nano / 100
+        if (previewFields != null && ticks % 10_000 != 0) {
+            previewFields.add(PreviewField(start, output.size(), Instant.ofEpochSecond(value.epochSecond, ticks * 100L)))
         }
     }
 

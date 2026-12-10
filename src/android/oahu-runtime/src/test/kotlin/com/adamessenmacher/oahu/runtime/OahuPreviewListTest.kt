@@ -36,6 +36,18 @@ class OahuPreviewListTest {
     }
 
     @Test
+    fun aLaterSeedReplacesTheRowCodecs() {
+        seed(listOf(a))
+        val screen = OahuConnection(preview)
+        val visible = screen.subscribeKeyedList(0, Row::key, read)
+        val numbered: (Row) -> String = { "${it.key}${it.number}" }
+        preview.setList(0, listOf(b), numbered, read, write)
+        assertEquals(listOf(b), visible.value)
+        assertThrows(BatchRejection::class.java) { change(ListOp.Replace(0, b.copy(number = 9))) }
+        assertEquals(listOf(b), visible.value)
+    }
+
+    @Test
     fun replayReflectsDeltasMadeBeforeDuringAndBetweenSubscriptions() {
         val input = mutableListOf(a)
         seed(input)
