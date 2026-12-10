@@ -16,7 +16,9 @@ namespace AdamE.Oahu.Testing;
 /// loop's first-fault diagnostic escapes a run, including from the test's own call. It drops the rest of the queue
 /// and all later posts, and disposes the underlying <see cref="OahuLoop"/> on this thread before returning control to
 /// the test, which frees the thread for another loop. Posting may happen on any thread. Call the other operations on
-/// this thread outside a run, <see cref="Dispose"/> included: the thread that creates the test loop ends it.
+/// this thread outside a run, <see cref="Dispose"/> included: the thread that creates the test loop ends it. The one
+/// exception is a <see cref="Dispose"/> of a test loop that has already ended, which returns on any thread, as an
+/// <see langword="async"/> test's teardown can make after a run timed out or threw the first fault.
 /// <para>
 /// A failure, a method or an edit called through an exporter that threw, or a method whose <see cref="Task"/> failed,
 /// does not end a run:
