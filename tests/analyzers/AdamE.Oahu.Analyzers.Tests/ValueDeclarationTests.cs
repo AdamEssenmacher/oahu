@@ -385,6 +385,7 @@ public sealed class ValueDeclarationTests
             }
 
             public sealed record Beside(int N) : Pick;
+            public static class Container { public sealed record Nested(int N) : Pick; }
             """, referenceOnly);
 
         var diagnostics = await Diagnostics("""
@@ -397,11 +398,15 @@ public sealed class ValueDeclarationTests
             }
 
             public sealed record Extra(int N) : Referenced.Pick;
+            public static class Container { public sealed record Other(int N) : Referenced.Pick; }
             """, values);
 
-        Assert.Equal(["OAHU030 Extra", "OAHU030 Pick"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Equal(["OAHU030 Extra", "OAHU030 Other", "OAHU030 Pick", "OAHU030 Pick"],
+            diagnostics.Select(Described).Order(StringComparer.Ordinal));
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
             "Referenced.Beside, in Values: Referenced.Beside derives from the union Pick", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(
+            "Referenced.Container.Nested derives from the union Pick", StringComparison.Ordinal));
     }
 
     // A compiled assembly shows storage by the compiler's marks: a field-like event's accessors are marked, and so is

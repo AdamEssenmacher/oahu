@@ -520,7 +520,10 @@ internal sealed class ContractValues
     // Every type in the namespace and the namespaces in it, nested types included.
     private static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol container, CancellationToken cancellationToken)
     {
-        foreach (var member in container.GetMembers())
+        cancellationToken.ThrowIfCancellationRequested();
+        // A namespace contains only namespaces and types. Inside a type, skip methods, fields, properties and events.
+        var members = container is INamedTypeSymbol outer ? outer.GetTypeMembers().CastArray<ISymbol>() : container.GetMembers();
+        foreach (var member in members)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (member is INamespaceSymbol @namespace)
