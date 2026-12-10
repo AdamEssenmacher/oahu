@@ -892,6 +892,22 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    [Fact]
+    public async Task A_linked_union_keeps_its_missing_case_diagnostic_when_a_nested_records_base_is_unavailable()
+    {
+        var holder = Module("Holder", "public abstract record Shape { public sealed record Helper(int N) : DetailRecord(N); }",
+            Library("Detail", DetailTypes));
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }", holder);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Contains("OAHU030 Value", await Diagnostics(compilation));
+        var run = Generated.Run(compilation);
+        Assert.Empty(run.Files);
+        var message = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("Union Shape has no case.", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("another generator's output", message, StringComparison.Ordinal);
+    }
+
     // A constructor the project declares is not read: a type its parameter names that cannot be found is the compiler's
     // error there, and the call generated code makes binds as if the constructor were not there. The exporter the
     // generator writes is found once it is written, at any arity and whichever way it is named, so the build has no

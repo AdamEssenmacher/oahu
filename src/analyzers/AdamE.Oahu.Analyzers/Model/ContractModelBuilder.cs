@@ -24,9 +24,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
-    /// The nested types of the union the problem is of, which the project declares, and whose base the compiler cannot
-    /// bind, so that none is read as a case: the union is said to have no case, or none that ends it, though one of them
-    /// may be meant as one. Oahu's generator cannot tell a base that is mistyped from one that another generator
+    /// The union's nested types whose base the compiler cannot bind in this compilation's source. Any one of them
+    /// may be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from one that another generator
     /// writes, such as an alias of the union, so it reports the problem and names them. The analyzer sees the build
     /// with every generator's output, where such a base is the compiler's error, the one cause: it does not report the
     /// problem. Empty for every other problem.
@@ -1283,11 +1282,11 @@ internal sealed partial class ContractModelBuilder
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
-    // verdict may rest on named: each that the project declares whose base the compiler cannot bind.
+    // verdict may rest on named: each declared in this compilation's source whose base the compiler cannot bind.
     private void UnionProblem(string rule, INamedTypeSymbol union, string message)
     {
         ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
-            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Declares(nested))];
+            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))];
         if (unbound.Length > 0)
         {
             var one = unbound.Length == 1;
