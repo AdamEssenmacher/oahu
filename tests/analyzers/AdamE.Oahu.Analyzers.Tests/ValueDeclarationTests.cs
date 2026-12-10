@@ -84,7 +84,7 @@ public sealed class ValueDeclarationTests
         { "an init accessor on a computed property", ["public bool Big => Count > 10;", "public int Twice { get => Count * 2; init { } }"], ["OAHU002 Twice"] },
         { "a record struct that is not readonly", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public record struct Point(int X);\n\npublic enum Level"], ["OAHU003 Point"] },
         { "a readonly record struct, which keeps the rules", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Point> Point { get; }", "public enum Level", "public readonly record struct Point(int X);\n\npublic enum Level"], [] },
-        { "a generic record", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Box<int>> Boxed { get; }", "public enum Level", "public sealed record Box<T>(T Value);\n\npublic enum Level"], ["OAHU023 Boxed"] },
+        { "a generic record", ["IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Box<int>> Boxed { get; }", "public enum Level", "public sealed record Box<T>(T Value);\n\npublic enum Level"], ["OAHU023 Box"] },
         { "a generic case", ["public sealed record Square(", "public sealed record Generic<T>(string Label) : Shape(Label) { public override double Area => 0; }\n\n    public sealed record Square("], ["OAHU023 Generic"] },
         { "a generic case beside a case with a field no value has", ["public sealed record Square(", "public sealed record Generic<T>(string Label) : Shape(Label) { public override double Area => 0; }\n\n    public sealed record Odd(string Label, float Ratio) : Shape(Label) { public override double Area => 0; }\n\n    public sealed record Square("], ["OAHU019 Ratio", "OAHU023 Generic"] },
         { "a record nested as protected internal", ["public interface IScreen", "internal interface IScreen", "IOahuState<Level> Level { get; }", "IOahuState<Level> Level { get; }\n    IOahuState<Outer.Deep> Deep { get; }", "public enum Level", "public class Outer { protected internal sealed record Deep(int X); }\n\npublic enum Level"], ["OAHU024 Deep"] },
@@ -151,7 +151,7 @@ public sealed class ValueDeclarationTests
         { "a record that derives from a record", ["public sealed record Order(string Id, int Count)", "public record Base(string Id);\n\npublic sealed record Order(string Id, int Count) : Base(Id)"], ["OAHU027 Order"] },
         { "a record nested in the record it derives from", ["public sealed record Order(string Id, int Count)", "public record Base(string Id) { public sealed record Inner(string Id) : Base(Id); }\n\npublic sealed record Order(string Id, int Count, Base.Inner Other)"], ["OAHU027 Inner"] },
         { "a union that derives from a record", ["public abstract record Shape(string Label)", "public abstract record Thing;\n\npublic abstract record Shape(string Label) : Thing"], ["OAHU027 Shape"] },
-        { "a case that lacks its union's parameter", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(double Radius) : Shape(\"circle\")"], ["OAHU027 Circle", "OAHU027 Circle"] },
+        { "a case that lacks its union's parameter", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(double Radius) : Shape(\"circle\")"], ["OAHU027 Circle"] },
         { "a case that passes a changed value", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, double Radius) : Shape(Label + \"!\")"], ["OAHU027 Circle"] },
         { "a case that passes a value with !", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, double Radius) : Shape(Label!)"], ["OAHU027 Circle"] },
         { "a case that passes another parameter", ["public sealed record Circle(string Label, double Radius) : Shape(Label)", "public sealed record Circle(string Label, string Other, double Radius) : Shape(Other)"], ["OAHU027 Circle"] },
@@ -823,6 +823,37 @@ public sealed class ValueDeclarationTests
             public abstract record Row(string A, string B)
             {
                 protected Row(string A, int Extra) : this(A, "") { }
+
+                public sealed record C(string A, string B, int Extra) : Row({{arguments}});
+            }
+            """);
+
+        Assert.Equal(expected is "" ? [] : [expected], diagnostics.Select(Described));
+    }
+
+    // A call that passes each of the union's parameters unchanged, with one more argument, or with one of them twice,
+    // binds to another constructor, which may pass the union's own something else. It compiles, and the case is
+    // reported.
+    [Theory]
+    [InlineData("string A, string B, int Extra", "A, B", "")]
+    [InlineData("string A, string B, int Extra", "A, B, Extra", "OAHU027 C")]
+    [InlineData("string A, string B, int Extra", "A: A, B: B, Extra: Extra", "OAHU027 C")]
+    [InlineData("string X, string A, string B", "A, A: A, B: B", "OAHU027 C")]
+    public async Task A_case_whose_call_binds_to_another_constructor_does_not_pass_its_unions_parameters(
+        string parameters, string arguments, string expected)
+    {
+        var diagnostics = await Diagnostics($$"""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Row> Row { get; }
+            }
+
+            public abstract record Row(string A, string B)
+            {
+                protected Row({{parameters}}) : this(A, "x") { }
 
                 public sealed record C(string A, string B, int Extra) : Row({{arguments}});
             }

@@ -148,6 +148,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ListDepthRule = new(
         ContractRules.ListDepth, "A value's type has at most 8 lists, one inside another", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ReferencedTypesRule = new(
+        ContractRules.ReferencedTypes, "Every type a contract's rules read can be read", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor QualifiedNamesRule = new(
         ContractRules.QualifiedNames, "Generated C# can name each type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -206,6 +209,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         CaseNamesRule,
         NativeNamesRule,
         ListDepthRule,
+        ReferencedTypesRule,
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
@@ -271,7 +275,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (model, problems, types) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);

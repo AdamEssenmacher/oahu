@@ -540,6 +540,7 @@ public sealed partial class ContractModelTests
         [ContractRules.CaseOrder] = "the declarations a union's cases are in",
         [ContractRules.NullableReferenceTypes] = "whether a reference type is oblivious, with no nullable annotation",
         [ContractRules.NativeNames] = "the other contracts of an assembly",
+        [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
         [ContractRules.UnseenCase] = "which nested records had unresolved bases when the exporter was generated",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
