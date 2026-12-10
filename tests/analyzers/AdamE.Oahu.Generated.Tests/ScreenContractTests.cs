@@ -90,6 +90,41 @@ public sealed class ScreenContractTests
         loop.Finish();
     }
 
+    [Fact]
+    public void A_native_view_can_resolve_the_checked_screen_until_its_owner_unmounts_it()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new ViewModel();
+        var exporter = new ItemViewModelExporter(model);
+        var registry = new Dictionary<Guid, RecordingSink>();
+        var provider = new Provider(ProviderHash);
+        var closed = new List<RecordingSink>();
+        var stale = new Provider(ProviderHash ^ 1);
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
+        Assert.Equal(0, stale.Creations);
+
+        var screen = exporter.CreateOwnedScreen(provider, closed.Add);
+        var id = screen.RegisterMount(handle =>
+        {
+            var key = Guid.NewGuid();
+            registry.Add(key, handle);
+            return key;
+        }, key => registry.Remove(key));
+        var view = registry[id];
+        Assert.Same(provider.Sink, view);
+        model.Source.Set(new Item("B"));
+        loop.RunPosted();
+        Assert.Equal(2, view.Messages.Count);
+
+        screen.Dispose();
+        Assert.Empty(registry);
+        Assert.Same(view, Assert.Single(closed));
+        model.Source.Set(new Item("C"));
+        loop.RunPosted();
+        Assert.Equal(2, view.Messages.Count);
+        loop.Finish();
+    }
+
     private sealed record Controller(RecordingSink Content);
 
     private sealed class ViewModel : IItemViewModel
