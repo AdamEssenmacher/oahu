@@ -373,6 +373,43 @@ public sealed class DerivedStateTests
         Assert.Equal("double:2, plus:3, event:7", string.Join(", ", log));
     }
 
+    // A set inside TryPost queues the deliveries of its own change. It must neither get ahead of the first change's
+    // derived states nor lose any of them, whether or not either source has observers of its own.
+    [Theory]
+    [InlineData(true, "first:1, double:2, triple:3, second:10, half:5, quarter:2")]
+    [InlineData(false, "double:2, triple:3, half:5, quarter:2")]
+    public void A_state_set_inside_TryPost_follows_every_delivery_queued_by_the_change(
+        bool observeSources, string expected)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var first = new StateSource<int>(0);
+        var doubled = OahuState.Derive(first, value => value * 2);
+        var tripled = OahuState.Derive(first, value => value * 3);
+        var second = new StateSource<int>(0);
+        var half = OahuState.Derive(second, value => value / 2);
+        var quarter = OahuState.Derive(half, value => value / 2);
+        using var a = observeSources ? first.Subscribe(new RecordingObserver<int>("first", log)) : null;
+        using var b = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var c = tripled.Subscribe(new RecordingObserver<int>("triple", log));
+        using var d = observeSources ? second.Subscribe(new RecordingObserver<int>("second", log)) : null;
+        using var e = half.Subscribe(new RecordingObserver<int>("half", log));
+        using var f = quarter.Subscribe(new RecordingObserver<int>("quarter", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            second.Set(10);
+        };
+
+        first.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(expected, string.Join(", ", log));
+    }
+
     [Fact]
     public void A_derived_state_delivers_behind_every_derived_state_it_is_computed_from()
     {
