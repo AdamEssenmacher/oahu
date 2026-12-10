@@ -150,7 +150,85 @@ public sealed class ExampleExporterTests
             return proposed;
         }));
 
-        // The sources are bound to a loop that stays open on a thread of its own while this thread's screen uses them.
+        UseSourcesBoundOnAnotherThread(
+            bind: () =>
+            {
+                model.FileNameSource.Set("one.zip");
+                status.Set(new(0.5));
+                return () =>
+                {
+                    Assert.Equal("one.zip", model.FileNameSource.Current);
+                    Assert.Equal(new DownloadStatus.Running(0.5), status.Current);
+                };
+            },
+            model,
+            exporter =>
+            {
+                if (use == "edit")
+                    exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
+                else if (use == "subscribe")
+                    exporter.Subscribe(FileName);
+                else
+                    exporter.Subscribe(Status);
+            },
+            use == "subscribe widened" ? Status : FileName);
+
+        Assert.Empty(proposals);
+    }
+
+    [Theory]
+    [InlineData("events")]
+    [InlineData("keyed list")]
+    [InlineData("derived state")]
+    [InlineData("derived input")]
+    public void A_screen_subscribing_to_a_source_bound_on_another_thread_faults_only_its_own_loop(string kind)
+    {
+        var input = new StateSource<double>(0.25);
+        var inner = OahuState.Derive(input, value => value);
+        var model = kind switch
+        {
+            "derived state" => new DownloadViewModel(OahuState.Derive(input, value => new DownloadStatus.Running(value))),
+            "derived input" => new DownloadViewModel(
+                OahuState.Derive(new StateSource<double>(0), inner, (offset, value) => new DownloadStatus.Running(offset + value))),
+            _ => new DownloadViewModel(),
+        };
+        var stream = kind switch
+        {
+            "events" => Messages,
+            "keyed list" => Parts,
+            _ => Status,
+        };
+
+        UseSourcesBoundOnAnotherThread(
+            bind: () =>
+            {
+                switch (kind)
+                {
+                    case "events":
+                        model.MessagesSource.Publish("started");
+                        return null;
+                    case "keyed list":
+                        model.PartsSource.Apply([new ListOp<PartRow>.Clear()]);
+                        return null;
+                    case "derived state":
+                        var state = model.Status.Subscribe(new IgnoringObserver<DownloadStatus>());
+                        return state.Dispose;
+                    default:
+                        var watch = inner.Subscribe(new IgnoringObserver<double>());
+                        return watch.Dispose;
+                }
+            },
+            model,
+            exporter => exporter.Subscribe(stream),
+            stream);
+    }
+
+    // Binds sources to a loop that stays open on a thread of its own while this thread's screen uses them. The screen's
+    // loop reports one fault naming the stream, and the other loop finishes cleanly. bind returns what the other
+    // thread runs before it finishes its loop.
+    private static void UseSourcesBoundOnAnotherThread(
+        Func<Action?> bind, DownloadViewModel model, Action<DownloadViewModelExporter> use, int stream)
+    {
         using var bound = new ManualResetEventSlim();
         using var done = new ManualResetEventSlim();
         Exception? otherFailure = null;
@@ -159,12 +237,10 @@ public sealed class ExampleExporterTests
             try
             {
                 using var loop = new OahuTestLoop();
-                model.FileNameSource.Set("one.zip");
-                status.Set(new(0.5));
+                var beforeFinish = bind();
                 bound.Set();
                 done.Wait();
-                Assert.Equal("one.zip", model.FileNameSource.Current);
-                Assert.Equal(new DownloadStatus.Running(0.5), status.Current);
+                beforeFinish?.Invoke();
                 loop.Finish();
             }
             catch (Exception caught)
@@ -185,18 +261,12 @@ public sealed class ExampleExporterTests
             using var exporter = new DownloadViewModelExporter(model);
             var sink = new RecordingSink();
             exporter.Connect(sink);
-            if (use == "edit")
-                exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
-            else if (use == "subscribe")
-                exporter.Subscribe(FileName);
-            else
-                exporter.Subscribe(Status);
+            use(exporter);
 
-            Assert.Empty(proposals);
             Assert.Empty(sink.Messages);
             Assert.Empty(replacement.TakeFailures());
             var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
-            Assert.Contains(use == "subscribe widened" ? "Stream 0" : "Stream 1", fault.Message);
+            Assert.Contains(FormattableString.Invariant($"Stream {stream}"), fault.Message);
             Assert.Contains("different loop", fault.Message);
         }
         finally

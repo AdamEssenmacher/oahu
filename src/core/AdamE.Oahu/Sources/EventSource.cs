@@ -356,8 +356,9 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExport
         var loop = Volatile.Read(ref _loop)
             ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
-        loop.CheckThread(SubscribedOffThreadMessage);
+        // Ownership first: a source bound on another thread must fault the screen's loop, not its own.
         stream?.CheckLoop(loop);
+        loop.CheckThread(SubscribedOffThreadMessage);
 
         // The first subscription that succeeds ends the holding. An occurrence that was held has the number 0, and
         // only this subscription has a number below it to remember, so only it receives the held occurrences.

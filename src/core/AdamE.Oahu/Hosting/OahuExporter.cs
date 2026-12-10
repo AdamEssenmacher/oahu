@@ -287,8 +287,8 @@ public abstract class OahuExporter : IDisposable
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
     /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
     /// <see cref="Dispose()"/>. If a built-in source or any built-in input of a derived state belongs to a different
-    /// loop, the exporter reports a fault naming the stream before that stream sends a message. For a built-in state
-    /// or editable, the exporter's loop reports it even when the source belongs to a loop on another thread.
+    /// loop, the exporter reports a fault naming the stream before that stream sends a message. The exporter's loop
+    /// reports it even when the source belongs to a loop on another thread, and that loop is not faulted.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
