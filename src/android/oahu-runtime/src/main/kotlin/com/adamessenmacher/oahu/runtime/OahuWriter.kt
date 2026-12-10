@@ -1,6 +1,8 @@
 package com.adamessenmacher.oahu.runtime
 
 import java.io.ByteArrayOutputStream
+import java.nio.CharBuffer
+import java.nio.charset.CodingErrorAction
 
 /** A value the wire format cannot represent. */
 internal class OahuEncodingException(val reason: String) : IllegalArgumentException(reason)
@@ -21,6 +23,31 @@ internal class OahuWriter private constructor() {
     fun writeCount(value: Int) {
         if (value < 0) throw OahuEncodingException("negative-count")
         writeVarUInt(value.toULong())
+    }
+
+    fun writeBool(value: Boolean) = output.write(if (value) 1 else 0)
+
+    fun writeInt(value: Int) = writeLong(value.toLong())
+
+    fun writeLong(value: Long) = writeVarUInt(((value shl 1) xor (value shr 63)).toULong())
+
+    fun writeDouble(value: Double) {
+        val bits = value.toRawBits()
+        for (shift in 0 until 64 step 8) output.write((bits ushr shift).toInt())
+    }
+
+    fun writeString(value: String) {
+        // Oahu replaces each lone surrogate with U+FFFD. The JVM's default replacement is '?'.
+        val bytes = Charsets.UTF_8.newEncoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .replaceWith("\uFFFD".toByteArray())
+            .encode(CharBuffer.wrap(value))
+        writeCount(bytes.remaining())
+        if (bytes.hasArray()) {
+            output.write(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.remaining())
+        } else {
+            while (bytes.hasRemaining()) output.write(bytes.get().toInt())
+        }
     }
 
     companion object {

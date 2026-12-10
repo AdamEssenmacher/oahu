@@ -15,7 +15,7 @@ import org.junit.runners.Parameterized
 @RunWith(Parameterized::class)
 class WireVectorTest(private val name: String, private val vector: JsonObject) {
     companion object {
-        private val supported = setOf("varuint", "count")
+        private val supported = setOf("varuint", "count", "bool", "int", "long", "double", "string")
 
         @JvmStatic
         @Parameterized.Parameters(name = "{0}")
@@ -36,6 +36,18 @@ class WireVectorTest(private val name: String, private val vector: JsonObject) {
         when (val type = vector["type"].asString) {
             "varuint" -> verify(OahuReader::readVarUInt, OahuWriter::writeVarUInt) { it.asString.toULong() }
             "count" -> verify(OahuReader::readCount, OahuWriter::writeCount) { it.asInt }
+            "bool" -> verify(OahuReader::readBool, OahuWriter::writeBool) { it.asBoolean }
+            "int" -> verify(OahuReader::readInt, OahuWriter::writeInt) { it.asInt }
+            "long" -> verify(OahuReader::readLong, OahuWriter::writeLong) { it.asString.toLong() }
+            // Compare the raw bits, including signed zero and the payload of a NaN.
+            "double" -> verify(
+                { it.readDouble().toRawBits() },
+                { writer, bits -> writer.writeDouble(Double.fromBits(bits)) },
+            ) { it.asString.hexToLong() }
+            "string" -> verify(OahuReader::readString, OahuWriter::writeString) { text ->
+                if (text.isJsonArray) text.asJsonArray.map { it.asInt.toChar() }.joinToString("")
+                else text.asString
+            }
             else -> error("No codec for $type")
         }
     }

@@ -1,6 +1,8 @@
 package com.adamessenmacher.oahu.runtime
 
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.charset.CharacterCodingException
 
 /** A malformed message. The offset is relative to the start of the message. */
 internal class OahuFormatException(val reason: String, val offset: Int) :
@@ -11,7 +13,7 @@ internal class OahuFormatException(val reason: String, val offset: Int) :
  * The caller's position and limit stay unchanged. Discard the reader before returning the buffer.
  */
 internal class OahuReader(message: ByteBuffer) {
-    private val input = message.slice()
+    private val input = message.slice().order(ByteOrder.LITTLE_ENDIAN)
 
     val remaining: Int get() = input.remaining()
 
@@ -41,13 +43,58 @@ internal class OahuReader(message: ByteBuffer) {
         return value or (last.toULong() shl 63)
     }
 
-    fun readCount(): Int {
+    private fun readBounded(max: ULong, reason: String): Int {
         val start = input.position()
-        val count = readVarUInt()
-        if (count > Int.MAX_VALUE.toULong()) {
+        val value = readVarUInt()
+        if (value > max) {
             input.position(start)
-            throw OahuFormatException("count-too-large", start)
+            throw OahuFormatException(reason, start)
         }
-        return count.toInt()
+        return value.toInt()
+    }
+
+    fun readCount(): Int = readBounded(Int.MAX_VALUE.toULong(), "count-too-large")
+
+    fun readInt(): Int {
+        val bits = readBounded(UInt.MAX_VALUE.toULong(), "int-overflow")
+        return (bits ushr 1) xor -(bits and 1)
+    }
+
+    fun readLong(): Long {
+        val bits = readVarUInt().toLong()
+        return (bits ushr 1) xor -(bits and 1L)
+    }
+
+    fun readBool(): Boolean {
+        val start = input.position()
+        if (remaining == 0) throw OahuFormatException("bool-or-double-truncated", start)
+        val byte = input.get(start).toInt()
+        if (byte != 0 && byte != 1) throw OahuFormatException("bool-invalid", start)
+        input.position(start + 1)
+        return byte == 1
+    }
+
+    fun readDouble(): Double {
+        if (remaining < 8) throw OahuFormatException("bool-or-double-truncated", input.position())
+        return Double.fromBits(input.long)
+    }
+
+    fun readString(): String {
+        val start = input.position()
+        val length = readCount()
+        if (length > remaining) {
+            input.position(start)
+            throw OahuFormatException("string-length-exceeds-bytes", start)
+        }
+        // A decoder reports malformed sequences. The String constructor would silently repair them.
+        val bytes = input.slice().limit(length)
+        val value = try {
+            Charsets.UTF_8.newDecoder().decode(bytes).toString()
+        } catch (_: CharacterCodingException) {
+            input.position(start)
+            throw OahuFormatException("string-utf8", start)
+        }
+        input.position(input.position() + length)
+        return value
     }
 }

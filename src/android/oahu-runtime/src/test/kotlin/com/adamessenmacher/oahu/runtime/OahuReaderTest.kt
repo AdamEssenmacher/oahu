@@ -35,4 +35,38 @@ class OahuReaderTest {
         assertEquals(1, failure.offset)
         assertEquals(10, reader.remaining)
     }
+
+    @Test
+    fun mixedFieldsRoundTripThroughAReadOnlyWindow() {
+        val bytes = OahuWriter.encode {
+            it.writeString("A\u0000🍍")
+            it.writeBool(true)
+            it.writeDouble(-17.25)
+            it.writeInt(Int.MIN_VALUE)
+            it.writeLong(Long.MAX_VALUE)
+            it.writeString("")
+        }
+        val buffer = ByteBuffer.allocateDirect(bytes.size + 2)
+            .put(99).put(bytes).put(99).position(1).limit(bytes.size + 1).asReadOnlyBuffer()
+        val reader = OahuReader(buffer)
+        assertEquals("A\u0000🍍", reader.readString())
+        assertEquals(true, reader.readBool())
+        assertEquals(-17.25, reader.readDouble(), 0.0)
+        assertEquals(Int.MIN_VALUE, reader.readInt())
+        assertEquals(Long.MAX_VALUE, reader.readLong())
+        assertEquals("", reader.readString())
+        reader.expectEnd()
+        assertEquals(1, buffer.position())
+        assertEquals(bytes.size + 1, buffer.limit())
+    }
+
+    @Test
+    fun aStringCannotBorrowAContinuationByteFromTheNextField() {
+        val reader = OahuReader(ByteBuffer.wrap(byteArrayOf(0, 1, 0xc2.toByte(), 0x80.toByte())))
+        assertEquals(false, reader.readBool())
+        val failure = assertThrows(OahuFormatException::class.java) { reader.readString() }
+        assertEquals("string-utf8", failure.reason)
+        assertEquals(1, failure.offset)
+        assertEquals(3, reader.remaining)
+    }
 }
