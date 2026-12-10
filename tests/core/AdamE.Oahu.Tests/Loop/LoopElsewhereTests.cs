@@ -38,14 +38,33 @@ public sealed class LoopElsewhereTests
     }
 
     [Fact]
+    public void When_the_thread_throws_running_what_it_was_given_and_again_disposing_the_loop_both_are_thrown_to_the_test()
+    {
+        LoopHarness? made = null;
+
+        var thrown = Record.Exception(() => new LoopElsewhere(
+            () =>
+            {
+                made = new LoopHarness { Disposing = static () => throw new InvalidOperationException("The end broke.") };
+                return made;
+            },
+            static () => throw new InvalidOperationException("The test's code broke.")));
+
+        var both = Assert.IsType<AggregateException>(thrown);
+        Assert.Equal(["The test's code broke.", "The end broke."], both.InnerExceptions.Select(inner => inner.Message));
+        Assert.False(made!.Loop.TakesWork);
+    }
+
+    [Fact]
     public void What_the_thread_throws_as_it_disposes_the_loop_is_thrown_to_the_test_once()
     {
         var elsewhere = new LoopElsewhere(static () => { });
-        elsewhere.Harness.Dispatcher.CheckingThread = static () => throw new InvalidOperationException("The end broke.");
+        elsewhere.Harness.Disposing = static () => throw new InvalidOperationException("The end broke.");
 
         var thrown = Record.Exception(elsewhere.Dispose);
 
         Assert.Equal("The end broke.", Assert.IsType<InvalidOperationException>(thrown).Message);
+        Assert.False(elsewhere.Harness.Loop.TakesWork);
         Assert.Null(Record.Exception(elsewhere.Dispose));
     }
 }

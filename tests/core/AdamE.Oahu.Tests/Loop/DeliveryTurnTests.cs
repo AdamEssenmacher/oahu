@@ -75,6 +75,27 @@ public sealed class DeliveryTurnTests
         Assert.Equal(expected, log);
     }
 
+    // A run on a loop that faults during it still delivers its queue, so a release given then waits for the end of that
+    // run, as one given before the fault does.
+    [Fact]
+    public void A_release_given_in_a_run_after_a_fault_runs_when_the_run_ends()
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        host.Loop.Post(() =>
+        {
+            host.Loop.AfterDelivery(() => log.Add("first release"));
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            host.Loop.AfterDelivery(() => log.Add("second release"));
+            Assert.Empty(log);
+        });
+
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(["first release", "second release"], log);
+        Assert.Equal("A fault.", Assert.Single(host.Sink.Faults).Message);
+    }
+
     [Theory]
     [InlineData("the outermost native call")]
     [InlineData("the turn")]

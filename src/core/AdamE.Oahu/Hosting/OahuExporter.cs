@@ -51,8 +51,8 @@ namespace AdamE.Oahu.Hosting;
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
 /// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
-/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
-/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
+/// loop is held if that thread never does. Another thread ends a loop by raising a fault, or by a post the dispatcher
+/// refuses, such as the one that would observe a method's task that ended there. Only the loop's own thread disposes it.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
@@ -858,9 +858,11 @@ public abstract class OahuExporter : IDisposable
         if (_disposed)
             return;
 
-        // The loop can have ended during the edit, on this thread or another. Its thread finds that out here, which
-        // drops the checks an earlier edit registered and tells the exporter, so this edit adds none. A loop that ends
-        // after this takes no check, and tells the exporter at once, below.
+        // The loop can have ended during the edit, on this thread or another. Its thread finds that out here, and this
+        // edit adds no check. A loop that is disposed or stopped, or that has no run in progress, also drops the checks
+        // an earlier edit registered, and tells the exporter. A run in progress on a loop that is only faulted keeps
+        // them until it ends, as it keeps its queue: they run then, find the loop ended and check nothing. A loop that
+        // ends after this takes no check, and tells the exporter at once, below.
         if (_loop.DropWorkIfEnded())
             return;
 

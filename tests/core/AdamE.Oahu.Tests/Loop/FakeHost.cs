@@ -42,12 +42,18 @@ internal sealed class FakeDispatcher : IOahuDispatcher
     /// <summary>How many posts were refused or threw.</summary>
     public int Refusals { get; private set; }
 
+    /// <summary>
+    /// Makes <see cref="IsOnThread"/> true on every thread, as a host's dispatcher that breaks its contract could. Set it
+    /// before the threads that read it start.
+    /// </summary>
+    public bool OnEveryThread { get; set; }
+
     public bool IsOnThread
     {
         get
         {
             CheckingThread?.Invoke();
-            return Environment.CurrentManagedThreadId == _threadId;
+            return OnEveryThread || Environment.CurrentManagedThreadId == _threadId;
         }
     }
 
@@ -275,7 +281,20 @@ internal sealed class LoopHarness : IDisposable
         }
     }
 
-    public void Dispose() => Loop.Dispose();
+    /// <summary>Runs as the harness is disposed, before the loop is: for a test of a helper to fail there.</summary>
+    public Action? Disposing { get; set; }
+
+    public void Dispose()
+    {
+        try
+        {
+            Disposing?.Invoke();
+        }
+        finally
+        {
+            Loop.Dispose();
+        }
+    }
 
     /// <summary>
     /// Stops the loop from another thread, as a worker's post that the dispatcher refuses does. Only the loop's own
@@ -373,9 +392,12 @@ internal sealed class LoopElsewhere : IDisposable
         _ready.Wait();
         if (_thrown is { } thrown)
         {
-            // The loop is ended on its thread first, and what the test gave it is what fails the test.
+            // The loop is ended on its thread first, and what the test gave it is what fails the test. If ending the
+            // loop threw too, both do, so that neither is lost.
             _done.Set();
             _thread.Join();
+            if (_thrownAtTheEnd is { } end)
+                throw new AggregateException(thrown.SourceException, end.SourceException);
             thrown.Throw();
         }
     }

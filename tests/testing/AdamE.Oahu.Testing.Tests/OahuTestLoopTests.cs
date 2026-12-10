@@ -321,13 +321,15 @@ public sealed class OahuTestLoopTests
         test.Finish();
     }
 
+    // The test loop is disposed on its own thread, or on another one, where an async test can resume after the run.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_task_that_is_still_incomplete_does_not_keep_a_timed_out_loop_alive(bool awaitTask)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void A_task_that_is_still_incomplete_does_not_keep_a_timed_out_loop_alive(bool awaitTask, bool disposedElsewhere)
     {
         var unfinished = new TaskCompletionSource();
-        var loop = TimeOutAndDispose(awaitTask ? async () => await unfinished.Task : () => unfinished.Task);
+        var loop = TimeOutAndDispose(awaitTask ? async () => await unfinished.Task : () => unfinished.Task, disposedElsewhere);
 
         GC.Collect();
         GC.WaitForPendingFinalizers();
@@ -339,10 +341,14 @@ public sealed class OahuTestLoopTests
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference TimeOutAndDispose(Func<Task> asyncCode)
+    private static WeakReference TimeOutAndDispose(Func<Task> asyncCode, bool elsewhere)
     {
-        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
         Assert.Throws<TimeoutException>(() => test.Run(asyncCode));
+        if (elsewhere)
+            Assert.Null(OnOtherThread(test.Dispose));
+        else
+            test.Dispose();
         return new WeakReference(test);
     }
 
@@ -859,10 +865,57 @@ public sealed class OahuTestLoopTests
         Assert.Equal([0, 1], observer.Values);
         test.Finish();
         test.Dispose();
-        Assert.IsType<InvalidOperationException>(OnOtherThread(test.Dispose));
+
+        // A test loop that has ended has nothing left to change, so disposing it returns on any thread.
+        Assert.Null(OnOtherThread(test.Dispose));
         Assert.Throws<ObjectDisposedException>(test.RunPosted);
         using var next = new OahuTestLoop();
         next.Finish();
+    }
+
+    // An async test sees a run time out or fault, which ends the test loop, then awaits outside a run and resumes on
+    // another thread. Its using declaration disposes the test loop there, which returns: the test loop has already
+    // ended, so nothing is left to change.
+    [Theory]
+    [InlineData("times out")]
+    [InlineData("faults")]
+    public async Task An_async_test_that_resumes_on_another_thread_after_a_run_ended_the_test_loop_disposes_it_there(string ends)
+    {
+        var testThread = Environment.CurrentManagedThreadId;
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        if (ends == "times out")
+        {
+            var unfinished = new TaskCompletionSource();
+            Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+        }
+        else
+        {
+            var source = new StateSource<int>(0);
+            source.Subscribe(new Observer<int>(value =>
+            {
+                if (value == 1)
+                    throw new InvalidOperationException("The observer broke.");
+            }));
+            Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+        }
+
+        await OnANewThread();
+
+        Assert.NotEqual(testThread, Environment.CurrentManagedThreadId);
+    }
+
+    // On the test's own thread, a dispose after a run ended the test loop completes the end, as it did before: Finish
+    // then finds the test loop disposed.
+    [Fact]
+    public void A_dispose_after_a_run_that_timed_out_leaves_Finish_nothing_to_finish()
+    {
+        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        var unfinished = new TaskCompletionSource();
+        Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+
+        test.Dispose();
+
+        Assert.Throws<ObjectDisposedException>(test.Finish);
     }
 
     // A run that times out, or queued work that throws, ends the test loop and disposes its loop on the test's thread
@@ -1004,6 +1057,9 @@ public sealed class OahuTestLoopTests
         return reference.IsAlive;
     }
 
+    /// <summary>An await that always goes on, on a new thread, as an await outside a run can.</summary>
+    private static NewThread OnANewThread() => default;
+
     /// <summary>Runs <paramref name="action"/> on a new thread, waits for it, and returns what it threw, if anything.</summary>
     private static Exception? OnOtherThread(Action action)
     {
@@ -1022,6 +1078,19 @@ public sealed class OahuTestLoopTests
         thread.Start();
         thread.Join();
         return thrown;
+    }
+
+    private readonly struct NewThread : INotifyCompletion
+    {
+        public bool IsCompleted => false;
+
+        public NewThread GetAwaiter() => this;
+
+        public void GetResult()
+        {
+        }
+
+        public void OnCompleted(Action continuation) => new Thread(() => continuation()) { IsBackground = true }.Start();
     }
 
     /// <summary>The view model of the example in docs/loop.md.</summary>

@@ -126,11 +126,16 @@ public sealed class LoopThreadTests
     }
 
     // Only the thread that created a loop disposes it. A dispose on another thread throws before it changes anything:
-    // the loop still takes work, delivers and is the thread's loop, and its thread disposes it as before.
-    [Fact]
-    public void A_dispose_on_another_thread_throws_and_leaves_the_loop_as_it_was()
+    // the loop still takes work, delivers and is the thread's loop, and its thread disposes it as before. A dispatcher
+    // whose IsOnThread is true on every thread breaks its contract, but the loop still knows its own thread: a dispose
+    // on another thread throws there too, rather than end a loop it cannot let go of.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_dispose_on_another_thread_throws_and_leaves_the_loop_as_it_was(bool onEveryThread)
     {
         using var host = new LoopHarness();
+        host.Dispatcher.OnEveryThread = onEveryThread;
         var source = new StateSource<int>(0);
         var observer = new RecordingObserver<int>();
         using var subscription = source.Subscribe(observer);

@@ -429,16 +429,16 @@ public sealed class OahuLoop : IDisposable
             return;
 
         // Before anything changes: on another thread the loop is left as it was, for its own thread to use and dispose.
-        if (!_dispatcher.IsOnThread)
+        // The thread is the one the loop is registered on, which is what a dispose lets go of. Until it is disposed, a
+        // loop is its creating thread's loop and no other thread's, whatever the dispatcher's IsOnThread says.
+        if (!ReferenceEquals(t_current, this))
         {
             throw new InvalidOperationException(
-                "An Oahu loop must be disposed on the thread that created it, and the dispatcher's IsOnThread is " +
-                "false on this thread. Nothing was disposed.");
+                "An Oahu loop must be disposed on the thread that created it. Nothing was disposed.");
         }
 
         Interlocked.Or(ref _state, Disposed);
-        if (ReferenceEquals(t_current, this))
-            Unregister();
+        Unregister();
     }
 
     /// <summary>
@@ -660,10 +660,12 @@ public sealed class OahuLoop : IDisposable
     /// Called on the loop thread during a native call or a turn. The release runs no application code and cannot throw.
     /// </summary>
     /// <remarks>
-    /// A loop that has ended adds nothing, as for <see cref="WhenDelivered"/>: it drops what else it holds, which runs
-    /// the releases given before this one, and then runs <paramref name="release"/> at once, before this returns.
-    /// Otherwise a loop disposed during a native call, which its thread has let go, would keep the release, and what it
-    /// belongs to, until the outermost native call ended.
+    /// A loop that has ended drops what else it holds. Where that leaves no delivery to wait for, it runs
+    /// <paramref name="release"/> at once, before this returns, after the releases given before it: on a loop that is
+    /// disposed or stopped, and on one that is only faulted with no run in progress. Otherwise a loop disposed during a
+    /// native call, which its thread has let go, would keep the release, and what it belongs to, until the outermost
+    /// native call ended. A run in progress on a loop that is only faulted still delivers its queue, so the release
+    /// waits for the end of that run, as the ones given before it do: what it releases guards the delivery.
     /// </remarks>
     /// <param name="release">What runs once the delivery has reached the screen, or has been dropped.</param>
     internal void AfterDelivery(Action release)
@@ -673,8 +675,11 @@ public sealed class OahuLoop : IDisposable
         if (!TakesWork)
         {
             DropWork();
-            release();
-            return;
+            if (!RunGoesOn)
+            {
+                release();
+                return;
+            }
         }
 
         (_afterDelivery ??= []).Add(release);
@@ -958,6 +963,10 @@ public sealed class OahuLoop : IDisposable
         DropWork();
     }
 
+    // On a loop that has ended: whether a run is in progress that still delivers its queue, as a run on a loop that is
+    // only faulted does.
+    private bool RunGoesOn => _turnRunning && !Is(Disposed | Stopped);
+
     // The loop's thread only. A worker can stop or fault it at any time, including while a source is checking a batch.
     internal bool DropWorkIfEnded()
     {
@@ -978,7 +987,7 @@ public sealed class OahuLoop : IDisposable
     private void DropWork()
     {
         _waiting.Clear();
-        if (!_turnRunning || Is(Disposed | Stopped))
+        if (!RunGoesOn)
         {
             DropEntries();
 

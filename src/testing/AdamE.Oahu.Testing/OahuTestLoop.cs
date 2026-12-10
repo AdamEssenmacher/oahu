@@ -217,20 +217,32 @@ public sealed class OahuTestLoop : IDisposable
 
     /// <summary>
     /// Ends the test loop without checking: drops what is queued and disposes the loop, on the test loop's thread. After
-    /// <see cref="Finish"/>, or a second time, it ends nothing more.
+    /// <see cref="Finish"/>, after a run that ended the test loop, or a second time, it ends nothing more and returns, on
+    /// any thread.
     /// </summary>
     /// <remarks>
     /// It runs none of <see cref="Finish"/>'s checks, so a test that fails and disposes the test loop as it unwinds, as a
     /// <see langword="using"/> declaration does, keeps its own exception. That holds on the thread that created the test
     /// loop. A test method that is <see langword="async"/> and awaits outside a run can resume on another thread, where
-    /// this throws, and that exception then takes the place of the test's own. Keep the test method synchronous, and run
-    /// its async code inside <see cref="Run(Func{Task})"/>.
+    /// this throws if the test loop has not ended, and that exception then takes the place of the test's own. Keep the
+    /// test method synchronous, and run its async code inside <see cref="Run(Func{Task})"/>.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// Called on another thread, or inside a run. Nothing is ended, and the test loop is as it was.
+    /// Called on another thread, or inside a run, on a test loop that has not ended. Nothing is ended, and the test loop
+    /// is as it was.
     /// </exception>
     public void Dispose()
     {
+        // A test loop that is over had its loop disposed on its own thread: by Finish or Dispose, by a run that timed out
+        // or threw the loop's first fault, or by queued work that threw. On another thread, where an async test can
+        // resume after that, only the run's context is left to let go of, which is safe on any thread. On the test
+        // loop's own thread the end is completed as before, and a second end changes nothing.
+        if (!IsOnThread && IsOver)
+        {
+            _host.Detach();
+            return;
+        }
+
         CheckThreadAndNotRunning(nameof(Dispose));
         if (_ended)
             return;
@@ -238,15 +250,21 @@ public sealed class OahuTestLoop : IDisposable
         End();
     }
 
+    private bool IsOver
+    {
+        get
+        {
+            lock (_gate)
+                return _over;
+        }
+    }
+
     private bool IsOnThread => _host.IsOnThread;
 
     private void CheckRun()
     {
         CheckThreadAndNotRunning("A run");
-        bool over;
-        lock (_gate)
-            over = _over;
-        if (over)
+        if (IsOver)
             throw Over();
     }
 

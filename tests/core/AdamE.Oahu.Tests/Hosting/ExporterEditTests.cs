@@ -137,6 +137,41 @@ public sealed class ExporterEditTests
         AssertNothingWentWrong(host);
     }
 
+    // The run faults during the hash read, after the read queued a change. A run on a loop that is only faulted still
+    // delivers its queue, so the rejected exporter stays guarded until that run ends: the queued observer's call into
+    // it does nothing.
+    [Fact]
+    public void A_rejected_hash_read_in_a_run_that_faults_keeps_the_exporter_guarded_while_the_run_delivers_its_queue()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen(connect: false);
+        var changed = new StateSource<bool>(false);
+        var observer = new RecordingObserver<bool>(then: value =>
+        {
+            if (value)
+                screen.Exporter.Run(EditTitle, StringBytes("Late"));
+        });
+        using var subscription = changed.Subscribe(observer);
+        var rejected = new TestScreenProvider(() =>
+        {
+            changed.Set(true);
+            host.Loop.RaiseFault(new InvalidOperationException("A fault."));
+            return screen.Exporter.ContractHash ^ (1UL << 63);
+        }, _ => throw new NotSupportedException());
+        Exception? error = null;
+
+        host.Loop.Post(() => error = Record.Exception(() => screen.Exporter.CreateScreen(rejected)));
+        host.Dispatcher.RunPosted();
+
+        Assert.Equal(
+            "Contract EditsViewModel has exporter hash 4544495453564d31 and screen provider hash c544495453564d31.",
+            Assert.IsType<InvalidOperationException>(error).Message);
+        Assert.True(host.Loop.IsFaulted);
+        Assert.Equal([false, true], observer.Values);
+        Assert.Equal("", screen.ViewModel.Title.Current);
+        Assert.Equal("A fault.", host.Sink.Faults[0].Message);
+    }
+
     [Theory]
     [InlineData("direct", false)]
     [InlineData("direct", true)]
