@@ -81,6 +81,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     fun unsubscribe(stream: Int) {
         checkOwner()
         if (isClosed) return
+        preview?.checkOutsideValueCode()
         val subscription = subscriptions.remove(stream) ?: return
         try {
             port.get()?.unsubscribe(stream)
@@ -168,12 +169,12 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     override fun close() {
         checkOwner()
         if (closed) return
+        preview?.disconnect() // May refuse teardown while a preview codec is running.
         closed = true
         val host = port.get()
         port.clear()
         val ending = subscriptions.values.toList()
         subscriptions.clear()
-        preview?.disconnect()
         preview = null
         ending.forEach { it.finish() }
         if (host is OahuPreviewPort || faulted.get() || host == null) return

@@ -26,6 +26,7 @@ internal class OahuPreviewPort : OahuPort {
     private var closed = false
     private var phase = Phase.Idle
     private var readingMember: Int? = null
+    private var encodingStream: Int? = null
     private var deliveries = 0
     private var listOperations = 0L
 
@@ -99,7 +100,7 @@ internal class OahuPreviewPort : OahuPort {
         val observer = Observer(stream, source)
         observers[stream] = observer
         try {
-            source.replay()?.let { deliver(observer, it) }
+            encodeDelivery(stream) { source.replay() }?.let { deliver(observer, it) }
         } catch (failure: Throwable) {
             if (observers[stream] === observer) detach(observer)
             throw failure
@@ -108,6 +109,7 @@ internal class OahuPreviewPort : OahuPort {
 
     override fun unsubscribe(stream: Int) {
         checkOwner()
+        checkOutsideValueCode()
         observers[stream]?.let(::detach)
     }
 
@@ -157,6 +159,19 @@ internal class OahuPreviewPort : OahuPort {
         throw IllegalStateException(fault.get())
     }
 
+    private inline fun <T> encodeDelivery(stream: Int, encode: () -> T): T {
+        encodingStream = stream
+        try {
+            val message = encode()
+            throwIfFaulted() // A row codec may catch a refused call and finish writing.
+            return message
+        } catch (failure: Throwable) {
+            stop("Stream $stream failed during delivery encoding: ${failure.javaClass.name}")
+        } finally {
+            encodingStream = null
+        }
+    }
+
     private fun deliver(observer: Observer, bytes: ByteArray) {
         if (observers[observer.stream] !== observer) return
         if (phase == Phase.Drain && ++deliveries > MAX_PER_TURN) {
@@ -191,7 +206,7 @@ internal class OahuPreviewPort : OahuPort {
                     for (stream in queued.toList()) {
                         queued.remove(stream)
                         val observer = observers[stream] ?: continue
-                        val messages = observer.source.takePending()
+                        val messages = encodeDelivery(stream) { observer.source.takePending() }
                         for (bytes in messages) deliver(observer, bytes)
                     }
                 }
@@ -204,6 +219,7 @@ internal class OahuPreviewPort : OahuPort {
     /** Called by the owning connection, including after a preview fault. */
     fun disconnect() {
         checkOwner()
+        checkOutsideValueCode()
         closed = true
         sink = null
         queued.clear()
@@ -218,7 +234,12 @@ internal class OahuPreviewPort : OahuPort {
         checkOwner()
         throwIfFaulted()
         check(!closed) { "The preview screen is closed." }
+        checkOutsideValueCode()
+    }
+
+    fun checkOutsideValueCode() {
         readingMember?.let { stop("Cannot enter the preview port while decoding member $it.") }
+        encodingStream?.let { stop("Cannot enter the preview port while encoding stream $it.") }
     }
 
     private fun throwIfFaulted() {

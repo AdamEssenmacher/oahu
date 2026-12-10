@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.runtime
 import java.util.Collections
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OahuPreviewListTest {
@@ -73,6 +74,80 @@ class OahuPreviewListTest {
         assertEquals(listOf(a), visible.value)
         screen.unsubscribe(0)
         assertEquals(listOf(a), screen.subscribeKeyedList(0, Row::key, read).value)
+    }
+
+    @Test
+    fun queuedRowWriterFailureStopsTheTurnAndLaterCalls() {
+        var refuse = false
+        preview.setList(0, listOf(a), Row::key, read) { writer, row ->
+            check(!refuse)
+            write(writer, row)
+        }
+        val screen = OahuConnection(preview)
+        val visible = screen.subscribeKeyedList(0, Row::key, read)
+        var events = 0
+        screen.subscribe(1, { Unit }) { events++ }
+        preview.onMethod(2) { {
+            change(ListOp.Insert(1, b))
+            preview.publish(1) {}
+            refuse = true
+        } }
+
+        val fault = assertThrows(IllegalStateException::class.java) { screen.call(2) }
+        assertEquals("Stream 0 failed during delivery encoding: java.lang.IllegalStateException", fault.message)
+        assertEquals(fault.message, preview.reportedFault)
+        assertTrue(screen.isClosed)
+        assertTrue(preview.reportedFailures.isEmpty())
+        screen.call(3)
+        assertEquals(listOf(2), preview.calls.map { it.member })
+        assertEquals(listOf(a), visible.value)
+        assertEquals(0, events)
+    }
+
+    @Test
+    fun caughtMemberCallFromRowWriterFaultsBothReplayAndQueuedDelivery() {
+        for (duringReplay in listOf(true, false)) {
+            val port = OahuPreviewPort()
+            val screen = OahuConnection(port)
+            var guardedWrite = false
+            var nestedCalls = 0
+            port.onMethod(2) { { nestedCalls++ } }
+            port.setList(0, listOf(a), Row::key, read) { writer, row ->
+                if (guardedWrite) runCatching { screen.call(2) }
+                write(writer, row)
+            }
+            val seen = mutableListOf<List<ListOp<Row>>>()
+            fun subscribe() = screen.subscribe(0, { it.readBatch(read) }) { seen += it }
+            if (!duringReplay) subscribe()
+            val before = seen.toList()
+            guardedWrite = true
+            val fault = assertThrows(IllegalStateException::class.java) {
+                if (duringReplay) subscribe() else port.publish(0) {
+                    it.writeBatch(listOf(ListOp.Insert(1, b)), Row::key, write)
+                }
+            }
+            assertEquals("Cannot enter the preview port while encoding stream 0.", fault.message)
+            assertEquals(fault.message, port.reportedFault)
+            assertTrue(port.calls.isEmpty())
+            assertEquals(0, nestedCalls)
+            assertEquals(before, seen)
+        }
+    }
+
+    @Test
+    fun listObserverCanCallAMemberAfterReplayAndBatchEncoding() {
+        seed(listOf(a))
+        val screen = OahuConnection(preview)
+        val observed = mutableListOf<Int>()
+        preview.onMethod(2) { reader ->
+            val count = reader.readInt()
+            return@onMethod { observed += count }
+        }
+        screen.subscribeKeyedList(0, Row::key, read) { _, rows ->
+            screen.call(2) { it.writeInt(rows.size) }
+        }
+        change(ListOp.Insert(1, b))
+        assertEquals(listOf(1, 2), observed)
     }
 
     private fun publishClears(count: Int) = preview.publish(0) {

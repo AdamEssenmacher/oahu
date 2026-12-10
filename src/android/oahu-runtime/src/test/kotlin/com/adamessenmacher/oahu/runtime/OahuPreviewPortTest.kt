@@ -3,6 +3,7 @@ package com.adamessenmacher.oahu.runtime
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
@@ -271,6 +272,33 @@ class OahuPreviewPortTest {
         assertTrue(preview.reportedFailures.isEmpty())
         assertEquals(listOf(3, 1), preview.calls.map { it.member })
         assertTrue(screen.isClosed)
+    }
+
+    @Test(timeout = 5_000)
+    fun argumentReaderCannotUnsubscribeOrCloseTheScreen() = runBlocking {
+        for (close in listOf(false, true)) {
+            val preview = OahuPreviewPort()
+            val screen = OahuConnection(preview)
+            val events = screen.subscribeEvents(0) { Unit }
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) { events.collect {} }
+            var ran = false
+            preview.onMethod(1) {
+                assertThrows(IllegalStateException::class.java) {
+                    if (close) screen.close() else screen.unsubscribe(0)
+                }
+                return@onMethod { ran = true }
+            }
+
+            val fault = assertThrows(IllegalStateException::class.java) { screen.call(1) }
+            assertEquals("Cannot enter the preview port while decoding member 1.", fault.message)
+            assertEquals(fault.message, preview.reportedFault)
+            assertFalse(ran)
+            assertEquals(1, preview.liveSubscriptions)
+            assertTrue(collector.isActive)
+            screen.close()
+            collector.join()
+            assertEquals(0, preview.liveSubscriptions)
+        }
     }
 
     @Test
