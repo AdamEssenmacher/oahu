@@ -72,6 +72,16 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
+      - name: Check exporter registration after full trimming and NativeAOT
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          probe=tests/analyzers/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 --self-contained -o artifacts/registration-trimmed
+          artifacts/registration-trimmed/RegistrationProbe
+          dotnet publish "$probe" -c Release -r linux-x64 -p:ProbeAot=true -o artifacts/registration-aot
+          artifacts/registration-aot/RegistrationProbe
+
       # The tests of a fault's real end run this build as well as the CoreCLR one.
       - name: Publish the end-process probe with NativeAOT
         id: probe

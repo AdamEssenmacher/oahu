@@ -23,6 +23,33 @@ The format check needs the build before it. It compiles the solution in memory a
 
 CI runs these .NET steps on every pull request. The `Build and test (Linux)`, `Build and test (Windows)` and `Build and test (macOS)` checks build and test on each operating system. The macOS check also runs the `Test Swift runtime` step. `Format and pack` builds, verifies formatting, packs, and checks that both `AdamE.Oahu` and `AdamE.Oahu.Testing` are present and every package has its symbol package. All four checks must pass.
 
+### Exporter registration after publishing
+
+The Linux job publishes and runs the registration probe with full trimming and with NativeAOT. Its consumer asks for a contract from a separate assembly and checks the name and hash returned by the generated factory. The same probe can run with the iOS and Android workloads.
+
+On Apple silicon, with an iOS simulator booted, run the fully trimmed Release build. A successful launch prints `PASS registered ItemViewModel`. To compile the device NativeAOT build without signing or packaging an IPA, use the final command.
+
+```sh
+probe=tests/analyzers/RegistrationProbe
+dotnet build "$probe" -c Release -p:ProbePlatform=-ios -r iossimulator-arm64
+xcrun simctl install booted "$probe/bin/Release/net11.0-ios/iossimulator-arm64/RegistrationProbe.app"
+xcrun simctl launch --console booted com.adamessenmacher.oahu.registrationprobe 2>&1 | grep 'PASS registered ItemViewModel'
+dotnet publish "$probe" -c Release -p:ProbePlatform=-ios -r ios-arm64 -p:ProbeAot=true -p:EnableCodeSigning=false -p:BuildIpa=false
+```
+
+For Android, choose the runtime identifier for the connected emulator or device. The following commands use ARM64 and a fully trimmed Release APK. The probe writes the same success marker to the `OahuRegistration` log tag.
+
+```sh
+probe=tests/analyzers/RegistrationProbe
+rid=android-arm64
+package=com.adamessenmacher.oahu.registrationprobe
+dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:AndroidPackageFormats=apk
+adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk"
+since=$(adb shell date '+%m-%d\ %H:%M:%S.000')
+adb shell am start -S -n "$package/.Main"
+adb logcat -T "$since" -m 1 -e 'PASS registered ItemViewModel|FATAL EXCEPTION' -s OahuRegistration:I AndroidRuntime:E
+```
+
 ### Swift runtime
 
 On macOS with Xcode and Swift 6, run the Swift tests from the repository root.

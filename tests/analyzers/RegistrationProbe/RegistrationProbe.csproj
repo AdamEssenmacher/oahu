@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <TargetFramework>net11.0$(ProbePlatform)</TargetFramework>
+        <!-- Scope publish settings to the app. The contract library builds a netstandard2.0 analyzer. -->
+        <PublishTrimmed Condition="'$(Configuration)' == 'Release' and '$(ProbePlatform)' != '-ios'">true</PublishTrimmed>
+        <TrimMode Condition="'$(Configuration)' == 'Release' and '$(ProbeAot)' != 'true'">full</TrimMode>
+        <PublishAot Condition="'$(ProbeAot)' == 'true'">true</PublishAot>
+        <OutputType>Exe</OutputType>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <ApplicationId Condition="'$(ProbePlatform)' != ''">com.adamessenmacher.oahu.registrationprobe</ApplicationId>
+        <ApplicationVersion Condition="'$(ProbePlatform)' != ''">1</ApplicationVersion>
+        <ApplicationDisplayVersion Condition="'$(ProbePlatform)' != ''">1.0</ApplicationDisplayVersion>
+        <SupportedOSPlatformVersion Condition="'$(ProbePlatform)' == '-ios'">17.0</SupportedOSPlatformVersion>
+        <SupportedOSPlatformVersion Condition="'$(ProbePlatform)' == '-android'">28.0</SupportedOSPlatformVersion>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../AdamE.Oahu.Generated.Vectors/AdamE.Oahu.Generated.Vectors.csproj" />
+        <ProjectReference Include="../../../src/testing/AdamE.Oahu.Testing/AdamE.Oahu.Testing.csproj" />
+    </ItemGroup>
+
+</Project>
