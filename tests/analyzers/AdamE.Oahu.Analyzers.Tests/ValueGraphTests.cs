@@ -487,7 +487,10 @@ public sealed class ValueGraphTests
         var (looped, loopedBytes) = Read($"int End, T{Length} Again");
         var (ended, endedBytes) = Read($"int End, T{Length}? Again");
 
-        Assert.Equal([$"{ContractRules.Cycles} T{Length}"], looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
+        // The chain before the cycle is too deep however the cycle is fixed, so both chains are refused for their depth.
+        Assert.Equal(
+            [$"{ContractRules.Cycles} T{Length}", $"{ContractRules.MinimumWireDepth} Top"],
+            looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}").Order(StringComparer.Ordinal));
         Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(ended).Rule);
         Assert.True(loopedBytes < 3 * endedBytes, $"The chain that loops allocated {loopedBytes} bytes, and the one that ends {endedBytes}.");
 

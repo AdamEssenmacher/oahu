@@ -63,10 +63,14 @@ internal sealed partial class ContractModelBuilder
                 cycles.Add(type, path);
         }
 
+        // The records and unions that can be built: a record when everything it holds can, and a union when one of its
+        // cases can; and the records that hold themselves, taken as built, since their cycle is reported on its own.
         // The queue visits types in increasing depth. A part becomes possible when its deepest required field
         // is ready. For a union the first such part is its shallowest case, including when other cases recur.
+        // A record on a cycle is taken at depth 1, the least it can have however its cycle is fixed, so a depth
+        // past the limit is one that no fix of the cycle brings back within it.
         var tooDeep = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
-        var built = Closure(parts, [], HeldFields, (type, depth) =>
+        var built = Closure(parts, cycles.Keys, HeldFields, (type, depth) =>
         {
             if (depth > MaxWireDepth)
                 tooDeep.Add(type, depth);
@@ -80,11 +84,6 @@ internal sealed partial class ContractModelBuilder
                     $"{MaxWireDepth}. Shorten the required fields or provide a shallower value.");
             }
         }
-
-        // Record cycles already have their own diagnostic. Treat them as repaired when deciding whether a
-        // union also lacks a terminating case. They contribute no fictitious value to the depth check above.
-        if (cycles.Count > 0)
-            built = Closure(parts, cycles.Keys, HeldFields);
 
         static IEnumerable<INamedTypeSymbol> HeldFields(Part part) =>
             part.Fields.Select(field => field.Type).OfType<INamedTypeSymbol>();

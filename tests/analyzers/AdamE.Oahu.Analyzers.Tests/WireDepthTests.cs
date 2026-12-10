@@ -61,6 +61,41 @@ public sealed class WireDepthTests
     }
 
     [Fact]
+    public async Task A_record_cycle_is_its_only_problem_unless_the_value_is_too_deep_however_the_cycle_is_fixed()
+    {
+        // Ends could be shallow once Loop is fixed, so only the cycle is reported for it. Pair holds a 65-level
+        // chain whatever Loop becomes, so it is too deep either way. E1 holds Loop under 63 records, which is
+        // depth 64 if Loop becomes a record of depth 1, so it is not refused.
+        var source = """
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuState<Ends> Ends { get; }
+                IOahuState<Pair> Pair { get; }
+                IOahuState<E1> Near { get; }
+            }
+
+            public abstract record Ends
+            {
+                public sealed record Looping(Loop Value) : Ends;
+                public sealed record Deep(D0 Value) : Ends;
+            }
+
+            public sealed record Loop(Back Next);
+            public sealed record Back(Loop Next);
+            public sealed record Pair(D0 Deep, Loop Looping);
+            public sealed record E63(Loop Next);
+            """ + "\n" + Records(0) + "\n" + string.Join("\n",
+                Enumerable.Range(1, 62).Select(i => $"public sealed record E{i}(E{i + 1} Next);"));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(source);
+        Assert.Equal(["OAHU035 Back", "OAHU035 Loop", "OAHU050 Pair"], diagnostics.Select(diagnostic =>
+            $"{diagnostic.Id} {diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan)}")
+            .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void A_required_chain_of_64_records_round_trips_through_the_generated_exporter()
     {
         var source = """
