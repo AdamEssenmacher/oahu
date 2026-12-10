@@ -173,7 +173,7 @@ A problem has the ID of its rule, and is placed on what breaks the rule: the con
 | `OAHU043` | Across the contracts of an assembly, a name in the generated module is one thing: no two contracts have one native name, no type a contract uses has another contract's native name, and no two types that two contracts use have one name unless they are one type, compared ignoring letter case and underscores. |
 | `OAHU044` | A value's type has at most 8 lists, one inside another. |
 | `OAHU046` | Generated C# can name each record, union and enum a contract uses: its name under `global::` or under one extern alias of the project's references binds to it, where the generated file declares the aliases, beside every exporter of the project. |
-| `OAHU047` | Oahu's generator reads every part of a partial record or union a contract uses: no part that another source generator writes in its ordinary output gives the type a field or `IOahuKeyed` that the exporter was written without, and no part of a partial interface it implements gives it `IOahuKeyed`. A generated nested type that changes a binding and the wire signature is also reported. |
+| `OAHU047` | Oahu's generator reads every part of a partial record or union a contract uses: no part that another source generator writes in its ordinary output gives the type a field or `IOahuKeyed` that the exporter was written without, and no part of a partial interface it implements gives it `IOahuKeyed`. A generated nested type that changes a binding and the wire definition at that use is also reported. |
 | `OAHU048` | A zero-byte record requires at most 256 record constructions, counting itself and each nested field occurrence. |
 
 ### Rules that only source shows

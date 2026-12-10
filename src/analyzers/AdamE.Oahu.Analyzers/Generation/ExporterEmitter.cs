@@ -22,6 +22,9 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing partial classes that could acquire a base after generation.</summary>
     internal const string ClassesWithoutBase = "OahuClassesWithoutBase";
 
+    /// <summary>The prefix of each wire definition in the leading comments of the generated codec class.</summary>
+    internal const string WireDefinitionPrefix = "// Wire: ";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -245,6 +248,8 @@ internal static class ExporterEmitter
 
         code.Line();
         code.Line("// What writes and reads the contract's records, unions and enums.");
+        foreach (var type in model.Types)
+            code.Line(WireDefinitionPrefix + ContractSignature.Line(type));
         code.Line($"private static class {ValueCode.Codecs}");
         code.Open();
         var first = true;

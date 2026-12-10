@@ -6,6 +6,7 @@ using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -310,7 +311,9 @@ public sealed class ExporterGeneratorTests
         Assert.True(reported.IsEmpty, Generated.Lines(reported));
         var text = Assert.Single(run.Files).Text;
         Assert.Contains("new global::App.Swapped(\n", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("Name:", text, StringComparison.Ordinal);
+        var generated = Assert.Single(run.Output.SyntaxTrees.Except(run.Input.SyntaxTrees));
+        Assert.DoesNotContain(generated.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<ArgumentSyntax>(),
+            argument => argument.NameColon is not null);
         AssertCompilesClean(run);
     }
 
