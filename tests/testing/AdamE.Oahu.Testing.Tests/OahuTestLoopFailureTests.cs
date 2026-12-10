@@ -164,13 +164,13 @@ public sealed class OahuTestLoopFailureTests
         });
 
     // An async test that resumed on another thread has its dispose refused there, and that refusal is what fails the
-    // test. It carries what the test loop has observed and the test has not seen: the first fault, the failures nobody
-    // took, or both, the fault first. The thread's next test loop then recovers the abandoned one and reports nothing.
+    // test. It carries the recorded fault and any untaken failures. The thread's next test loop recovers the
+    // abandoned one and reports nothing.
     [Theory]
     [InlineData("a fault")]
     [InlineData("a failure")]
     [InlineData("a fault and two failures")]
-    public void A_dispose_refused_on_another_thread_carries_what_the_test_never_saw(string observed) =>
+    public void A_refused_Dispose_carries_the_recorded_fault_and_untaken_failures(string observed) =>
         OnItsOwnThread(() =>
         {
             var test = new OahuTestLoop();
@@ -194,8 +194,8 @@ public sealed class OahuTestLoopFailureTests
 
             var refusal = Assert.IsType<InvalidOperationException>(OnAWorker(test.Dispose));
 
-            Assert.Contains("The inner exception is what the test loop has observed", refusal.Message);
-            Assert.EndsWith("so Finish on its own thread still reports them.", refusal.Message);
+            Assert.Contains("The inner exception carries the loop's first fault, if recorded, and any untaken failures.", refusal.Message);
+            Assert.EndsWith("The refusal leaves them available to the owning thread.", refusal.Message);
             switch (observed)
             {
                 case "a fault":
@@ -220,7 +220,7 @@ public sealed class OahuTestLoopFailureTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void A_refusal_carries_nothing_the_test_saw_or_took(bool failureTaken) =>
+    public void A_refused_Dispose_has_no_inner_exception_without_a_fault_or_untaken_failures(bool failureTaken) =>
         OnItsOwnThread(() =>
         {
             var test = new OahuTestLoop();
@@ -249,10 +249,11 @@ public sealed class OahuTestLoopFailureTests
             var screen = new Screen();
             test.Run(() => screen.Run(Fails));
             RaiseFaultOnAWorker(test, screen);
-            RefuseUnobserved(test);
-
-            var fault = Assert.Throws<OahuFaultException>(test.Finish);
-            Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+            AfterUnobservedRefusal(test, () =>
+            {
+                var fault = Assert.Throws<OahuFaultException>(test.Finish);
+                Assert.True(test.Loop.IsFirstFaultDiagnostic(fault));
+            });
         });
 
     // And the failures stay for the test to take, or for Finish to report.
@@ -266,21 +267,22 @@ public sealed class OahuTestLoopFailureTests
             var screen = new Screen();
             test.Run(() => screen.Run(Fails));
             test.Run(() => screen.Run(Fails));
-            RefuseUnobserved(test);
-
-            switch (reports)
+            AfterUnobservedRefusal(test, () =>
             {
-                case "TakeFailures":
-                    Assert.Equal(2, test.TakeFailures().Count);
-                    test.Finish();
-                    break;
-                case "Finish":
-                    var error = Assert.Throws<InvalidOperationException>(test.Finish);
-                    Assert.Equal(2, Assert.IsType<AggregateException>(error.InnerException).InnerExceptions.Count);
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(reports), reports, "No such report.");
-            }
+                switch (reports)
+                {
+                    case "TakeFailures":
+                        Assert.Equal(2, test.TakeFailures().Count);
+                        test.Finish();
+                        break;
+                    case "Finish":
+                        var error = Assert.Throws<InvalidOperationException>(test.Finish);
+                        Assert.Equal(2, Assert.IsType<AggregateException>(error.InnerException).InnerExceptions.Count);
+                        break;
+                    default:
+                        throw new ArgumentOutOfRangeException(nameof(reports), reports, "No such report.");
+                }
+            });
         });
 
     // A test that observes the refusal and then finishes sees what it carried again, by design: the test loop cannot
@@ -411,12 +413,21 @@ public sealed class OahuTestLoopFailureTests
         Assert.IsType<OahuFaultException>(OnAWorker(() => screen.ViewModel.Count.Set(9)));
     }
 
-    // Disposes the test loop on another thread, as a fire-and-forget Task.Run(test.Dispose) does, and lets the
-    // refusal go without looking at it.
-    private static void RefuseUnobserved(OahuTestLoop test)
+    // Keep the refusal unobserved during the owner's checks, then observe it even if an assertion throws.
+    private static void AfterUnobservedRefusal(OahuTestLoop test, Action checkOwner)
     {
         var dispose = Task.Run(test.Dispose, TestContext.Current.CancellationToken);
         SpinWait.SpinUntil(() => dispose.IsCompleted);
+        AggregateException? refusal;
+        try
+        {
+            checkOwner();
+        }
+        finally
+        {
+            refusal = dispose.Exception;
+        }
+        Assert.IsType<InvalidOperationException>(refusal?.InnerException);
     }
 
     // Runs a test's body on a thread of its own, as the test loop's thread, and rethrows what it threw. A body that

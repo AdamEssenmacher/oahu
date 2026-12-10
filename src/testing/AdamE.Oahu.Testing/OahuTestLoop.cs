@@ -39,9 +39,8 @@ public sealed class OahuTestLoop : IDisposable
         "and give its async code to Run(Func<Task>).";
 
     private const string ObservedMessage =
-        " The inner exception is what the test loop has observed and the test has not seen: the loop's first fault, " +
-        "a failure nobody took, or an AggregateException of them, the fault first. The test loop keeps them, so " +
-        "Finish on its own thread still reports them.";
+        " The inner exception carries the loop's first fault, if recorded, and any untaken failures. " +
+        "Multiple exceptions are aggregated with the fault first. The refusal leaves them available to the owning thread.";
 
     // The most recent test loop created on this thread can be recovered after a refused Dispose. While its Loop is
     // registered, the host keeps the test loop alive. Directly disposing Loop frees the thread for a new loop, so
@@ -286,10 +285,10 @@ public sealed class OahuTestLoop : IDisposable
     /// dispose this instance explicitly on its creating thread outside a run.
     /// </remarks>
     /// <exception cref="InvalidOperationException">
-    /// Called on another thread, or inside a run, on a test loop that has not ended. Refused on another thread, its
-    /// inner exception is what the test loop has observed and the test has not seen: the loop's first fault, a
-    /// failure nobody took, or an <see cref="AggregateException"/> of them, the fault first. The refusal
-    /// takes none of them, so <see cref="Finish"/> on the test loop's thread still reports them.
+    /// Called on another thread, or inside a run, on a test loop that has not ended. When refused on another thread,
+    /// the exception carries the loop's first fault, if recorded, and any untaken failures. A single exception is the
+    /// inner exception. Several form an <see cref="AggregateException"/> with the fault first. The refusal consumes
+    /// none of them, even if a run on the owning thread is already throwing the same fault.
     /// </exception>
     public void Dispose()
     {
@@ -476,12 +475,8 @@ public sealed class OahuTestLoop : IDisposable
 
     private void ThrowFirstFault() => throw Loop.GetFirstFault()!;
 
-    // The refusal of a Dispose on another thread. It may be the last the test sees of a test loop it abandons, so it
-    // carries what the test loop has observed and the test has not seen: the loop's first fault, which no run threw,
-    // since a run that throws it ends the test loop, then the failures nobody took. It reads them and takes nothing.
-    // Nobody may observe the refusal, so Finish on the test loop's thread still reports them: a test that observes the
-    // refusal and then finishes sees them twice, where taking them could let a test whose refusal went unobserved
-    // pass.
+    // A run on the owning thread may already be throwing the recorded fault. A refusal on another thread can
+    // carry it too. Reading the fault and failures leaves them available even if nobody observes the refusal.
     private InvalidOperationException Abandoned()
     {
         var observed = new List<Exception>();
