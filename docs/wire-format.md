@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers and doubles. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles and strings. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -102,6 +102,8 @@ Every bit pattern is a valid double. A writer writes the bits of the value it is
 A NaN is written and read with its bits unchanged too. But a language runtime may quieten a signalling NaN before the writer ever sees it. So the format does not promise that a NaN's payload survives from one side of an app to the other, and nothing should depend on it.
 
 ## Strings
+
+In Swift, `try writer.writeString(value)` writes the UTF-8 byte count and payload. `try reader.readString()` validates the count, the available bytes and the UTF-8 in that order. If validation fails, the reader reports the offset of the length prefix and leaves the cursor there. Both codecs preserve embedded U+0000, leading U+FEFF and the original Unicode scalar sequence.
 
 A string is its length as a count, then that many bytes of UTF-8. The length is the number of UTF-8 bytes, not the number of characters. There is no terminator and no byte-order mark.
 

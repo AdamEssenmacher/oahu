@@ -18,6 +18,10 @@ public struct OahuFormatError: Error, Equatable {
         case intOverflow
         /// Fewer than eight bytes remained for the double.
         case truncatedDouble
+        /// The string length exceeded the bytes available after its count.
+        case stringLengthExceedsBytes
+        /// The string payload contained malformed UTF-8.
+        case invalidUTF8
         /// The message continued after its value.
         case leftoverBytes
     }
@@ -110,6 +114,36 @@ public struct OahuReader {
         let bits = input.loadUnaligned(fromByteOffset: offset, as: UInt64.self)
         offset += 8
         return Double(bitPattern: UInt64(littleEndian: bits))
+    }
+
+    /// Reads a byte count followed by exactly that many bytes of well-formed UTF-8.
+    public mutating func readString() throws(OahuFormatError) -> String {
+        let start = offset
+        let length = try readCount()
+        guard length <= remaining else {
+            offset = start
+            throw OahuFormatError(reason: .stringLengthExceedsBytes, offset: start)
+        }
+        let end = offset + length
+        let payload = UnsafeRawBufferPointer(rebasing: input[offset..<end])
+        guard Self.isValidUTF8(payload) else {
+            offset = start
+            throw OahuFormatError(reason: .invalidUTF8, offset: start)
+        }
+        offset = end
+        return String(decoding: payload, as: UTF8.self)
+    }
+
+    private static func isValidUTF8(_ payload: UnsafeRawBufferPointer) -> Bool {
+        var decoder = UTF8()
+        var bytes = payload.makeIterator()
+        while true {
+            switch decoder.decode(&bytes) {
+            case .scalarValue: continue
+            case .emptyInput: return true
+            case .error: return false
+            }
+        }
     }
 
     /// Checks that the codec consumed the entire message before its value is applied.
