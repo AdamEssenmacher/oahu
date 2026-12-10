@@ -339,7 +339,7 @@ public sealed class GeneratedFileTests
         var compilation = GeneratorCompilations.Create(
             ExporterGeneratorTests.Usings + $"namespace A {{ [OahuContract] public interface IScreen {{ {member} }} }}", taken);
         var built = ContractModelBuilder.BuildWithTypes(
-            compilation.GetTypeByMetadataName("A.IScreen")!, ContractValues.Create(compilation)!, TestContext.Current.CancellationToken);
+            compilation.GetTypeByMetadataName("A.IScreen")!, ContractValues.Create(compilation)!, recordCaseCandidates: true, TestContext.Current.CancellationToken);
         Assert.Empty(built.Problems);
         var run = Generated.Run(compilation);
 

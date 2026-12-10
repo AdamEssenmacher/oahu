@@ -56,7 +56,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
     /// <summary>The generator, as the compiler makes it.</summary>
     public ExporterGenerator()
-        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, cancellation), ExporterEmitter.Emit)
+        : this(static (contract, values, cancellation) => ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, cancellation), ExporterEmitter.Emit)
     {
     }
 
@@ -177,13 +177,13 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 
     internal static string InputFiles(EquatableArray<string> paths, CancellationToken cancellation)
     {
-        var files = new SortedSet<string>(StringComparer.Ordinal);
+        var files = new SortedSet<ulong>();
         foreach (var path in paths)
         {
             cancellation.ThrowIfCancellationRequested();
-            files.Add(GeneratorInputs.FileId(path));
+            files.Add(ContractSignature.Hash(path));
         }
-        return string.Join(" ", files);
+        return GeneratorInputs.Encode(files);
     }
 
     internal static IEnumerable<string> GlobalAliasesIn(CompilationUnitSyntax root) =>

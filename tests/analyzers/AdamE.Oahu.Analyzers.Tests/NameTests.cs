@@ -595,7 +595,7 @@ public sealed class NameTests
                     """)));
             var values = ContractValues.Create(compilation)!;
             var read = values.Contracts(TestContext.Current.CancellationToken)
-                .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
+                .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken).Types))
                 .ToArray();
 
             var before = GC.GetAllocatedBytesForCurrentThread();
@@ -618,7 +618,7 @@ public sealed class NameTests
     {
         var values = ContractValues.Create(compilation)!;
         return [.. ContractModelBuilder.NativeNameClashes(values.Contracts(TestContext.Current.CancellationToken)
-            .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, TestContext.Current.CancellationToken).Types))
+            .Select(contract => (contract, ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken).Types))
             .ToArray())];
     }
 }

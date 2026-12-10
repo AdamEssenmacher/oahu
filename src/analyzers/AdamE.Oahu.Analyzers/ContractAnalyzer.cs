@@ -287,7 +287,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
-            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, cancellationToken);
+            var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
             read.Add((contract, types));
             foreach (var problem in problems)
                 Add(contract, problem);
@@ -297,7 +297,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     Add(contract, problem);
             }
 
-            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            if (discovered is not null && discovered.Missed(contract, exporterSignature))
             {
                 Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
                     $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
@@ -456,7 +456,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 }
             }
 
-            foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs),
+            foreach (var problem in ReboundTypes(exporter, model, types, values, exporterSignature, exporterSignature.InputFiles(inputs),
                 comparison, cancellationToken))
                 yield return problem;
         }

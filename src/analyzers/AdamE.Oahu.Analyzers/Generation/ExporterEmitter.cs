@@ -244,25 +244,9 @@ internal static class ExporterEmitter
     // the exporter's own.
     private static void Codecs(Code code, ValueCode values, ContractModel model)
     {
-        var writeRoots = new Stack<ValueTypeModel>();
-        var readRoots = new Stack<ValueTypeModel>();
-        foreach (var stream in model.Streams)
-        {
-            writeRoots.Push(stream.Type);
+        var written = CodecUsage.Reached(CodecUsage.Roots(model, reading: false), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
+        var read = CodecUsage.Reached(CodecUsage.Roots(model, reading: true), CodecUsage.NamedItem, values.Named, System.StringComparer.Ordinal);
 
-            // An editable's value comes back from the screen as its edit.
-            if (stream.Kind == StreamKind.Editable)
-                readRoots.Push(stream.Type);
-        }
-
-        foreach (var member in model.Members)
-        {
-            if (member.Value is { } value)
-                readRoots.Push(value.Type);
-        }
-
-        var written = Reach(values, writeRoots);
-        var read = Reach(values, readRoots);
         if (written.Count == 0 && read.Count == 0)
             return;
 
@@ -313,32 +297,6 @@ internal static class ExporterEmitter
         }
 
         code.Close();
-    }
-
-    // Finds the named types reachable from these values. The worklist lives on the heap even for a deep record chain.
-    private static HashSet<string> Reach(ValueCode values, Stack<ValueTypeModel> pending)
-    {
-        var reached = new HashSet<string>(System.StringComparer.Ordinal);
-        while (pending.Count > 0)
-        {
-            var type = pending.Pop();
-            while (type.Kind == ValueKind.List)
-                type = type.Item!;
-
-            if (type.Kind != ValueKind.Named || !reached.Add(type.Name!))
-                continue;
-
-            var named = values.Named(type);
-            foreach (var field in named.Fields)
-                pending.Push(field.Type);
-            foreach (var @case in named.Cases)
-            {
-                foreach (var field in @case.Fields)
-                    pending.Push(field.Type);
-            }
-        }
-
-        return reached;
     }
 
     // A record enters, writes its fields in order, and exits. A record with no fields still enters and exits.

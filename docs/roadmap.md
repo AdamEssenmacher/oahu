@@ -33,7 +33,16 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
   A host can construct a [generated exporter](contracts.md#the-generated-exporter) directly from a view model and call its [`CreateScreen` method](architecture.md#the-wire-format-and-the-fixed-interface). The core checks the screen provider's contract before handing it the exporter. Containers and mounts use this contract check.
 
-  A host can create an owned screen with `CreateOwnedScreen`. Disposing the owner closes the native screen, its exporter and the optional host-owned resource in [teardown order](architecture.md#other-operations). A host can call `CreateContainer` on that owner to obtain a platform controller. Alternatively, `RegisterMount` returns the native registry’s ID and removes the registration when the owner closes. Exporter registration can supply the exporter once milestone 6 provides it.
+  A host can create an owned screen with `CreateOwnedScreen`. Disposing the owner closes the native screen, its exporter and the optional host-owned resource in [teardown order](architecture.md#other-operations). A host can call `CreateContainer` on that owner to obtain a platform controller. Alternatively, `RegisterMount` returns the native registry’s ID and removes the registration when the owner closes.
+
+  **Proposed exporter lookup ([#462](https://github.com/AdamEssenmacher/oahu/issues/462)).** Once milestone 6 supplies generated registration, a host would be able to select a contract interface and pass a view model that implements it. On the owning UI thread, lookup would create a fresh exporter for that instance. The exporter would take the calling thread's loop, as a directly constructed exporter does, so lookup on a thread with no Oahu loop would throw `InvalidOperationException`. Lookup would check the registration first, as the exporter constructor checks its name before the loop: a missing registration would be reported as that on any thread. Selecting the interface explicitly would let the same model be shown through either of two contracts. The caller would own the exporter until `CreateOwnedScreen` succeeds.
+
+  Extend the [generated-exporter integration tests](../tests/analyzers/AdamE.Oahu.Generated.Tests/ScreenContractTests.cs) to exercise lookup through real generated registration.
+
+  - For a container, check that its controller receives the checked handle, the sink receives the initial value and a later change, and dismissal ends delivery.
+  - For a mount, use a fresh exporter. Resolve the returned ID to the checked handle and verify that closing the owner removes the ID once before native close.
+  - Try a stale provider hash. Verify that native creation and presentation never start and that the caller still owns the exporter. Then retry with the same exporter and a matching provider, and verify that ownership passes to the returned owner only on that successful attempt.
+  - Request an unregistered contract. Verify that lookup throws an error that names the contract and returns no exporter, so nothing can reach `CreateOwnedScreen` or the provider. Request the same unregistered contract on a thread with no Oahu loop and verify that the error still names the contract. Call lookup for a registered contract on a thread with no Oahu loop and verify that it throws `InvalidOperationException`. For a model implementing two registered contracts, check the exporter name and hash for each selection.
 
 ## iOS
 

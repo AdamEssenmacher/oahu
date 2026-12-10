@@ -295,7 +295,7 @@ internal static class NoExporter
     {
         (INamedTypeSymbol, ImmutableArray<ContractModelBuilder.TypeUse>)[] contracts = values is null
             ? []
-            : [.. values.Contracts(cancellation).Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, cancellation).Types))];
+            : [.. values.Contracts(cancellation).Select(each => (each, ContractModelBuilder.BuildWithTypes(each, values, recordCaseCandidates: false, cancellation).Types))];
         return ContractModelBuilder.NativeNameClashes(contracts)
             .ToLookup<(INamedTypeSymbol Contract, ModelProblem Problem), INamedTypeSymbol, ModelProblem>(
                 clash => clash.Contract, clash => clash.Problem, SymbolEqualityComparer.Default);

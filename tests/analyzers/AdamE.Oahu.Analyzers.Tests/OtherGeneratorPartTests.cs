@@ -3181,6 +3181,26 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(await Analyze(output, markInputs ? [edited] : [], build: true));
     }
 
+    // Two or more unmarked inputs are recorded packed in the discovery inventory. An edit in any of them can still
+    // produce the exporter, and a file the generator never saw cannot.
+    [Fact]
+    public async Task The_packed_inventory_keeps_every_unmarked_input_the_generator_saw()
+    {
+        var before = await RunWithDiscovery(["namespace App;", "namespace Other;"], null, build: true, markInputs: false);
+        var inventory = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Oahu.ContractDiscovery.g.cs", StringComparison.Ordinal));
+        Assert.StartsWith("// !", inventory.GetText(TestContext.Current.CancellationToken).Lines[1].ToString(), StringComparison.Ordinal);
+
+        var source = before.ProjectSources.Last();
+        var contract = Contract("IOahuState<int> Value { get; }");
+        var edited = CSharpSyntaxTree.ParseText(contract, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(before.Output.ReplaceSyntaxTree(source, edited), [], build: true));
+
+        var added = CSharpSyntaxTree.ParseText(contract, (CSharpParseOptions)source.Options, "Added.cs",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal("OAHU051", Assert.Single(await Analyze(before.Output.AddSyntaxTrees(added), [], build: true)).Id);
+    }
+
     [Fact]
     public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
     {
@@ -3294,6 +3314,28 @@ public sealed class OtherGeneratorPartTests
         var edited = CSharpSyntaxTree.ParseText(Shape.Replace("record End", "record Extra : Shape; public sealed record End", StringComparison.Ordinal),
             (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
         Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
+    // Binding candidate bases costs a rebind per nested record. The exporter records them; the analyzer reads the
+    // exporter's record, so a build that does not ask for them binds none.
+    [Fact]
+    public async Task Case_candidates_are_recorded_only_when_asked_for()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
+
+        var contract = run.Output.GetTypeByMetadataName("App.IScreen")!;
+        var values = ContractValues.Create(run.Output)!;
+        var recorded = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: true, TestContext.Current.CancellationToken);
+        var skipped = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(recorded.Model!.Types.Single(type => type.Name == "Shape").CaseCandidates);
+        Assert.All(skipped.Model!.Types, type => Assert.Empty(type.CaseCandidates));
+        Assert.Equal(recorded.Model.Signature, skipped.Model.Signature);
+        Assert.Empty(recorded.Problems);
+        Assert.Empty(skipped.Problems);
     }
 
     private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
