@@ -190,13 +190,26 @@ internal sealed partial class ContractModelBuilder
             : (null, Once(builder._problems), types, builder._left.ToImmutableArray(), ImmutableArray<string>.Empty);
     }
 
-    // Read just the field being rebound. Other generated declarations may depend on a removed global alias, so
-    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
-    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? FieldCodec(
-        INamedTypeSymbol contract, IParameterSymbol field, ContractValues values, CancellationToken cancellationToken)
+    internal static ITypeSymbol? ContractValueType(ISymbol symbol) => symbol switch
     {
+        IParameterSymbol parameter => parameter.Type,
+        IPropertySymbol { Type: INamedTypeSymbol { TypeArguments.Length: 1 } stream } => stream.TypeArguments[0],
+        _ => null
+    };
+
+    // Read just the value being rebound. Other generated declarations may depend on a removed global alias, so
+    // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
+    internal static (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? ValueCodec(
+        INamedTypeSymbol contract, ISymbol use, ContractValues values, CancellationToken cancellationToken)
+    {
+        // A token has no wire value. A missing tuple means the binding could not be read.
+        if (use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } } parameter &&
+            Is(parameter.Type, values.CancellationToken))
+            return (null, []);
+
         var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
-        if (builder.Value(field.Type, field, unitAllowed: false) is not { } type ||
+        var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
+        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
             builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
             return null;
 

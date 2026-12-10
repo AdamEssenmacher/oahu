@@ -194,11 +194,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal));
 
     internal static ContractModel WithInputs(ContractModel model, string aliases, string inputs) =>
-        model with
-        {
-            GlobalAliases = ExporterSignature.HasFields(model) ? aliases : "",
-            InputFiles = !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken) ? inputs : "",
-        };
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken)
+            ? model with { GlobalAliases = aliases, InputFiles = inputs }
+            : model;
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and
     // only their text goes on. A failure in the reading is that contract's error, and the others are read.

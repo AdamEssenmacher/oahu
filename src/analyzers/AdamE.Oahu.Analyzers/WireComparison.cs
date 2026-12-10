@@ -13,6 +13,7 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
 {
     internal sealed record Member(string Name, ISymbol Location, ContractModel Before, ContractModel After)
     {
+        internal ExporterSignature.CodecChange? Alias { get; set; }
         internal ReportedWireParts Reported { get; } = new();
     }
 
@@ -90,7 +91,7 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
 
     // Walk fields the old exporter actually followed. A type first reached through an added
     // field belongs to that field's omission, even when a different stream already used the type.
-    internal IEnumerable<Edge> Edges(Member member, HashSet<string>? covered = null)
+    internal IEnumerable<Edge> Edges(Member member)
     {
         if (Root(member.After) is not { } value)
             yield break;
@@ -102,7 +103,8 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         {
             cancellationToken.ThrowIfCancellationRequested();
             var edge = pending.Dequeue();
-            if (covered?.Contains(edge.Field ?? member.Name) == true)
+            // A member alias can explain the root binding while a field below it changes independently.
+            if ((edge.Field is not null || member.Alias is null) && member.Reported.Uses.Contains(edge.Field ?? member.Name))
                 continue;
             yield return edge;
             if (NamedItem(edge.After) is not { } name || NamedItem(edge.Before) != name || !visited.Add(name))
@@ -117,7 +119,7 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         }
     }
 
-    private static ValueTypeModel? Root(ContractModel model) =>
+    internal static ValueTypeModel? Root(ContractModel model) =>
         model.Streams.FirstOrDefault()?.Type ?? model.Members.FirstOrDefault()?.Value?.Type;
 
     internal static IEnumerable<(string Path, FieldModel Field)> Fields(NamedTypeModel type)

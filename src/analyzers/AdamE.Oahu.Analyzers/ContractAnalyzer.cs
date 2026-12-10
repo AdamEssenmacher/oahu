@@ -434,25 +434,24 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         ExporterSignature exporterSignature, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, WireComparison comparison, CancellationToken cancellationToken)
     {
-        ExporterSignature.FieldChange[] fieldErrors = [];
+        ExporterSignature.CodecChange[] fieldErrors = [];
         var rowErrors = new Dictionary<ISymbol, ModelProblem>(SymbolEqualityComparer.Default);
         if (original is not null)
         {
             foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
                 rowErrors.Add(problem.Symbol, problem);
 
-            if (ExporterSignature.HasFields(original) || !exporter.GetMembers(ExporterEmitter.ClassesWithoutBase).IsEmpty)
+            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
+            foreach (var change in fieldErrors)
             {
-                fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
-                foreach (var change in fieldErrors)
+                IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
+                    ? comparison.OwnersOf(holder) : [comparison.Members[change.WireUse]];
+                foreach (var member in owners)
                 {
-                    IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
-                        ? comparison.OwnersOf(holder) : [comparison.Members[change.WireUse]];
-                    foreach (var member in owners)
-                    {
-                        member.Reported.Uses.Add(change.WireUse);
-                        yield return new ModelProblem(ContractRules.UnseenParts, change.Declaration, change.Message, [member.Location]);
-                    }
+                    if (change.Holder is null && SymbolEqualityComparer.Default.Equals(change.Declaration, change.Use))
+                        member.Alias = change;
+                    member.Reported.Uses.Add(change.WireUse);
+                    yield return new ModelProblem(ContractRules.UnseenParts, change.Declaration, change.Message, [member.Location]);
                 }
             }
 
@@ -514,7 +513,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (read is null && rowErrors.Count == 0)
             yield break;
 
-        var reportedFields = fieldErrors.ToLookup(change => change.Field.ContainingType, change => change.Field.Name, SymbolEqualityComparer.Default);
+        var reportedFields = fieldErrors.ToLookup(change => change.Use.ContainingType, change => change.Use.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)
@@ -654,29 +653,35 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static IEnumerable<(INamedTypeSymbol Type, string Member, string? Field)> ChangedWireUses(ContractModel model, WireComparison comparison,
         Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, Dictionary<string, INamedTypeSymbol> candidates, CancellationToken cancellationToken)
     {
-        var changed = ChangedDefinitions(model, comparison.Before, rebound, cancellationToken);
+        var (direct, reachable) = ChangedDefinitions(model, comparison.Before, rebound, cancellationToken);
         foreach (var member in comparison.Members.Values)
         {
             if (member.Before.Streams.IsEmpty && member.Before.Members.FirstOrDefault()?.Value is null && !tokenOnly.Contains(member.Name))
                 continue;
 
             var reportedTypes = new HashSet<string>(System.StringComparer.Ordinal);
-            foreach (var edge in comparison.Edges(member, member.Reported.Uses))
+            var changed = member.Alias is null ? reachable : direct;
+            var aliasedType = member.Alias is null ? null : WireComparison.NamedItem(WireComparison.Root(member.After));
+            foreach (var edge in comparison.Edges(member))
             {
                 if (WireComparison.NamedItem(edge.After) is not { } name || !candidates.TryGetValue(name, out var type) ||
                     !rebound.ContainsKey(name) || (edge.Before == edge.After && !changed.Contains(name)))
                     continue;
 
+                var changedField = edge.Before != edge.After ? edge.Field : null;
+                if (member.Alias is { } alias && changedField is null && (name == aliasedType || name == alias.Definition))
+                    continue;
+
                 member.Reported.Uses.Add(edge.Field ?? member.Name);
                 if (reportedTypes.Add(name))
-                    yield return (type, member.Name, edge.Before != edge.After ? edge.Field : null);
+                    yield return (type, member.Name, changedField);
             }
         }
     }
 
     // A rebound type changes the wire if its own definition differs, or if a field with the same wire name reaches a
     // different type whose definition differs. Follow only rebound children so an independent change stays on its type.
-    private static HashSet<string> ChangedDefinitions(ContractModel model, Dictionary<string, NamedTypeModel> before,
+    private static (HashSet<string> Direct, HashSet<string> Reachable) ChangedDefinitions(ContractModel model, Dictionary<string, NamedTypeModel> before,
         Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
     {
         var changed = new HashSet<string>(System.StringComparer.Ordinal);
@@ -704,6 +709,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
+        var reachable = new HashSet<string>(changed, System.StringComparer.Ordinal);
         var pending = new Queue<string>(changed);
         while (pending.Count > 0)
         {
@@ -711,13 +717,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             {
                 foreach (var parent in list)
                 {
-                    if (changed.Add(parent))
+                    if (reachable.Add(parent))
                         pending.Enqueue(parent);
                 }
             }
         }
 
-        return changed;
+        return (changed, reachable);
     }
 
     // A project's own GeneratedCodeAttribute can take the tool and version in a params array. Roslyn exposes

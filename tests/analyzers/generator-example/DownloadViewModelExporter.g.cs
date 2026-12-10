@@ -5,6 +5,8 @@
 #pragma warning disable
 #nullable enable
 
+[assembly: global::App.Screens.DownloadViewModelExporter.RegistrationAttribute]
+
 namespace App.Screens
 {
     /// <summary>
@@ -14,6 +16,11 @@ namespace App.Screens
     [global::System.CodeDom.Compiler.GeneratedCodeAttribute("AdamE.Oahu", "VERSION")]
     public sealed class DownloadViewModelExporter : global::AdamE.Oahu.Hosting.OahuExporter
     {
+        internal sealed class RegistrationAttribute : global::AdamE.Oahu.Hosting.OahuExporterRegistrationAttribute<global::App.Screens.IDownloadViewModel>
+        {
+            public override global::AdamE.Oahu.Hosting.OahuExporter CreateExporter(global::App.Screens.IDownloadViewModel viewModel) => new global::App.Screens.DownloadViewModelExporter(viewModel);
+        }
+
         private readonly global::App.Screens.IDownloadViewModel _viewModel;
 
         private const string OahuSignature = "oahu 1 contract DownloadViewModel\nstream 0 state Status: DownloadStatus\nstream 1 editable FileName: string\nstream 2 events Messages: string\nstream 3 list Parts: PartRow\nmember 0 edit FileName: stream 1\nmember 1 method Cancel()\nmember 2 method SaveTo(destination: Destination)\ntype DownloadStatus = union {Waiting {}, Running {Fraction: double}, Failed {Reason: string}}\ntype PartRow = keyed record {Key: string, Name: string, Priority: Priority, Tags: list<string>}\ntype Priority = enum {Low, Normal, High}\ntype Destination = record {Folder: string, Overwrite: bool, Priority: Priority?, Note: string?}";

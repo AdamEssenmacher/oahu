@@ -12,7 +12,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
-/// <summary>Compares the wire types of fields in the exporter's signature with their types in the built contract.</summary>
+/// <summary>Compares the wire types of streams, parameters and fields in the exporter's signature with their types in the built contract.</summary>
 internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigOptionsProvider options)
 {
     // An analyzer pass can see exporters generated before different edits. Reuse a compilation only when the
@@ -30,17 +30,13 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
     internal static string Recorded(INamedTypeSymbol exporter, string name) =>
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
-    internal static bool HasFields(ContractModel model) =>
-        model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
+    internal sealed record CodecChange(ISymbol Use, ISymbol Declaration, string Message, string WireUse, string? Holder, string? Definition = null);
 
-    internal sealed record FieldChange(IParameterSymbol Field, ISymbol Declaration, string Message, string WireUse, string? Holder);
-
-    internal IEnumerable<FieldChange> Changed(
+    internal IEnumerable<CodecChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         string inputs, CancellationToken cancellationToken)
     {
-        var (withoutAliases, alias, aliasValues) = HasFields(read)
-            ? Comparison(Recorded(exporter, Aliases), inputs, cancellationToken) : (compilation, "", null);
+        var (withoutAliases, alias, aliasValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
         var bases = GeneratedBases.Read(compilation, Recorded(exporter, ExporterEmitter.ClassesWithoutBase), this, InputFiles(inputs), cancellationToken);
         if (aliasValues is null && bases.IsEmpty)
             yield break;
@@ -60,10 +56,10 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 yield return change;
         }
 
-        IEnumerable<FieldChange> Compare(Compilation previous, ContractValues? previousValues, bool checkBases)
+        IEnumerable<CodecChange> Compare(Compilation previousCompilation, ContractValues? previousValues, bool checkBases)
         {
             if (previousValues is null ||
-                previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
+                previousCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
                 yield break;
 
             if (checkBases)
@@ -76,8 +72,44 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var method = contract.GetMembers(member.Name).OfType<IMethodSymbol>().Single(each => each.MethodKind == MethodKind.Ordinary);
                     var parameter = method.Parameters[0];
                     var former = PreviousParameter(previousContract, parameter, previousValues, cancellationToken);
-                    if (former is not null && CompareParameter(parameter, former, oldValue.Type, value.Type, method.Name, method.Name, null) is { } change)
+                    if (former is not null && CompareValue(parameter, former, oldValue.Type, value.Type, $"{method.Name}.{parameter.Name}", method.Name, null) is { } change)
                         yield return change;
+                }
+            }
+            else
+            {
+                var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
+                foreach (var stream in model.Streams)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (oldStreams.TryGetValue(stream.Name, out var old) && old.Kind == stream.Kind &&
+                        contract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property &&
+                        previousContract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } previous &&
+                        CompareValue(property, previous, old.Type, stream.Type, property.ToDisplayString(), stream.Name, null) is { } problem)
+                        yield return problem;
+                }
+
+                // The wire signature alone cannot distinguish a token-only method from a parameterless one.
+                var tokenOnly = RecordedSet(Recorded(exporter, TokenOnlyMethods));
+                var oldMethods = read.Members.Where(member => member.Value is not null || tokenOnly.Contains(member.Name))
+                    .ToDictionary(member => member.Name, StringComparer.Ordinal);
+                foreach (var member in model.Members)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (member.Kind != MemberKind.Method || !oldMethods.TryGetValue(member.Name, out var old))
+                        continue;
+
+                    // A token becoming a wire value (or the reverse) leaves exactly one parameter. Adding a
+                    // separate value beside a token in the editor is a source edit.
+                    var name = (member.Value ?? old.Value)?.Name;
+                    if (name is null || (old.Value is null && member.TakesToken) || (old.Value is { } prior && prior.Name != name))
+                        continue;
+
+                    IParameterSymbol? Parameter(INamedTypeSymbol owner) => owner.GetMembers(member.Name).OfType<IMethodSymbol>()
+                        .SelectMany(method => method.Parameters).FirstOrDefault(parameter => parameter.Name == name);
+                    if (Parameter(contract) is { } parameter && Parameter(previousContract) is { } previous &&
+                        CompareValue(parameter, previous, old.Value?.Type, member.Value?.Type, $"{contract.ToDisplayString()}.{member.Name} parameter {name}", member.Name, null) is { } problem)
+                        yield return problem;
                 }
             }
 
@@ -106,10 +138,10 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 }
             }
 
-            IEnumerable<FieldChange> Fields(INamedTypeSymbol holder, string rootType, string wireOwner, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
+            IEnumerable<CodecChange> Fields(INamedTypeSymbol holder, string rootType, string wireOwner, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
             {
                 if (oldFields.IsEmpty || fields.IsEmpty ||
-                    previous.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
+                    previousCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
                     yield break;
 
                 var byName = oldFields.ToDictionary(field => field.Name, StringComparer.Ordinal);
@@ -122,45 +154,47 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     if (!byName.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                         continue;
 
-                    if (CompareParameter(parameters[i], rebound[i], old.Type, field.Type, holder.ToDisplayString(), $"{wireOwner}.{field.Name}", rootType) is { } change)
+                    if (CompareValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", $"{wireOwner}.{field.Name}", rootType) is { } change)
                         yield return change;
                 }
             }
 
-            FieldChange? CompareParameter(IParameterSymbol parameter, IParameterSymbol former, ValueTypeModel oldType, ValueTypeModel now,
-                string owner, string wireUse, string? rootType)
+            CodecChange? CompareValue(ISymbol current, ISymbol former, ValueTypeModel? old, ValueTypeModel? now,
+                string location, string wireUse, string? rootType)
             {
-                if (SameBinding(former.Type, parameter.Type) || Difference(oldType, before, now, built, cancellationToken) is not { } difference)
+                if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
+                    ContractModelBuilder.ContractValueType(former) is not { } formerType ||
+                    SameBinding(formerType, currentType) || Difference(old, before, now, built, cancellationToken) is not { } difference)
                     return null;
 
-                // Check the codec after removing the declarations as well. An unrelated pending edit
-                // can change the saved signature while the two bindings here still encode the same value.
-                var previousCodec = ContractModelBuilder.FieldCodec(previousContract, former, previousValues, cancellationToken);
-                if (previousCodec is null && !checkBases)
-                    previousCodec = CodecInGeneratorInputs(parameter);
-                if (previousCodec is null || Difference(previousCodec.Value.Type, previousCodec.Value.Definitions, now, built, cancellationToken) is null)
+                // Removing a base isolates its effect. For an alias, a second generated declaration can
+                // also change the original codec, so prefer the inputs that the generator could see.
+                var previousCodec = checkBases ? null : CodecInGeneratorInputs(current);
+                previousCodec ??= ContractModelBuilder.ValueCodec(previousContract, former, previousValues, cancellationToken);
+                if (previousCodec is null || (previousCodec.Value.Type is null) != (old is null) ||
+                    Difference(previousCodec.Value.Type, previousCodec.Value.Definitions, now, built, cancellationToken) is null)
                     return null;
 
                 if (checkBases)
                 {
-                    var responsible = bases.ResponsibleFor(former);
+                    var responsible = bases.ResponsibleFor((IParameterSymbol)former);
                     var declarations = string.Join(", ", responsible.Select(type => $"{type.Name} : {type.BaseType!.Name}"));
-                    var message = $"The exporter of {model.NativeName} was written for {former.Type.ToDisplayString()} at {owner}.{parameter.Name}, " +
-                        $"but the built contract uses {parameter.Type.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
+                    var message = $"The exporter of {model.NativeName} was written for {formerType.ToDisplayString()} at {location}, " +
+                        $"but the built contract uses {currentType.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
                         $"Declare the base {(responsible.Count == 1 ? "class" : "classes")} ({declarations}) in source or post-initialization output so Oahu sees the same field type.";
-                    return new FieldChange(parameter, responsible[0], message, wireUse, rootType);
+                    return new CodecChange(current, responsible[0], message, wireUse, rootType);
                 }
 
-                return new FieldChange(parameter, parameter,
-                    $"The exporter uses {difference.Old} for {owner}.{parameter.Name}, but the built contract uses " +
+                return new CodecChange(current, current,
+                    $"The exporter uses {difference.Old} for {location}, but the built contract uses " +
                     $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType);
+                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, difference.Definition);
             }
         }
 
         // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
-        (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
+        (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
             var (generatorInputs, inputValues) = InputsFor(inputs);
             if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
@@ -168,8 +202,8 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 return null;
 
             var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
-            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is IParameterSymbol input
-                ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
+            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is { } input
+                ? ContractModelBuilder.ValueCodec(inputContract, input, inputValues, cancellationToken) : null;
         }
     }
 
@@ -282,11 +316,16 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
 
     // A named field keeps its wire name when an alias selects another record of the same name. Compare every
     // definition its codec reaches, visiting recursive types once. The first difference gives the diagnostic its text.
-    private static (string Old, string New)? Difference(ValueTypeModel old, Dictionary<string, NamedTypeModel> before,
-        ValueTypeModel now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
+    private static (string Old, string New, string? Definition)? Difference(ValueTypeModel? old, Dictionary<string, NamedTypeModel> before,
+        ValueTypeModel? now, Dictionary<string, NamedTypeModel> built, CancellationToken cancellationToken)
     {
+        const string token = "the screen's cancellation token";
+        if (old is null)
+            return now is null ? null : (token, ContractSignature.Type(now), null);
+        if (now is null)
+            return (ContractSignature.Type(old), token, null);
         if (old != now)
-            return (ContractSignature.Type(old), ContractSignature.Type(now));
+            return (ContractSignature.Type(old), ContractSignature.Type(now), null);
 
         var pending = new Stack<ValueTypeModel>();
         var visited = new HashSet<string>(StringComparer.Ordinal);
@@ -304,7 +343,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
             var previous = ContractSignature.Line(before[name]);
             var current = ContractSignature.Line(type);
             if (previous != current)
-                return (previous, current);
+                return (previous, current, name);
 
             foreach (var field in type.Fields.Concat(type.Cases.SelectMany(each => each.Fields)))
                 pending.Push(field.Type);
