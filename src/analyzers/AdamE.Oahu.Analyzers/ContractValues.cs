@@ -255,9 +255,10 @@ internal sealed class ContractValues
     }
 
     // Whether a referenced declaration comes from a project the compilation references as a project, as an editor gives
-    // one, where the project's own errors are its own to fix.
-    internal bool FromProject(ISymbol symbol) =>
-        symbol.ContainingAssembly is { } assembly && _compilation.GetMetadataReference(assembly) is CompilationReference;
+    // one, whose own declarations do not compile: those errors are the project's own to fix.
+    internal bool InProjectThatDoesNotCompile(ISymbol symbol, CancellationToken cancellationToken) =>
+        symbol.ContainingAssembly is { } assembly && _compilation.GetMetadataReference(assembly) is CompilationReference reference &&
+        reference.Compilation.GetDeclarationDiagnostics(cancellationToken).Any(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
 
     // The compilation with the files the generated ones add to it: two that declare every extern alias of its
     // references, one at file scope and one in a namespace, as a generated file does, and one that declares every

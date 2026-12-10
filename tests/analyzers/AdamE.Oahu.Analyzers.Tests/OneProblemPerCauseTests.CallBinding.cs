@@ -225,6 +225,101 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(["OAHU022 other"], await Diagnostics(compilation));
     }
 
+    // Errors of the call that say a type cannot be read, besides CS0012: a version of the assembly the record was built
+    // against that no longer declares the type, CS7069. The compiler names the assembly, and the fix is a version that
+    // declares the type, whether the record is in an assembly or a project, which compiles.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_version_without_the_type_is_named_in_the_compiler_s_words(bool compiled)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        const string types = "public sealed record Entry(int N) : IDetail; " +
+            "public sealed record Holder(Entry N) { public Holder(System.IDisposable value) : this(new Entry(0)) { } }";
+        var built = Library("Detail", "public interface IDetail { }");
+        var values = compiled ? Library("Values", types, built) : Project("Values", types, built);
+        var compilation = Compile(Head + contract, values, Library("Detail", "public interface IOther { }"));
+        var complete = Generated.Run(Compile(Head + contract, values, built));
+
+        Assert.Contains("CS7069", Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+        Assert.Equal(
+            "Holder, in Values: The generated call that constructs Holder does not compile here: CS7069: Reference to type " +
+            "'IDetail' claims it is defined in 'Detail', but it could not be found. Reference the assembly the compiler names " +
+            "from the contract's project, in a version that declares the type.",
+            await Message(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // A type the version referenced forwards to an assembly the compilation does not reference: through an argument's
+    // interface the call gives CS0012, which names the assembly forwarded to; through a field, the call gives CS1068, or
+    // CS1069 in a namespace, and the field's rule reads the same type, which is one cause, at its use.
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(false, "")]
+    [InlineData(true, "N")]
+    [InlineData(false, "N")]
+    public async Task A_type_forwarded_to_an_assembly_not_referenced_is_one_cause(bool compiled, string space)
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder value); }";
+        var (declared, name) = space.Length == 0
+            ? ("public interface IDetail { } public sealed record Moved(int N);", "")
+            : ("namespace N { public interface IDetail { } public sealed record Moved(int N); }", "N.");
+        var built = Library("Detail", declared);
+        var moved = Library("Core", declared);
+        var forwarder = Library("Detail", $"[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof({name}IDetail))] " +
+            $"[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof({name}Moved))]", moved);
+        foreach (var (types, call, wording) in new[]
+        {
+            ($"public sealed record Entry(int N) : {name}IDetail; " +
+                "public sealed record Holder(Entry N) { public Holder(System.IDisposable value) : this(new Entry(0)) { } }",
+                "CS0012", "The generated call that constructs Holder does not compile here: CS0012: The type 'IDetail' is defined in an assembly that is not referenced. You must add a reference to assembly 'Core, "),
+            ($"public sealed record Holder({name}Moved M) {{ public Holder(object value) : this(new {name}Moved(0)) {{ }} }}",
+                space.Length == 0 ? "CS1068" : "CS1069", $"{name}Moved, which Values uses here, cannot be read: the compiler looked for it in the assembly Core."),
+        })
+        {
+            var values = compiled ? Library("Values", types, built) : Project("Values", types, built);
+            var compilation = Compile(Head + contract, values, forwarder);
+            var complete = Generated.Run(compilation.AddReferences(moved));
+
+            Assert.Contains(call, Errors(compilation.AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+            Assert.Empty(Errors(compilation));
+            Assert.Equal(["OAHU045 value"], await Diagnostics(compilation));
+            Assert.Contains(wording, await Message(compilation), StringComparison.Ordinal);
+            Assert.Empty(Generated.Run(compilation).Files);
+        }
+    }
+
+    // An error of the call that does not say a type cannot be read is not the call's to report. A record obsolete as an
+    // error is the compiler's error in the contract's own source, as on main, where the exporter it writes has it too.
+    // An experimental record the contract's source allows is allowed in the generated file, which turns warnings off,
+    // and the exporter compiles.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_error_of_the_call_that_reads_every_type_is_not_the_call_s(bool compiled)
+    {
+        const string obsolete = "[System.Obsolete(\"Use another.\", true)] public sealed record Holder(int N) { public Holder(object value) : this(0) { } }";
+        var stale = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", obsolete) : Project("Values", obsolete));
+
+        Assert.Equal(["CS0619"], Errors(stale));
+        Assert.Empty(await Diagnostics(stale));
+        Assert.Equal(["CS0619"], Errors(Generated.Run(stale).Output));
+
+        const string experimental = "[System.Diagnostics.CodeAnalysis.Experimental(\"OAHUTEST1\")] public sealed record Holder(int N) " +
+            "{ public Holder(object value) : this(0) { } }";
+        var allowed = Compile(Head + "#pragma warning disable OAHUTEST1\n[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", experimental) : Project("Values", experimental));
+        var run = Generated.Run(allowed);
+
+        Assert.Empty(Errors(allowed));
+        Assert.Empty(await Diagnostics(allowed));
+        Assert.Equal("ScreenExporter.g.cs", Assert.Single(run.Files).HintName);
+        Assert.Empty(Errors(run.Output));
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

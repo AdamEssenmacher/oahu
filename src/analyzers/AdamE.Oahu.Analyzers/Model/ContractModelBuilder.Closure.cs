@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Globalization;
@@ -53,12 +54,15 @@ internal sealed partial class ContractModelBuilder
                 if (!given.Add(CallCause(writer, said) ?? (call.Id, said, null)))
                     continue;
 
+                // CS0012 names the assembly to reference. Otherwise the type is missing from the version referenced, or
+                // the project that declares the record does not compile.
                 var from = writer.ContainingAssembly?.Name ?? "the assembly that declares it";
                 problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
                     $"The generated call that constructs {writer.ToDisplayString()} does not compile here: {call.Id}: {said}" +
-                    (call.Id == "CS0012" ? "" : values.FromProject(writer)
+                    (said.EndsWith(".", StringComparison.Ordinal) || said.EndsWith(")", StringComparison.Ordinal) ? "" : ".") +
+                    (call.Id == "CS0012" ? "" : values.InProjectThatDoesNotCompile(writer, _cancellationToken)
                         ? $" Fix the errors that {from}'s own build reports, each where it reports it: the types {from} declares may be values once they can be read."
-                        : " Reference the assembly that declares the type from the contract's project."),
+                        : " Reference the assembly the compiler names from the contract's project, in a version that declares the type."),
                     [reader!.Use]));
                 continue;
             }
