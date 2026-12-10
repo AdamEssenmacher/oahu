@@ -95,11 +95,14 @@ public sealed class WireDepthTests
             .Order(StringComparer.Ordinal));
     }
 
+    // The argument is read at depth 64, and the same value is written back at depth 64 as a state, as a keyed-list
+    // row, which a batch and its operations add no depth to, and as an event.
     [Fact]
     public void A_required_chain_of_64_records_round_trips_through_the_generated_exporter()
     {
         var source = """
             using System;
+            using System.Collections.Generic;
             using AdamE.Oahu;
             using AdamE.Oahu.Hosting;
 
@@ -108,22 +111,49 @@ public sealed class WireDepthTests
             {
                 void Take(D1 argument);
                 IOahuState<D1> Replay { get; }
+                IOahuKeyedList<Row> Rows { get; }
+                IOahuEvents<D1> Sent { get; }
             }
+
+            public readonly record struct Row(string Key, D2 Value) : IOahuKeyed;
 
             public sealed class Probe : IScreen, IOahuDispatcher, IOahuSink, IOahuFaultSink, IOahuFailureSink
             {
+                private readonly KeyedListSource<Row> rows = new();
+                private readonly EventSource<D1> sent = new();
+                private D1? taken;
                 public IOahuState<D1> Replay { get; private set; } = null!;
-                public void Take(D1 argument) => Replay = new StateSource<D1>(argument);
+                public IOahuKeyedList<Row> Rows => rows;
+                public IOahuEvents<D1> Sent => sent;
 
-                private byte[]? message;
+                public void Take(D1 argument)
+                {
+                    taken = argument;
+                    Replay = new StateSource<D1>(argument);
+                    rows.Reconcile([new Row("k", argument.Next)]);
+                }
+
+                private readonly Dictionary<int, byte[]> messages = [];
+                private readonly Queue<Action> posted = new();
                 private Exception? error;
                 public bool IsOnThread => true;
-                public bool TryPost(Action action) => false;
-                public void Receive(int stream, ReadOnlySpan<byte> bytes) => message = bytes.ToArray();
+                public bool TryPost(Action action)
+                {
+                    posted.Enqueue(action);
+                    return true;
+                }
+
+                public void Receive(int stream, ReadOnlySpan<byte> bytes) => messages.Add(stream, bytes.ToArray());
                 public void HandleFatalFault(Exception cause) => error = cause;
                 public void ReportFailure(Exception cause) => error = cause;
 
-                public static byte[] RoundTrip()
+                private void Drain()
+                {
+                    while (posted.Count > 0)
+                        posted.Dequeue()();
+                }
+
+                public static Dictionary<int, byte[]> RoundTrip()
                 {
                     var probe = new Probe();
                     using var loop = new OahuLoop(probe, probe, probe);
@@ -131,7 +161,12 @@ public sealed class WireDepthTests
                     exporter.Connect(probe);
                     exporter.Run(0, new byte[] { 42 });
                     exporter.Subscribe(0);
-                    return probe.message ?? throw (probe.error ?? new Exception("Missing replay"));
+                    exporter.Subscribe(1);
+                    exporter.Subscribe(2);
+                    probe.Drain();
+                    probe.sent.Publish(probe.taken!);
+                    probe.Drain();
+                    return probe.error is { } error ? throw error : probe.messages;
                 }
             }
             """ + "\n" + Records(1);
@@ -142,6 +177,10 @@ public sealed class WireDepthTests
         var emitted = run.Output.Emit(assembly, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, Generated.Lines(emitted.Diagnostics));
         var probe = Assembly.Load(assembly.ToArray()).GetType("Probe", throwOnError: true)!;
-        Assert.Equal(new byte[] { 42 }, (byte[])probe.GetMethod("RoundTrip")!.Invoke(null, null)!);
+        var messages = (Dictionary<int, byte[]>)probe.GetMethod("RoundTrip")!.Invoke(null, null)!;
+        Assert.Equal([0, 1, 2], messages.Keys.Order());
+        Assert.Equal(new byte[] { 42 }, messages[0]);
+        Assert.Equal(new byte[] { 42 }, messages[2]);
+        Assert.Equal(42, messages[1][^1]);
     }
 }
