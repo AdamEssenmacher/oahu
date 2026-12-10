@@ -627,10 +627,12 @@ internal sealed partial class ContractModelBuilder
                 }
             }
 
+            // Only the case's own parameters are named, as in the message below: what it would pass for a union parameter
+            // it does not take is not known, and that parameter is reported above.
             if (extra is not null)
             {
                 Problem(ContractRules.DerivedRecords, @case, $"Case {union.Name}.{@case.Name} {extra}. " +
-                    $"Forward the matching parameters unchanged: ({string.Join(", ", taken)}).");
+                    $"Pass each of its own parameters to {union.Name}'s of the same name, unchanged: ({string.Join(", ", taken)}).");
                 continue;
             }
 
@@ -649,6 +651,8 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
+    // An argument over several lines is quoted up to its last token on the first, so a comment that ends that line is
+    // left out. A token that itself goes on past the line, a multi-line string, is quoted up to the line's end.
     private string ArgumentOnOneLine(ArgumentSyntax argument)
     {
         var source = argument.SyntaxTree.GetText(_cancellationToken);
@@ -656,7 +660,9 @@ internal sealed partial class ContractModelBuilder
         if (argument.Span.End <= firstLineEnd)
             return argument.ToString();
 
-        return source.ToString(TextSpan.FromBounds(argument.SpanStart, firstLineEnd)).TrimEnd() + "...";
+        var last = argument.DescendantTokens().TakeWhile(token => token.Span.End <= firstLineEnd).LastOrDefault();
+        var end = last.Span.End > argument.SpanStart ? last.Span.End : firstLineEnd;
+        return source.ToString(TextSpan.FromBounds(argument.SpanStart, end)).TrimEnd() + "...";
     }
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
