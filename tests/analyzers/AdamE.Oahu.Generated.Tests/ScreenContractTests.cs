@@ -79,11 +79,9 @@ public sealed class ScreenContractTests
             return new Controller(handle);
         }
 
-        Assert.Throws<InvalidOperationException>(() =>
-            exporter.CreateOwnedScreen(stale, closed.Add).CreateContainer(CreateController, _ => { }));
+        Assert.Throws<InvalidOperationException>(() => exporter.CreateOwnedScreen(stale, closed.Add));
         Assert.Equal(1, stale.HashReads);
         Assert.Equal(0, stale.Creations);
-        Assert.Equal(0, presentations);
         Assert.Empty(closed);
 
         var screen = exporter.CreateOwnedScreen(current, closed.Add);
@@ -132,12 +130,9 @@ public sealed class ScreenContractTests
         }
 
         var stale = new Provider(ProviderHash ^ 1);
-        Assert.Throws<InvalidOperationException>(() =>
-            second.CreateOwnedScreen(stale, Close).RegisterMount(Register, Unregister));
+        Assert.Throws<InvalidOperationException>(() => second.CreateOwnedScreen(stale, Close));
         Assert.Equal(1, stale.HashReads);
         Assert.Equal(0, stale.Creations);
-        Assert.Empty(registry);
-        Assert.Empty(removed);
         Assert.Empty(closed);
 
         var screen = second.CreateOwnedScreen(provider, Close);
@@ -213,11 +208,7 @@ public sealed class ScreenContractTests
     {
         using var loop = new OahuTestLoop();
         var model = new ViewModel();
-        var provider = new Provider(ProviderHash);
-        var error = Assert.Throws<InvalidOperationException>(() =>
-            OahuExporter.Create(model).CreateOwnedScreen(provider, _ => { }));
-        Assert.Equal(0, provider.HashReads);
-        Assert.Equal(0, provider.Creations);
+        var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create(model));
         Assert.Contains(typeof(ViewModel).FullName!, error.Message, StringComparison.Ordinal);
         Assert.Throws<ArgumentNullException>(() => OahuExporter.Create<IItemViewModel>(null!));
         loop.Finish();
