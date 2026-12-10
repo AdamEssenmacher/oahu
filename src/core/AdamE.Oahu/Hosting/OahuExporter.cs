@@ -160,13 +160,18 @@ public abstract class OahuExporter : IDisposable
     public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
+        return CreateScreenCore(provider);
+    }
+
+    private TScreen CreateScreenCore<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
+    {
         ArgumentNullException.ThrowIfNull(provider);
 
         var outermost = _loop.EnterNativeCall();
         try
         {
             CheckScreenLifetime();
-            if (_screenCreation == ScreenCreation.Claimed)
+            if (_screenCreation is ScreenCreation.Claimed or ScreenCreation.Closing)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
             if (_screenCreation != ScreenCreation.Available)
                 throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
@@ -206,6 +211,30 @@ public abstract class OahuExporter : IDisposable
             _loop.ExitNativeCall(outermost);
         }
     }
+
+    /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
+    /// <remarks>
+    /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
+    /// From then on, dispose the returned owner to close the screen and its exporter.
+    /// If creation fails, the caller still owns the exporter and any resource it supplied.
+    /// </remarks>
+    /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
+    /// <param name="provider">The platform adapter for the native provider.</param>
+    /// <param name="closeScreen">Closes the native handle on the UI thread.</param>
+    /// <param name="owned">An optional resource the host owns for the view model.</param>
+    /// <returns>The screen owner. Dispose it to close the screen.</returns>
+    public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
+        Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
+    {
+        _loop.CheckExporterCall(OffThreadMessage);
+        ArgumentNullException.ThrowIfNull(closeScreen);
+        var handle = CreateScreenCore(provider);
+        return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
+    }
+
+    // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
+    // can no longer receive messages once its owner has withdrawn the handle.
+    internal void BeginScreenClose() => _screenCreation = ScreenCreation.Closing;
 
     private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
 
@@ -466,6 +495,13 @@ public abstract class OahuExporter : IDisposable
             return;
         }
 
+        DisposeCore(_loop.ReportFailure);
+    }
+
+    // The public Dispose reports each cancellation failure as it happens. A screen owner collects them
+    // alongside its other cleanup failures. Subscription faults still follow the loop's fatal path.
+    internal void DisposeCore(Action<Exception> reportFailure)
+    {
         if (_disposed)
             return;
 
@@ -510,7 +546,7 @@ public abstract class OahuExporter : IDisposable
             foreach (var failure in thrown.InnerExceptions)
             {
                 if (failure is not OperationCanceledException)
-                    _loop.ReportFailure(failure);
+                    reportFailure(failure);
             }
         }
         catch (OperationCanceledException)
@@ -530,7 +566,7 @@ public abstract class OahuExporter : IDisposable
             // whole. This is the close's own rule. A method's task that ends after the close reports nothing that
             // replaces its cancellation, since that cancellation is expected, while here a callback threw, which may
             // have been a failure.
-            _loop.ReportFailure(thrown);
+            reportFailure(thrown);
         }
     }
 
@@ -1211,7 +1247,7 @@ public abstract class OahuExporter : IDisposable
         {
             // A value delivered while value code runs was delivered by that code, or by something it let in.
             _loop.CheckExporterCall(OffThreadMessage);
-            if (_disposed || subscription.Stopped)
+            if (_disposed || _screenCreation == ScreenCreation.Closing || subscription.Stopped)
                 return;
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
@@ -1273,6 +1309,7 @@ public abstract class OahuExporter : IDisposable
         ReadingHash,
         CalledDuringHashRead,
         Claimed,
+        Closing,
     }
 
     // Where a call from the native side is, for the methods CallMember calls.

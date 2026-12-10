@@ -199,6 +199,10 @@ public sealed class OahuLoop : IDisposable
     // into an exporter, and a message an exporter is handing to the native side.
     private int _nativeCalls;
 
+    // Kept until the outer call and its turn unwind. These are host-owned resources whose cleanup can
+    // still run on a dispatcher serving shutdown after ordinary work has stopped.
+    private List<Action>? _screenCloses;
+
     // True while an exporter runs code that reads or writes a value. The loop's thread only.
     private bool _valueCode;
 
@@ -315,6 +319,8 @@ public sealed class OahuLoop : IDisposable
 
     /// <summary>Whether the caller is on the loop's thread. Any thread.</summary>
     internal bool IsOnThread => _dispatcher.IsOnThread;
+
+    internal bool InNativeCall => _nativeCalls > 0;
 
     /// <summary>
     /// Whether a run of this loop is in progress now: a delivery turn, or posted work and the entries it queues. The
@@ -728,12 +734,52 @@ public sealed class OahuLoop : IDisposable
     // the dispatcher reached meanwhile. On a loop that has ended, drops them all.
     private void ReleaseDeferred()
     {
+        if (_screenCloses is { } closes)
+            PostScreenCloses(closes);
+
         if (DropWorkIfEnded())
             return;
 
         if (_queue.Count > 0 || HasDeliveryActions)
             PostTurn();
         PostWaiting();
+    }
+
+    // A native close must wait for a later UI pass, even if the loop stops delivering app work.
+    internal void DeferScreenClose(Action close)
+    {
+        Debug.Assert(_dispatcher.IsOnThread && InNativeCall);
+        (_screenCloses ??= []).Add(close);
+    }
+
+    private void PostScreenCloses(List<Action> closes)
+    {
+        _screenCloses = null;
+        // A refused post leaves ownership with the host for an explicit UI-thread shutdown close.
+        TryPostOnOwner(() => RunScreenCloses(closes));
+    }
+
+    private void RunScreenCloses(List<Action> closes)
+    {
+        if (!_dispatcher.IsOnThread)
+        {
+            RaiseTraced(PostedWorkOffThreadMessage);
+            return;
+        }
+        if (_insideTryPost)
+        {
+            RaiseTraced(PostedWorkRanInsideTryPostMessage);
+            return;
+        }
+        if (InNativeCall || _turnRunning)
+        {
+            // A different call or turn pumped the dispatcher. Its exit posts these again.
+            (_screenCloses ??= []).AddRange(closes);
+            return;
+        }
+
+        foreach (var close in closes)
+            close();
     }
 
     private void PostWaiting()
@@ -1107,6 +1153,12 @@ public sealed class OahuLoop : IDisposable
         if (!ReferenceEquals(t_current, this))
             return PostToDispatcher(action);
 
+        return TryPostOnOwner(action);
+    }
+
+    // The caller can know it is on the owner thread even after disposal unregistered this loop.
+    private bool TryPostOnOwner(Action action)
+    {
         var outer = _insideTryPost;
         _insideTryPost = true;
         try
