@@ -131,7 +131,7 @@ The layers, in the order they are built. Each builds only on layers above it, th
 | iOS host | C# | The binding of the fixed interface, the port, screen lookup, and showing a container or a mount in a .NET iOS app |
 | Property-change adapter | C# | Sources over an existing `INotifyPropertyChanged` view model, its commands and its collections, and the public seam that adapters build on |
 
-The first pass is for iOS 17 and later, and for iOS alone: the iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. Android follows with the same three native layers: a Kotlin runtime, a Kotlin emitter and an Android host.
+The first release targets iOS 17 and later. The iOS host and the SwiftUI part of the Swift runtime carry no code for other Apple platforms. Support for iOS 16, which an app opts in to, follows as a step of its own. Android has the same three native layers with a Kotlin runtime, a Kotlin emitter and an Android host. The [Kotlin wire codecs](../src/android/oahu-runtime) depend only on the wire format and can be built in parallel with the other layers.
 
 Three properties hold across the layers:
 

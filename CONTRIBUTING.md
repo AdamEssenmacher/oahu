@@ -33,6 +33,14 @@ swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as
 
 The [Swift package](src/swift/OahuRuntime) builds without .NET or a simulator. Its tests read the [shared wire vectors](tests/conformance/wire-format/vectors.json) directly from the checkout. Run them when changing the format, its vectors or the Swift runtime.
 
+The Kotlin runtime builds separately with JDK 17 or 21. From the repository root, run the following command. On Windows use `.\src\android\gradlew.bat` in place of `./src/android/gradlew`.
+
+```sh
+./src/android/gradlew -p src/android :oahu-runtime:build
+```
+
+The wrapper downloads Gradle on the first run. The `Build and test the Kotlin runtime` CI job runs the same build on Linux with JDK 17. The tests use the [shared wire vectors](tests/conformance/wire-format/README.md) on the JVM without the Android SDK, an emulator or .NET.
+
 ## Pull requests
 
 A pull request must:
