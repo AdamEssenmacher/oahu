@@ -322,14 +322,13 @@ internal static class ExporterEmitter
         code.Open();
         if (record.IsValueType)
         {
-            // An inline field can be decoded directly into its parent's storage, even when it contains another
-            // nested read. Only callers that require a value by return (such as a list item reader) need a local.
+            // Inline fields and list items use the destination overload. Other callers expect a returned value.
             code.Line($"{method}(ref reader, out {type} value);");
             code.Line("return value;");
             code.Close();
             code.Line();
             code.Line(NoInlining);
-            code.Line($"private static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
+            code.Line($"public static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
             code.Open();
         }
 
