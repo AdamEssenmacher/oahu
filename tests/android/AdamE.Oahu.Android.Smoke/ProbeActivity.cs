@@ -82,6 +82,13 @@ public sealed class ProbeActivity : Activity
         }
         if (host.Faults.Count != 0 || exporter.Count.Current != 0)
             throw new InvalidOperationException("The borrowed buffers did not reach the exporter.");
+
+        // Managed callers can also invoke a Kotlin implementation through the interface binding.
+        using var kotlinPort = BridgeProbe.ForwardingPort(port);
+        using var payload = Java.Nio.ByteBuffer.Wrap([42])!;
+        kotlinPort.Run(0, payload);
+        if (host.Faults.Count != 0 || exporter.Count.Current != 21 || payload.Position() != 0)
+            throw new InvalidOperationException("The managed call through the Kotlin port lost its argument.");
     }
 
     private static void VerifyReadOnlyMessages()
