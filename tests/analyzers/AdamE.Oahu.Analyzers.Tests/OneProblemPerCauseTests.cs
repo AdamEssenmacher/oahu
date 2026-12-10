@@ -896,8 +896,9 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     // A union that cannot be built rests only on the unions it reaches through what cannot be built, and only on their
-    // nested types: another union that cannot be built, which reaches none of them, or a type nested in a record they
-    // hold, which is no case, leaves its own verdict standing, and the analyzer reports it beside the compiler's error.
+    // nested types: another union that cannot be built, which reaches none of them, a union that holds one that can be
+    // built, whatever that one's nested types, or a type nested in a record they hold, which is no case, leaves its own
+    // verdict standing, and the analyzer reports it beside the compiler's error.
     [Theory]
     [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); void Take(Other value); }\n" +
         "public abstract record Shape { public sealed record Loop(Shape Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +
@@ -905,6 +906,9 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); }\n" +
         "public abstract record Shape { public sealed record Loop(Holder Inner) : Shape; }\n" +
         "public sealed record Holder(Shape Inner) { public sealed record Junk(int N) : Shap; }", "OAHU034 Shape")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(A value); }\n" +
+        "public abstract record A { public sealed record Both(A Inner, X Held) : A; }\n" +
+        "public abstract record X { public sealed record End(int N) : X; public sealed record Typo(int N) : Shap; }", "OAHU034 A")]
     public async Task A_union_that_cannot_be_built_apart_from_a_nested_type_whose_base_cannot_be_found_is_still_reported(string source, string diagnostic)
     {
         var compilation = Compile(Head + "namespace App;\n" + source);

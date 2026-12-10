@@ -104,9 +104,11 @@ internal sealed partial class ContractModelBuilder
 
         // The unions each union that cannot be built rests on: each union with a nested type whose base the compiler
         // cannot bind, which it reaches through what cannot be built, as fixing that base may give it a case that
-        // ends the way. Found back from each such union, which are few, over who holds what cannot be built.
+        // ends the way. Found back from each such union, which are few, over who holds what cannot be built. Only what
+        // cannot be built holds anything here, so a union that can be built, or a record, is found by nothing it does
+        // not already end, and is never asked for.
         var restsOn = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
-        var unboundUnions = parts.Keys.Where(type => type.IsAbstract && !built.Contains(type) && Unbound(type).Any())
+        var unboundUnions = parts.Keys.Where(type => type.IsAbstract && Unbound(type).Any())
             .OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).ToArray();
         if (unboundUnions.Length > 0)
         {
@@ -129,12 +131,9 @@ internal sealed partial class ContractModelBuilder
                 while (next.Count > 0)
                 {
                     var type = next.Pop();
-                    if (type.IsAbstract)
-                    {
-                        if (!restsOn.TryGetValue(type, out var unions))
-                            restsOn.Add(type, unions = []);
-                        unions.Add(unboundUnion);
-                    }
+                    if (!restsOn.TryGetValue(type, out var unions))
+                        restsOn.Add(type, unions = []);
+                    unions.Add(unboundUnion);
 
                     foreach (var holder in holders.TryGetValue(type, out var those) ? those : [])
                     {
