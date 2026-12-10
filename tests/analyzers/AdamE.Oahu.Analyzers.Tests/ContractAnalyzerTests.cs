@@ -391,6 +391,76 @@ public sealed class ContractAnalyzerTests
     }
 
     [Theory]
+    [InlineData("object", false)]
+    [InlineData("ValueType", false)]
+    [InlineData("Enum", true)]
+    [InlineData("IComparable", true)]
+    public async Task Exporter_lookup_checks_nullable_boxing_for_a_type_parameter_bound(string bound, bool warns)
+    {
+        var compilation = Compiled($$"""
+            using System;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Pair<T, U> { }
+            public class Factory : OahuExporterRegistrationAttribute<Pair<DayOfWeek?, {{bound}}>>
+            {
+                public override OahuExporter CreateExporter(Pair<DayOfWeek?, {{bound}}> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Forward<T, U>(Pair<T, U> model) where T : U => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, warns ? ["Forward<T, U>"] : []);
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_checks_whether_the_type_parameter_allows_a_ref_struct()
+    {
+        var compilation = Compiled("""
+            using System;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Box<T> where T : allows ref struct { }
+            public class Factory : OahuExporterRegistrationAttribute<Box<Span<int>>>
+            {
+                public override OahuExporter CreateExporter(Box<Span<int>> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter Ordinary<T>(Box<T> model) => OahuExporter.Create(model);
+                public OahuExporter AllowsRefStruct<T>(Box<T> model) where T : allows ref struct => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "Ordinary<T>");
+    }
+
+    [Fact]
+    public async Task Exporter_lookup_checks_known_bounds_on_a_covariant_type_argument()
+    {
+        var compilation = Compiled("""
+            using System;
+            using System.Collections.Generic;
+            using System.IO;
+            using AdamE.Oahu.Hosting;
+            [assembly: Factory]
+            public class Box<T> { }
+            public class Factory : OahuExporterRegistrationAttribute<Box<List<string>>>
+            {
+                public override OahuExporter CreateExporter(Box<List<string>> model) => throw new NotImplementedException();
+            }
+            public class Host
+            {
+                public OahuExporter StreamOnly<T, U>(Box<T> model) where T : IEnumerable<U> where U : Stream => OahuExporter.Create(model);
+                public OahuExporter Chained<T, U, V>(Box<T> model) where T : IEnumerable<U> where U : V where V : IDisposable => OahuExporter.Create(model);
+                public OahuExporter Comparable<T, U>(Box<T> model) where T : IEnumerable<U> where U : IComparable => OahuExporter.Create(model);
+                public OahuExporter Constructible<T, U>(Box<T> model) where T : IEnumerable<U> where U : new() => OahuExporter.Create(model);
+            }
+            """);
+        await AssertLookupWarnings(compilation, "StreamOnly<T, U>", "Chained<T, U, V>");
+    }
+
+    [Theory]
     [InlineData("", false, false)]
     [InlineData("", true, true)]
     [InlineData("#undef ENABLE_FACTORY", true, false)]

@@ -127,28 +127,15 @@ internal static class ExporterLookup
         var nullableValue = argument.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T;
         if ((parameter.IsReferenceType && !argument.IsReferenceType) ||
             (parameter.IsValueType && (!argument.IsValueType || nullableValue)) ||
-            (parameter.HasUnmanagedTypeConstraint && !argument.IsUnmanagedType))
+            (parameter.HasUnmanagedTypeConstraint && !argument.IsUnmanagedType) ||
+            (argument.IsRefLikeType && !parameter.AllowsRefLikeType))
             return false;
 
         if (parameter.HasConstructorConstraint && !SatisfiesConstructorConstraint(argument))
             return false;
 
-        var pending = new Stack<ITypeSymbol>(parameter.ConstraintTypes);
-        var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
-        while (pending.Count != 0)
+        foreach (var constraint in TypeBounds(parameter, arguments))
         {
-            var constraint = pending.Pop();
-            // With T : U the caller can choose U, but T must still convert to each of U's type bounds.
-            // A constructor constraint on U applies only to U itself.
-            if (constraint is ITypeParameterSymbol unbound && !arguments.ContainsKey(unbound))
-            {
-                if (visited.Add(unbound))
-                {
-                    foreach (var upper in unbound.ConstraintTypes)
-                        pending.Push(upper);
-                }
-                continue;
-            }
             if (CloseConstraint(constraint, compilation, arguments) is not { } bound)
             {
                 if (constraint is INamedTypeSymbol open && !CanConvertOpenType(open, argument, openIsSource: false, compilation, arguments))
@@ -161,6 +148,26 @@ internal static class ExporterLookup
                 return false;
         }
         return true;
+    }
+
+    // With T : U the caller can choose U, but T must still convert to each of U's type bounds.
+    // A constructor constraint on U applies only to U itself.
+    private static IEnumerable<ITypeSymbol> TypeBounds(ITypeParameterSymbol parameter,
+        Dictionary<ITypeParameterSymbol, ITypeSymbol> arguments)
+    {
+        var pending = new Stack<ITypeSymbol>(parameter.ConstraintTypes);
+        var visited = new HashSet<ITypeParameterSymbol>(SymbolEqualityComparer.Default);
+        while (pending.Count != 0)
+        {
+            var constraint = pending.Pop();
+            if (constraint is not ITypeParameterSymbol unbound || arguments.ContainsKey(unbound))
+                yield return constraint;
+            else if (visited.Add(unbound))
+            {
+                foreach (var upper in unbound.ConstraintTypes)
+                    pending.Push(upper);
+            }
+        }
     }
 
     // Compare the open and registered types in conversion order. An "in" parameter reverses that order.
@@ -176,9 +183,10 @@ internal static class ExporterLookup
         if (closed is not null)
             return false;
 
-        // A free parameter in a variant position can be wider or narrower than the registered argument.
-        if (open is ITypeParameterSymbol)
-            return true;
+        // If the caller can choose a wider type, the registered argument must also convert to its known upper bounds.
+        if (open is ITypeParameterSymbol parameter)
+            return openIsSource || TypeBounds(parameter, arguments).All(constraint =>
+                CloseConstraint(constraint, compilation, arguments) is not { } bound || ConvertsToBound(registered, bound, compilation));
 
         if (target is IArrayTypeSymbol targetArray)
         {
@@ -249,7 +257,8 @@ internal static class ExporterLookup
     {
         var conversion = compilation.ClassifyConversion(argument, bound);
         return conversion.IsIdentity || (conversion.IsImplicit && conversion.IsReference) ||
-            (conversion.IsBoxing && argument.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T);
+            (conversion.IsBoxing && (argument.OriginalDefinition.SpecialType != SpecialType.System_Nullable_T ||
+                bound.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType));
     }
 
     private static bool SatisfiesConstructorConstraint(ITypeSymbol argument)
