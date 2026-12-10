@@ -197,16 +197,12 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         if (!_queued && _observers.Live > 0)
         {
             _queued = true;
-            loop.Enqueue(this);
+            loop.Enqueue(this, _watchers);
         }
-
-        // After this source's own entry, so that a derived state delivers behind the state it is computed from. A
-        // watcher only queues, so no user code runs here and the list cannot change.
-        //
-        // A source follows its loop: once that loop takes no more work, a change queues nothing, for a derived state
-        // either. Without this check a derived state bound to a newer loop on this thread would still deliver it.
-        if (_watchers is { Count: > 0 } watchers && loop.TakesWork)
-            StateWatch.Changed(watchers);
+        else if (_watchers is { Count: > 0 })
+        {
+            loop.Enqueue(null, _watchers);
+        }
     }
 
     /// <summary>
@@ -237,11 +233,18 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<T> observer)
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, exporterLoop: null, stream: 0);
+
+    internal IDisposable SubscribeCore(IObserver<T> observer, OahuLoop? exporterLoop, int stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        if (exporterLoop is not null && loop != exporterLoop)
+            throw new OahuFaultException(
+                FormattableString.Invariant($"Stream {stream} cannot subscribe to an editable source bound to a different loop.") +
+                " The view model kept the source from an earlier loop on this thread, and a source never binds to " +
+                "another loop: create the view model again for the new screen.");
 
         return _observers.Add(loop, observer, _current);
     }

@@ -15,6 +15,31 @@ namespace AdamE.Oahu.Analyzers.Tests;
 /// </summary>
 public sealed partial class ContractModelTests
 {
+    private const string OverBudgetRecords = """
+        public sealed record Query(Group Value);
+        public sealed record Group(Block A, Block B, Block C);
+        public sealed record Block(Part A, Part B, Part C, Part D);
+        public sealed record Part(Quad A, Quad B, Quad C, Quad D);
+        public sealed record Quad(Leaf A, Leaf B, Leaf C, Leaf D);
+        public readonly record struct Leaf;
+        """;
+
+    [Fact]
+    public async Task An_over_budget_record_is_diagnosed_before_the_generator_writes_an_exporter()
+    {
+        const string source = "using AdamE.Oahu;\n[OahuContract] public interface IScreen { void Take(Outer value); }\n" +
+            "public sealed record Outer(Query Left, Query Right);\n" + OverBudgetRecords;
+        var diagnostic = Assert.Single(await ValueDeclarationTests.Diagnostics(source));
+        Assert.Equal("OAHU048", diagnostic.Id);
+        Assert.Equal("Query", diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal("OAHU900", error.Id);
+        Assert.Contains(diagnostic.GetMessage(CultureInfo.InvariantCulture), error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // A signature with every kind of line, to break one thing at a time.
     private const string Sample = """
         oahu 1 contract Screen
@@ -296,6 +321,18 @@ public sealed partial class ContractModelTests
         { ContractRules.Cycles, "two records that hold each other", "{Text: string}", "{Text: string, Next: Note}\ntype Note = record {Back: Query}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Note Next);\n\npublic sealed record Note(Query Back);" },
         { ContractRules.Cycles, "a record that holds a record that holds itself", "{Text: string}", "{Text: string, Loop: Loop}\ntype Loop = record {Again: Loop}", "public sealed record Query(string Text);", "public sealed record Query(string Text, Loop Loop);\n\npublic readonly record struct Loop(Loop Again);" },
         { ContractRules.Cycles, "a union that holds a record that holds itself", "Dog {}}", "Dog {Loop: Loop}}\ntype Loop = record {Again: Loop}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog : Pet;\n}", "public abstract record Pet\n{\n    public sealed record Cat(string Name) : Pet;\n    public sealed record Dog(Loop Loop) : Pet;\n}\n\npublic readonly record struct Loop(Loop Again);" },
+        {
+            ContractRules.ZeroByteConstruction, "a zero-byte method argument requiring 257 record constructions",
+            "{Text: string}", """
+                {Value: Group}
+                type Group = record {A: Block, B: Block, C: Block}
+                type Block = record {A: Part, B: Part, C: Part, D: Part}
+                type Part = record {A: Quad, B: Quad, C: Quad, D: Quad}
+                type Quad = record {A: Leaf, B: Leaf, C: Leaf, D: Leaf}
+                type Leaf = record {}
+                """,
+            "public sealed record Query(string Text);", OverBudgetRecords
+        },
         { ContractRules.ListItems, "a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark;" },
         { ContractRules.ListItems, "a list inside a list of a record that is no bytes", "{Text: string}", "{Text: string, Marks: list<list<Mark>?>}\ntype Mark = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<OahuList<Mark>?> Marks);\n\npublic sealed record Mark;" },
         { ContractRules.ListItems, "a list of a record of records that are no bytes", "{Text: string}", "{Text: string, Marks: list<Mark>}\ntype Mark = record {Middle: Middle, Other: Blank}\ntype Middle = record {Blank: Blank}\ntype Blank = record {}", "public sealed record Query(string Text);", "public sealed record Query(string Text, OahuList<Mark> Marks);\n\npublic sealed record Mark(Middle Middle, Blank Other);\n\npublic sealed record Middle(Blank Blank);\n\npublic sealed record Blank;" },

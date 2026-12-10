@@ -12,6 +12,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// </summary>
 internal sealed partial class ContractModelBuilder
 {
+    private const int MaxZeroByteConstructions = 256;
+
     // The item type of every list the contract's values have, with what has the list.
     private readonly List<(ITypeSymbol Item, ISymbol Where)> _lists = [];
 
@@ -92,9 +94,10 @@ internal sealed partial class ContractModelBuilder
         var unreadable = new HashSet<INamedTypeSymbol>(
             records.Select(pair => pair.Key).Where(type => _values.Unreadable(type, _cancellationToken) is not null),
             SymbolEqualityComparer.Default);
+        var costs = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
         var none = Closure(records.Where(pair => !unreadable.Contains(pair.Key)), [], part => part.Fields.All(field => field.Type is not null)
             ? part.Fields.Select(field => field.Type!)
-            : null);
+            : null, CountConstructions);
         foreach (var (item, where) in _lists)
         {
             if (Held(item) is { IsAbstract: false } record && none.Contains(record))
@@ -103,6 +106,32 @@ internal sealed partial class ContractModelBuilder
                     $"{where.Name} is a list of {record.Name}, a record that is no bytes on the wire. Every item of a list " +
                     "is at least one byte, so that a list's count is never more than its message's length: make the item " +
                     "nullable, or give the record a field.");
+            }
+        }
+
+        // The closure visits a zero-byte record after every field type has its cost. Each field occurrence
+        // constructs its own value. Report the first record over budget on each path through the graph.
+        void CountConstructions(INamedTypeSymbol record)
+        {
+            var count = 1;
+            foreach (var field in parts[record][0].Fields)
+            {
+                var child = costs[field.Type!];
+                if (child > MaxZeroByteConstructions)
+                {
+                    costs.Add(record, child);
+                    return;
+                }
+
+                count = Math.Min(MaxZeroByteConstructions + 1, count + child);
+            }
+
+            costs.Add(record, count);
+            if (count > MaxZeroByteConstructions)
+            {
+                Problem(ContractRules.ZeroByteConstruction, record,
+                    $"Reading {record.Name} from zero bytes would construct more than {MaxZeroByteConstructions} records. " +
+                    "Reduce the number of nested or repeated record fields.");
             }
         }
     }
@@ -133,7 +162,7 @@ internal sealed partial class ContractModelBuilder
     // the rule comes to hold for is taken off the count of the parts that wait for it, so every field is looked at once.
     private HashSet<INamedTypeSymbol> Closure(
         IEnumerable<KeyValuePair<INamedTypeSymbol, ImmutableArray<Part>>> parts, IEnumerable<INamedTypeSymbol> taken,
-        Func<Part, IEnumerable<INamedTypeSymbol>?> needs)
+        Func<Part, IEnumerable<INamedTypeSymbol>?> needs, Action<INamedTypeSymbol>? visit = null)
     {
         var holds = new HashSet<INamedTypeSymbol>(taken, SymbolEqualityComparer.Default);
         var found = new Queue<INamedTypeSymbol>(holds);
@@ -162,7 +191,9 @@ internal sealed partial class ContractModelBuilder
         while (found.Count > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            if (!waiting.TryGetValue(found.Dequeue(), out var forIt))
+            var type = found.Dequeue();
+            visit?.Invoke(type);
+            if (!waiting.TryGetValue(type, out var forIt))
                 continue;
 
             foreach (var waits in forIt)
