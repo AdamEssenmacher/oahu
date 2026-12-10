@@ -1,3 +1,5 @@
+import Foundation
+
 /// A value the wire format cannot represent.
 public enum OahuWriteError: Error, Equatable {
     /// A count was below zero.
@@ -6,6 +8,8 @@ public enum OahuWriteError: Error, Equatable {
     case countTooLarge
     /// A Swift Int was outside the signed 32-bit range of a contract int.
     case intOverflow
+    /// A date was nonfinite or outside UTC years 0001 through 9999.
+    case instantOutOfRange
 }
 
 /// Builds one message by appending values in wire order.
@@ -64,6 +68,17 @@ public struct OahuWriter {
         let utf8 = value.utf8
         try writeCount(utf8.count)
         bytes.append(contentsOf: utf8)
+    }
+
+    /// Writes Unix milliseconds, rounding down between representable wire instants.
+    /// A nonfinite or out-of-range date leaves the buffer unchanged.
+    public mutating func writeInstant(_ value: Date) throws(OahuWriteError) {
+        try writeLong(WireInstant.milliseconds(value))
+    }
+
+    /// Writes a signed duration in 100-nanosecond ticks.
+    public mutating func writeDurationTicks(_ ticks: Int64) {
+        writeLong(ticks)
     }
 
     /// Lends the written bytes to the caller for the duration of the closure.
