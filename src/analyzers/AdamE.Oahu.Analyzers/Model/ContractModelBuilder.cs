@@ -621,6 +621,17 @@ internal sealed partial class ContractModelBuilder
         HasMaybeNull(property.GetAttributes()) ||
         (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
 
+    private static bool AcceptsNull(IPropertySymbol property) =>
+        HasAllowNull(property.GetAttributes()) ||
+        (property.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes()));
+
+    private static bool RequiredReference(ITypeSymbol type) =>
+        type.IsReferenceType && !IsTypeParameter(type) && type.NullableAnnotation == NullableAnnotation.NotAnnotated;
+
+    private void ConflictingNullability(ISymbol symbol, string subject, string direction) =>
+        Problem(ContractRules.NullableReferenceTypes, symbol,
+            $"{subject} {direction} null, but its wire type has no ?. Declare a nullable type to carry null, or remove the nullability attribute.");
+
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
         HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
 
@@ -719,6 +730,9 @@ internal sealed partial class ContractModelBuilder
         {
             if (!IsTypeParameter(parameter.Type))
                 CheckName(parameter, "Parameter");
+
+            if (RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
+                ConflictingNullability(parameter, $"Parameter {method.Name}.{parameter.Name}", "accepts");
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
             {

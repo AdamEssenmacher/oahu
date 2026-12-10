@@ -335,6 +335,10 @@ internal sealed partial class ContractModelBuilder
                                 $"{record.Name} redeclares its positional property {property.Name}. Its property is the one " +
                                 "the compiler generates from the parameter.");
                         }
+                        else if (RequiredReference(property.Type))
+                        {
+                            CheckFieldNullability(record, property);
+                        }
                     }
                     else if (HasStorage(property))
                     {
@@ -382,10 +386,18 @@ internal sealed partial class ContractModelBuilder
                 .OrderBy(constructor => constructor.Parameters.Count(input => input.RefKind != RefKind.None))
                 .FirstOrDefault()?.Parameters ?? ImmutableArray<IParameterSymbol>.Empty;
         // In metadata the AllowNull attribute is on the constructor input, not the out parameter of Deconstruct.
-        if (taken.FirstOrDefault(input => input.Name == "Key") is { } rowKey &&
-            rowKey.Type.SpecialType == SpecialType.System_String && rowKey.Type.NullableAnnotation != NullableAnnotation.Annotated &&
-            HasAllowNull(rowKey.GetAttributes()) && IsKeyed(record))
-            Problem(ContractRules.Rows, rowKey, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+        foreach (var input in taken.Where(input => HasAllowNull(input.GetAttributes())))
+        {
+            if (input.Name == "Key" && IsKeyed(record))
+            {
+                if (input.Type.SpecialType == SpecialType.System_String && input.Type.NullableAnnotation != NullableAnnotation.Annotated)
+                    Problem(ContractRules.Rows, input, $"{record.Name}'s Key parameter accepts null. A row's key is a string, never null.");
+            }
+            else if (RequiredReference(input.Type))
+            {
+                ConflictingNullability(input, $"Parameter {record.Name}.{input.Name}", "accepts");
+            }
+        }
 
         foreach (var input in taken.Where(input => input.RefKind is RefKind.In or RefKind.RefReadOnlyParameter))
         {
@@ -442,6 +454,23 @@ internal sealed partial class ContractModelBuilder
                     "underscores. Native code could not tell them apart.");
             }
         }
+    }
+
+    private void CheckFieldNullability(INamedTypeSymbol record, IPropertySymbol property)
+    {
+        var accepts = AcceptsNull(property);
+        var returns = MayReturnNull(property);
+        if (!accepts && !returns)
+            return;
+
+        // CheckRow reports an invalid key once, including a shared property that a keyed case inherits.
+        if (property.Name == "Key" && (IsKeyed(record) ||
+            (record.IsAbstract && ReadCases(record).Any(@case => IsKeyed(@case) &&
+                _values.PositionalParameters(@case, _cancellationToken).Any(parameter => parameter.Name == "Key")))))
+            return;
+
+        ConflictingNullability(property, $"Field {record.Name}.{property.Name}",
+            accepts && returns ? "accepts and may return" : accepts ? "accepts" : "may return");
     }
 
     private void FieldProblem(INamedTypeSymbol record, ISymbol field) =>
@@ -761,8 +790,7 @@ internal sealed partial class ContractModelBuilder
         {
             if (MayReturnNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key may return null. A row's key is a string, never null.");
-            if (HasAllowNull(keyProperty.GetAttributes()) ||
-                (keyProperty.SetMethod is { Parameters.Length: 1 } setter && HasAllowNull(setter.Parameters[0].GetAttributes())))
+            if (AcceptsNull(keyProperty))
                 Problem(ContractRules.Rows, keyProperty, $"{holder.Name}.Key accepts null. A row's key is a string, never null.");
         }
 

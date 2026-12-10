@@ -480,6 +480,64 @@ public sealed class ValueDeclarationTests
         Assert.StartsWith($"Referenced.Item.Count, in Values: Field Item.Count {expected}.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(Referenced.AsProject)]
+    [InlineData(Referenced.AsAssembly)]
+    [InlineData(Referenced.AsReferenceAssembly)]
+    public async Task Conflicting_nullability_on_positional_fields_is_reported_through_a_reference(Referenced how)
+    {
+        var values = Library("""
+            using System.Diagnostics.CodeAnalysis;
+            namespace Referenced;
+            public abstract record Choice([property: MaybeNull] string Name)
+            {
+                public sealed record One(string Name, [AllowNull] string Text) : Choice(Name);
+            }
+            """, how);
+        var diagnostics = await Diagnostics("""
+            [AdamE.Oahu.OahuContract]
+            public interface IScreen { AdamE.Oahu.IOahuState<Referenced.Choice> Value { get; } }
+            """, values);
+
+        Assert.Equal(2, diagnostics.Length);
+        Assert.All(diagnostics, diagnostic => Assert.Equal("OAHU038 Value", Described(diagnostic)));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Field Choice.Name may return null", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("Parameter One.Text accepts null", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("[AllowNull] string Name", "[property: MaybeNull] string Text", true)]
+    [InlineData("[AllowNull] string? Name", "[property: MaybeNull] string? Text", false)]
+    [InlineData("[MaybeNull] string Name", "[property: MaybeNull] int Text", false)]
+    public async Task Only_a_conflict_with_wire_nullability_withholds_the_exporter(string argument, string field, bool conflict)
+    {
+        var source = $$"""
+            #nullable enable
+            using System.Diagnostics.CodeAnalysis;
+            using AdamE.Oahu;
+            [OahuContract] public interface IScreen
+            {
+                IOahuState<Item> State { get; }
+                void Submit({{argument}});
+            }
+            public sealed record Item({{field}});
+            """;
+        var diagnostics = await Diagnostics(source);
+        var run = Generated.Run(source);
+        if (conflict)
+        {
+            Assert.Equal(["OAHU038 Name", "OAHU038 Text"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+            Assert.Empty(run.Files);
+            Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+        }
+        else
+        {
+            Assert.Empty(diagnostics);
+            Assert.Empty(run.Diagnostics);
+            Assert.Single(run.Files);
+        }
+    }
+
     // A referenced row's key accepts only non-null strings, as a row in source does. A compiled assembly keeps [AllowNull]
     // of the positional Key on the constructor's parameter, not on the out parameter of Deconstruct, and keeps the
     // property's [MaybeNull] and [AllowNull] on the property.
