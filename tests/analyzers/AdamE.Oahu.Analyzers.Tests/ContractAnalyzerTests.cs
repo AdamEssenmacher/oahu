@@ -30,6 +30,54 @@ public sealed class ContractAnalyzerTests
         Assert.Empty(await Diagnostics(ContractRulesTests.Valid));
     }
 
+    [Fact]
+    public async Task Exporter_lookup_warns_only_when_it_infers_an_unregistered_class()
+    {
+        var compilation = Compiled("""
+            using AdamE.Oahu.Hosting;
+            using static AdamE.Oahu.Hosting.OahuExporter;
+
+            [assembly: RegisteredFactory]
+            public interface IScreen { }
+            public class Screen : IScreen { }
+            public sealed class Registered : Screen { }
+            public sealed class RegisteredFactory : OahuExporterRegistrationAttribute<Registered>
+            {
+                public override OahuExporter CreateExporter(Registered model) => throw new System.NotImplementedException();
+            }
+
+            public static class Host
+            {
+                public static void Test<T>(Screen screen, IScreen contract, Registered registered, T generic) where T : class
+                {
+                    _ = OahuExporter.Create(screen);
+                    _ = Create(viewModel: screen);
+                    _ = OahuExporter.Create<IScreen>(screen);
+                    _ = OahuExporter.Create<Screen>(screen);
+                    _ = OahuExporter.Create(contract);
+                    _ = OahuExporter.Create(generic);
+                    _ = OahuExporter.Create(registered);
+                    _ = Unrelated.Create(screen);
+                }
+            }
+            public static class Unrelated { public static T Create<T>(T value) => value; }
+            """);
+        Assert.DoesNotContain(compilation.GetDiagnostics(TestContext.Current.CancellationToken), d => d.Severity == DiagnosticSeverity.Error);
+        var diagnostics = await compilation.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, diagnostics.Length);
+        var tree = Assert.Single(compilation.SyntaxTrees);
+        var calls = tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes()
+            .OfType<Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax>().Take(2);
+        Assert.Equal(calls.Select(call => call.Expression.GetLastToken().SpanStart),
+            diagnostics.Select(diagnostic => diagnostic.Location.SourceSpan.Start).Order());
+        Assert.All(diagnostics, diagnostic =>
+        {
+            Assert.Equal("OAHU100", diagnostic.Id);
+            Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+            Assert.Contains("'Screen'", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        });
+    }
+
     // The analyzer reports what the model finds: for each broken contract, a diagnostic with the rule's ID on what breaks
     // the rule, as an error.
     [Theory]
@@ -126,7 +174,7 @@ public sealed class ContractAnalyzerTests
             .Where(field => field.IsLiteral)
             .Select(field => (string)field.GetRawConstantValue()!)
             .Order(StringComparer.Ordinal);
-        var ids = new ContractAnalyzer().SupportedDiagnostics.Select(rule => rule.Id).ToArray();
+        var ids = new ContractAnalyzer().SupportedDiagnostics.Where(rule => rule.Category == "Contracts").Select(rule => rule.Id).ToArray();
 
         Assert.Equal(rules, ids);
     }
