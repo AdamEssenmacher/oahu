@@ -43,7 +43,9 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
     val signature = androidSignature.incoming.files
     val compileClasspath = sourceSets.main.get().compileClasspath
     val checkDefinition = layout.projectDirectory.file("check-android-api.xml")
+    val successMarker = layout.buildDirectory.file("verification/animalsnifferMain/passed")
     inputs.files(runtimeJar, signature, compileClasspath, checkDefinition)
+    outputs.file(successMarker)
     argumentProviders.add(CommandLineArgumentProvider {
         listOf(
             "-f", checkDefinition.asFile.absolutePath,
@@ -52,6 +54,7 @@ val animalsnifferMain = tasks.register<JavaExec>("animalsnifferMain") {
             "-Dcompile.classpath=" + compileClasspath.asPath,
         )
     })
+    doLast { successMarker.get().asFile.writeText("passed\n") }
 }
 
 tasks.check { dependsOn(animalsnifferMain) }

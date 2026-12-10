@@ -2,7 +2,7 @@
     <target name="check">
         <path id="dependencies" path="${compile.classpath}"/>
         <as:check-signature signature="${signature}" classpathRef="dependencies">
-            <path path="${library}"/>
+            <path location="${library}"/>
         </as:check-signature>
     </target>
 </project>
