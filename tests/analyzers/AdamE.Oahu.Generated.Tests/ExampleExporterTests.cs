@@ -181,6 +181,7 @@ public sealed class ExampleExporterTests
     [InlineData("keyed list")]
     [InlineData("derived state")]
     [InlineData("derived input")]
+    [InlineData("state input")]
     public void A_screen_subscribing_to_a_source_bound_on_another_thread_faults_only_its_own_loop(string kind)
     {
         var input = new StateSource<double>(0.25);
@@ -190,6 +191,9 @@ public sealed class ExampleExporterTests
             "derived state" => new DownloadViewModel(OahuState.Derive(input, value => new DownloadStatus.Running(value))),
             "derived input" => new DownloadViewModel(
                 OahuState.Derive(new StateSource<double>(0), inner, (offset, value) => new DownloadStatus.Running(offset + value))),
+            // The derived state and its first input are unbound, so the walk reaches a state source bound elsewhere.
+            "state input" => new DownloadViewModel(
+                OahuState.Derive(new StateSource<double>(0), input, (offset, value) => new DownloadStatus.Running(offset + value))),
             _ => new DownloadViewModel(),
         };
         var stream = kind switch
@@ -213,6 +217,9 @@ public sealed class ExampleExporterTests
                     case "derived state":
                         var state = model.Status.Subscribe(new IgnoringObserver<DownloadStatus>());
                         return state.Dispose;
+                    case "state input":
+                        input.Set(0.5);
+                        return () => Assert.Equal(0.5, input.Current);
                     default:
                         var watch = inner.Subscribe(new IgnoringObserver<double>());
                         return watch.Dispose;
