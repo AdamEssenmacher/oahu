@@ -285,7 +285,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in ExporterOmissions(contract, model, types, values, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, model, types, values, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -333,10 +333,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         return (contract, Location.None, problem.Message);
 
         Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
-            location.SourceTree is { } tree &&
-            options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
-            bool.TryParse(source, out var marked) && marked);
+            location.SourceTree is { } tree && IsProjectSource(tree, options));
     }
+
+    private static bool IsProjectSource(SyntaxTree tree, AnalyzerConfigOptionsProvider options) =>
+        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
+        bool.TryParse(source, out var marked) && marked;
 
     // Cases and partial declarations that the exporter could not see when it was written. The analyzer reads the
     // model from the project as built, with every generator's output. With no exporter, or none
@@ -346,7 +348,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (!model.Types.Any(type => type.Kind == NamedKind.Union || PartsRead.Read(type)))
             yield break;
@@ -358,30 +360,44 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        if (exporter.GetMembers(ExporterEmitter.UnresolvedCases).OfType<IFieldSymbol>().FirstOrDefault() is { ConstantValue: string names })
+        var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        if (entries is null && parts is null)
+            yield break;
+
+        // Each type a contract with a model uses has a name of its own in it, as a rule says.
+        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        if (entries is not null)
         {
-            var unresolved = new HashSet<string>(names.Split('\n'), System.StringComparer.Ordinal);
+            var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
             foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
             {
-                foreach (var @case in union.Cases.Where(each => unresolved.Contains(each.QualifiedName)))
+                var use = uses[union.Name];
+                if (!values.Declares(use.Type))
+                    continue;
+
+                foreach (var @case in ContractValues.UnionCases(use.Type))
                 {
-                    var use = types.First(each => each.Type.Name == union.Name);
+                    if (values.ReadCaseBase(union.QualifiedName, @case, cancellationToken) is not { } @base)
+                        continue;
+
+                    // An ordinary generator can add a global alias. It cannot edit an existing alias target
+                    // or add a using directive to one of the project's own files.
+                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !IsProjectSource(alias.SyntaxTree, options);
+                    if (!candidates.Contains(@base.Entry) && !(couldBeNewAlias && candidates.Contains(@base.Declaration)))
+                        continue;
+
                     yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
                         $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
-                        "Its base could not be resolved when Oahu generated the exporter. Declare the base alias in source " +
-                        "or have its generator write it in post-initialization output.", [use.Use]);
+                        "Its base did not bind to the union when Oahu generated the exporter. Name the union directly in the case's base list " +
+                        "or make the base name available in source or generator post-initialization output.", [use.Use]);
                 }
             }
         }
 
-        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
-            PartsRead.Read(text) is not { } read)
-        {
+        if (parts is null || PartsRead.Read(parts) is not { } read)
             yield break;
-        }
 
-        // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
-        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
         var keyed = values.Keyed;
 
         foreach (var type in model.Types)

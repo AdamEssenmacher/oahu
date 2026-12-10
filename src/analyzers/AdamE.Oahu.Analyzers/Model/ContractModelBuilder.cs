@@ -974,7 +974,7 @@ internal sealed partial class ContractModelBuilder
             }
             else
             {
-                _types[reading.Type] = reading.Model();
+                _types[reading.Type] = reading.Model(_cancellationToken);
                 _reading.Pop();
             }
         }
@@ -1027,20 +1027,18 @@ internal sealed partial class ContractModelBuilder
         // Adds the field NextField gave last, once its type is read.
         internal void Add(FieldModel field) => _fields.Add(field);
 
-        internal NamedTypeModel Model() => kind == NamedKind.Record
+        internal NamedTypeModel Model(CancellationToken cancellationToken) => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces, UnresolvedCases());
+                keyed, name, type.IsValueType, parts, interfaces, CaseCandidates(cancellationToken));
 
-        // A valid union and its cases are non-generic. A base spelled with type arguments cannot be an alias
-        // of this union. Only a record in this compilation can acquire a different base in the final build.
-        private ImmutableArray<string> UnresolvedCases() => !values.Declares(type) ? [] :
-            [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, IsSealed: true, Arity: 0 } &&
-                (nested.BaseType is IErrorTypeSymbol { Arity: 0 } ||
-                    nested.Interfaces.Any(each => each is IErrorTypeSymbol { Arity: 0 }) &&
-                    nested.BaseType?.SpecialType == SpecialType.System_Object))
-                .Select(nested => name + "." + nested.Name)];
+        // A late alias can replace an already bound base as well as supply a missing one. Record only nested
+        // declarations the generator saw and omitted, so an entirely new case in the editor does not match.
+        private ImmutableArray<string> CaseCandidates(CancellationToken cancellationToken) => !values.Declares(type) ? [] :
+            [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: true, Arity: 0 } &&
+                    !SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
+                .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then

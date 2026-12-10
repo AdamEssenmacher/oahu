@@ -91,7 +91,7 @@ public sealed partial class ContractModelTests
         {
             ExternAliases = ImmutableArray.Create("Models"),
             Types = model.Types.Select(type => type.Kind == NamedKind.Union
-                ? type with { UnresolvedCases = ImmutableArray.Create(type.QualifiedName + ".Extra") }
+                ? type with { CaseCandidates = ImmutableArray.Create(type.QualifiedName + ".Extra RootAlias") }
                 : type).ToImmutableArray(),
         };
 
@@ -547,7 +547,7 @@ public sealed partial class ContractModelTests
         [ContractRules.NativeNames] = "the other contracts of an assembly",
         [ContractRules.ReferencedTypes] = "the assemblies a type's fields are in",
         [ContractRules.QualifiedNames] = "the assemblies and extern aliases that declare a type's full name",
-        [ContractRules.UnseenCase] = "which nested records had unresolved bases when the exporter was generated",
+        [ContractRules.UnseenCase] = "which nested records and base names the generator saw before a base bound to the union",
         [ContractRules.UnseenParts] = "a type's declarations, and which source generator writes each",
     };
 
