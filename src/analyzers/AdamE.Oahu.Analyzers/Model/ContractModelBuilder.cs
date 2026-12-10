@@ -119,8 +119,8 @@ internal sealed partial class ContractModelBuilder
     private readonly List<Unfound> _unfound = [];
 
     // The referenced records the exporter may build whose call can read more than their fields, each with the union of
-    // a case, or itself.
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record)> _referencedRecords = [];
+    // a case, or itself, and the number of fields the call passes.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Fields)> _referencedRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
@@ -1138,7 +1138,7 @@ internal sealed partial class ContractModelBuilder
         if (_referencedRecords.Count == 0)
             return;
 
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, entry => entry.Record, SymbolEqualityComparer.Default);
+        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var calls = new List<(INamedTypeSymbol Record, string Call, BoundValue Reader)>();
         var values = new ValueCode(model);
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
@@ -1155,8 +1155,7 @@ internal sealed partial class ContractModelBuilder
             source.Append("    static object Call").Append(index.ToString(CultureInfo.InvariantCulture)).Append("() => ").Append(calls[index].Call).Append(";\n");
         source.Append("}\n");
 
-        var options = (CSharpParseOptions)_contract.DeclaringSyntaxReferences[0].SyntaxTree.Options;
-        foreach (var error in _values.CallErrors(source.ToString(), options, _cancellationToken).Where(error => Unreadable.Contains(error.Id)))
+        foreach (var error in _values.CallErrors(source.ToString(), _cancellationToken).Where(error => Unreadable.Contains(error.Id)))
         {
             var method = error.Location.SourceTree?.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
                 .FirstAncestorOrSelf<MethodDeclarationSyntax>();
@@ -1168,21 +1167,22 @@ internal sealed partial class ContractModelBuilder
         }
 
         // The call, once, for the first use that decodes the record, as the generated file makes it: each argument of the
-        // type the field is, as the generated file names it.
+        // type the field is, as the generated file names it. A record a rule refused a field of has no call to bind: the
+        // model leaves the field out, so the call would pass fewer arguments than the generated file does.
         void Call(INamedTypeSymbol owner, ValueTypeModel root)
         {
-            if (!_bindings.TryGetValue(root, out var binding) || _types[owner] is not { } named)
+            if (!_bindings.TryGetValue(root, out var binding) || _types[owner] is not { } read)
                 return;
 
-            foreach (var record in records[owner])
+            foreach (var (_, record, count) in records[owner])
             {
                 if (calls.Any(call => SymbolEqualityComparer.Default.Equals(call.Record, record)))
                     continue;
 
                 var (type, fields) = SymbolEqualityComparer.Default.Equals(owner, record)
-                    ? (named.QualifiedName, named.Fields)
-                    : named.Cases.FirstOrDefault(@case => @case.Name == record.Name) is { } @case ? (@case.QualifiedName, @case.Fields) : ("", default);
-                if (type.Length == 0)
+                    ? (read.QualifiedName, read.Fields)
+                    : read.Cases.FirstOrDefault(@case => @case.Name == record.Name) is { } @case ? (@case.QualifiedName, @case.Fields) : ("", default);
+                if (type.Length == 0 || fields.Length != count)
                     continue;
 
                 calls.Add((record, $"new {type}({string.Join(", ", fields.Select(field => $"default({values.TypeName(field.Type)})!"))})", binding));

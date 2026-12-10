@@ -159,6 +159,24 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Equal(bound, typeof(ContractValues).GetField("_calls", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(values) is not null);
     }
 
+    // A record a rule refuses a field of has that problem, not the call's: without the field, the call would pass fewer
+    // arguments than the record has, and bind a constructor the generated file's call does not.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_record_with_a_refused_field_has_that_problem_and_not_a_call_s(bool compiled)
+    {
+        const string types = "public sealed record Entry(int N) : IDetail; " +
+            "public sealed record Holder(Entry N, System.Uri B) { public Holder(System.IDisposable value) : this(new Entry(0), null!) { } }";
+        var detail = Library("Detail", DetailTypes);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }",
+            compiled ? Library("Values", types, detail) : Project("Values", types, detail));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU019 value"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

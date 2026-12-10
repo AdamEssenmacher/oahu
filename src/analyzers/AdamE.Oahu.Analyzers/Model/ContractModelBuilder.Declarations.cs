@@ -417,7 +417,7 @@ internal sealed partial class ContractModelBuilder
                 !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
                 _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
-                _referencedRecords.Add((union ?? record, record));
+                _referencedRecords.Add((union ?? record, record, positional.Length));
             }
         }
 

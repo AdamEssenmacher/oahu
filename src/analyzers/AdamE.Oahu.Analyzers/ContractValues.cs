@@ -235,10 +235,10 @@ internal sealed class ContractValues
     }
 
     // The errors the compiler gives calls of generated code to referenced declarations, in a file of its own: bound with
-    // the compilation's references, its options and its name, which is all such a call reads. A name the project's own
-    // source declares is not among them, so the file names only referenced types, as global:: or an extern alias names
-    // them. Built once for the compilation, at the first call asked.
-    internal ImmutableArray<Diagnostic> CallErrors(string source, CSharpParseOptions options, CancellationToken cancellationToken)
+    // the compilation's references, options, language version and name, which is all such a call reads. A name the
+    // project's own source declares is not among them, so the file names only referenced types, as global:: or an
+    // extern alias names them. Built once for the compilation, at the first call asked.
+    internal ImmutableArray<Diagnostic> CallErrors(string source, CancellationToken cancellationToken)
     {
         CSharpCompilation calls;
         lock (_gate)
@@ -248,6 +248,7 @@ internal sealed class ContractValues
                 _compilation.AssemblyName, [], _compilation.References, (CSharpCompilationOptions)_compilation.Options);
         }
 
+        var options = _compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
         var file = CSharpSyntaxTree.ParseText(source, options, cancellationToken: cancellationToken);
         return [.. calls.AddSyntaxTrees(file).GetSemanticModel(file).GetDiagnostics(cancellationToken: cancellationToken)
             .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)];
