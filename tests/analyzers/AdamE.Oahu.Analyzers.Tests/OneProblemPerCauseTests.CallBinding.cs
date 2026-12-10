@@ -177,6 +177,54 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // Each call is the record's own: of two records, or two cases of one union, the one whose call reads the dependency
+    // is the cause, at the use that decodes it.
+    [Theory]
+    [InlineData("[OahuContract] public interface IScreen { void Keep(Plain first); void Save(Holder value); }",
+        "public sealed record Entry(int N) : IDetail; public sealed record Plain(Entry N) { public Plain(object value) : this(new Entry(0)) { } } " +
+        "public sealed record Holder(Entry N) { public Holder(System.IDisposable value) : this(new Entry(0)) { } }")]
+    [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); }",
+        "public sealed record Entry(int N) : IDetail; public abstract record Shape { " +
+        "public sealed record A(Entry E) : Shape { public A(object value) : this(new Entry(0)) { } } " +
+        "public sealed record B(Entry E) : Shape { public B(System.IDisposable value) : this(new Entry(0)) { } } }")]
+    public async Task Each_record_s_call_is_its_own(string contract, string types)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var compilation = Compile(Head + contract, Library("Values", types, detail));
+
+        await TheCallDecides(compilation, detail, reads: true, "value");
+    }
+
+    // The call is bound in the contract's language version: C# 12 does not read a params collection, so there the call
+    // takes no other constructor, and the exporter compiles.
+    [Fact]
+    public async Task The_call_is_bound_in_the_contract_s_language_version()
+    {
+        const string types = "public sealed record Entry(int N) : IDetail; public sealed record Holder(Entry N) " +
+            "{ public Holder(params System.Collections.Generic.List<System.IDisposable> items) : this(new Entry(0)) { } }";
+        var detail = Library("Detail", DetailTypes);
+        var latest = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder value); }", Library("Values", types, detail));
+        var tree = latest.SyntaxTrees[0];
+        var compilation = latest.ReplaceSyntaxTree(tree,
+            tree.WithRootAndOptions(tree.GetRoot(TestContext.Current.CancellationToken), ((CSharpParseOptions)tree.Options).WithLanguageVersion(LanguageVersion.CSharp12)));
+
+        await TheCallDecides(latest, detail, reads: true, "value");
+        await TheCallDecides(compilation, detail, reads: false, "value");
+    }
+
+    // Two types of one name are the clash's problem alone: generated code names neither, so no call is bound.
+    [Fact]
+    public async Task Two_decoded_records_of_one_name_are_the_clash_s_problem()
+    {
+        const string contract = "[OahuContract] public interface IScreen { void Save(Order value); void Again(Other.Order other); }";
+        const string types = "public sealed record Order(int N) { public Order(object value) : this(0) { } } " +
+            "public static class Other { public sealed record Order(int N) { public Order(object value) : this(0) { } } }";
+        var compilation = Compile(Head + contract, Library("Values", types));
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU022 other"], await Diagnostics(compilation));
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

@@ -1135,7 +1135,9 @@ internal sealed partial class ContractModelBuilder
     // each error that says a type cannot be read is the contract's, at the first use that decodes the record.
     private void MeetDecodedConstructors(ContractModel model)
     {
-        if (_referencedRecords.Count == 0)
+        // Two types of one name are a clash a rule reports, and generated code names neither: there is no call to bind.
+        if (_referencedRecords.Count == 0 ||
+            model.Types.Select(type => type.Name).Distinct(StringComparer.Ordinal).Count() != model.Types.Length)
             return;
 
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
