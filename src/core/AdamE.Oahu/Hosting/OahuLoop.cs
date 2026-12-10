@@ -1232,7 +1232,7 @@ public sealed class OahuLoop : IDisposable
     // Raises a fault the loop detected itself, with the stack trace of the call that detected it. Never inlined, so the
     // trace starts at this frame on every runtime and tier, as for ThrowReported.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
+    internal void RaiseTraced(string message) => RaiseFault(new OahuFaultException(message, Where()));
 
     // The frames of the call that broke a rule, from the method that asks: taken, and not made into text, which would
     // read the thread's UI culture before the sink has the fault. Taking them runs none of the app's code and reads no
