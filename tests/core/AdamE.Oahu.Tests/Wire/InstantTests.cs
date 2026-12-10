@@ -143,13 +143,21 @@ public sealed class InstantTests
         var reader = new OahuReader(input);
 
         OahuFormatException? exception = null;
+        var previous = CultureInfo.CurrentCulture;
+        var culture = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+        culture.NumberFormat.NegativeSign = "~";
         try
         {
+            CultureInfo.CurrentCulture = culture;
             reader.ReadInstant();
         }
         catch (OahuFormatException caught)
         {
             exception = caught;
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = previous;
         }
 
         Assert.NotNull(exception);
