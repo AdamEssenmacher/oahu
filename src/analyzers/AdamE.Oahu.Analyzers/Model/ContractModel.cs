@@ -29,6 +29,7 @@ namespace AdamE.Oahu.Analyzers.Model;
 /// The extern aliases the qualified names of <paramref name="Types"/> start with, each once, in ordinal order: the
 /// aliases generated C# declares with <c>extern alias</c>, each written with <c>@</c>. Empty when every name starts with <c>global::</c>.
 /// </param>
+/// <param name="ReferencedTypes">The names of the records, unions and enums read from a referenced assembly.</param>
 /// <param name="GlobalAliases">The global using alias names visible when this exporter was generated, separated by spaces.</param>
 /// <param name="InputFiles">The path fingerprints of generator inputs without MSBuild source markers.</param>
 internal sealed record ContractModel(
@@ -40,6 +41,7 @@ internal sealed record ContractModel(
     [property: CSharpOnly] string Namespace,
     [property: CSharpOnly] bool IsPublic,
     [property: CSharpOnly] EquatableArray<string> ExternAliases = default,
+    [property: CSharpOnly] EquatableArray<string> ReferencedTypes = default,
     [property: CSharpOnly] string GlobalAliases = "",
     [property: CSharpOnly] string InputFiles = "")
 {
@@ -200,6 +202,7 @@ internal enum NamedKind
 /// writes can make the type a row, as a part of <c>IOahuKeyed</c>'s list of interfaces, which Oahu's generator does not
 /// see.
 /// </param>
+/// <param name="CaseCandidates">Qualified names and written base names of nested records that could become cases after generation.</param>
 internal sealed record NamedTypeModel(
     NamedKind Kind,
     string Name,
@@ -210,7 +213,8 @@ internal sealed record NamedTypeModel(
     [property: CSharpOnly] string QualifiedName,
     [property: CSharpOnly] bool IsValueType,
     [property: CSharpOnly] int Parts = 0,
-    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default);
+    [property: CSharpOnly] EquatableArray<InterfaceParts> Interfaces = default,
+    [property: CSharpOnly] EquatableArray<string> CaseCandidates = default);
 
 /// <summary>
 /// A partial interface a record or union implements, by its namespaces, the types it is nested in and its metadata

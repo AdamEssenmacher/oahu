@@ -705,9 +705,11 @@ public sealed partial class ContractModelTests
     {
         const int Length = 1_500;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
+        // A null top value lets the required-field chain fit on the wire while every field remains required.
+        var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
-        var signature = new System.Text.StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+            $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
+        var signature = new System.Text.StringBuilder($"oahu 1 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -720,10 +722,14 @@ public sealed partial class ContractModelTests
         Assert.NotEmpty(chain);
         foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
-            var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
+            var (actual, problems) = OnASmallStack(() =>
+            {
+                var result = Build(compilation, "Deep.IDeep");
+                return (result.Model?.Signature, result.Problems);
+            });
 
             Assert.Empty(problems);
-            Assert.Equal(signature.ToString(), model!.Signature);
+            Assert.Equal(signature.ToString(), actual);
         }
     }
 
@@ -814,8 +820,9 @@ public sealed partial class ContractModelTests
         Assert.Equal(
             [
                 "CaseModel.QualifiedName", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
+                "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
@@ -906,14 +913,21 @@ public sealed partial class ContractModelTests
         var source = File.ReadAllText(Path.Combine(VectorsDirectory, vector, "Contract.cs"));
         var model = FromSource(source);
 
-        foreach (var again in Readings(source))
-        {
-            Assert.NotSame(model, again);
-            Assert.True(model.Equals(again));
-            Assert.Equal(model.GetHashCode(), again.GetHashCode());
-        }
+        var readings = Readings(source);
+        Assert.Empty(model.ReferencedTypes);
+        AssertSameReading(model, readings[0]);
+        var overReference = model with { ReferencedTypes = model.Types.Select(type => type.Name).ToImmutableArray() };
+        foreach (var again in readings.Skip(1))
+            AssertSameReading(overReference, again);
 
         Assert.False(model.Equals(FromSource(Base)));
+
+        static void AssertSameReading(ContractModel expected, ContractModel again)
+        {
+            Assert.NotSame(expected, again);
+            Assert.Equal(expected, again);
+            Assert.Equal(expected.GetHashCode(), again.GetHashCode());
+        }
     }
 
     [Fact]

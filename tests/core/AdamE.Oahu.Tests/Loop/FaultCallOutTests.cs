@@ -76,11 +76,12 @@ public sealed class FaultCallOutTests
         "a token's callback in an exporter's dispose",
         "the failure sink as a token's callback fails in an exporter's dispose",
         "an editable's Edit",
-        "an editable's Current in the check of its settlement",
         "the dispatcher's TryPost as it takes a turn",
         "the dispatcher's TryPost as it takes posted work",
         "the dispatcher's TryPost as the end of a message handed out posts a turn again",
         "the dispatcher's IsOnThread");
+
+    public static TheoryData<string, Raised> SettlementSites => Cross("an editable's Current in the check of its settlement");
 
     public static TheoryData<string, Raised> SinkSites => Cross(
         "the sink's HandleFatalFault",
@@ -253,6 +254,7 @@ public sealed class FaultCallOutTests
 
     [Theory]
     [MemberData(nameof(OperationSites))]
+    [MemberData(nameof(SettlementSites), Traits = ["EditSettlement", "RequiresVerification"])]
     public void A_fault_raised_inside_what_an_operation_calls_ends_the_app_there_and_the_operation_finishes(
         string site, Raised raised)
     {

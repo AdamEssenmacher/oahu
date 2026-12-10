@@ -64,7 +64,7 @@ internal sealed class ContractDiscovery(HashSet<string> names, HashSet<string> i
         // sources already declare it with its attribute, regenerating can discover it.
         if (_generatorInputs is null)
         {
-            var original = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !FieldCodecs.IsInput(compilation, tree, inputs, options)));
+            var original = GeneratorInputs.Current(compilation, options, inputs);
             _generatorInputs = (original, ContractValues.Create(original));
         }
         var (before, values) = _generatorInputs.Value;

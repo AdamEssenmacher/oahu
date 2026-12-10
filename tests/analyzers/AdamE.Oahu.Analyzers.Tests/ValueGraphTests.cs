@@ -85,6 +85,14 @@ public sealed class ValueGraphTests
         { "a nullable row with a field named Id", ["IOahuKeyedList<TaskRow> Tasks { get; }", "IOahuKeyedList<TaskRow?> Tasks { get; }", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done, int Id) : IOahuKeyed;"], ["OAHU009 Tasks", "OAHU037 Id"] },
         { "a row with no Key parameter", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Text, bool Done) : IOahuKeyed\n{\n    public string Key => Text;\n}"], ["OAHU037 TaskRow"] },
         { "a row whose Key is nullable", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string? Key, string Text, bool Done) : IOahuKeyed;"], ["OAHU037 Key"] },
+        { "a row whose Key parameter accepts null", ["TaskRow(string Key", "TaskRow([System.Diagnostics.CodeAnalysis.AllowNull] string Key"], ["OAHU037 Key"] },
+        { "a row whose Key property may return null", ["TaskRow(string Key", "TaskRow([property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key"], ["OAHU037 Key"] },
+        { "a row whose Key property accepts null", ["TaskRow(string Key", "TaskRow([property: System.Diagnostics.CodeAnalysis.AllowNull] string Key"], ["OAHU037 Key"] },
+        { "a union row whose case accepts a null Key", ["Header(string Key", "Header([System.Diagnostics.CodeAnalysis.AllowNull] string Key"], ["OAHU037 Key"] },
+        { "a union row whose shared Key property may return null", ["BoardRow(string Key", "BoardRow([property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key"], ["OAHU037 Key"] },
+        { "a union row whose own Key parameter accepts null", ["BoardRow(string Key", "BoardRow([System.Diagnostics.CodeAnalysis.AllowNull] string Key"], ["OAHU037 Key"] },
+        { "a keyed case whose union's Key property may return null", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice([property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key)\n{\n    public sealed record One(string Key) : Choice(Key), IOahuKeyed;\n}"], ["OAHU037 Key"] },
+        { "a record that is not a row, whose Key parameter accepts null, which keeps the rules", [Stream, Stream + "\n    IOahuState<Plain> Plain { get; }", Types, Types + "\n\npublic sealed record Plain([System.Diagnostics.CodeAnalysis.AllowNull] string Key, int N);"], [] },
         { "a row whose Key is an int", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(int Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a row that implements its key otherwise", ["public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed;", "public sealed record TaskRow(string Key, string Text, bool Done) : IOahuKeyed\n{\n    string IOahuKeyed.Key => Text;\n}"], ["OAHU037 Key"] },
         { "a union row whose case implements its key otherwise", ["public sealed record Card(string Key, string Text) : BoardRow(Key);", "public sealed record Card(string Key, string Text) : BoardRow(Key), IOahuKeyed\n    {\n        string IOahuKeyed.Key => Text;\n    }"], ["OAHU037 Key"] },
@@ -487,8 +495,11 @@ public sealed class ValueGraphTests
         var (looped, loopedBytes) = Read($"int End, T{Length} Again");
         var (ended, endedBytes) = Read($"int End, T{Length}? Again");
 
-        Assert.Equal([$"{ContractRules.Cycles} T{Length}"], looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}"));
-        Assert.Empty(ended);
+        // The chain before the cycle is too deep however the cycle is fixed, so both chains are refused for their depth.
+        Assert.Equal(
+            [$"{ContractRules.Cycles} T{Length}", $"{ContractRules.MinimumWireDepth} Top"],
+            looped.Select(problem => $"{problem.Rule} {problem.Symbol.Name}").Order(StringComparer.Ordinal));
+        Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(ended).Rule);
         Assert.True(loopedBytes < 3 * endedBytes, $"The chain that loops allocated {loopedBytes} bytes, and the one that ends {endedBytes}.");
 
         static (ImmutableArray<ModelProblem> Problems, long Allocated) Read(string end)

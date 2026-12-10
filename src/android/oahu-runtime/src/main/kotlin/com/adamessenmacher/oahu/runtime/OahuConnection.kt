@@ -14,6 +14,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val owner = Thread.currentThread()
     private val port = WeakReference(host)
+    // A native preview has no managed host to keep the exporter alive.
+    private var preview = host as? OahuPreviewPort
     // A null handler reserves the stream until the port confirms detach by returning.
     private val subscriptions = linkedMapOf<Int, Subscription<*>?>()
     private val detaching = mutableSetOf<Int>()
@@ -21,7 +23,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
 
-    val isClosed: Boolean get() = closed || faulted.get()
+    val isClosed: Boolean get() = closed || faulted.get() || preview?.reportedFault != null
 
     init {
         host.connect(this)
@@ -37,6 +39,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         stream: Int,
         read: (OahuReader) -> T,
         hasReplay: (() -> Boolean)?,
+        finish: () -> Unit = {},
         apply: (T, isActive: () -> Boolean) -> Unit,
     ) {
         checkOwner()
@@ -47,12 +50,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
 
         // Replay can call back into any member, end this subscription or close the screen.
-        val subscription = Subscription(stream, read, apply)
+        val subscription = Subscription(stream, read, apply, finish)
         subscriptions[stream] = subscription
         try {
             host.subscribe(stream)
         } catch (failure: Throwable) {
-            if (subscriptions[stream] === subscription) subscriptions.remove(stream)
+            if (subscriptions[stream] === subscription) {
+                subscriptions.remove(stream)
+                subscription.finish()
+            }
             if (hasReplay != null && subscriptions[stream] == null) closeAfterFailedOpen(failure)
             throw failure
         }
@@ -80,7 +86,16 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     fun unsubscribe(stream: Int) {
         checkOwner()
-        if (isClosed || stream !in subscriptions) return
+        if (isClosed) {
+            // A faulted screen stops calling the port, but its collectors still end here.
+            subscriptions[stream]?.let {
+                subscriptions[stream] = null
+                it.finish()
+            }
+            return
+        }
+        preview?.checkOutsideValueCode()
+        if (stream !in subscriptions) return
         detach(stream, port.get())
     }
 
@@ -89,13 +104,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     private fun detach(stream: Int, host: OahuPort?) {
         if (!detaching.add(stream)) return
-        subscriptions[stream] = null
+        val subscription = subscriptions.put(stream, null)
         try {
             host?.unsubscribe(stream)
             subscriptions.remove(stream)
             if (closed && subscriptions.isEmpty()) port.clear()
         } finally {
             detaching.remove(stream)
+            subscription?.finish?.invoke()
         }
     }
 
@@ -147,6 +163,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
             val detail = when (failure) {
                 is OahuFormatException -> failure.message
                 is BatchRejection -> failure.message
+                is OahuCodecMisuse -> failure.message
                 else -> failure.javaClass.name
             }
             fault(host, "Stream $stream failed during delivery: $detail")
@@ -157,6 +174,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         val stream: Int,
         val read: (OahuReader) -> T,
         val apply: (T, isActive: () -> Boolean) -> Unit,
+        val finish: () -> Unit,
     ) {
         val isActive = { !isClosed && subscriptions[stream] === this }
 
@@ -183,18 +201,21 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         checkOwner()
         // A reentrant close leaves the current pass in charge. A later close retries failed detaches.
         if (closing) return
+        preview?.disconnect() // May refuse teardown while a preview codec is running.
         closed = true
         val host = port.get()
-        if (subscriptions.isEmpty() || faulted.get() || host == null) {
-            subscriptions.clear()
-            port.clear()
-            return
-        }
-
+        preview = null
+        val ending = subscriptions.values.filterNotNull()
         subscriptions.replaceAll { _, _ -> null }
         var first: Throwable? = null
         closing = true
         try {
+            ending.forEach { it.finish() }
+            if (subscriptions.isEmpty() || host is OahuPreviewPort || faulted.get() || host == null) {
+                subscriptions.clear()
+                port.clear()
+                return
+            }
             for (stream in subscriptions.keys.toList()) {
                 try {
                     detach(stream, host)

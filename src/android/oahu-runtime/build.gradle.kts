@@ -1,3 +1,7 @@
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.util.spi.ToolProvider
+
 plugins {
     kotlin("jvm") version "2.4.0"
 }
@@ -29,3 +33,24 @@ dependencies {
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
 }
+
+// The build JDK has covariant cursor methods on each Buffer subclass that older Android devices lack.
+val checkAndroidBufferCalls by tasks.registering {
+    val classes = sourceSets.main.get().output.classesDirs.asFileTree.matching { include("**/*.class") }
+    inputs.files(classes)
+    dependsOn(tasks.classes)
+    doLast {
+        val javap = ToolProvider.findFirst("javap").orElseThrow {
+            GradleException("checkAndroidBufferCalls needs a full JDK that provides javap; the Java runtime running Gradle has none.")
+        }
+        val output = StringWriter()
+        val writer = PrintWriter(output)
+        val args = listOf("-verbose") + classes.files.map { it.absolutePath }
+        check(javap.run(writer, writer, *args.toTypedArray()) == 0) { output.toString() }
+        val incompatible = Regex("""java/nio/(\w+Buffer)\.(flip|position|limit|clear|rewind|mark|reset):\(I?\)Ljava/nio/\1;""")
+        val calls = incompatible.findAll(output.toString()).map { it.value }.toSortedSet()
+        check(calls.isEmpty()) { "Use java.nio.Buffer for Android-compatible cursor calls: ${calls.joinToString()}" }
+    }
+}
+
+tasks.check { dependsOn(checkAndroidBufferCalls) }
