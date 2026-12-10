@@ -117,7 +117,9 @@ class OahuConnectionTest {
 
         assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) })
         assertEquals(setOf(4), port.active)
-        assertThrows(IllegalStateException::class.java) { connection.subscribe(4, { Unit }) {} }
+        val reserved = assertThrows(IllegalStateException::class.java) { connection.subscribe(4, { Unit }) {} }
+        assertTrue(reserved.message.orEmpty().contains("4"))
+        assertTrue(reserved.message.orEmpty().contains("unsubscribe"))
         port.send(4)
         edit(1)
         connection.unsubscribe(4)
@@ -152,6 +154,52 @@ class OahuConnectionTest {
         assertEquals(listOf(4), port.ended)
         assertTrue(port.active.isEmpty())
         assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun closeRetriesTheOuterDetachIfItFailsAfterClosingFromThePort() {
+        connection.subscribe(4, { Unit }) {}
+        val failure = IllegalStateException("Before detach")
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            if (attempts.size == 1) {
+                connection.close()
+                throw failure
+            }
+        }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) })
+        assertTrue(connection.isClosed)
+        assertEquals(setOf(4), port.active)
+        connection.close()
+        assertEquals(listOf(4, 4), attempts)
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
+    fun closeRetriesOtherStreamsWhileAnExplicitUnsubscribeIsStillRunning() {
+        connection.subscribe(4, { Unit }) {}
+        connection.subscribe(5, { Unit }) {}
+        val failure = IllegalStateException("Before detach")
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            when (stream) {
+                4 -> {
+                    assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.close() })
+                    connection.close()
+                    assertEquals(setOf(4), port.active)
+                }
+                5 -> if (attempts.count { it == 5 } == 1) throw failure
+            }
+        }
+
+        connection.unsubscribe(4)
+        connection.close()
+        assertEquals(listOf(4, 5, 5), attempts)
+        assertEquals(listOf(5, 4), port.ended)
+        assertTrue(port.active.isEmpty())
     }
 
     @Test

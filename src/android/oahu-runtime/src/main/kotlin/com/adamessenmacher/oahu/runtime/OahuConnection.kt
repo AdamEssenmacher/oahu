@@ -16,6 +16,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     // A null handler reserves the stream until the port confirms detach by returning.
     private val subscriptions = linkedMapOf<Int, Subscription<*>?>()
     private val detaching = mutableSetOf<Int>()
+    private var closing = false
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
 
@@ -40,7 +41,13 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
         val host = checkNotNull(port.get()) { "The screen no longer has a port." }
-        check(stream !in subscriptions) { "Stream $stream already has a subscription." }
+        check(stream !in subscriptions) {
+            if (subscriptions[stream] == null) {
+                "Stream $stream is pending detach. If unsubscribe failed, retry it before subscribing again."
+            } else {
+                "Stream $stream already has a subscription."
+            }
+        }
 
         // Replay can call back into any member, end this subscription or close the screen.
         val subscription = Subscription(stream, read, apply)
@@ -86,6 +93,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         try {
             host?.unsubscribe(stream)
             subscriptions.remove(stream)
+            if (closed && subscriptions.isEmpty()) port.clear()
         } finally {
             detaching.remove(stream)
         }
@@ -169,10 +177,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     override fun close() {
         checkOwner()
         // A reentrant close leaves the current pass in charge. A later close retries failed detaches.
-        if (closed && (subscriptions.isEmpty() || detaching.isNotEmpty())) return
+        if (closing) return
         closed = true
         val host = port.get()
-        if (faulted.get() || host == null) {
+        if (subscriptions.isEmpty() || faulted.get() || host == null) {
             subscriptions.clear()
             port.clear()
             return
@@ -180,14 +188,18 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
         subscriptions.replaceAll { _, _ -> null }
         var first: Throwable? = null
-        for (stream in subscriptions.keys.toList()) {
-            try {
-                detach(stream, host)
-            } catch (failure: Throwable) {
-                if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
+        closing = true
+        try {
+            for (stream in subscriptions.keys.toList()) {
+                try {
+                    detach(stream, host)
+                } catch (failure: Throwable) {
+                    if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
+                }
             }
+        } finally {
+            closing = false
         }
-        if (subscriptions.isEmpty()) port.clear()
         if (first != null) throw first
     }
 
