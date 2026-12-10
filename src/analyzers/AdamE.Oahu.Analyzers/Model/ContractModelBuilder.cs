@@ -891,7 +891,16 @@ internal sealed partial class ContractModelBuilder
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces);
+                keyed, name, type.IsValueType, parts, interfaces, UnresolvedCases());
+
+        // A valid union and its cases are non-generic. A base spelled with type arguments cannot be an alias
+        // of this union. Only a record in this compilation can acquire a different base in the final build.
+        private ImmutableArray<string> UnresolvedCases() => !values.Declares(type) ? [] :
+            [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, IsSealed: true, Arity: 0 } &&
+                (nested.BaseType is IErrorTypeSymbol { Arity: 0 } ||
+                    nested.Interfaces.Any(each => each is IErrorTypeSymbol { Arity: 0 }) &&
+                    nested.BaseType?.SpecialType == SpecialType.System_Object))
+                .Select(nested => name + "." + nested.Name)];
     }
 
     // Whether the type implements IOahuKeyed. Of the values a contract may have, only a record or a union can.

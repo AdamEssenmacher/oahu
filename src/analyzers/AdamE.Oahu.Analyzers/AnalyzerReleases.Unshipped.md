@@ -50,3 +50,4 @@ OAHU046 | Contracts | Error | A type a contract uses has no name in generated C#
 OAHU047 | Contracts | Error | A partial record or union a contract uses has a part another source generator writes, which Oahu's generator does not see, so the exporter was written without it.
 OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record constructions.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.
+OAHU049 | Contracts | Error | A union case resolved after generation is missing from the exporter.

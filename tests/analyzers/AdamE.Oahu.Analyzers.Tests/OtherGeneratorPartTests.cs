@@ -1159,6 +1159,69 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, ownGrown: true, rowThroughGrown: false));
     }
 
+    private const string RootAlias = "global using RootAlias = App.Shape;";
+
+    [Theory]
+    [InlineData("int N", "", "public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("int N", "", "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("string Key", " : IOahuKeyed", "public sealed record A(string Key) : Shape(Key);", "End", "IOahuKeyedList<Shape>")]
+    [InlineData("", "", "public sealed record A : Shape;", "Extra", "IOahuState<Shape>")]
+    public async Task A_case_that_binds_through_another_generators_alias_is_named(
+        string parameter, string interfaces, string visible, string missing, string stream)
+    {
+        var argument = parameter.Length == 0 ? "" : $"({parameter.Split(' ')[1]})";
+        var parameters = parameter.Length == 0 ? "" : $"({parameter})";
+        var shape = Usings + $"namespace App; public abstract record Shape{parameters}{interfaces} {{ " +
+            $"{visible} public sealed record {missing}{parameters} : RootAlias{argument}; }}";
+        var contract = Contract($"{stream} Value {{ get; }}");
+        var late = await Run([contract, shape], new Writes(RootAlias));
+        var early = await Run([contract, shape, RootAlias]);
+        var initialization = await Run([contract, shape], new Writes(RootAlias, Output.Initialization));
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
+        Assert.Contains($"ScreenExporter omits union case Shape.{missing}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain($"case global::App.Shape.{missing} ", late.Exporter, StringComparison.Ordinal);
+        Assert.Contains($"case global::App.Shape.{missing} ", early.Exporter, StringComparison.Ordinal);
+        Assert.Empty(early.Analyzer);
+        Assert.Empty(initialization.Analyzer);
+        Assert.Equal(early.Exporter, initialization.Exporter);
+    }
+
+    [Fact]
+    public async Task A_nested_helper_with_a_generated_generic_base_keeps_the_same_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape(int N) { public sealed record End(int N) : Shape(N); " +
+            "public sealed record Helper(int N) : GeneratedBase<int>(N); }";
+        const string Other = "namespace App; public abstract record GeneratedBase<T>(T N);";
+        var late = await Run([Contract(), Shape], new Writes(Other));
+        var early = await Run([Contract(), Shape, Other]);
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Empty(late.Analyzer);
+        Assert.NotEmpty(late.Exporter);
+        Assert.Equal(early.Exporter, late.Exporter);
+    }
+
+    [Fact]
+    public async Task A_new_handwritten_case_is_not_reported_against_a_stale_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
+        Assert.Empty(run.Analyzer);
+        Assert.Contains(ExporterEmitter.UnresolvedCases, run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText(Shape.Replace("record End", "record Extra : Shape; public sealed record End", StringComparison.Ordinal),
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
     private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);

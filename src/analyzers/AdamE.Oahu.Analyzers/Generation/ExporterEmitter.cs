@@ -16,6 +16,8 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    internal const string UnresolvedCases = "OahuUnresolvedCases";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -80,6 +82,13 @@ internal static class ExporterEmitter
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");
             code.Line("// project as built, which has the parts other source generators write and this generator does not see.");
             code.Line($"private const string {PartsRead.Constant} = \"{read.Replace("\n", "\\n")}\";");
+            code.Line();
+        }
+
+        var unresolved = model.Types.SelectMany(type => type.UnresolvedCases).ToArray();
+        if (unresolved.Length > 0)
+        {
+            code.Line($"private const string {UnresolvedCases} = {SymbolDisplay.FormatLiteral(string.Join("\n", unresolved), true)};");
             code.Line();
         }
 
