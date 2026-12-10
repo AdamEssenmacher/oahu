@@ -1460,6 +1460,9 @@ public sealed class OneProblemPerCauseTests
     [InlineData("an ambiguous name in one alias two declarations use",
         "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using It = Item; public sealed record Holder(It Items); public sealed record Keeper(It Data); }",
         "using V;\n", 1)]
+    [InlineData("an inaccessible name written as a member, beside an alias of that name",
+        "public class Outer { private sealed record It(int N); }\npublic sealed record Holder(Outer.It Items);\npublic sealed record Keeper(It Data);",
+        "using It = Outer.It;\n", 2)]
     [InlineData("a type that does not exist in two declarations",
         "public sealed record Holder(Missing Items);\npublic sealed record Keeper(Missing Data);", null, 1)]
     public async Task A_cause_in_a_referenced_project_is_one_problem_for_each_fix(string what, string types, string? usings, int problems)
