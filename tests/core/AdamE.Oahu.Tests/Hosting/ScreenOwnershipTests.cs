@@ -1,5 +1,6 @@
 using AdamE.Oahu.Hosting;
 using AdamE.Oahu.Tests.Loop;
+using AdamE.Oahu.Tests.Sources;
 using Xunit;
 
 namespace AdamE.Oahu.Tests.Hosting;
@@ -119,6 +120,48 @@ public sealed class ScreenOwnershipTests
             Assert.Same(fault, Assert.Single(host.Sink.Faults));
         else
             Assert.Empty(host.Sink.Faults);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_native_close_that_pumps_delivery_cannot_send_to_its_closing_screen(bool deferred)
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var other = new RecordingObserver<int>();
+        using var subscription = exporter.State.Subscribe(other);
+        var provider = new Provider();
+        var received = 0;
+        var screen = exporter.CreateOwnedScreen(provider, _ =>
+        {
+            host.Dispatcher.RunPosted();
+            Assert.Equal([0, 1], other.Values);
+            Assert.Equal(1, exporter.SubscribedCount);
+        });
+        provider.OnReceive = () =>
+        {
+            received++;
+            Assert.Same(provider, screen.Handle);
+        };
+        exporter.Subscribe(1);
+        Assert.Equal(1, received);
+
+        if (deferred)
+        {
+            exporter.Action = screen.Dispose;
+            exporter.Run(0, []);
+        }
+        exporter.State.Set(1);
+        if (deferred)
+            host.Dispatcher.RunNext();
+        else
+            screen.Dispose();
+
+        Assert.Equal(1, received);
+        Assert.Equal(0, exporter.SubscribedCount);
+        Assert.Empty(host.Sink.Faults);
         Assert.Empty(host.Failures.Failures);
     }
 
@@ -286,7 +329,8 @@ public sealed class ScreenOwnershipTests
             exporter.Connect(this);
             return this;
         }
-        public void Receive(int stream, ReadOnlySpan<byte> message) { }
+        public Action? OnReceive { get; set; }
+        public void Receive(int stream, ReadOnlySpan<byte> message) => OnReceive?.Invoke();
     }
 
     private sealed class Exporter() : OahuExporter("Screen", 1)
@@ -295,7 +339,10 @@ public sealed class ScreenOwnershipTests
         public Action UnsubscribeAction { get; set; } = () => { };
         public TaskCompletionSource Pending { get; } = new();
         public Action CancelAction { get; set; } = () => { };
-        protected override IDisposable OpenStream(int stream) => new Cleanup(UnsubscribeAction);
+        public StateSource<int> State { get; } = new(0);
+        protected override IDisposable OpenStream(int stream) => stream == 1
+            ? Forward(stream, State, static (writer, value) => writer.WriteInt(value))
+            : new Cleanup(UnsubscribeAction);
         protected override void CallMember(int member, ReadOnlySpan<byte> argument)
         {
             if (member == 0)

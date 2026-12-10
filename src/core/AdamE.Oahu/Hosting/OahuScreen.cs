@@ -26,6 +26,8 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
 
     /// <summary>Closes the native screen, disposes its exporter, then disposes the host-owned resource, once.</summary>
     /// <remarks>
+    /// When teardown begins, the exporter stops sending messages to this screen. It unsubscribes streams
+    /// and cancels the token after the native close callback returns.
     /// Call on the UI thread. Inside a native call the request waits for a later UI pass. A close already posted
     /// can finish after the loop ends. If shutdown leaves no dispatcher pass to run it, the host must call Dispose
     /// again on the UI thread after the loop ends and native calls return. Cleanup failures are reported together to the
@@ -79,6 +81,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
                 (failures ??= []).Add(failure);
         }
 
+        exporter.BeginScreenClose();
         _loop.EnterNativeCall();
         try
         {

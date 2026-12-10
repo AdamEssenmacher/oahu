@@ -171,7 +171,7 @@ public abstract class OahuExporter : IDisposable
         try
         {
             CheckScreenLifetime();
-            if (_screenCreation == ScreenCreation.Claimed)
+            if (_screenCreation is ScreenCreation.Claimed or ScreenCreation.Closing)
                 throw new InvalidOperationException("This exporter is already in use for a screen.");
             if (_screenCreation != ScreenCreation.Available)
                 throw new InvalidOperationException("A provider's contract check still guards this exporter. If creation was rejected, retry after the enclosing delivery finishes.");
@@ -215,6 +215,7 @@ public abstract class OahuExporter : IDisposable
     /// <summary>Creates a checked screen and transfers its lifetime to one owner.</summary>
     /// <remarks>
     /// Uses <see cref="CreateScreen{TScreen}"/> on the UI thread. Ownership transfers on successful return.
+    /// From then on, dispose the returned owner to close the screen and its exporter.
     /// If creation fails, the caller still owns the exporter and any resource it supplied.
     /// </remarks>
     /// <typeparam name="TScreen">The type of the native screen handle.</typeparam>
@@ -230,6 +231,10 @@ public abstract class OahuExporter : IDisposable
         var handle = CreateScreenCore(provider);
         return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
     }
+
+    // Native close can pump the dispatcher. The subscriptions stay live until it returns, but the screen
+    // can no longer receive messages once its owner has withdrawn the handle.
+    internal void BeginScreenClose() => _screenCreation = ScreenCreation.Closing;
 
     private void ReleaseScreenClaim() => _screenCreation = ScreenCreation.Available;
 
@@ -1242,7 +1247,7 @@ public abstract class OahuExporter : IDisposable
         {
             // A value delivered while value code runs was delivered by that code, or by something it let in.
             _loop.CheckExporterCall(OffThreadMessage);
-            if (_disposed || subscription.Stopped)
+            if (_disposed || _screenCreation == ScreenCreation.Closing || subscription.Stopped)
                 return;
 
             // A writer of its own for each message in progress: the sink may subscribe during this one.
@@ -1304,6 +1309,7 @@ public abstract class OahuExporter : IDisposable
         ReadingHash,
         CalledDuringHashRead,
         Claimed,
+        Closing,
     }
 
     // Where a call from the native side is, for the methods CallMember calls.
