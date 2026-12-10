@@ -180,9 +180,14 @@ internal sealed partial class ContractModelBuilder
 
     // Read just the value being rebound. Other generated declarations may depend on a removed global alias, so
     // requiring the whole contract to validate in this comparison compilation would hide independent codec changes.
-    internal static (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? ValueCodec(
+    internal static (ValueTypeModel? Type, Dictionary<string, NamedTypeModel> Definitions)? ValueCodec(
         INamedTypeSymbol contract, ISymbol use, ContractValues values, CancellationToken cancellationToken)
     {
+        // A token has no wire value. A missing tuple means the binding could not be read.
+        if (use is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } } parameter &&
+            Is(parameter.Type, values.CancellationToken))
+            return (null, []);
+
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
         var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
         if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||

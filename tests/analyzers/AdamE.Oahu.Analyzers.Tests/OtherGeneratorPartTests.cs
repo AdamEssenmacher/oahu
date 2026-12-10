@@ -240,15 +240,48 @@ public sealed class OtherGeneratorPartTests
             Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
             Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
         }
+    }
 
-        static IMethodSymbol Dispatch(Compilation compilation)
-        {
-            var token = TestContext.Current.CancellationToken;
-            var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
-            var model = compilation.GetSemanticModel(tree);
-            var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
-            return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
-        }
+    [Theory]
+    [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "the screen's cancellation token", "int")]
+    [InlineData("Int32", "System.Threading.CancellationToken", "int", "int", "the screen's cancellation token")]
+    public async Task A_generated_alias_switches_a_method_parameter_between_a_value_and_the_screen_token(
+        string name, string target, string extensionType, string oldRole, string newRole)
+    {
+        var contract = Contract($"Task Apply({name} item);");
+        var support = $$"""
+            using System.Threading.Tasks;
+            namespace App;
+            public static class Extensions
+            {
+                public static Task Apply(this IScreen screen, {{extensionType}} item) => Task.CompletedTask;
+            }
+            """;
+        var alias = $"global using {name} = {target};";
+
+        var ordinary = await Run([contract, support], new Writes(alias));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+        Assert.Contains($"uses {oldRole} for App.IScreen.Apply parameter item, but the built contract uses {newRole}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var visible = await Run([contract, support, alias]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+    }
+
+    private static IMethodSymbol Dispatch(Compilation compilation)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+        var model = compilation.GetSemanticModel(tree);
+        var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
+        return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
     }
 
     private const string CountAlias = "global using Double = System.Int32;";

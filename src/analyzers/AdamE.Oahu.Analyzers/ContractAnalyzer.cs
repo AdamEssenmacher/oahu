@@ -375,12 +375,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs), cancellationToken))
                 yield return problem;
 
-            if (FieldCodecs.HasValues(original))
-            {
-                fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
-                foreach (var problem in fieldErrors)
-                    yield return problem;
-            }
+            fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
+            foreach (var problem in fieldErrors)
+                yield return problem;
         }
 
         var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
