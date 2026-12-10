@@ -78,6 +78,8 @@ The generated file compiles with nothing reported in it, whatever the app names 
 
 The vocabulary has four kinds of stream: state and events, described here, [editable values](#editable-values), which are states the screen can also change, and [keyed lists](#keyed-lists), which send a list's changes row by row. The exporter and other observers rely on every implementation, including custom adapters and hand-written states, to follow the stream rules below. Behavior specific to one of Oahu's sources is identified separately. For example, `EventSource<T>` can [hold events for its first observer](#holding-events-for-the-first-observer).
 
+When a screen subscribes to a built-in state, editable, event source or keyed list, the source must be unbound or belong to the exporter's loop. For a derived state, this rule also applies to each built-in input reachable through other built-in states. A source keeps its loop even when a new loop replaces it on the same UI thread. If a screen opens with a source from the earlier loop, the exporter reports a fault naming the stream before that stream sends a message. Create fresh sources for the new loop. Direct subscriptions follow the [source's replay and delivery rules](loop.md#sources-and-their-loop).
+
 **State** (`IOahuState<T>`) is a value that always has a current one: a title, a count, the status of a download. Use it for anything the screen draws from.
 
 - `Current` is the value now. When the view model changes it, `Current` changes at once.
@@ -149,7 +151,6 @@ An **editable value** (`IOahuEditable<T>`) is a state that the screen can also c
 
 These rules, like those above, are requirements on every implementation:
 
-- **Loop ownership.** When a screen subscribes to an `EditableSource<T>`, the source must be unbound or bound to the exporter's loop. This also applies when a read-only state property exposes the editable with a wider value type. If a view model retains an editable from a previous loop on the same UI thread, the exporter reports a fault before replaying its value.
 - **It is a state.** Everything above that applies to a state applies to an editable: `Current` is the value now, new observers follow the same replay rule, later changes arrive in later delivery turns and only when they differ, disposal stops delivery at once, it never completes or fails, and it is used only on the UI thread. Anything that takes a state can take an editable.
 - **An edit is a proposal.** The screen calls `Edit(value)`. The implementation may accept the value, change it (trim text, clamp a number to a range) or refuse it, and it must settle on one of these before `Edit` returns. When `Edit` returns, `Current` is the result.
 - **What an edit changes.** If the settled value differs from the value held before the call, the edit is a change to the state and is delivered under the state's rules, merged with any other changes before the next delivery turn. If it is the same, the edit changes nothing, whatever value was proposed. That is what a refusal looks like, and also a change that lands back on the value held before, such as text cut down to a length it already had. "Differs" and "the same" follow the state's rule, which [Equality](#equality) gives. So 0.0 and -0.0 are the same, and so are two NaNs: an edit from one to the other changes nothing.

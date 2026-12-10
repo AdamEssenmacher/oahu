@@ -52,7 +52,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of each occurrence's value: a type a contract value may have.</typeparam>
-public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
+public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "An EventSource was subscribed to on a thread that has no Oahu loop. A source binds to the loop of the thread " +
@@ -344,7 +344,12 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<T> observer)
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, null);
+
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        SubscribeCore(observer, stream);
+
+    private IDisposable SubscribeCore(IObserver<T> observer, ExporterStream? stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
@@ -352,6 +357,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
             ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
+        stream?.CheckLoop(loop);
 
         // The first subscription that succeeds ends the holding. An occurrence that was held has the number 0, and
         // only this subscription has a number below it to remember, so only it receives the held occurrences.

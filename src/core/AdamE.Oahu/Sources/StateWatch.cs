@@ -25,9 +25,10 @@ internal interface IOahuWatchedState
 
     /// <summary>
     /// Binds and checks the thread as a watch would, without adding a watcher. The set avoids checking shared inputs
-    /// repeatedly when a derived state checks its graph.
+    /// repeatedly when a derived state checks its graph. For a screen subscription, also checks each built-in
+    /// input against the exporter's loop.
     /// </summary>
-    void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs);
+    void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream);
 
     /// <summary>Checks the thread of each bound built-in input without binding an unbound state.</summary>
     void CheckReadThread(long readToken);

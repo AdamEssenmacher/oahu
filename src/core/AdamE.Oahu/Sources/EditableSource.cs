@@ -1,12 +1,5 @@
 namespace AdamE.Oahu;
 
-// An editable can back a read-only state of a wider type. Match that state's covariance
-// so the exporter can check loop ownership for either view of the same source.
-internal interface IOahuExporterEditable<out T>
-{
-    IDisposable SubscribeToExporter(IObserver<T> observer, Hosting.OahuLoop exporterLoop, int stream);
-}
-
 /// <summary>
 /// A state a view model owns that the screen can also change: the source behind an <see cref="IOahuEditable{T}"/> of
 /// a contract, such as the text of a field.
@@ -32,7 +25,7 @@ internal interface IOahuExporterEditable<out T>
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
-public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterEditable<T>
+public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
@@ -104,8 +97,8 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 
-    IDisposable IOahuExporterEditable<T>.SubscribeToExporter(IObserver<T> observer, Hosting.OahuLoop exporterLoop, int stream) =>
-        _state.SubscribeCore(observer, exporterLoop, stream);
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        _state.SubscribeCore(observer, stream);
 
     void IOahuWatchedState.CheckReadThread(long readToken) =>
         ((IOahuWatchedState)_state).CheckReadThread(readToken);
@@ -119,6 +112,6 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOa
     Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch) =>
         ((IOahuWatchedState)_state).TryWatch(watcher, out watch);
 
-    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
-        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs);
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream) =>
+        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs, stream);
 }

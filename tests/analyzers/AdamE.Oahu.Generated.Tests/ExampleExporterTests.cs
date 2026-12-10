@@ -134,6 +134,83 @@ public sealed class ExampleExporterTests
         }
     }
 
+    [Theory]
+    [InlineData(Status)]
+    [InlineData(Messages)]
+    [InlineData(Parts)]
+    public void A_screen_refuses_a_source_bound_to_a_previous_loop(int stream)
+    {
+        var model = new DownloadViewModel();
+        using (var first = new OahuTestLoop())
+        {
+            model.StatusSource.Set(new DownloadStatus.Running(0.5));
+            model.MessagesSource.Publish("started");
+            model.PartsSource.Apply([new ListOp<PartRow>.Clear()]);
+            first.Finish();
+        }
+
+        using var replacement = new OahuTestLoop();
+        using var exporter = new DownloadViewModelExporter(model);
+        var sink = new RecordingSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(stream);
+
+        Assert.Empty(sink.Messages);
+        var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+        Assert.Contains(FormattableString.Invariant($"Stream {stream}"), fault.Message);
+        Assert.Contains("different loop", fault.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_screen_checks_transitive_inputs_even_when_a_derived_state_is_already_watched(bool retainInput)
+    {
+        var input = new EditableSource<double>(0);
+        using (var first = new OahuTestLoop())
+        {
+            if (retainInput)
+                input.Set(0.25);
+            first.Finish();
+        }
+
+        using var replacement = new OahuTestLoop();
+        var inner = OahuState.Derive(input, value => value);
+        using var watch = inner.Subscribe(new IgnoringObserver<double>());
+        var live = new StateSource<double>(0);
+        var status = OahuState.Derive(live, inner, (offset, value) => new DownloadStatus.Running(offset + value));
+        using var exporter = new DownloadViewModelExporter(new DownloadViewModel(status));
+        var sink = new RecordingSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(Status);
+
+        if (retainInput)
+        {
+            Assert.Empty(sink.Messages);
+            var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+            Assert.Contains("Stream 0", fault.Message);
+            Assert.Contains("different loop", fault.Message);
+        }
+        else
+        {
+            replacement.Run(() => input.Set(0.75));
+            Assert.Equal(
+                [
+                    Bytes(writer => Case(writer, 1, static writer => writer.WriteDouble(0))),
+                    Bytes(writer => Case(writer, 1, static writer => writer.WriteDouble(0.75))),
+                ],
+                sink.Of(Status));
+            replacement.Finish();
+        }
+    }
+
+    private sealed class IgnoringObserver<T> : IObserver<T>
+    {
+        public void OnNext(T value) { }
+        public void OnError(Exception error) => Assert.Fail(error.Message);
+        public void OnCompleted() { }
+    }
+
     [Fact]
     public void A_row_of_the_keyed_list_is_sent_with_its_record_its_enum_and_its_list()
     {
