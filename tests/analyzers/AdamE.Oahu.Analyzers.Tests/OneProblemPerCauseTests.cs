@@ -38,12 +38,24 @@ public sealed class OneProblemPerCauseTests
         new("a record's two fields with no name",
             "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", "public sealed record Holder(int, int);",
             ["CS0102", "CS1001"], None, null),
+        new("a field that starts with an underscore beside one of its name without it",
+            "[OahuContract] public interface IScreen { IOahuState<Holder> Value { get; } }", "public sealed record Holder(int _Count, int Count);",
+            [], ["OAHU040 _Count"], null),
+        new("a record that starts with an underscore beside one of its name without it",
+            "[OahuContract] public interface IScreen { IOahuState<_Item> First { get; } IOahuState<Item> Second { get; } }",
+            "public sealed record _Item(int N);\npublic sealed record Item(int N);", [], ["OAHU040 _Item"], null),
+        new("two records not ASCII that would be one name if they were",
+            "[OahuContract] public interface IScreen { IOahuState<Café> First { get; } IOahuState<CAFé> Second { get; } }",
+            "public sealed record Café(int N);\npublic sealed record CAFé(int N);", [], ["OAHU039 Café", "OAHU039 CAFé"], null),
         new("two streams with no name",
             "[OahuContract] public interface IScreen { IOahuState<int> { get; } IOahuState<long> { get; } }", null,
             ["CS0102", "CS1001"], None, null),
         new("a union's field with no name, which its case takes by another",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape(int) { public sealed record A(int V) : Shape(V); }", ["CS1001"], None, null),
+        new("a union's field with no name, and its case's",
+            "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record A(int) : Shape(0); }", ["CS1001"], None, null),
         new("a case named with an underscore beside a union's field with no name",
             "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape(int) { public sealed record _(int V) : Shape(V); }", ["CS1001"], ["OAHU040 _"], null),
@@ -639,6 +651,27 @@ public sealed class OneProblemPerCauseTests
 
     public static TheoryData<string> OverAProjectThatDoesNotCompile => new(Rows.Where(row => row.Types is not null).Select(row => row.What));
 
+    // Names a contract may not have are compared with none across contracts either: two contracts whose native names
+    // start with an underscore, or that use two records whose names do, are each one problem, the name's, in the
+    // analyzer and in the generator's count.
+    [Theory]
+    [InlineData("namespace A { [OahuContract] public interface _Screen { IOahuState<int> Value { get; } } }\nnamespace B { [OahuContract] public interface _Screen { IOahuState<int> Value { get; } } }",
+        "OAHU040 _Screen", "OAHU040 _Screen")]
+    [InlineData("namespace A { [OahuContract] public interface IFirst { IOahuState<_Item> Value { get; } } public sealed record _Item(int N); }\n" +
+        "namespace B { [OahuContract] public interface ISecond { IOahuState<_Item> Value { get; } } public sealed record _Item(int N); }",
+        "OAHU040 _Item", "OAHU040 _Item")]
+    public async Task Names_contracts_may_not_have_are_compared_across_contracts_with_none(string source, string first, string second)
+    {
+        var compilation = Compile(Head + source);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal([first, second], await Diagnostics(compilation));
+        var generated = Generated.Run(compilation).Diagnostics;
+        Assert.Equal(2, generated.Count);
+        Assert.All(generated, diagnostic =>
+            Assert.Contains(" The contract has 1 problem.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+    }
+
     // What a project that does not compile declares, as an editor shows it through a project reference: the compiler
     // reports nothing of it in the contract's compilation, so the analyzer does, at the use.
     private static readonly (string What, string Contract, string Types, string[] Diagnostics)[] NotCompiled =
@@ -654,6 +687,8 @@ public sealed class OneProblemPerCauseTests
             "public sealed record Holder(int, int);", ["OAHU040 Value"]),
         ("a union's field with no name, which its case takes by another", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape(int) { public sealed record A(int V) : Shape(V); }", ["OAHU040 Value"]),
+        ("a union's field with no name, and its case's", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
+            "public abstract record Shape(int) { public sealed record A(int) : Shape(0); }", ["OAHU040 Value", "OAHU040 Value"]),
         ("a case named with an underscore beside a union's field with no name", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",
             "public abstract record Shape(int) { public sealed record _(int V) : Shape(V); }", ["OAHU040 Value", "OAHU040 Value"]),
         ("a union whose only type that derives from it is a class", "[OahuContract] public interface IScreen { IOahuState<Shape> Value { get; } }",

@@ -211,10 +211,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// </summary>
     internal static EquatableArray<Clash> Clashing(ImmutableArray<ModuleNames> contracts)
     {
-        // A name with no key is compared with none, as the builder compares none.
+        // A name with no key is compared with none, as the builder compares none: no key of null is looked up.
         var natives = contracts.Select(static (contract, index) => (contract.NativeKey, index))
-            .Where(static native => native.NativeKey is not null)
-            .ToLookup(static native => native.NativeKey!, static native => native.index, StringComparer.Ordinal);
+            .ToLookup(static native => native.NativeKey, static native => native.index, StringComparer.Ordinal);
         var named = contracts.SelectMany(static contract => Compared(contract))
             .ToLookup(static type => type.Key!, static type => type.Identity, StringComparer.Ordinal);
 
