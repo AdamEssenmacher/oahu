@@ -53,4 +53,5 @@ OAHU048 | Contracts | Error | A zero-byte record requires more than 256 record c
 OAHU049 | Contracts | Error | A union case resolved after generation is missing from the exporter.
 OAHU050 | Contracts | Error | Every value of a contract member exceeds the maximum wire nesting depth.
 OAHU051 | Contracts | Error | A generator must see the contract and its attribute to write its exporter.
+OAHU052 | Contracts | Warning | An unseen global alias makes a field writer use a user-defined conversion between wire-equivalent types.
 OAHU900 | Generator | Error | A contract has no generated exporter: the generator's error, which quotes the contract's problems.

@@ -16,3 +16,36 @@ adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
 Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` confirms that all checks completed. The activity logs `FAIL` for a caught exception and finishes without drawing a window. A fatal bridge error can terminate the process before either entry appears. If the process exits without a result, treat the run as failed and inspect the crash log with `adb -s emulator-5554 logcat -b crash -d`. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
+
+## Verify the shrunk JNI interfaces
+
+To check a release consumer, build the same project with `-c Release -p:AndroidLinkTool=r8 -p:RuntimeIdentifier=android-arm64`. Install the signed APK from the corresponding `bin/Release` directory and run the activity as above. A fresh `PASS` exercises the managed lookup of the Kotlin sink and calls through the port after shrinking. The Kotlin runtime JAR ships the consumer rules for both interfaces in `META-INF/proguard/oahu-jni.pro`.
+
+The .NET Android build generates additional keep rules for the bound interfaces. To check the rules in the runtime JAR itself, run R8 directly from the repository root. This example uses JDK 21 (`JAVA_HOME`) and Android SDK Build Tools 36.0.0 (`ANDROID_HOME`).
+
+```sh
+./src/android/gradlew -p src/android :oahu-runtime:jar
+runtime_jar=src/android/oahu-runtime/build/libs/oahu-runtime.jar
+r8_jar="$ANDROID_HOME/build-tools/36.0.0/lib/d8.jar"
+check_dir=$(mktemp -d)
+# The full Kotlin runtime has external dependencies. This ABI check uses only JDK types.
+printf '%s\n' '-dontwarn **' > "$check_dir/isolated.pro"
+"$JAVA_HOME/bin/java" -cp "$r8_jar" com.android.tools.r8.R8 \
+    --release --classfile --lib "$JAVA_HOME" --pg-conf "$check_dir/isolated.pro" \
+    --output "$check_dir/shrunk.jar" "$runtime_jar"
+"$JAVA_HOME/bin/javap" -s -classpath "$check_dir/shrunk.jar" \
+    com.adamessenmacher.oahu.abi.OahuPort com.adamessenmacher.oahu.abi.OahuSink
+```
+
+Both interfaces must appear under their original names. Check the method names and JVM descriptors printed by `javap -s`:
+
+| Interface | Method | Descriptor |
+| --- | --- | --- |
+| `OahuPort` | `connect` | `(Lcom/adamessenmacher/oahu/abi/OahuSink;)V` |
+| `OahuPort` | `subscribe` | `(I)V` |
+| `OahuPort` | `unsubscribe` | `(I)V` |
+| `OahuPort` | `run` | `(ILjava/nio/ByteBuffer;)V` |
+| `OahuPort` | `reportFault` | `(Ljava/lang/String;)V` |
+| `OahuSink` | `receive` | `(ILjava/nio/ByteBuffer;)V` |
+
+As a negative control, copy the input JAR, remove `META-INF/proguard/oahu-jni.pro` from the copy with `zip -d`, and repeat the R8 and `javap` commands using that input and a fresh output path. R8 should remove both interfaces and `javap` should report both classes missing.
