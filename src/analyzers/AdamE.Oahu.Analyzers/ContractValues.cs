@@ -23,6 +23,7 @@ internal sealed class ContractValues
         [new(SymbolEqualityComparer.Default), new(SymbolEqualityComparer.Default)];
     private readonly object _gate = new();
     private NameProbe? _probe;
+    private CSharpCompilation? _calls;
 
     private ContractValues(INamedTypeSymbol attribute, INamedTypeSymbol list, IAssemblySymbol core, Compilation compilation)
     {
@@ -232,6 +233,30 @@ internal sealed class ContractValues
             return _probe ??= new NameProbe(_compilation, Contracts(cancellationToken));
         }
     }
+
+    // The errors the compiler gives calls of generated code to referenced declarations, in a file of its own: bound with
+    // the compilation's references, its options and its name, which is all such a call reads. A name the project's own
+    // source declares is not among them, so the file names only referenced types, as global:: or an extern alias names
+    // them. Built once for the compilation, at the first call asked.
+    internal ImmutableArray<Diagnostic> CallErrors(string source, CSharpParseOptions options, CancellationToken cancellationToken)
+    {
+        CSharpCompilation calls;
+        lock (_gate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            calls = _calls ??= CSharpCompilation.Create(
+                _compilation.AssemblyName, [], _compilation.References, (CSharpCompilationOptions)_compilation.Options);
+        }
+
+        var file = CSharpSyntaxTree.ParseText(source, options, cancellationToken: cancellationToken);
+        return [.. calls.AddSyntaxTrees(file).GetSemanticModel(file).GetDiagnostics(cancellationToken: cancellationToken)
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)];
+    }
+
+    // Whether a referenced declaration comes from a project the compilation references as a project, as an editor gives
+    // one, where the project's own errors are its own to fix.
+    internal bool FromProject(ISymbol symbol) =>
+        symbol.ContainingAssembly is { } assembly && _compilation.GetMetadataReference(assembly) is CompilationReference;
 
     // The compilation with the files the generated ones add to it: two that declare every extern alias of its
     // references, one at file scope and one in a namespace, as a generated file does, and one that declares every

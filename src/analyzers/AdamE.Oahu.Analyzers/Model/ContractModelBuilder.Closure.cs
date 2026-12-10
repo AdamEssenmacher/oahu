@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 
@@ -17,10 +18,12 @@ internal sealed partial class ContractModelBuilder
     /// <summary>
     /// A type that cannot be found, the symbol whose rule read it, and the symbol whose declaration names the type: the
     /// same one for a type written on it, as a stream's, a parameter's, a field's or a base's, and another for what a
-    /// type inherits, as a base's base or an interface an interface extends.
+    /// type inherits, as a base's base or an interface an interface extends. Or, with Call, the compiler's error in the
+    /// exporter's call that builds the record Type, which names the type itself.
     /// </summary>
     private readonly record struct Unfound(ITypeSymbol Type, ISymbol Where, ISymbol Writer,
-        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None);
+        ImmutableStack<int>? Path = null, int? InterfaceIndex = null, BoundValue? Reader = null, BaseUse Base = BaseUse.None,
+        Diagnostic? Call = null);
 
     // A contract whose rules met a type that cannot be found has no model: what they would conclude of it is not known.
     // One written by a declaration in the compilation's source is the compiler's to report: the compiler binds the name,
@@ -41,8 +44,25 @@ internal sealed partial class ContractModelBuilder
         // declarations read for that use. The stable ordering keeps field causes first on a tie.
         var inUseOrder = _unfound.Select((cause, index) => (Cause: cause, Order: cause.Reader?.UnfoundCount ?? index + 1))
             .OrderBy(entry => entry.Order).Select(entry => entry.Cause);
-        foreach (var (type, where, writer, path, interfaceIndex, reader, baseUse) in inUseOrder)
+        foreach (var (type, where, writer, path, interfaceIndex, reader, baseUse, call) in inUseOrder)
         {
+            // The compiler's own words name the type and where it looked for it. One type two calls need is one cause.
+            if (call is not null)
+            {
+                var said = call.GetMessage(CultureInfo.InvariantCulture);
+                if (!given.Add(CallCause(writer, said) ?? (call.Id, said, null)))
+                    continue;
+
+                var from = writer.ContainingAssembly?.Name ?? "the assembly that declares it";
+                problems.Add(new ModelProblem(ContractRules.ReferencedTypes, where,
+                    $"The generated call that constructs {writer.ToDisplayString()} does not compile here: {call.Id}: {said}" +
+                    (call.Id == "CS0012" ? "" : values.FromProject(writer)
+                        ? $" Fix the errors that {from}'s own build reports, each where it reports it: the types {from} declares may be values once they can be read."
+                        : " Reference the assembly that declares the type from the contract's project."),
+                    [reader!.Use]));
+                continue;
+            }
+
             var shown = type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString();
             var declaring = type.ContainingAssembly;
             if (values.Compiles(writer))
@@ -112,8 +132,6 @@ internal sealed partial class ContractModelBuilder
     // linked module's record shows its fields only as its constructors' parameters, so those are where it uses the type.
     private static string Role(string shown, ISymbol writer, BaseUse baseUse, string user, ContractValues values) => writer switch
     {
-        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor } constructor } when !values.Declares(writer) =>
-            $"{shown}, which the constructor {constructor.ToDisplayString()} in {user} takes",
         INamedTypeSymbol type when baseUse == BaseUse.KeyedRow => $"{shown}, which {type.Name} in {user} names in its base list",
         INamedTypeSymbol type when baseUse == BaseUse.Record => $"{shown}, which {type.Name} in {user} derives from",
         _ => $"{shown}, which {user} uses here",
@@ -121,14 +139,23 @@ internal sealed partial class ContractModelBuilder
 
     private static string Why(ISymbol writer, ISymbol where, BaseUse baseUse, ContractValues values) => writer switch
     {
-        IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var record } } when !values.Declares(writer) =>
-            $" The compiler needs the type when binding the generated call that constructs {record.Name}.",
         INamedTypeSymbol when baseUse == BaseUse.KeyedRow =>
             $" The base may provide {where.Name}'s implementation of IOahuKeyed, which the keyed list requires.",
         INamedTypeSymbol type when baseUse == BaseUse.Record =>
             $" A record derives from no record, except a union's case from its union, and {type.Name} may hold the base's state.",
         _ => "",
     };
+
+    // The type a call's error names, so that a type a field and a call both need is one cause: the compiler names it as C#
+    // displays it, and it is one that a constructor of the record takes, or an interface of one of their types. With
+    // none of those named, as for a type a forwarder sends elsewhere, the error is its own cause.
+    private static (string?, string?, string?)? CallCause(ISymbol record, string said) =>
+        record is INamedTypeSymbol named && named.InstanceConstructors.SelectMany(constructor => constructor.Parameters)
+            .SelectMany(parameter => UnfoundIn(parameter.Type).Concat(
+                (parameter.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+                    ? nullable.TypeArguments[0] : parameter.Type).AllInterfaces.Where(each => each.TypeKind == TypeKind.Error)))
+            .FirstOrDefault(type => said.Contains($"'{type.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString()}'"))
+            is { } type ? Definition(type) : null;
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>

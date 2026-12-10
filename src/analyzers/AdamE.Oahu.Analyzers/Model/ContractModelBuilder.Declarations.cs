@@ -410,9 +410,14 @@ internal sealed partial class ContractModelBuilder
                     }
                 }
             }
-            else
+            // The call that builds a referenced record binds the constructors that could take it, and reading another
+            // can need a type the contract's project cannot read. With none but the one that takes the fields, and the
+            // parameterless one a struct has, the call reads only the fields, which the rules read.
+            else if (record.InstanceConstructors.Any(constructor => !Takes(constructor) &&
+                !(constructor.IsImplicitlyDeclared && constructor.Parameters.IsEmpty) &&
+                _values.IsAccessibleToGeneratedCode(constructor, _contract)))
             {
-                _referencedRecords.Add((union ?? record, record, positional.Length));
+                _referencedRecords.Add((union ?? record, record));
             }
         }
 

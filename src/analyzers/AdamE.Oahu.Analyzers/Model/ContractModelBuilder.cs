@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using Microsoft.CodeAnalysis;
@@ -116,7 +118,9 @@ internal sealed partial class ContractModelBuilder
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
 
-    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Arity)> _referencedRecords = [];
+    // The referenced records the exporter may build whose call can read more than their fields, each with the union of
+    // a case, or itself.
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record)> _referencedRecords = [];
 
     // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
     // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
@@ -363,9 +367,10 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
-        MeetDecodedConstructors();
-        return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
+        var model = new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
+        MeetDecodedConstructors(model);
+        return model;
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -1119,45 +1124,71 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
-    private void MeetDecodedConstructors()
+    // The errors that say a type cannot be read: one in an assembly the compilation does not reference, or not found where
+    // it is said to be, as behind a forwarder, or one C# cannot use. Any other error of the call is one a rule reads.
+    private static readonly HashSet<string> Unreadable =
+        new(["CS0012", "CS0234", "CS0246", "CS0570", "CS0648", "CS1068", "CS1069", "CS1070", "CS7069", "CS7079"], StringComparer.Ordinal);
+
+    // The exporter builds each referenced record it decodes with a call to its constructor, and the compiler reads, to
+    // bind it, what any constructor the call could take needs: a parameter's type, or an interface of an argument's
+    // type, which it reads to convert the argument. So the call itself is bound, as the generated file writes it, and
+    // each error that says a type cannot be read is the contract's, at the first use that decodes the record.
+    private void MeetDecodedConstructors(ContractModel model)
     {
         if (_referencedRecords.Count == 0)
             return;
 
-        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
+        var records = _referencedRecords.ToLookup(entry => entry.Owner, entry => entry.Record, SymbolEqualityComparer.Default);
+        var calls = new List<(INamedTypeSymbol Record, string Call, BoundValue Reader)>();
+        var values = new ValueCode(model);
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
             value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
-            symbol => _types[symbol]!, SymbolEqualityComparer.Default, CheckConstructors, _cancellationToken);
+            symbol => _types[symbol]!, SymbolEqualityComparer.Default, Call, _cancellationToken);
+        if (calls.Count == 0)
+            return;
 
-        void CheckConstructors(INamedTypeSymbol owner, ValueTypeModel root)
+        var source = new StringBuilder("#nullable enable\n");
+        foreach (var alias in model.ExternAliases)
+            source.Append("extern alias ").Append(alias).Append(";\n");
+        source.Append("file static class OahuCalls\n{\n");
+        for (var index = 0; index < calls.Count; index++)
+            source.Append("    static object Call").Append(index.ToString(CultureInfo.InvariantCulture)).Append("() => ").Append(calls[index].Call).Append(";\n");
+        source.Append("}\n");
+
+        var options = (CSharpParseOptions)_contract.DeclaringSyntaxReferences[0].SyntaxTree.Options;
+        foreach (var error in _values.CallErrors(source.ToString(), options, _cancellationToken).Where(error => Unreadable.Contains(error.Id)))
         {
-            if (!_bindings.TryGetValue(root, out var binding))
+            var method = error.Location.SourceTree?.GetRoot(_cancellationToken).FindNode(error.Location.SourceSpan)
+                .FirstAncestorOrSelf<MethodDeclarationSyntax>();
+            if (method is null || !int.TryParse(method.Identifier.ValueText.Substring("Call".Length), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                continue;
+
+            var (record, _, reader) = calls[index];
+            _unfound.Add(new Unfound(record, record, record, Reader: reader, Call: error));
+        }
+
+        // The call, once, for the first use that decodes the record, as the generated file makes it: each argument of the
+        // type the field is, as the generated file names it.
+        void Call(INamedTypeSymbol owner, ValueTypeModel root)
+        {
+            if (!_bindings.TryGetValue(root, out var binding) || _types[owner] is not { } named)
                 return;
 
-            foreach (var (_, record, arity) in records[owner])
+            foreach (var record in records[owner])
             {
-                foreach (var constructor in record.InstanceConstructors)
-                {
-                    if (!NeedsSignature(constructor, arity) || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
-                        continue;
+                if (calls.Any(call => SymbolEqualityComparer.Default.Equals(call.Record, record)))
+                    continue;
 
-                    foreach (var input in constructor.Parameters)
-                    {
-                        _cancellationToken.ThrowIfCancellationRequested();
-                        foreach (var (unfound, path) in UnfoundParts(input.Type))
-                            _unfound.Add(new Unfound(unfound, input, input, path, Reader: binding));
-                    }
-                }
+                var (type, fields) = SymbolEqualityComparer.Default.Equals(owner, record)
+                    ? (named.QualifiedName, named.Fields)
+                    : named.Cases.FirstOrDefault(@case => @case.Name == record.Name) is { } @case ? (@case.QualifiedName, @case.Fields) : ("", default);
+                if (type.Length == 0)
+                    continue;
+
+                calls.Add((record, $"new {type}({string.Join(", ", fields.Select(field => $"default({values.TypeName(field.Type)})!"))})", binding));
             }
         }
     }
-
-    // Roslyn collects use-site diagnostics from overloads of matching normal-form arity, including ref
-    // parameters. Optional trailing parameters may be omitted. The required __arglist slot is absent from
-    // IMethodSymbol.Parameters. Tests compile the generated positional call with the reference removed.
-    private static bool NeedsSignature(IMethodSymbol constructor, int arguments) =>
-        constructor.IsVararg ? arguments == constructor.Parameters.Length + 1 :
-            arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
     // unknown as a whole: no rule reads its fields, its key or its name.
