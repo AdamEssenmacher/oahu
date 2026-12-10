@@ -621,7 +621,7 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
-        return source is EditableSource<T> editable
+        return source is IOahuExporterEditable<T> editable
             ? editable.SubscribeToExporter(observer, _loop, stream)
             : source.Subscribe(observer);
     }

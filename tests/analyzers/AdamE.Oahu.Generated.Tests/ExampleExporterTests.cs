@@ -93,6 +93,45 @@ public sealed class ExampleExporterTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_widened_state_checks_its_editable_sources_loop_before_replay(bool boundToFirstLoop)
+    {
+        var source = new EditableSource<DownloadStatus.Running>(new(0.25));
+        using (var first = new OahuTestLoop())
+        {
+            if (boundToFirstLoop)
+                source.Edit(new(0.25));
+            first.Finish();
+        }
+
+        using var replacement = new OahuTestLoop();
+        using var exporter = new DownloadViewModelExporter(new DownloadViewModel(source));
+        var sink = new RecordingSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(Status);
+
+        if (boundToFirstLoop)
+        {
+            Assert.Empty(sink.Messages);
+            var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+            Assert.Contains("Stream 0", fault.Message);
+            Assert.Contains("different loop", fault.Message);
+        }
+        else
+        {
+            replacement.Run(() => source.Set(new(0.75)));
+            Assert.Equal(
+                [
+                    Bytes(writer => Case(writer, 1, static writer => writer.WriteDouble(0.25))),
+                    Bytes(writer => Case(writer, 1, static writer => writer.WriteDouble(0.75))),
+                ],
+                sink.Of(Status));
+            replacement.Finish();
+        }
+    }
+
     [Fact]
     public void A_row_of_the_keyed_list_is_sent_with_its_record_its_enum_and_its_list()
     {
@@ -197,7 +236,7 @@ public sealed class ExampleExporterTests
         public void Dispose() => Loop.Dispose();
     }
 
-    private sealed class DownloadViewModel : IDownloadViewModel
+    private sealed class DownloadViewModel(IOahuState<DownloadStatus>? status = null) : IDownloadViewModel
     {
         public List<string> Calls { get; } = [];
 
@@ -209,7 +248,7 @@ public sealed class ExampleExporterTests
 
         public KeyedListSource<PartRow> PartsSource { get; } = new();
 
-        public IOahuState<DownloadStatus> Status => StatusSource;
+        public IOahuState<DownloadStatus> Status => status ?? StatusSource;
 
         public IOahuEditable<string> FileName => FileNameSource;
 
