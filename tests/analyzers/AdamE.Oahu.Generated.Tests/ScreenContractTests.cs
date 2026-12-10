@@ -240,13 +240,15 @@ public sealed class ScreenContractTests
         using var loop = new OahuTestLoop();
         var model = new BrokenlyRegistered();
 
-        // Each call reads the registrations again, so the failure was not kept as the type's initialization.
+        // Each call reads the registrations again, so the failure was not kept as the type's initialization. The count
+        // is taken from where it stood, so a construction elsewhere, earlier, does not decide the test.
+        var before = Volatile.Read(ref App.Broken.ThrowingRegistrationAttribute.Constructed);
         for (var call = 1; call <= 2; call++)
         {
             var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create<App.Broken.IThrowingRegistrationViewModel>(model));
             Assert.Equal("The exporter registrations for contract 'App.Broken.IThrowingRegistrationViewModel' could not be read.", error.Message);
             Assert.IsType<NotSupportedException>(Innermost(error));
-            Assert.Equal(call, App.Broken.ThrowingRegistrationAttribute.Constructed);
+            Assert.Equal(before + call, Volatile.Read(ref App.Broken.ThrowingRegistrationAttribute.Constructed));
         }
 
         loop.Finish();
