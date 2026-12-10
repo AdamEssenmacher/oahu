@@ -1347,7 +1347,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(generated.Generator);
         // The post-initialization file has a recorded fingerprint. The writer and its signature must still match.
         Assert.Equal(inSource.Exporter.Split('\n'),
-            generated.Exporter.Split('\n').Where(line => !line.Contains(FieldCodecs.InputFiles, StringComparison.Ordinal)));
+            generated.Exporter.Split('\n').Where(line => !line.Contains(GeneratorInputs.Constant, StringComparison.Ordinal)));
         Assert.DoesNotContain("value.Item", generated.Exporter, StringComparison.Ordinal);
         if (suppress)
         {
@@ -2703,6 +2703,91 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(compiler, run.Compiler);
     }
 
+    [Theory]
+    [InlineData(false, Output.Ordinary)]
+    [InlineData(true, Output.Ordinary)]
+    [InlineData(false, Output.Initialization)]
+    [InlineData(true, Output.Initialization)]
+    [InlineData(false, Output.PreCompilation)]
+    [InlineData(true, Output.PreCompilation)]
+    public async Task A_build_names_the_exporter_if_the_contract_or_its_attribute_alias_arrives_after_discovery(bool alias, Output phase)
+    {
+        var source = alias ? "namespace App; [Marker] public interface IScreen { AdamE.Oahu.IOahuState<int> Value { get; } }" : "";
+        var generated = alias ? "global using Marker = AdamE.Oahu.OahuContractAttribute;" : Contract("IOahuState<int> Value { get; }");
+        var run = await RunWithDiscovery([source], new Writes(generated, phase), build: true);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        if (phase == Output.Ordinary)
+        {
+            Assert.Empty(run.Exporter);
+            var diagnostic = Assert.Single(run.Analyzer);
+            Assert.Equal("OAHU051", diagnostic.Id);
+            Assert.Contains("did not see contract App.IScreen, so it did not write ScreenExporter", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+            Assert.Equal(alias, diagnostic.Location.IsInSource);
+
+            // A design-time analyzer can see build output from before an edit. It waits for the next build.
+            Assert.Empty(await Analyze(run.Output, run.ProjectSources));
+        }
+        else
+        {
+            Assert.NotEmpty(run.Exporter);
+            Assert.Empty(run.Analyzer);
+        }
+
+        var project = await RunWithDiscovery([source, generated], null, build: true);
+        Assert.NotEmpty(project.Exporter);
+        Assert.Empty(project.Compiler);
+        Assert.Empty(project.Generator);
+        Assert.Empty(project.Analyzer);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_contract_with_an_invalid_property_still_reports_the_missing_exporter(bool suppressPropertyError)
+    {
+        var pragma = suppressPropertyError ? "#pragma warning disable OAHU008\n" : "";
+        var run = await RunWithDiscovery([""], new Writes(pragma + Contract("int Value { get; }")), build: true);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Exporter);
+        var discovery = Assert.Single(run.Analyzer, diagnostic => diagnostic.Id == "OAHU051");
+        Assert.Contains("did not see contract App.IScreen, so it did not write ScreenExporter", discovery.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal(suppressPropertyError ? Array.Empty<string>() : ["OAHU008"],
+            run.Analyzer.Where(diagnostic => diagnostic.Id != "OAHU051").Select(diagnostic => diagnostic.Id));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_edit_in_a_generator_input_can_still_produce_the_exporter(bool markInputs)
+    {
+        var before = await RunWithDiscovery(["namespace App;"], null, build: true, markInputs);
+        var source = Assert.Single(before.ProjectSources);
+        var edited = CSharpSyntaxTree.ParseText(Contract("IOahuState<int> Value { get; }"), (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(await Analyze(output, markInputs ? [edited] : [], build: true));
+    }
+
+    [Fact]
+    public async Task An_analyzer_without_the_exporter_generator_has_no_discovery_inventory_to_compare()
+    {
+        var compilation = GeneratorCompilations.Create(Contract("IOahuState<int> Value { get; }"));
+        Assert.Empty(await Analyze(compilation, build: true));
+    }
+
+    [Fact]
+    public async Task A_contract_refused_before_another_generator_completes_its_model_was_still_discovered()
+    {
+        var run = await RunWithDiscovery([Contract()], new Writes("namespace App; public sealed record Shape(int X);"), build: true);
+        Assert.Empty(run.Exporter);
+        Assert.Contains("OAHU900", run.Generator);
+        Assert.DoesNotContain(run.Analyzer, diagnostic => diagnostic.Id == "OAHU051");
+    }
+
     // What the analyzer compares, read back: the generator's line for each partial type.
     [Fact]
     public void A_union_s_cases_are_not_compared()
@@ -2714,25 +2799,298 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, ownGrown: true, rowThroughGrown: false));
     }
 
+    private const string RootAlias = "global using RootAlias = App.Shape;";
+
+    [Theory]
+    [InlineData("int N", "", "public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("int N", "", "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : Shape(N);", "Extra", "IOahuState<Shape>")]
+    [InlineData("string Key", " : IOahuKeyed", "public sealed record A(string Key) : Shape(Key);", "End", "IOahuKeyedList<Shape>")]
+    [InlineData("", "", "public sealed record A : Shape;", "Extra", "IOahuState<Shape>")]
+    public async Task A_case_that_binds_through_another_generators_alias_is_named(
+        string parameter, string interfaces, string visible, string missing, string stream)
+    {
+        var argument = parameter.Length == 0 ? "" : $"({parameter.Split(' ')[1]})";
+        var parameters = parameter.Length == 0 ? "" : $"({parameter})";
+        var shape = Usings + $"namespace App; public abstract record Shape{parameters}{interfaces} {{ " +
+            $"{visible} public sealed record {missing}{parameters} : RootAlias{argument}; }}";
+        var contract = Contract($"{stream} Value {{ get; }}");
+        var late = await Run([contract, shape], new Writes(RootAlias));
+        var early = await Run([contract, shape, RootAlias]);
+        var initialization = await Run([contract, shape], new Writes(RootAlias, Output.Initialization));
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
+        Assert.Contains($"ScreenExporter omits union case Shape.{missing}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.DoesNotContain($"case global::App.Shape.{missing} ", late.Exporter, StringComparison.Ordinal);
+        Assert.Contains($"case global::App.Shape.{missing} ", early.Exporter, StringComparison.Ordinal);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Empty(initialization.Compiler);
+        Assert.Empty(initialization.Generator);
+        Assert.Empty(initialization.Analyzer);
+
+        // The post-initialization alias comes from an unmarked input file. Its recorded path is
+        // the only allowed difference from an exporter generated with the same alias in source.
+        var aliasTree = initialization.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("Added.g.cs", StringComparison.Ordinal));
+        var fileId = GeneratorInputs.FileId(initialization.Output, aliasTree);
+        var inputFile = $"private const string {GeneratorInputs.Constant} = \"{fileId}\";";
+        Assert.Equal(early.Exporter.Split('\n'), initialization.Exporter.Split('\n').Where(line => line.Trim() != inputFile));
+    }
+
+    [Fact]
+    public async Task An_unseen_terminating_case_leaves_the_existing_generation_error()
+    {
+        const string Shape = "namespace App; public abstract record Shape(int N) { " +
+            "public sealed record Loop(int N, Shape Inner) : Shape(N); public sealed record End(int N) : RootAlias(N); }";
+        var late = await Run([Contract(), Shape], new Writes(RootAlias));
+        var early = await Run([Contract(), Shape, RootAlias]);
+
+        Assert.Empty(late.Exporter);
+        Assert.Contains("OAHU900", late.Generator);
+        Assert.DoesNotContain(ContractRules.UnseenCase, late.Analyzer.Select(diagnostic => diagnostic.Id));
+        Assert.NotEmpty(early.Exporter);
+        Assert.Empty(early.Analyzer);
+    }
+
+    [Fact]
+    public async Task A_nested_helper_with_a_generated_generic_base_keeps_the_same_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape(int N) { public sealed record End(int N) : Shape(N); " +
+            "public sealed record Helper(int N) : GeneratedBase<int>(N); }";
+        const string Other = "namespace App; public abstract record GeneratedBase<T>(T N);";
+        var late = await Run([Contract(), Shape], new Writes(Other));
+        var early = await Run([Contract(), Shape, Other]);
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Empty(late.Analyzer);
+        Assert.NotEmpty(late.Exporter);
+        Assert.Equal(early.Exporter, late.Exporter);
+    }
+
+    [Fact]
+    public async Task A_new_handwritten_case_is_not_reported_against_a_stale_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var run = await Run([Contract(), Shape], new Writes("namespace App; public abstract record GeneratedBase;"));
+        Assert.Empty(run.Analyzer);
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText(Shape.Replace("record End", "record Extra : Shape; public sealed record End", StringComparison.Ordinal),
+            (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+    }
+
+    private const string ShapeWithImportedBase = "using Fallback; namespace App; public abstract record Shape { public sealed record End : Shape; " +
+        "public sealed record Extra : RootAlias; }";
+    private const string FallbackBase = "namespace Fallback; public abstract record RootAlias;";
+
+    [Fact]
+    public async Task An_alias_that_replaces_an_imported_base_is_reported()
+    {
+        var late = await Run([Contract(), ShapeWithImportedBase, FallbackBase], new Writes(RootAlias));
+        var early = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias]);
+
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal("App.Shape", late.Output.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.DoesNotContain("case global::App.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(late.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Contains("ScreenExporter omits union case Shape.Extra", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_unmarked_union_alias_file_can_be_project_source_awaiting_regeneration()
+    {
+        var before = await Run([Contract(), ShapeWithImportedBase, FallbackBase], markInputs: false);
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+        Assert.DoesNotContain("case global::App.Shape.Extra ", before.Exporter, StringComparison.Ordinal);
+
+        var regenerated = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias], markInputs: false);
+        var stale = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
+        Assert.Empty(stale.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        var error = Assert.Single(await Analyze(stale, []));
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("ScreenExporter omits union case Shape.Extra", message, StringComparison.Ordinal);
+        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+
+        Assert.Empty(regenerated.Compiler);
+        Assert.Empty(regenerated.Generator);
+        Assert.Empty(regenerated.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", regenerated.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Editing_a_helpers_base_to_the_union_is_not_reported_against_a_stale_exporter()
+    {
+        const string Shape = "namespace App; public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Helper : GeneratedBase; }";
+        var other = new Writes("namespace App; public abstract record GeneratedBase;");
+        var run = await Run([Contract(), Shape], other);
+        Assert.Empty(run.Analyzer);
+        Assert.Contains(ExporterEmitter.CaseCandidates, run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var changed = Shape.Replace("Helper : GeneratedBase", "Helper : Shape", StringComparison.Ordinal);
+        var edited = CSharpSyntaxTree.ParseText(changed, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+
+        var saved = await Run([Contract(), changed], other);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Shape.Helper ", saved.Exporter, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("global using RootAlias = Fallback.RootAlias;")]
+    [InlineData("")]
+    public async Task Editing_a_handwritten_alias_leaves_a_stale_exporter_quiet(string originalAlias)
+    {
+        var run = await Run([Contract(), ShapeWithImportedBase, FallbackBase, originalAlias]);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("case global::App.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+
+        var source = run.ProjectSources.Single(tree => tree.FilePath == "Source3.cs");
+        var edited = CSharpSyntaxTree.ParseText(RootAlias, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal("App.Shape", stale.GetTypeByMetadataName("App.Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.Empty(await Analyze(stale, run.ProjectSources));
+
+        var saved = await Run([Contract(), ShapeWithImportedBase, FallbackBase, RootAlias]);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Shape.Extra ", saved.Exporter, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "Generated.Shape")]
+    [InlineData("global using Parent = App.Generated;", "Parent.Shape")]
+    public async Task A_generated_qualifier_can_be_replaced_by_naming_the_union_directly(string alias, string baseName)
+    {
+        var shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            $"public sealed record Extra : {baseName}; }} }}";
+        var other = new Writes("namespace App; public class Generated : Holder {}");
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        var run = await Run([contract, shape, alias], other);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenCase, error.Id);
+        Assert.Contains("If the case is still missing, name the union directly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+
+        var direct = await Run([contract, shape.Replace(baseName, "Shape", StringComparison.Ordinal), alias], other);
+        Assert.Empty(direct.Compiler);
+        Assert.Empty(direct.Generator);
+        Assert.Empty(direct.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", direct.Exporter, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    public async Task Editing_a_namespace_import_leaves_a_stale_exporter_quiet(bool global, bool parentsFromInitialization, bool markInputs)
+    {
+        const string Shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : Parent.Shape; } }";
+        const string Parents = "namespace V1 { public class Parent { public abstract record Shape; } } " +
+            "namespace V2 { public class Parent : App.Holder { } }";
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        string[] sources = [contract, global ? Shape : "using V1; " + Shape, parentsFromInitialization ? "" : Parents, global ? "global using V1;" : ""];
+        var other = parentsFromInitialization ? new Writes(Parents, Output.Initialization) : null;
+        var run = await Run(sources, markInputs, other);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+
+        var file = global ? 3 : 1;
+        sources[file] = sources[file].Replace("using V1;", "using V2;", StringComparison.Ordinal);
+        var source = run.ProjectSources.Single(tree => tree.FilePath == $"Source{file}.cs");
+        var edited = CSharpSyntaxTree.ParseText(sources[file], (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal("App.Holder.Shape", stale.GetTypeByMetadataName("App.Holder+Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.Empty(await Analyze(stale, markInputs ? run.ProjectSources : []));
+
+        var saved = await Run(sources, markInputs, other);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", saved.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_generated_global_namespace_import_that_supplies_the_qualifier_is_reported()
+    {
+        const string Shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : Parent.Shape; } }";
+        const string Parent = "namespace Imported; public class Parent : App.Holder { }";
+        const string Import = "global using Imported;";
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        var late = await Run([contract, Shape, Parent], new Writes(Import));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal(ContractRules.UnseenCase, Assert.Single(late.Analyzer).Id);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText("using System; " + Shape, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = late.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal(ContractRules.UnseenCase, Assert.Single(await Analyze(stale, late.ProjectSources)).Id);
+
+        var early = await Run([contract, Shape, Parent, Import]);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
     private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>
         Run(sources, markInputs: true, other, references);
 
-    private static async Task<Ran> Run(string[] sources, bool markInputs, IIncrementalGenerator? other = null, params MetadataReference[] references)
+    private static Task<Ran> Run(string[] sources, bool markInputs, IIncrementalGenerator? other = null, params MetadataReference[] references) =>
+        RunWithDiscovery(sources, other, false, markInputs, references);
+
+    private static async Task<Ran> RunWithDiscovery(string[] sources, IIncrementalGenerator? other, bool build, bool markInputs = true, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
         var marked = markInputs ? compilation.SyntaxTrees : [];
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
-        var driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, []),
+        var driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, [], build),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
-        var diagnostics = await Analyze(output, marked, includeSuppressed: true);
-        // Across fresh generator runs, a valid contract must agree with its exporter or have OAHU047.
+        var diagnostics = await Analyze(output, marked, build: build, includeSuppressed: true);
+        // Across fresh generator runs, a valid contract must agree with its exporter or have an exporter omission diagnostic.
         // Include suppressed diagnostics here so each fixture can still check the user's effective result.
-        if (!diagnostics.Any(diagnostic => diagnostic.Id == ContractRules.UnseenParts) && ContractValues.Create(output) is { } values)
+        if (!diagnostics.Any(diagnostic => diagnostic.Id is ContractRules.UnseenParts or ContractRules.UnseenCase) && ContractValues.Create(output) is { } values)
         {
             var token = TestContext.Current.CancellationToken;
             foreach (var contract in values.Contracts(token))
@@ -2768,9 +3126,9 @@ public sealed class OtherGeneratorPartTests
 
     private static async Task<IReadOnlyList<Diagnostic>> Analyze(
         Compilation compilation, IEnumerable<SyntaxTree>? projectSources = null, SyntaxTree? document = null,
-        IEnumerable<SyntaxTree>? notProjectSources = null, bool includeSuppressed = false)
+        IEnumerable<SyntaxTree>? notProjectSources = null, bool build = false, bool includeSuppressed = false)
     {
-        var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources ?? compilation.SyntaxTrees, notProjectSources ?? []));
+        var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources ?? compilation.SyntaxTrees, notProjectSources ?? [], build));
         var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()], new CompilationWithAnalyzersOptions(
             options, onAnalyzerException: null, concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: includeSuppressed));
         return document is null
@@ -2855,22 +3213,24 @@ public sealed class OtherGeneratorPartTests
 }
 
 // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
-internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources) : AnalyzerConfigOptionsProvider
+internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources, bool build = false) : AnalyzerConfigOptionsProvider
 {
     private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
     private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-    private static readonly AnalyzerConfigOptions ProjectFile = new ProjectFileOptions("true");
-    private static readonly AnalyzerConfigOptions OtherFile = new ProjectFileOptions("false");
-    public override AnalyzerConfigOptions GlobalOptions { get; } = new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
+    private static readonly AnalyzerConfigOptions ProjectFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "true");
+    private static readonly AnalyzerConfigOptions OtherFile = new SingleOption("build_metadata.Compile.OahuProjectSource", "false");
+    public override AnalyzerConfigOptions GlobalOptions { get; } = build
+        ? new SingleOption("build_property.OahuCheckContractDiscovery", "true")
+        : new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
         _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
     public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
-    private sealed class ProjectFileOptions(string marked) : AnalyzerConfigOptions
+    private sealed class SingleOption(string option, string setting) : AnalyzerConfigOptions
     {
         public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
         {
-            value = KeyComparer.Equals(key, "build_metadata.Compile.OahuProjectSource") ? marked : null;
+            value = KeyComparer.Equals(key, option) ? setting : null;
             return value is not null;
         }
     }

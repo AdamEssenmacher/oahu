@@ -385,6 +385,7 @@ public sealed class ValueDeclarationTests
             }
 
             public sealed record Beside(int N) : Pick;
+            public static class Container { public sealed record Nested(int N) : Pick; }
             """, referenceOnly);
 
         var diagnostics = await Diagnostics("""
@@ -397,11 +398,15 @@ public sealed class ValueDeclarationTests
             }
 
             public sealed record Extra(int N) : Referenced.Pick;
+            public static class Container { public sealed record Other(int N) : Referenced.Pick; }
             """, values);
 
-        Assert.Equal(["OAHU030 Extra", "OAHU030 Pick"], diagnostics.Select(Described).Order(StringComparer.Ordinal));
+        Assert.Equal(["OAHU030 Extra", "OAHU030 Other", "OAHU030 Pick", "OAHU030 Pick"],
+            diagnostics.Select(Described).Order(StringComparer.Ordinal));
         Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).StartsWith(
             "Referenced.Beside, in Values: Referenced.Beside derives from the union Pick", StringComparison.Ordinal));
+        Assert.Contains(diagnostics, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(
+            "Referenced.Container.Nested derives from the union Pick", StringComparison.Ordinal));
     }
 
     // A compiled assembly shows storage by the compiler's marks: a field-like event's accessors are marked, and so is
@@ -1134,7 +1139,7 @@ public sealed class ValueDeclarationTests
     {
         const int Length = 1_500;
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IDeep { IOahuState<T0?> Top { get; } }\n");
         for (var i = 0; i < Length; i++)
             source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");
         source.Append(CultureInfo.InvariantCulture, $"public sealed record T{Length}(int End) {{ public int Extra {{ get => 0; set {{ }} }} }}\n");

@@ -6,6 +6,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
@@ -610,10 +611,33 @@ internal sealed partial class ContractModelBuilder
             // to another constructor.
             var passed = arguments?.Select((argument, index) =>
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
+            var destinations = new HashSet<string>(StringComparer.Ordinal);
+            string? extra = null;
+            if (passed is not null)
+            {
+                foreach (var (argument, to) in passed)
+                {
+                    if (to is null || !names.Contains(to))
+                        extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";
+                    else if (!destinations.Add(to))
+                        extra = $"passes '{ArgumentOnOneLine(argument)}', which would supply parameter {to} of {union.Name}'s primary constructor a second time";
+
+                    if (extra is not null)
+                        break;
+                }
+            }
+
+            // Only the case's own parameters are named, as in the message below: what it would pass for a union parameter
+            // it does not take is not known, and that parameter is reported above.
+            if (extra is not null)
+            {
+                Problem(ContractRules.DerivedRecords, @case, $"Case {union.Name}.{@case.Name} {extra}. " +
+                    $"Pass each of its own parameters to {union.Name}'s of the same name, unchanged: ({string.Join(", ", taken)}).");
+                continue;
+            }
+
             var passes = passed is not null &&
-                passed.All(each => each.To is { } to && names.Contains(to)) &&
-                passed.Select(each => each.To).Distinct(StringComparer.Ordinal).Count() == passed.Length &&
-                taken.All(name => passed.Any(each => each.To == name)) &&
+                taken.All(destinations.Contains) &&
                 passed.Where(each => taken.Contains(each.To)).All(each =>
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&
@@ -625,6 +649,20 @@ internal sealed partial class ContractModelBuilder
                     $"name, unchanged: ({string.Join(", ", taken)}).");
             }
         }
+    }
+
+    // An argument over several lines is quoted up to its last token on the first, so a comment that ends that line is
+    // left out. A token that itself goes on past the line, a multi-line string, is quoted up to the line's end.
+    private string ArgumentOnOneLine(ArgumentSyntax argument)
+    {
+        var source = argument.SyntaxTree.GetText(_cancellationToken);
+        var firstLineEnd = source.Lines.GetLineFromPosition(argument.SpanStart).End;
+        if (argument.Span.End <= firstLineEnd)
+            return argument.ToString();
+
+        var last = argument.DescendantTokens().TakeWhile(token => token.Span.End <= firstLineEnd).LastOrDefault();
+        var end = last.Span.End > argument.SpanStart ? last.Span.End : firstLineEnd;
+        return source.ToString(TextSpan.FromBounds(argument.SpanStart, end)).TrimEnd() + "...";
     }
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and

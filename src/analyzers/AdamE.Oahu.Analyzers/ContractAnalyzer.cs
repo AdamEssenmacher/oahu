@@ -157,8 +157,17 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor UnseenPartsRule = new(
         ContractRules.UnseenParts, "Oahu's generator sees every part of a type a contract uses", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor UnseenCaseRule = new(
+        ContractRules.UnseenCase, "The exporter includes every union case", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor MinimumWireDepthRule = new(
+        ContractRules.MinimumWireDepth, "A contract member has a value within the wire depth limit", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    private static readonly DiagnosticDescriptor UnseenContractRule = new(
+        ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     private static readonly ImmutableDictionary<string, DiagnosticDescriptor> Rules = new[]
     {
@@ -210,6 +219,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         QualifiedNamesRule,
         UnseenPartsRule,
         ZeroByteConstructionRule,
+        UnseenCaseRule,
+        MinimumWireDepthRule,
+        UnseenContractRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -271,6 +283,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
 
+        var discovered = contracts.Length == 0 ? null : ContractDiscovery.Read(compilation, options, cancellationToken);
         var read = new List<(INamedTypeSymbol Contract, ImmutableArray<ContractModelBuilder.TypeUse> Types)>(contracts.Length);
         foreach (var contract in contracts)
         {
@@ -280,8 +293,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, model, types, values, fieldCodecs, options, cancellationToken))
                     Add(contract, problem);
+            }
+
+            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            {
+                Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
+                    $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
+                    $"{NoExporter.Exporter(ContractModelBuilder.NativeName(contract.Name))}. Declare the interface and its [OahuContract] attribute or alias in " +
+                    "project source or in the other generator's post-initialization output.", [contract]));
             }
         }
 
@@ -296,8 +317,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule == ContractRules.UnseenParts
-                ? PlaceUnseenParts(contract, problem, options)
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenCase or ContractRules.UnseenContract
+                ? PlaceExporterOmission(contract, problem, options)
                 : problem.Shown(contract, compilation);
             // A generated base is reported on the derived class, including when lookup reached a
             // constructed ancestor. Roslyn runs the symbol action on its declaration.
@@ -312,15 +333,13 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private const string ProjectSource = "build_metadata.Compile.OahuProjectSource";
-
-    // A generator can disable every warning in its files, so OAHU047 is never placed in one: it is on a declaration of the
-    // type in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
+    // A generator can disable every warning in its files. Place an exporter omission on a declaration of the type
+    // in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
     // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
     // and their paths and text can look like source, so a file that is not marked is not taken for the project's, even
     // where nothing is marked, as where the analyzer runs without the package's props. With neither, the error is the
     // project's, with no location, which no #pragma suppresses.
-    private static (ISymbol On, Location Location, string Message) PlaceUnseenParts(
+    private static (ISymbol On, Location Location, string Message) PlaceExporterOmission(
         INamedTypeSymbol contract, ModelProblem problem, AnalyzerConfigOptionsProvider options)
     {
         if (InProjectSource(problem.Symbol) is { } declaration)
@@ -333,20 +352,18 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         return (contract, Location.None, problem.Message);
 
         Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
-            location.SourceTree is { } tree &&
-            options.GetOptions(tree).TryGetValue(ProjectSource, out var source) &&
-            bool.TryParse(source, out var marked) && marked);
+            location.SourceTree is { } tree && GeneratorInputs.IsProjectSource(tree, options));
     }
 
-    // The parts of the contract's partial types that Oahu's generator did not see, as the exporter it wrote says what it
-    // read. The model is read here from the project as built, with every generator's output. With no exporter, or none
+    // Cases and partial declarations that the exporter could not see when it was written. The analyzer reads the
+    // model from the project as built, with every generator's output. With no exporter, or none
     // that says what it read, there is nothing to compare: the generator did not run, or gave the contract no exporter.
     // The exporter is the class the generator writes, as it writes it: of the exporter's name in the contract's
     // namespace, not file-local, an OahuExporter, and marked as generated by Oahu. A class the project declares of that
     // name is another, which can be file-local, in a file of its own, beside the exporter.
-    private static IEnumerable<ModelProblem> UnseenParts(
+    private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        FieldCodecs fieldCodecs, CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var exporter = contract.ContainingNamespace.GetTypeMembers(NoExporter.Exporter(model.NativeName), 0).FirstOrDefault(type =>
             !type.IsFileLocal &&
@@ -357,9 +374,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         var signature = FieldCodecs.Recorded(exporter, FieldCodecs.Signature);
         var built = model.Signature;
-        var inputs = FieldCodecs.Recorded(exporter, FieldCodecs.InputFiles);
+        var inputs = GeneratorInputs.Read(exporter);
         var explained = false;
-        foreach (var problem in ExplainUnseenParts(contract, exporter, model, types, values, fieldCodecs,
+        foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, fieldCodecs, options,
             signature != built && signature.Length > 0 ? ContractSignature.Parse(signature).Model : null, inputs, cancellationToken))
         {
             explained = true;
@@ -386,9 +403,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static IEnumerable<ModelProblem> ExplainUnseenParts(INamedTypeSymbol contract, INamedTypeSymbol exporter,
+    private static IEnumerable<ModelProblem> ExplainExporterOmissions(INamedTypeSymbol contract, INamedTypeSymbol exporter,
         ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        FieldCodecs fieldCodecs, ContractModel? original, string inputs, CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, AnalyzerConfigOptionsProvider options, ContractModel? original, string inputs, CancellationToken cancellationToken)
     {
         FieldCodecs.FieldChange[] fieldErrors = [];
         if (original is not null)
@@ -407,14 +424,54 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        if (exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault() is not { ConstantValue: string text } ||
-            PartsRead.Read(text) is not { } read)
-        {
+        var entries = exporter.GetMembers(ExporterEmitter.CaseCandidates).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        var parts = exporter.GetMembers(PartsRead.Constant).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
+        if (entries is null && parts is null)
             yield break;
+
+        // Each type a contract with a model uses has a name of its own in it, as a rule says.
+        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        if (entries is not null)
+        {
+            var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
+            Compilation? inputCompilation = null;
+            foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
+            {
+                var use = uses[union.Name];
+                if (!values.Declares(use.Type))
+                    continue;
+
+                foreach (var @case in ContractValues.UnionCases(use.Type))
+                {
+                    if (values.ReadCaseBase(union.QualifiedName, @case, cancellationToken) is not { } @base)
+                        continue;
+
+                    // An ordinary generator can add a global alias. It cannot edit an existing alias target
+                    // or add a using directive to one of the project's own files.
+                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !GeneratorInputs.IsProjectSource(alias.SyntaxTree, options);
+                    if (!candidates.Contains(@base.Entry) && !(couldBeNewAlias && candidates.Contains(@base.Declaration)))
+                        continue;
+
+                    // Rebind in the current project with only the other inputs the generator saw (including
+                    // post-initialization sources). If source edits now make the case visible, regeneration
+                    // will include it. A case that still needs ordinary generator output remains an error.
+                    inputCompilation ??= fieldCodecs.InputsFor(inputs).Compilation;
+                    var rebound = inputCompilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
+                    if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
+                        continue;
+
+                    yield return new ModelProblem(ContractRules.UnseenCase, use.Type,
+                        $"Exporter {ExporterEmitter.ClassName(model)} omits union case {union.Name}.{@case.Name}. " +
+                        "Its base did not bind to the union when Oahu generated the exporter. Regenerate the exporter after a source edit. " +
+                        "If the case is still missing, name the union directly in the case's base list " +
+                        "or make the base name available in source or generator post-initialization output.", [use.Use]);
+                }
+            }
         }
 
-        // Each type a contract with a model uses has a name of its own in it, as a rule says, so its use is found by name.
-        var uses = types.ToDictionary(use => use.Type.Name, System.StringComparer.Ordinal);
+        if (parts is null || PartsRead.Read(parts) is not { } read)
+            yield break;
+
         var reportedFields = fieldErrors.ToLookup(change => change.Field.ContainingType, change => change.Field.Name, SymbolEqualityComparer.Default);
         var keyed = values.Keyed;
 

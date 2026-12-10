@@ -137,6 +137,33 @@ The [keyed-list adapter](../src/android/oahu-runtime/src/main/kotlin/com/adamess
 
 If an operation fails, the port receives the stream number, the zero-based position of the operation, the list size after the preceding operations and the reason. For example, if a one-row list receives an insert at index 1 followed by a remove at index 2, the report names position 1 and size 2. The screen still holds its original row. The connection reports the fault inside the sink call and accepts no more messages.
 
+#### Collecting events in Kotlin
+
+The screen can subscribe to an event stream while constructing its model and expose the result of [`subscribeEvents`](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuEvents.kt) as a `Flow<T>`. A UI effect often starts collecting a little later. The first collector receives the newest 64 occurrences that arrived after the screen subscribed, in order. Each later collector starts with the next occurrence. If all collectors leave, events during that gap are dropped so returning to the screen does not repeat an old announcement.
+
+Every active collector has its own buffer for the newest 64 unread occurrences. Equal payloads are separate occurrences. When a buffer is full, the next occurrence replaces the oldest unread one. A waiting collector can resume inline on the publishing UI thread. Synchronous work it does there can delay delivery to the next collector and keep the publish call from returning. If a collector closes the screen while handling an occurrence, the other active collectors still receive that occurrence. Unsubscribing or closing the screen lets active collectors finish reading their buffers, discards events still waiting for a first collector, and completes future collections immediately. This native buffer is independent of the exporter's optional [hold before its first subscription](contracts.md#holding-events-for-the-first-observer).
+
+#### Previewing a Kotlin screen without .NET
+
+The [preview port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuPreviewPort.kt) plays the exporter for one screen on its UI thread. A preview seeds state and rows, configures member handlers, and constructs the same connection its model will use on a device. The connection keeps this Kotlin port alive until close. No Android SDK, emulator or managed exporter is needed for a JVM test.
+
+For example, the following test setup trims edits before publishing the accepted name back to the model.
+
+```kotlin
+val port = OahuPreviewPort()
+port.setState(0) { it.writeString("Draft") }
+port.onEdit(2, 0, OahuReader::readString, OahuWriter::writeString) { it.trim() }
+OahuConnection(port).use { screen ->
+    val name = screen.subscribeEditable(0, 2, OahuReader::readString, OahuWriter::writeString)
+    name.set("  Revised  ")
+    check(name.value == "Revised")
+}
+```
+
+State and lists replay immediately. Preview states and edits use [contract equality](contracts.md#equality). For example, an edit from `+0.0` to `-0.0` keeps the original value. A list replay reflects all valid updates, including deltas published while nobody was subscribed. Each successful list seed replaces the rows and their codecs. A subscribed observer receives any earlier queued operations in the same batch, before the seed’s clear and inserts. Each operation uses the row codec in effect when it was queued. A failed seed leaves both unchanged, so the preview can retry with corrected row codecs. The port drops events published without a subscriber before running their writer. A method handler decodes its arguments and returns an action. The reader must finish decoding, including the check for trailing bytes, before the action can run. A malformed argument records a terminal preview fault. The preview also faults if value code calls a member, unsubscribes or closes the screen while decoding arguments, writing a publication, validating a list batch or encoding rows for replay or delivery. This includes a row-key accessor that attempts to publish another batch during validation. If a row writer throws during delivery, the preview records the stream fault and stops the turn. Observer callbacks may call members once encoding finishes. Once decoding succeeds, the action may call another member. If a method action throws an ordinary exception, the preview makes it available in `reportedFailures` and continues delivering queued changes. If the action catches a nested preview fault and throws a separate exception, the driver receives the original fault and `reportedFailures` includes the action’s exception. Each call is recorded with a copy of its argument bytes.
+
+The outermost call settles changes before returning. Streams deliver in order of first change, a state delivers its latest value, a list combines operations into a batch, and events keep every occurrence. Replacing a subscription preserves the stream’s position in the queue. The replacement receives only events published after it subscribed. Changes made by an observer wait until its delivery returns. The observer delivery limit counts callbacks during the drain, including synchronous replays triggered by those callbacks. The preview checks the allowance before running the row writer for a batch or replay. A replay before the drain leaves the full delivery allowance available. List operations queued during synchronous replay or delivery share the [delivery turn’s allowance](loop.md#delivery-turns). A method can queue its initial batch before the drain begins. A preview fault is recorded inside the sink call and raised to the preview driver after the sink returns. If the driver's call has already thrown when its changes fault during settlement, the driver receives the call's exception with the fault attached as suppressed.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.

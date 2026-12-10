@@ -216,7 +216,7 @@ public sealed class TeardownTests
         {
             // Private string constants record the generator's inputs for the analyzer. They hold no runtime state.
             var own = exporter.GetFields(Declared).Where(field => !(field.IsPrivate && field.IsLiteral && field.FieldType == typeof(string) &&
-                field.Name is "OahuSignature" or "OahuClassesWithoutBase" or "OahuGlobalAliases" or "OahuInputFiles" or "OahuRead" or "OahuReferencedTypes" or "OahuTokenOnlyMethods")).ToArray();
+                field.Name is "OahuSignature" or "OahuClassesWithoutBase" or "OahuGlobalAliases" or "OahuInputFiles" or "OahuRead" or "OahuCaseCandidates" or "OahuReferencedTypes" or "OahuTokenOnlyMethods")).ToArray();
             if (own is not [{ Name: "_viewModel", IsStatic: false, IsInitOnly: true, FieldType.IsInterface: true } viewModel] ||
                 viewModel.FieldType.GetCustomAttribute<OahuContractAttribute>() is null)
             {

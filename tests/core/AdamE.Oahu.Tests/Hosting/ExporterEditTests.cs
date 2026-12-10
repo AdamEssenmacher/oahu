@@ -610,6 +610,65 @@ public sealed class ExporterEditTests
     }
 
     [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void An_outermost_subscribe_checks_an_edit_made_in_a_turn_pumped_by_its_replay()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.ViewModel.Custom.Delivers = Delivery.Never;
+        screen.Exporter.Subscribe(Ratio);
+        var faultsAfterTurn = -1;
+        var editedDuringTurn = false;
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream == Title)
+            {
+                screen.ViewModel.Ratio.Set(2.0);
+                host.Dispatcher.RunPosted();
+                faultsAfterTurn = host.Sink.Faults.Count;
+            }
+            else if (stream == Ratio)
+            {
+                editedDuringTurn = host.Loop.IsTurnRunning;
+                screen.Exporter.Run(EditCustom, IntBytes(5));
+            }
+        };
+
+        screen.Exporter.Subscribe(Title);
+
+        Assert.True(editedDuringTurn);
+        Assert.Equal(1, screen.ViewModel.Custom.Edits);
+        Assert.Equal(0, faultsAfterTurn);
+        Assert.StartsWith(LateMessage, Assert.Single(host.Sink.Faults).Message);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
+    [Trait("EditSettlement", "RequiresVerification")]
+    public void Another_native_call_checks_an_edit_from_a_standalone_message_before_the_posted_turn_runs()
+    {
+        using var host = new LoopHarness();
+        var screen = new Screen();
+        screen.Exporter.Subscribe(Custom);
+        screen.Exporter.Subscribe(Touchies);
+        screen.ViewModel.Touchies.Delivers = Delivery.Never;
+        screen.Sink.OnReceive = (stream, _) =>
+        {
+            if (stream == Custom)
+                screen.Exporter.Run(EditTouchies, IntBytes(3));
+        };
+
+        screen.ViewModel.Custom.Edit(9);
+
+        Assert.Empty(host.Sink.Faults);
+        Assert.True(host.Dispatcher.PostedCount > 0);
+        screen.Exporter.Subscribe(Title);
+        Assert.StartsWith("The edit of stream 4 returned", Assert.Single(host.Sink.Faults).Message, StringComparison.Ordinal);
+        Assert.Empty(host.Failures.Failures);
+    }
+
+    [Fact]
     public void An_edit_the_screen_makes_while_it_receives_that_editables_own_value_has_settled()
     {
         using var host = new LoopHarness();

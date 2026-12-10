@@ -110,6 +110,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         var inputFiles = inputPaths.Select(static (paths, cancellation) => InputFiles(paths, cancellation))
             .WithTrackingName(InputFileHashesStep);
 
+        ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
+
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
@@ -158,8 +160,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         foreach (var tree in compilation.SyntaxTrees)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                paths.Add(FieldCodecs.InputPath(compilation, tree));
+            if (!options.GetOptions(tree).TryGetValue(GeneratorInputs.ProjectSource, out _))
+                paths.Add(GeneratorInputs.InputPath(compilation, tree));
         }
         return new EquatableArray<string>(paths.ToImmutable());
     }
@@ -170,7 +172,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         foreach (var path in paths)
         {
             cancellation.ThrowIfCancellationRequested();
-            files.Add(FieldCodecs.FileId(path));
+            files.Add(GeneratorInputs.FileId(path));
         }
         return string.Join(" ", files);
     }

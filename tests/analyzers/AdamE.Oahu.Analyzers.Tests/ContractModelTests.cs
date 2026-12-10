@@ -324,6 +324,7 @@ public sealed partial class ContractModelTests
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
         { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
         { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
+        { "void Step(CancellationToken first, CancellationToken second = default);", "OAHU014", "Method Step takes more than one token." },
         { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
         { "void Step() { }", "OAHU010", "Method Step has a body." },
         { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
@@ -704,9 +705,11 @@ public sealed partial class ContractModelTests
     {
         const int Length = 1_500;
         var culture = System.Globalization.CultureInfo.InvariantCulture;
+        // A null top value lets the required-field chain fit on the wire while every field remains required.
+        var top = chain == "records through a field" ? "T0?" : "T0";
         var source = new System.Text.StringBuilder(
-            "using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep { IOahuState<T0> Top { get; } }\n");
-        var signature = new System.Text.StringBuilder("oahu 1 contract Deep\nstream 0 state Top: T0\n");
+            $"using AdamE.Oahu;\nnamespace Deep;\n[OahuContract]\npublic interface IDeep {{ IOahuState<{top}> Top {{ get; }} }}\n");
+        var signature = new System.Text.StringBuilder($"oahu 1 contract Deep\nstream 0 state Top: {top}\n");
         for (var i = 0; i < Length; i++)
         {
             source.AppendFormat(culture, link, i, i + 1).Append('\n');
@@ -719,10 +722,14 @@ public sealed partial class ContractModelTests
         Assert.NotEmpty(chain);
         foreach (var compilation in new[] { Compile(source.ToString()), OverCompiledTypes(source.ToString()) })
         {
-            var (model, problems) = OnASmallStack(() => Build(compilation, "Deep.IDeep"));
+            var (actual, problems) = OnASmallStack(() =>
+            {
+                var result = Build(compilation, "Deep.IDeep");
+                return (result.Model?.Signature, result.Problems);
+            });
 
             Assert.Empty(problems);
-            Assert.Equal(signature.ToString(), model!.Signature);
+            Assert.Equal(signature.ToString(), actual);
         }
     }
 
@@ -815,7 +822,7 @@ public sealed partial class ContractModelTests
                 "CaseModel.QualifiedName", "ContractModel.ClassesWithoutBase", "ContractModel.ExternAliases", "ContractModel.GlobalAliases", "ContractModel.InputFiles", "ContractModel.IsPublic", "ContractModel.Namespace", "ContractModel.QualifiedName",
                 "ContractModel.ReferencedTypes",
                 "InterfaceParts.Name", "InterfaceParts.Parts",
-                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
+                "MemberModel.ReturnsTask", "MemberModel.TakesToken", "NamedTypeModel.CaseCandidates", "NamedTypeModel.Interfaces", "NamedTypeModel.IsValueType", "NamedTypeModel.Parts",
                 "NamedTypeModel.QualifiedName",
             ],
             typeof(ContractModel).Assembly.GetTypes()
