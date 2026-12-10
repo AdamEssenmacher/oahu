@@ -88,6 +88,32 @@ class OahuPreviewListTest {
     }
 
     @Test
+    fun reseedingKeepsQueuedOperationsWithTheirOriginalCodecs() {
+        seed(emptyList())
+        val screen = OahuConnection(preview)
+        val batches = mutableListOf<List<ListOp<Row>>>()
+        val visible = screen.subscribeKeyedList(0, Row::key, read) { ops, _ -> batches += ops }
+        // The replacement source uses strings for its rows but the same wire format.
+        val readKey: (OahuReader) -> String = { read(it).key }
+        val writeKey: (OahuWriter, String) -> Unit = { writer, key -> write(writer, Row(key, 20)) }
+        preview.onMethod(2) { {
+            change(ListOp.Insert(0, a))
+            preview.setList(0, listOf(b.key), { it }, readKey, writeKey)
+            change(ListOp.Insert(1, c))
+        } }
+
+        screen.call(2)
+        val newRows = listOf(b.copy(number = 20), c.copy(number = 20))
+        assertEquals(listOf(
+            listOf(ListOp.Clear),
+            listOf(ListOp.Insert(0, a), ListOp.Clear, ListOp.Insert(0, newRows[0]), ListOp.Insert(1, newRows[1])),
+        ), batches)
+        assertEquals(newRows, visible.value)
+        screen.unsubscribe(0)
+        assertEquals(newRows, screen.subscribeKeyedList(0, Row::key, read).value)
+    }
+
+    @Test
     fun anInvalidDeltaCannotChangeTheCurrentRowsOrTheirReplay() {
         seed(listOf(a))
         val screen = OahuConnection(preview)

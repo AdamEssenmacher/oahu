@@ -22,7 +22,7 @@ internal class OahuPreviewPort : OahuPort {
     private val methods = mutableMapOf<Int, (OahuReader) -> () -> Unit>()
     private val history = mutableListOf<Call>()
     private val failures = mutableListOf<Exception>()
-    private val fault = AtomicReference<String?>()
+    private val fault = AtomicReference<IllegalStateException?>()
     private var sink: OahuSink? = null
     private var closed = false
     private var phase = Phase.Idle
@@ -35,7 +35,7 @@ internal class OahuPreviewPort : OahuPort {
     val calls: List<Call> get() = history.toList()
     val reportedFailures: List<Exception> get() = failures.toList()
     val liveSubscriptions: Int get() = observers.size
-    val reportedFault: String? get() = fault.get()
+    val reportedFault: String? get() = fault.get()?.message
 
     fun setState(stream: Int, write: (OahuWriter) -> Unit) = turn {
         val source = seedable(stream) ?: PreviewState()
@@ -54,8 +54,9 @@ internal class OahuPreviewPort : OahuPort {
         readRow: (OahuReader) -> T,
         writeRow: (OahuWriter, T) -> Unit,
     ) = turn {
-        require(seedable(stream).let { it == null || it is PreviewRows<*> }) { "Stream $stream is not a list." }
-        val source = PreviewRows(keyOf, readRow, writeRow)
+        val previous = seedable(stream)
+        require(previous == null || previous is PreviewRows<*>) { "Stream $stream is not a list." }
+        val source = PreviewRows(keyOf, readRow, writeRow, previous)
         publish(stream, source) { it.writeBatch(replayOperations(items), keyOf, writeRow) }
     }
 
@@ -81,7 +82,7 @@ internal class OahuPreviewPort : OahuPort {
             publishingStream = null
             throwIfFaulted() // Row readers and key accessors also run during publication.
         } ?: return
-        // Commit a new list source only after its seed succeeds. Its Clear supersedes pending deltas.
+        // Commit a new list source only after its seed succeeds.
         streams[stream] = source
         observers[stream]?.source = source
         if (phase == Phase.Replay || phase == Phase.Drain) {
@@ -154,8 +155,7 @@ internal class OahuPreviewPort : OahuPort {
         try {
             action()
         } catch (failure: Exception) {
-            throwIfFaulted()
-            failures += failure
+            if (failure !== fault.get()) failures += failure
         }
         throwIfFaulted() // The action may have caught a terminal fault from a nested call.
     }
@@ -176,11 +176,11 @@ internal class OahuPreviewPort : OahuPort {
     }
 
     // A preview has no managed fatal handler. Record the first fault without unwinding the sink.
-    override fun reportFault(message: String) { fault.compareAndSet(null, message) }
+    override fun reportFault(message: String) { fault.compareAndSet(null, IllegalStateException(message)) }
 
     private fun stop(message: String): Nothing {
         reportFault(message)
-        throw IllegalStateException(fault.get())
+        throw checkNotNull(fault.get())
     }
 
     private fun encodeDelivery(stream: Int, encode: () -> ByteArray): ByteArray {
@@ -276,7 +276,7 @@ internal class OahuPreviewPort : OahuPort {
     }
 
     private fun throwIfFaulted() {
-        fault.get()?.let { throw IllegalStateException(it) }
+        fault.get()?.let { throw it }
     }
 
     private companion object {

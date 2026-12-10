@@ -140,7 +140,15 @@ internal class OahuWriter private constructor(private val previewFields: Mutable
         val count = readAccessor { operations.size }
         if (count == 0) throw OahuEncodingException("empty-batch")
         writeCount(count)
+        writeBatchBody(operations, count, key, writeRow)
+    }
 
+    fun <T : Any> writeBatchBody(
+        operations: List<ListOp<T>>,
+        count: Int,
+        key: (T) -> String,
+        writeRow: (OahuWriter, T) -> Unit,
+    ) = writing {
         fun row(tag: Int, index: Int, item: T) {
             if (!readAccessor { key(item) }.isValidRowKey()) throw OahuEncodingException("row-key")
             output.write(tag)

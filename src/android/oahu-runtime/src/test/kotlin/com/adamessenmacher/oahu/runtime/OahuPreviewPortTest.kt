@@ -13,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -289,6 +290,36 @@ class OahuPreviewPortTest {
         assertEquals(listOf(failure), preview.reportedFailures)
         assertNull(preview.reportedFault)
         assertFalse(screen.isClosed)
+    }
+
+    @Test
+    fun aMethodFailureAfterANestedFaultIsReportedSeparately() {
+        for (rethrowFault in listOf(false, true)) {
+            val preview = OahuPreviewPort()
+            val screen = OahuConnection(preview)
+            preview.onMethod(1) { reader ->
+                reader.readBool()
+                return@onMethod {}
+            }
+            // Match the fault's type and message so only the exception's identity distinguishes it.
+            lateinit var nestedFault: IllegalStateException
+            lateinit var methodFailure: IllegalStateException
+            preview.onMethod(2) { {
+                try {
+                    screen.call(1) { it.writeInt(1) }
+                } catch (fault: IllegalStateException) {
+                    nestedFault = fault
+                    methodFailure = IllegalStateException(fault.message)
+                    throw if (rethrowFault) fault else methodFailure
+                }
+            } }
+
+            val fault = assertThrows(IllegalStateException::class.java) { screen.call(2) }
+            assertSame(nestedFault, fault)
+            assertEquals(fault.message, preview.reportedFault)
+            assertTrue(screen.isClosed)
+            assertEquals(if (rethrowFault) emptyList() else listOf(methodFailure), preview.reportedFailures)
+        }
     }
 
     @Test

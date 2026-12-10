@@ -75,9 +75,13 @@ internal class PreviewRows<T : Any>(
     private val keyOf: (T) -> String,
     private val readRow: (OahuReader) -> T,
     private val writeRow: (OahuWriter, T) -> Unit,
+    previous: PreviewRows<*>?,
 ) : PreviewStream {
+    private class BatchPart(val size: Int, val write: (OahuWriter) -> Unit)
+
     private var rows: List<T>? = null
-    private var pending = mutableListOf<ListOp<T>>()
+    // A reseed keeps the observer's queue. Each part writes its rows using their original codec.
+    private val pending: MutableList<BatchPart> = previous?.pending ?: mutableListOf()
 
     override fun publish(message: PreviewMessage, subscribed: Boolean): Int {
         val reader = OahuReader(ByteBuffer.wrap(message.bytes))
@@ -85,7 +89,7 @@ internal class PreviewRows<T : Any>(
         reader.expectEnd()
         rows = applyBatch(rows, operations, keyOf)
         if (!subscribed) return 0
-        pending.addAll(operations)
+        pending += BatchPart(operations.size) { it.writeBatchBody(operations, operations.size, keyOf, writeRow) }
         return operations.size
     }
 
@@ -96,9 +100,14 @@ internal class PreviewRows<T : Any>(
 
     override fun drain(deliver: PreviewDelivery) {
         if (pending.isEmpty()) return
-        val batch = pending
-        pending = mutableListOf()
-        deliver { encode(batch) }
+        val batch = pending.toList()
+        pending.clear()
+        deliver {
+            OahuWriter.encode { writer ->
+                writer.writeCount(Math.toIntExact(batch.sumOf { it.size.toLong() }))
+                batch.forEach { it.write(writer) }
+            }
+        }
     }
 
     override fun discardPending() = pending.clear()
