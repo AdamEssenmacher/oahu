@@ -264,6 +264,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
         Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
+        var fieldCodecs = new FieldCodecs(compilation, options);
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
         var contracts = values.Contracts(cancellationToken).ToArray();
@@ -277,7 +278,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in UnseenParts(contract, model, types, values, compilation, options, cancellationToken))
+                foreach (var problem in UnseenParts(contract, model, types, values, fieldCodecs, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -338,7 +339,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> UnseenParts(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        FieldCodecs fieldCodecs, CancellationToken cancellationToken)
     {
         if (model.Types.IsEmpty)
             yield break;
@@ -350,7 +351,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (exporter is null)
             yield break;
 
-        var fieldErrors = FieldCodecs.Changed(exporter, contract, model, types, values, compilation, options, cancellationToken).ToArray();
+        var fieldErrors = fieldCodecs.Changed(exporter, contract, model, types, values, cancellationToken).ToArray();
         foreach (var problem in fieldErrors)
             yield return problem;
 
