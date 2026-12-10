@@ -307,6 +307,38 @@ public sealed class DerivedStateTests
         Assert.Equal(["count:3", "derived:#3", "twice:#3#3", "event:saved", "other:b"], log);
     }
 
+    [Theory]
+    [InlineData(true, false, "source:1, double:2, event:7")]
+    [InlineData(false, false, "double:2, event:7")]
+    [InlineData(false, true, "double:2, triple:3, event:7")]
+    public void An_event_published_inside_TryPost_follows_every_delivery_queued_by_the_change(
+        bool observeSource, bool observeTriple, string expected)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var source = new StateSource<int>(0);
+        var doubled = OahuState.Derive(source, value => value * 2);
+        var tripled = OahuState.Derive(source, value => value * 3);
+        var events = new EventSource<int>();
+        using var a = observeSource ? source.Subscribe(new RecordingObserver<int>("source", log)) : null;
+        using var b = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var c = observeTriple ? tripled.Subscribe(new RecordingObserver<int>("triple", log)) : null;
+        using var e = events.Subscribe(new RecordingObserver<int>("event", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            events.Publish(7);
+        };
+
+        source.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(expected, string.Join(", ", log));
+    }
+
     [Fact]
     public void A_derived_state_delivers_behind_every_derived_state_it_is_computed_from()
     {
@@ -1878,9 +1910,7 @@ public sealed class DerivedStateTests
 
         public void Collect(List<IOahuStateWatcher> changed, long change) => Changes++;
 
-        public void QueueDelivery()
-        {
-        }
+        public IOahuLoopEntry? TakeDelivery() => null;
 
         public void InputDelivered()
         {
