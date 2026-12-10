@@ -184,7 +184,8 @@ internal sealed partial class ContractModelBuilder
         INamedTypeSymbol contract, ISymbol use, ContractValues values, CancellationToken cancellationToken)
     {
         var builder = new ContractModelBuilder(contract, values, cancellationToken);
-        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed: use is IPropertySymbol) is not { } type ||
+        var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
+        if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
             builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
             return null;
 

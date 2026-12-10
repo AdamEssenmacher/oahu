@@ -53,6 +53,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         var oldStreams = read.Streams.ToDictionary(stream => stream.Name, StringComparer.Ordinal);
         foreach (var stream in model.Streams)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (oldStreams.TryGetValue(stream.Name, out var old) && old.Kind == stream.Kind &&
                 contract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property &&
                 previousContract.GetMembers(stream.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } previous &&
@@ -63,6 +64,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         var oldMethods = read.Members.Where(member => member.Value is not null).ToDictionary(member => member.Name, StringComparer.Ordinal);
         foreach (var member in model.Members)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (member.Value is not { } value || !oldMethods.TryGetValue(member.Name, out var old) || old.Value!.Name != value.Name)
                 continue;
 

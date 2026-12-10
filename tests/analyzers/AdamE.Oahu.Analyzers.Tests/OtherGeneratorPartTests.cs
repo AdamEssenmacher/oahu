@@ -8,6 +8,7 @@ using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
@@ -227,13 +228,27 @@ public sealed class OtherGeneratorPartTests
         if (method)
             Assert.Empty(ordinary.Compiler); // The stale double binds the extension method instead.
         else
-            Assert.Contains(ordinary.Compiler, error => error.Id == "CS1503"); // Forward<double> cannot take IOahuState<int>.
+            Assert.Contains("CS1503", ordinary.Compiler); // Forward<double> cannot take IOahuState<int>.
         var diagnostic = Assert.Single(ordinary.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, diagnostic.Id);
         Assert.Equal(method ? "item" : "Count", diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
         var visible = await Run([contract, support, alias]);
         Assert.Empty(visible.Compiler);
         Assert.Empty(visible.Analyzer);
+        if (method)
+        {
+            Assert.NotNull(Dispatch(ordinary.Output).ReducedFrom);
+            Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+        }
+
+        static IMethodSymbol Dispatch(Compilation compilation)
+        {
+            var token = TestContext.Current.CancellationToken;
+            var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
+            var model = compilation.GetSemanticModel(tree);
+            var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
+            return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
+        }
     }
 
     private const string CountAlias = "global using Double = System.Int32;";
