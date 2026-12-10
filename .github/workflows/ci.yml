@@ -74,6 +74,7 @@ jobs:
 
       # The tests of a fault's real end run this build as well as the CoreCLR one.
       - name: Publish the end-process probe with NativeAOT
+        id: probe
         run: dotnet publish tests/core/AdamE.Oahu.EndProcessProbe -c Release -o artifacts/end-process-probe
 
       - name: Test
@@ -85,7 +86,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           OAHU_TEST_PRODUCTION_DEFAULTS: '1'
-          OAHU_END_PROCESS_PROBE_NATIVE: ${{ github.workspace }}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe
+          # Only a probe that was published: without one the NativeAOT cases are skipped, and the publish step has failed.
+          OAHU_END_PROCESS_PROBE_NATIVE: ${{ steps.probe.outcome == 'success' && format('{0}/artifacts/end-process-probe/AdamE.Oahu.EndProcessProbe', github.workspace) || '' }}
         run: |
           tests=tests/core/AdamE.Oahu.Tests/bin/Release/net11.0
           defaults="$RUNNER_TEMP/oahu-default-edits"
