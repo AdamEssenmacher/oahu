@@ -116,6 +116,58 @@ class OahuPreviewPortTest {
         assertEquals(listOf(1, -3), seen)
     }
 
+    @Test
+    fun replacingAnObserverPreservesTheQueuedStreamsOrder() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        val seen = mutableListOf<String>()
+        screen.subscribe(0, OahuReader::readInt) { seen += "old A$it" }
+        screen.subscribe(1, OahuReader::readInt) { seen += "B$it" }
+        preview.onMethod(2) { {
+            preview.publish(0) { it.writeInt(1) }
+            preview.publish(1) { it.writeInt(1) }
+            screen.unsubscribe(0)
+            screen.subscribe(0, OahuReader::readInt) { seen += "A$it" }
+            preview.publish(0) { it.writeInt(2) }
+        } }
+
+        screen.call(2)
+        assertEquals(listOf("A2", "B1"), seen)
+    }
+
+    @Test
+    fun replayBeforeTheDrainLeavesTheFullDeliveryAllowance() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        preview.setState(0) { it.writeInt(7) }
+        var events = 0
+        screen.subscribe(1, { Unit }) { events++ }
+        preview.onMethod(2) { {
+            assertEquals(7, screen.subscribeState(0, OahuReader::readInt).value)
+            repeat(1_000_000) { preview.publish(1) {} }
+        } }
+
+        screen.call(2)
+        assertEquals(1_000_000, events)
+    }
+
+    @Test
+    fun replayDuringTheDrainSpendsOneDelivery() {
+        val preview = OahuPreviewPort()
+        val screen = OahuConnection(preview)
+        preview.setState(0) { it.writeInt(7) }
+        var events = 0
+        screen.subscribe(1, { Unit }) {
+            events++
+            if (events == 1) screen.subscribeState(0, OahuReader::readInt)
+        }
+        preview.onMethod(2) { { repeat(1_000_000) { preview.publish(1) {} } } }
+
+        val failure = assertThrows(IllegalStateException::class.java) { screen.call(2) }
+        assertEquals("Preview exceeded the delivery limit on stream 1.", failure.message)
+        assertEquals(999_999, events)
+    }
+
     @Test(timeout = 5_000)
     fun inlineCollectorCanStopWhileAnotherKeepsReceiving() = runBlocking {
         val preview = OahuPreviewPort()

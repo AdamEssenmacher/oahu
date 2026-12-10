@@ -12,17 +12,18 @@ internal class OahuPreviewPort : OahuPort {
     // A new identity on every subscribe keeps a pending event from reaching a replacement observer.
     private class Observer(val stream: Int, val source: PreviewStream)
 
+    private enum class Phase { Idle, Call, Replay, Drain }
+
     private val owner = Thread.currentThread()
     private val streams = mutableMapOf<Int, PreviewStream>()
     private val observers = mutableMapOf<Int, Observer>()
-    private val queued = linkedSetOf<Observer>()
+    private val queued = linkedSetOf<Int>()
     private val methods = mutableMapOf<Int, (OahuReader) -> () -> Unit>()
     private val history = mutableListOf<Call>()
     private val fault = AtomicReference<String?>()
     private var sink: OahuSink? = null
     private var closed = false
-    private var inTurn = false
-    private var countListOperations = false
+    private var phase = Phase.Idle
     private var deliveries = 0
     private var listOperations = 0L
 
@@ -56,13 +57,13 @@ internal class OahuPreviewPort : OahuPort {
         val message = OahuWriter.encodePreview(streams[stream] is PreviewState, write)
         checkOpen()
         val source = streams.getOrPut(stream) { PreviewEvents() }
-        val observer = observers[stream]
-        val added = source.publish(message, observer != null) ?: return@turn
-        if (countListOperations) {
+        val subscribed = stream in observers
+        val added = source.publish(message, subscribed) ?: return@turn
+        if (phase == Phase.Replay || phase == Phase.Drain) {
             listOperations += added
             if (listOperations > MAX_PER_TURN) stop("Preview exceeded the list operation limit on stream $stream.")
         }
-        if (observer != null) queued += observer
+        if (subscribed) queued += stream
     }
 
     /** Decode arguments now and return the action to take once the entire message has been checked. */
@@ -109,7 +110,7 @@ internal class OahuPreviewPort : OahuPort {
 
     private fun detach(observer: Observer) {
         observers.remove(observer.stream)
-        queued.remove(observer)
+        // A queued source keeps its position if another observer subscribes before the drain.
         observer.source.discardPending()
     }
 
@@ -136,22 +137,24 @@ internal class OahuPreviewPort : OahuPort {
 
     private fun deliver(observer: Observer, bytes: ByteArray) {
         if (observers[observer.stream] !== observer) return
-        if (++deliveries > MAX_PER_TURN) stop("Preview exceeded the delivery limit on stream ${observer.stream}.")
+        if (phase == Phase.Drain && ++deliveries > MAX_PER_TURN) {
+            stop("Preview exceeded the delivery limit on stream ${observer.stream}.")
+        }
         // Replay can nest before the drain and shares the drain's list-operation allowance.
-        val wasCounting = countListOperations
-        countListOperations = true
+        val previous = phase
+        if (phase == Phase.Call) phase = Phase.Replay
         try {
             sink?.receive(observer.stream, ByteBuffer.wrap(bytes).asReadOnlyBuffer())
         } finally {
-            countListOperations = wasCounting
+            phase = previous
         }
         fault.get()?.let { throw IllegalStateException(it) }
     }
 
     private fun turn(action: () -> Unit) {
         checkOpen()
-        if (inTurn) return action()
-        inTurn = true
+        if (phase != Phase.Idle) return action()
+        phase = Phase.Call
         deliveries = 0
         listOperations = 0
         try {
@@ -159,20 +162,20 @@ internal class OahuPreviewPort : OahuPort {
                 action()
             } finally {
                 // An action can change state before throwing. Settle those changes in this turn too.
-                countListOperations = true
+                phase = Phase.Drain
                 var rounds = 0
                 while (queued.isNotEmpty() && !closed && fault.get() == null) {
-                    if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first().stream}.")
-                    for (observer in queued.toList()) {
-                        if (!queued.remove(observer)) continue
+                    if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first()}.")
+                    for (stream in queued.toList()) {
+                        queued.remove(stream)
+                        val observer = observers[stream] ?: continue
                         val messages = observer.source.takePending()
                         for (bytes in messages) deliver(observer, bytes)
                     }
                 }
             }
         } finally {
-            countListOperations = false
-            inTurn = false
+            phase = Phase.Idle
         }
     }
 
