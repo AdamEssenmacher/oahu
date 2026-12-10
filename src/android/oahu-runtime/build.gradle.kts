@@ -1,6 +1,5 @@
 plugins {
     kotlin("jvm") version "2.4.0"
-    id("ru.vyarus.animalsniffer") version "2.0.1"
 }
 
 repositories {
@@ -20,18 +19,42 @@ kotlin {
     }
 }
 
-animalsniffer {
-    sourceSets = listOf(project.sourceSets.main.get())
-}
+val animalSniffer by configurations.creating
+val androidSignature by configurations.creating
 
 dependencies {
     // Check the shipped bytecode against the APIs available on Android 9.
-    signature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
+    animalSniffer("org.apache.ant:ant:1.10.15")
+    animalSniffer("org.codehaus.mojo:animal-sniffer-ant-tasks:1.29")
+    androidSignature("net.sf.androidscents.signature:android-api-level-28:9_r6@signature")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("com.google.code.gson:gson:2.11.0")
 }
+
+// Run the upstream signature checker directly so its Gradle reporting adapter is not required.
+val animalsnifferMain by tasks.registering(JavaExec::class) {
+    group = "verification"
+    description = "Check the shipped runtime bytecode against Android API 28."
+    classpath = animalSniffer
+    mainClass.set("org.apache.tools.ant.Main")
+    val runtimeJar = tasks.jar.flatMap { it.archiveFile }
+    val signature = androidSignature.incoming.files
+    val compileClasspath = sourceSets.main.get().compileClasspath
+    val checkDefinition = layout.projectDirectory.file("check-android-api.xml")
+    inputs.files(runtimeJar, signature, compileClasspath, checkDefinition)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(
+            "-f", checkDefinition.asFile.absolutePath,
+            "-Dsignature=" + signature.singleFile.absolutePath,
+            "-Dlibrary=" + runtimeJar.get().asFile.absolutePath,
+            "-Dcompile.classpath=" + compileClasspath.asPath,
+        )
+    })
+}
+
+tasks.check { dependsOn(animalsnifferMain) }
 
 tasks.processTestResources {
     from(rootProject.file("../../tests/conformance/wire-format/vectors.json"))
