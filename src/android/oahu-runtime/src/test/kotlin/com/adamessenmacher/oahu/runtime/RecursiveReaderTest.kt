@@ -50,7 +50,7 @@ class RecursiveReaderTest {
     }
 
     @Test
-    fun readsTheWholeValueAtBothNestingLimits() {
+    fun readsTheWholeValueAtTheRecordNestingLimit() {
         var node = decodeOnSmallStack(chain(64), stackKiB = 512) { readNode(it) }
         for (number in 1 until 64) {
             assertEquals(number, node.number)
@@ -61,7 +61,7 @@ class RecursiveReaderTest {
     }
 
     @Test
-    fun vectorCodecReadsTheWholeValueAtBothNestingLimits() {
+    fun vectorCodecReadsTheWholeValueAtTheRecordNestingLimit() {
         val childrenType = "list<".repeat(8) + "Node" + ">".repeat(8)
         val types = JsonParser.parseString(
             """[{"name": "Node", "record": [

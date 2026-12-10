@@ -131,7 +131,8 @@ internal class OahuReader(message: ByteBuffer) {
     }
 
     // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
-    // while a field, item or row is being read. All reads still finish on the calling thread.
+    // while a field, item or row is being read. Each callback must consume its whole value
+    // and return to the reader. A non-local return can skip the item check and leave unread input.
     inline fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
         if (readFlag("presence-invalid", "presence-invalid")) read(this) else null
 
