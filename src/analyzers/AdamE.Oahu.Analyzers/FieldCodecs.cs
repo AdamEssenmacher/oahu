@@ -136,7 +136,7 @@ internal static class FieldCodecs
         Compilation compilation, HashSet<string> visible, HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var result = compilation;
-        var names = new HashSet<string>(StringComparer.Ordinal);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var tree in compilation.SyntaxTrees)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -150,7 +150,12 @@ internal static class FieldCodecs
                 names.Add(directive.Alias!.Name.Identifier.ValueText);
             result = result.ReplaceSyntaxTree(tree, tree.WithRootAndOptions(root.RemoveNodes(unseen, SyntaxRemoveOptions.KeepDirectives)!, tree.Options));
         }
-        return (result, names.Count == 1 ? $"the global using alias {names.Single()}" : "the global using aliases that change this field");
+        return (result, names.Count switch
+        {
+            0 => "",
+            1 => $"the global using alias {names.Min}",
+            _ => $"any of these global using aliases ({string.Join(", ", names)})"
+        });
     }
 
     // Source symbols belong to different compilations. Compare each named definition by its metadata name and

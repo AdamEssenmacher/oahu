@@ -191,6 +191,21 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Count)", regenerated.Exporter, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_field_diagnostic_lists_all_unseen_aliases_as_candidates()
+    {
+        var run = await Run([Contract(), CountRecord, "global using Visible = System.Boolean;"],
+            new Writes("global using Text = System.String; " + CountAlias));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("double for App.Shape.Count, but the built contract uses int", message, StringComparison.Ordinal);
+        Assert.Contains("any of these global using aliases (Double, Text)", message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(CountRecord)]
     [InlineData("using System; namespace App; public sealed partial record Shape(Double Count);")]
