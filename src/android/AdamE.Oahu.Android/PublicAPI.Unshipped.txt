@@ -1,0 +1,11 @@
+#nullable enable
+AdamE.Oahu.Android.Abi.IOahuPort
+AdamE.Oahu.Android.Abi.IOahuPort.Connect(AdamE.Oahu.Android.Abi.IOahuSink! sink) -> void
+AdamE.Oahu.Android.Abi.IOahuPort.ReportFault(string! message) -> void
+AdamE.Oahu.Android.Abi.IOahuPort.Run(int member, Java.Nio.ByteBuffer! argument) -> void
+AdamE.Oahu.Android.Abi.IOahuPort.Subscribe(int stream) -> void
+AdamE.Oahu.Android.Abi.IOahuPort.Unsubscribe(int stream) -> void
+AdamE.Oahu.Android.Abi.IOahuSink
+AdamE.Oahu.Android.Abi.IOahuSink.Receive(int stream, Java.Nio.ByteBuffer? message) -> void
+AdamE.Oahu.Android.Resource
+AdamE.Oahu.Android.Resource.Resource() -> void
