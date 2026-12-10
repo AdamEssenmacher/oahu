@@ -1,5 +1,6 @@
 package com.adamessenmacher.oahu.runtime
 
+import com.adamessenmacher.oahu.abi.OahuSink
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -164,6 +165,18 @@ class OahuConnectionTest {
             link.call(0) { error("The connection has faulted.") }
             assertEquals(0, callbacks)
         }
+    }
+
+    @Test
+    fun nullBufferAtTheJvmBoundaryFaultsBeforeApplying() {
+        var callbacks = 0
+        connection.subscribe(3, { Unit }) { callbacks++ }
+        val receive = OahuSink::class.java.getMethod("receive", Int::class.javaPrimitiveType, ByteBuffer::class.java)
+        receive.invoke(port.sink, 3, null)
+        assertTrue(connection.isClosed)
+        assertTrue(port.faults.single().contains("Stream 3 arrived with a null message buffer"))
+        port.send(3)
+        assertEquals(0, callbacks)
     }
 
     @Test

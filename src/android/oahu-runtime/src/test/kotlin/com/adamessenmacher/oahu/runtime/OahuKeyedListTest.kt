@@ -31,17 +31,21 @@ class OahuKeyedListTest {
         port.send(4) { it.writeBatch(operations.asList(), Row::key, ::writeRow) }
     }
 
-    private fun subscribe(vararg rows: Row): StateFlow<List<Row>> {
+    private fun subscribe(
+        vararg rows: Row,
+        onBatch: (List<ListOp<Row>>, List<Row>) -> Unit = { _, _ -> },
+    ): StateFlow<List<Row>> {
         port.replay = {
             val inserts = rows.mapIndexed { index, row -> ListOp.Insert(index, row) }
             send(ListOp.Clear, *inserts.toTypedArray())
         }
-        return connection.subscribeKeyedList(4, Row::key, ::readRow)
+        return connection.subscribeKeyedList(4, Row::key, ::readRow, onBatch)
     }
 
     @Test
     fun aBadSecondOperationReportsOnceInsideDeliveryAndPublishesNothing() = runBlocking {
-        val rows = subscribe(Row("a"))
+        val batches = mutableListOf<List<ListOp<Row>>>()
+        val rows = subscribe(Row("a")) { operations, _ -> batches.add(operations) }
         val original = rows.value
         val observed = mutableListOf<List<Row>>()
         val collector = launch(Dispatchers.Unconfined) { rows.collect { observed.add(it) } }
@@ -60,11 +64,65 @@ class OahuKeyedListTest {
             assertTrue(synchronous)
             assertSame(original, rows.value)
             assertEquals(listOf(original), observed)
+            assertEquals(listOf(listOf(ListOp.Clear, ListOp.Insert(0, Row("a")))), batches)
             val diagnostic = port.faults.single()
             assertTrue(diagnostic, diagnostic.contains("Stream 4"))
             assertTrue(diagnostic, diagnostic.contains("position 1"))
             assertTrue(diagnostic, diagnostic.contains("list size 2"))
             assertTrue(diagnostic, diagnostic.contains("Remove index 2"))
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun eachAcceptedBatchArrivesWithItsPublishedSnapshotEvenWhenTheRowsAreEqual() {
+        val a = Row("a")
+        val b = Row("b")
+        val replay = listOf(ListOp.Clear, ListOp.Insert(0, a))
+        val reinsert = listOf(ListOp.Remove(0), ListOp.Insert(0, a))
+        val append = ListOp.Insert(1, b)
+        val batches = mutableListOf<Pair<List<ListOp<Row>>, List<Row>>>()
+        val currentRows = mutableListOf<List<Row>>()
+        var rows: StateFlow<List<Row>>? = null
+
+        rows = subscribe(a) { operations, snapshot ->
+            batches.add(operations to snapshot)
+            rows?.let { currentRows.add(it.value) }
+        }
+        assertEquals(listOf(replay to listOf(a)), batches)
+
+        send(*reinsert.toTypedArray())
+        send(append)
+        assertEquals(listOf(replay to listOf(a), reinsert to listOf(a), listOf(append) to listOf(a, b)), batches)
+        assertEquals(listOf(listOf(a), listOf(a, b)), currentRows)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun replacingTheSubscriptionDuringSnapshotPublicationDetachesItsBatchCallback() = runBlocking {
+        val a = Row("a")
+        val b = Row("b")
+        val original = mutableListOf<List<ListOp<Row>>>()
+        val replacement = mutableListOf<List<ListOp<Row>>>()
+        val rows = subscribe(a) { operations, _ -> original.add(operations) }
+        val collector = launch(Dispatchers.Unconfined) {
+            rows.collect { snapshot ->
+                if (snapshot.size == 2) {
+                    connection.unsubscribe(4)
+                    port.replay = { send(ListOp.Clear) }
+                    connection.subscribeKeyedList(4, Row::key, ::readRow) { operations, _ ->
+                        replacement.add(operations)
+                    }
+                }
+            }
+        }
+        try {
+            send(ListOp.Insert(1, b))
+            send(ListOp.Insert(0, b))
+            assertEquals(listOf(listOf(ListOp.Clear, ListOp.Insert(0, a))), original)
+            assertEquals(listOf(listOf(ListOp.Clear), listOf(ListOp.Insert(0, b))), replacement)
+            assertTrue(port.faults.isEmpty())
         } finally {
             collector.cancelAndJoin()
         }
@@ -135,7 +193,7 @@ class OahuKeyedListTest {
             host.replay = { s ->
                 host.send(s) { it.writeBatch(listOf(ListOp.Clear, ListOp.Insert(0, Row("a"))), Row::key, ::writeRow) }
             }
-            val rows = link.subscribeKeyedList(7, Row::key, ::readRow)
+            val rows = link.subscribeKeyedList(7, Row::key) { readRow(it) }
             host.send(7) { it.writeBatch(listOf(op), Row::key, ::writeRow) }
             assertEquals(listOf(Row("a")), rows.value)
             assertTrue(host.faults.single().contains("list size 1"))

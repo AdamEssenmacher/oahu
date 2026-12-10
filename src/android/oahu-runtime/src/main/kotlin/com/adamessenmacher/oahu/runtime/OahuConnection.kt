@@ -25,7 +25,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     /** One callback per occurrence, including consecutive equal events. */
     fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
-        openSubscription(stream, read, hasReplay = null, apply = apply)
+        openSubscription(stream, read, hasReplay = null) { value, _ -> apply(value) }
     }
 
     /** A current-value stream must still own its registration and have a value when the port returns. */
@@ -33,7 +33,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         stream: Int,
         read: (OahuReader) -> T,
         hasReplay: (() -> Boolean)?,
-        apply: (T) -> Unit,
+        apply: (T, isActive: () -> Boolean) -> Unit,
     ) {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
@@ -91,11 +91,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         host.run(member, argument)
     }
 
-    override fun receive(stream: Int, message: ByteBuffer) {
+    override fun receive(stream: Int, message: ByteBuffer?) {
         if (isClosed) return
         val host = port.get() ?: return
         if (Thread.currentThread() !== owner) {
             fault(host, "Stream $stream arrived off the connection's UI thread.")
+            return
+        }
+        if (message == null) {
+            fault(host, "Stream $stream arrived with a null message buffer.")
             return
         }
         val subscription = subscriptions[stream]
@@ -119,12 +123,14 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private inner class Subscription<T>(
         val stream: Int,
         val read: (OahuReader) -> T,
-        val apply: (T) -> Unit,
+        val apply: (T, isActive: () -> Boolean) -> Unit,
     ) {
+        private val isActive = { !isClosed && subscriptions[stream] === this }
+
         fun deliver(reader: OahuReader) {
             val value = read(reader)
             reader.expectEnd()
-            if (!isClosed && subscriptions[stream] === this) apply(value)
+            if (isActive()) apply(value, isActive)
         }
     }
 
