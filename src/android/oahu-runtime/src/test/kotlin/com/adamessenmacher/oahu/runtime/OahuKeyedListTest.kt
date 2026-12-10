@@ -235,6 +235,26 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun anInsertOutsideTheRunStartsANewRun() {
+        val rows = subscribe(Row("x"), Row("y"))
+        send(ListOp.Insert(0, Row("a")), ListOp.Insert(0, Row("b")))
+        assertEquals(listOf(Row("b"), Row("a"), Row("x"), Row("y")), rows.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun aRunRejectsAKeyItStagedEarlier() {
+        val rows = subscribe(Row("x"), Row("y"))
+        val original = rows.value
+        send(ListOp.Insert(0, Row("a")), ListOp.Insert(1, Row("a")))
+        assertSame(original, rows.value)
+        val diagnostic = port.faults.single()
+        assertTrue(diagnostic, diagnostic.contains("position 1"))
+        assertTrue(diagnostic, diagnostic.contains("list size 3"))
+        assertTrue(diagnostic, diagnostic.contains("repeats an existing key"))
+    }
+
+    @Test
     fun replacingOneRowReadsOnlyTheOldAndNewKeysAtAnyListSize() {
         for (size in listOf(64, 8192)) {
             val initial = List(size) { Row("row$it") }
