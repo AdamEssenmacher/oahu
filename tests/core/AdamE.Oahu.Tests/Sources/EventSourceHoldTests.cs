@@ -456,14 +456,13 @@ public sealed class EventSourceHoldTests
         Assert.Equal(0, waiting.PendingCount);
     }
 
-    /// <summary>How the loop's thread comes to find that another thread ended its loop.</summary>
+    /// <summary>How the loop's thread comes to find that another thread stopped its loop.</summary>
     public enum Finding
     {
         AnotherSourceIsUsed,
         TheLoopIsDrained,
         ATurnPostedBeforeRuns,
         WorkPostedBeforeRuns,
-        AnotherLoopIsCreated,
         TheOwnerDisposesIt,
     }
 
@@ -472,9 +471,8 @@ public sealed class EventSourceHoldTests
     [InlineData(Finding.TheLoopIsDrained)]
     [InlineData(Finding.ATurnPostedBeforeRuns)]
     [InlineData(Finding.WorkPostedBeforeRuns)]
-    [InlineData(Finding.AnotherLoopIsCreated)]
     [InlineData(Finding.TheOwnerDisposesIt)]
-    public void After_another_thread_ends_the_loop_a_source_lets_go_of_what_it_holds_where_the_loops_thread_finds_out(
+    public void After_another_thread_stops_the_loop_a_source_lets_go_of_what_it_holds_where_the_loops_thread_finds_out(
         Finding finding)
     {
         using var host = new LoopHarness();
@@ -492,47 +490,36 @@ public sealed class EventSourceHoldTests
         waiting.Publish(new object());
 
         // The other thread cannot touch what the loop's thread holds.
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, holding.HeldCount);
         Assert.Equal(2, waiting.PendingCount);
 
-        LoopHarness? next = null;
-        try
+        switch (finding)
         {
-            switch (finding)
-            {
-                case Finding.AnotherSourceIsUsed:
-                    other.Set(1);
-                    break;
-                case Finding.TheLoopIsDrained:
-                    host.Loop.Drain();
-                    break;
-                case Finding.ATurnPostedBeforeRuns:
-                case Finding.WorkPostedBeforeRuns:
-                    host.Dispatcher.RunNext();
-                    break;
-                case Finding.AnotherLoopIsCreated:
-                    next = new LoopHarness();
-                    break;
-                case Finding.TheOwnerDisposesIt:
-                    host.Dispose();
-                    break;
-            }
+            case Finding.AnotherSourceIsUsed:
+                other.Set(1);
+                break;
+            case Finding.TheLoopIsDrained:
+                host.Loop.Drain();
+                break;
+            case Finding.ATurnPostedBeforeRuns:
+            case Finding.WorkPostedBeforeRuns:
+                host.Dispatcher.RunNext();
+                break;
+            case Finding.TheOwnerDisposesIt:
+                host.Dispose();
+                break;
+        }
 
-            // Neither source was used again.
-            Assert.Equal(0, holding.HeldCount);
-            Assert.Equal(0, waiting.PendingCount);
-            Assert.Equal(0, host.Loop.QueuedCount);
-            Assert.Empty(host.Sink.Faults);
-        }
-        finally
-        {
-            next?.Dispose();
-        }
+        // Neither source was used again.
+        Assert.Equal(0, holding.HeldCount);
+        Assert.Equal(0, waiting.PendingCount);
+        Assert.Equal(0, host.Loop.QueuedCount);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
-    public void A_nested_drain_drops_held_and_queued_work_when_a_worker_has_disposed_the_loop()
+    public void A_nested_drain_drops_held_and_queued_work_when_a_worker_has_stopped_the_loop()
     {
         using var host = new LoopHarness();
         var holding = new EventSource<int>(hold: 1);
@@ -544,7 +531,7 @@ public sealed class EventSourceHoldTests
         host.Loop.Post(() =>
         {
             host.Loop.Enqueue(entry);
-            OtherThread.Run(host.Dispose);
+            host.StopOnAWorker();
             host.Loop.Drain();
             heldAfterDrain = holding.HeldCount;
             queuedAfterDrain = host.Loop.QueuedCount;

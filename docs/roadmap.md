@@ -33,7 +33,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
   A host can construct a [generated exporter](contracts.md#the-generated-exporter) directly from a view model and call its [`CreateScreen` method](architecture.md#the-wire-format-and-the-fixed-interface). The core checks the screen provider's contract before handing it the exporter. Both containers and mounts will use this entry point.
 
-  Add screen ownership and close next. Test the [teardown order](architecture.md#other-operations) with a native screen handle, an exporter and a disposable owned by the host. Exercise a failure in each cleanup step and a close requested during a native call. Coordinate the deferred close with the loop's shutdown work. Then add containers and mounts over the same connection and close path. Exporter registration can supply the exporter once milestone 6 provides it.
+  A host can create an owned screen with `CreateOwnedScreen`. Disposing the owner closes the native screen, its exporter and the optional host-owned resource in [teardown order](architecture.md#other-operations). Containers and mounts come next and will share this connection and close path. Exporter registration can supply the exporter once milestone 6 provides it.
 
 ## iOS
 
@@ -41,7 +41,7 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 - [ ] **8. Swift runtime.** The Swift reader and writer, passing the format's test vectors; the fixed interface; the connection; events and keyed lists; the preview port; the SwiftUI container; the mount registry and mount view; text editing; the runtime built as an XCFramework for device and simulator. A keyed-list conformance test sends a valid first operation and an invalid second operation. It checks that the screen sees no change and the port receives one fault report before Swift stops. The report identifies the second operation and gives the list size after checking the first, as [Batches](contracts.md#batches) requires. The port records the current C# stack when it reports a rejected batch: the batch is still being delivered then, so the stack shows the keyed list that sent it. Adds Swift package tests to continuous integration, on the build machine first and on a simulator when the SwiftUI parts land.
 
-  The [Swift package](../src/swift/OahuRuntime) reads and writes variable-length integers and counts. Its tests run on macOS against the [shared wire vectors](../tests/conformance/wire-format). Booleans, signed integers and doubles come next.
+  The [Swift package](../src/swift/OahuRuntime) reads and writes variable-length integers, counts, booleans, signed integers and doubles. Its tests run on macOS against the [shared wire vectors](../tests/conformance/wire-format). Strings and strict UTF-8 come next.
 
 - [ ] **9. Swift emitter.** The generated Swift for a contract: value types and their codecs, the model, and the screen provider. A conformance package that compiles generated Swift and passes vectors written by the C# side. Its tests check generated type names in the scopes where Swift declares and uses them. They compile an escaped union case name and check that references to runtime, platform and generated types resolve to the intended declarations, including through module qualifiers. They verify diagnostics for reserved names and for clashes that remain with the spellings the emitter uses, as [Names](contracts.md#names) specifies.
 
@@ -57,9 +57,14 @@ These milestones add the Swift side and the iOS host. The first preview packages
 
 ## Android
 
-Android follows iOS with the same three native layers. These milestones are less settled than those above and may change before they start.
+The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on the JVM against the same vectors as C#. Android host integration and the Android release gate still follow the shared hosting and build work.
 
 - [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
+
+  The [Kotlin reader and writer](../src/android/oahu-runtime) cover every value kind and keyed-list batch. CI runs the [shared wire vectors](../tests/conformance/wire-format/README.md) on the JVM. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
+
+  Next, exercise the port and sink with a test port, including synchronous replay and calls back into the port during delivery. The wire reader checks the bytes of a batch. The connection still needs to check the operations against the current list and report a rejected batch without publishing any of it.
+
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 
   The emitter checks the [source filename length](contracts.md#names) before writing sources. Where the build writes loose class files, check the class filename lengths too, including a long union and case whose combined class filename is too long even though the union's source filename fits. The conformance suite checks both the longest accepted filenames and diagnostics at the first rejected lengths.

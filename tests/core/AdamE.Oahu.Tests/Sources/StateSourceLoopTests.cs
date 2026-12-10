@@ -11,24 +11,16 @@ public sealed class StateSourceLoopTests
     public void Subscribe_needs_an_observer_and_binds_nothing_without_one()
     {
         var source = new StateSource<int>(0);
-        LoopHarness? there = null;
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             Assert.Throws<ArgumentNullException>("observer", () => source.Subscribe(null!));
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            using var host = new LoopHarness();
-            using var subscription = source.Subscribe(new RecordingObserver<int>());
-            Assert.Empty(host.Sink.Faults);
-            Assert.Empty(there!.Sink.Faults);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        using var host = new LoopHarness();
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(there.Sink.Faults);
     }
 
     [Fact]
@@ -171,85 +163,60 @@ public sealed class StateSourceLoopTests
         using var host = new LoopHarness();
         var source = new StateSource<int>(0);
         using var subscription = source.Subscribe(new RecordingObserver<int>());
-        LoopHarness? there = null;
         Exception? thrown = null;
-
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             thrown = Record.Exception(() => source.Set(1));
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            var caught = Assert.IsType<OahuFaultException>(thrown);
-            Assert.Contains("set off its loop's thread", caught.Message);
-            Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
-            Assert.Empty(there!.Sink.Faults);
-            Assert.Equal(0, there.Dispatcher.PostedCount);
-            Assert.Equal(0, source.Current);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("set off its loop's thread", caught.Message);
+        Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
+        Assert.Empty(there.Sink.Faults);
+        Assert.Equal(0, there.Dispatcher.PostedCount);
+        Assert.Equal(0, source.Current);
     }
 
     [Fact]
     public void A_source_binds_at_its_first_change_on_a_thread_with_a_loop()
     {
         var source = new StateSource<int>(0);
-        LoopHarness? there = null;
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             source.Set(1);
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            using var host = new LoopHarness();
-            var observer = new RecordingObserver<int>();
+        using var host = new LoopHarness();
+        var observer = new RecordingObserver<int>();
 
-            var thrown = Record.Exception(() => source.Subscribe(observer));
+        var thrown = Record.Exception(() => source.Subscribe(observer));
 
-            var caught = Assert.IsType<OahuFaultException>(thrown);
-            Assert.Contains("subscribed to off its loop's thread", caught.Message);
-            Assert.Single(there!.Sink.Faults);
-            Assert.Empty(host.Sink.Faults);
-            Assert.Empty(observer.Values);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("subscribed to off its loop's thread", caught.Message);
+        Assert.Single(there.Sink.Faults);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(observer.Values);
     }
 
     [Fact]
     public void A_set_of_an_equal_value_does_not_bind()
     {
         var source = new StateSource<int>(0);
-        LoopHarness? there = null;
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             source.Set(0);
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            using var host = new LoopHarness();
-            var observer = new RecordingObserver<int>();
-            using var subscription = source.Subscribe(observer);
+        using var host = new LoopHarness();
+        var observer = new RecordingObserver<int>();
+        using var subscription = source.Subscribe(observer);
 
-            Assert.Equal([0], observer.Values);
-            Assert.Empty(host.Sink.Faults);
-            Assert.Empty(there!.Sink.Faults);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        Assert.Equal([0], observer.Values);
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(there.Sink.Faults);
     }
 
     [Fact]
@@ -325,8 +292,7 @@ public sealed class StateSourceLoopTests
         var watcher = new RecordingObserver<int>();
         using var watcherSubscription = source.Subscribe(watcher);
 
-        // In one turn: the trigger's observer subscribes from another thread, which faults the loop; the turn then
-        // finishes what is queued, and the source's delivery that follows does not reach the stranger.
+        // The trigger faults the loop before its queued source can deliver.
         trigger.Set(1);
         source.Set(1);
         host.Dispatcher.RunNext();
@@ -335,7 +301,7 @@ public sealed class StateSourceLoopTests
         Assert.Contains("subscribed to off its loop's thread", caught.Message);
         Assert.Single(host.Sink.Faults);
         Assert.Empty(stranger.Values);
-        Assert.Equal([0, 1], watcher.Values);
+        Assert.Equal([0], watcher.Values);
     }
 
     [Fact]
@@ -360,7 +326,7 @@ public sealed class StateSourceLoopTests
         var caught = Assert.IsType<OahuFaultException>(thrown);
         Assert.Contains("disposed off its loop's thread", caught.Message);
         Assert.Single(host.Sink.Faults);
-        Assert.Equal([0, 1], observer.Values);
+        Assert.Equal([0], observer.Values);
         subscription.Dispose();
     }
 

@@ -30,9 +30,9 @@ internal sealed class StateObservers<T>(
     public int Live { get; private set; }
 
     /// <summary>
-    /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> to it, if the turn running has a
-    /// delivery left. What the observer throws is a fault, and is not thrown. If the replay throws all the same,
-    /// nothing stays subscribed.
+    /// Subscribes <paramref name="observer"/> and replays <paramref name="value"/> unless a fault or delivery limit
+    /// in the running turn prevents the callback. What the observer throws is a fault, and is not thrown. If the
+    /// replay throws all the same, nothing stays subscribed.
     /// </summary>
     public IDisposable Add(OahuLoop loop, IObserver<T> observer, T value)
     {
@@ -67,13 +67,12 @@ internal sealed class StateObservers<T>(
         {
             for (var i = 0; i < count; i++)
             {
+                // Computing the value or delivering it to an earlier observer can fault this turn.
+                if (loop.IsTurnRunning && loop.ObserverDeliveryStopped)
+                    return;
                 var subscription = _subscriptions[i];
                 if (subscription.Observer is not null)
-                {
                     DeliverIfDifferent(loop, subscription, value);
-                    if (loop.DeliveryLimitExceeded)
-                        return;
-                }
             }
         }
         finally
@@ -87,9 +86,7 @@ internal sealed class StateObservers<T>(
         }
     }
 
-    // As SourceLoop.Deliver, when the value differs from the last one the observer received. A value's Equals that
-    // throws is a fault for this observer in the same way, and its last value stays as it was: it did not receive this
-    // one.
+    // A throwing comparison faults the loop before this value reaches the observer.
     private static void DeliverIfDifferent(OahuLoop loop, Subscription subscription, T value)
     {
         try
