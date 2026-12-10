@@ -16,3 +16,7 @@ adb -s emulator-5554 logcat -s OahuJniSmoke:I
 ```
 
 Read the entry for this launch and stop logcat with Ctrl-C. Only a fresh `PASS` confirms that all checks completed. The activity logs `FAIL` for a caught exception and finishes without drawing a window. A fatal bridge error can terminate the process before either entry appears. If the process exits without a result, treat the run as failed and inspect the crash log with `adb -s emulator-5554 logcat -b crash -d`. The smoke fixture is built from the Kotlin test source set and packaged only in the test app.
+
+## Verify the shrunk JNI interfaces
+
+To check a release consumer, build the same project with `-c Release -p:AndroidLinkTool=r8 -p:RuntimeIdentifier=android-arm64`. Install the signed APK from the corresponding `bin/Release` directory and run the activity as above. A fresh `PASS` exercises the managed lookup of the Kotlin sink and calls through the port after shrinking. The Kotlin runtime JAR ships the consumer rules for both interfaces in `META-INF/proguard/oahu-jni.pro`.
