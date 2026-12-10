@@ -118,6 +118,29 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(suppressed.Analyzer);
     }
 
+    // A file the project marks as not its own, as a tool's output it compiles can be, is not where the error goes.
+    [Fact]
+    public async Task A_declaration_in_a_file_marked_as_not_project_source_is_not_where_the_error_goes()
+    {
+        var run = await Run([Contract(), Declared], new Writes(Fields));
+        var declared = run.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var error = Assert.Single(await Analyze(run.Output, run.ProjectSources.Where(tree => tree != declared), notProjectSources: [declared]));
+
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Source0.cs", error.Location.SourceTree!.FilePath);
+    }
+
+    // Of two handwritten declarations, the error is on the first in the compilation's order, the order of the project's files.
+    [Fact]
+    public async Task Of_two_handwritten_declarations_the_error_is_on_the_first()
+    {
+        var run = await Run([Contract(), Declared, "namespace App;\npublic sealed partial record Shape { }"], new Writes(Fields));
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Source1.cs", error.Location.SourceTree!.FilePath);
+    }
+
     // What the part adds is named, whatever it is: a row's interface, and each field.
     [Theory]
     [InlineData("namespace App;\npublic sealed partial record Shape(string Key);", "namespace App;\npublic sealed partial record Shape : IOahuKeyed;",
@@ -875,6 +898,26 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(run.Analyzer);
     }
 
+    // An attribute of the project's whose first parameter is an array, beside the tool and version, is not Oahu's: its
+    // first argument is an array, whose value is not read as the tool's name.
+    [Fact]
+    public async Task An_attribute_whose_first_argument_is_an_array_does_not_identify_the_exporter()
+    {
+        const string TwoConstructors = """
+            namespace System.CodeDom.Compiler;
+            public sealed class GeneratedCodeAttribute : System.Attribute
+            {
+                public GeneratedCodeAttribute(string tool, string version) { }
+                public GeneratedCodeAttribute(string[] tools, string version) { }
+            }
+            """;
+        var compilation = GeneratorCompilations.Create(
+            Contract(), Declared, Fields, TwoConstructors,
+            $"namespace App;\n[global::System.CodeDom.Compiler.GeneratedCodeAttribute(new[] {{ \"AdamE.Oahu\" }}, \"1.0.0.0\")]\n{ExporterClass} {{ private const string OahuRead = \"1 global::App.Shape type Shape = record {{}}\"; }}");
+
+        Assert.Empty(await Analyze(compilation));
+    }
+
     // Without the generated field the item takes no bytes. A nullable item still has its presence byte, so only
     // that list gets an exporter for the analyzer to compare with the record as built.
     [Fact]
@@ -1130,9 +1173,10 @@ public sealed class OtherGeneratorPartTests
     }
 
     private static async Task<IReadOnlyList<Diagnostic>> Analyze(
-        Compilation compilation, IEnumerable<SyntaxTree>? projectSources = null, SyntaxTree? document = null)
+        Compilation compilation, IEnumerable<SyntaxTree>? projectSources = null, SyntaxTree? document = null,
+        IEnumerable<SyntaxTree>? notProjectSources = null)
     {
-        var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources ?? compilation.SyntaxTrees));
+        var options = new AnalyzerOptions([], new ProjectSourceOptions(projectSources ?? compilation.SyntaxTrees, notProjectSources ?? []));
         var analyzed = compilation.WithAnalyzers([new ContractAnalyzer()], options);
         return document is null
             ? await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)
@@ -1140,19 +1184,22 @@ public sealed class OtherGeneratorPartTests
     }
 
     // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
-    private sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources) : AnalyzerConfigOptionsProvider
+    private sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources) : AnalyzerConfigOptionsProvider
     {
         private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-        private static readonly AnalyzerConfigOptions ProjectFile = new ProjectFileOptions();
+        private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+        private static readonly AnalyzerConfigOptions ProjectFile = new ProjectFileOptions("true");
+        private static readonly AnalyzerConfigOptions OtherFile = new ProjectFileOptions("false");
         public override AnalyzerConfigOptions GlobalOptions { get; } = new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => _projectFiles.Contains(tree.FilePath) ? ProjectFile : GlobalOptions;
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
+            _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
 
-        private sealed class ProjectFileOptions : AnalyzerConfigOptions
+        private sealed class ProjectFileOptions(string marked) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
             {
-                value = KeyComparer.Equals(key, "build_metadata.Compile.OahuProjectSource") ? "true" : null;
+                value = KeyComparer.Equals(key, "build_metadata.Compile.OahuProjectSource") ? marked : null;
                 return value is not null;
             }
         }
