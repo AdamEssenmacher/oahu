@@ -216,23 +216,31 @@ internal class OahuPreviewPort : OahuPort {
         deliveries = 0
         listOperations = 0
         try {
+            // An action can change state before throwing. Settle those changes in this turn too.
+            val failure = runCatching(action).exceptionOrNull()
             try {
-                action()
-            } finally {
-                // An action can change state before throwing. Settle those changes in this turn too.
-                phase = Phase.Drain
-                var rounds = 0
-                while (queued.isNotEmpty() && !closed && fault.get() == null) {
-                    if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first()}.")
-                    for (stream in queued.toList()) {
-                        queued.remove(stream)
-                        val observer = observers[stream] ?: continue
-                        observer.source.drain { encode -> deliver(observer, encode) }
-                    }
-                }
+                drain()
+            } catch (drainFailure: Throwable) {
+                // Keep the action's failure as the cause the driver sees, as try-with-resources does.
+                if (failure == null) throw drainFailure
+                if (drainFailure !== failure) failure.addSuppressed(drainFailure)
             }
+            failure?.let { throw it }
         } finally {
             phase = Phase.Idle
+        }
+    }
+
+    private fun drain() {
+        phase = Phase.Drain
+        var rounds = 0
+        while (queued.isNotEmpty() && !closed && fault.get() == null) {
+            if (++rounds > 100) stop("Preview feedback exceeded 100 rounds on stream ${queued.first()}.")
+            for (stream in queued.toList()) {
+                queued.remove(stream)
+                val observer = observers[stream] ?: continue
+                observer.source.drain { encode -> deliver(observer, encode) }
+            }
         }
     }
 

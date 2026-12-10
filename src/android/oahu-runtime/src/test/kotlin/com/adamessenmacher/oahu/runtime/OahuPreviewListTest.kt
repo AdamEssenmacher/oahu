@@ -182,6 +182,30 @@ class OahuPreviewListTest {
     }
 
     @Test
+    fun actionFailureSurvivesAFaultWhileSettlingItsChanges() {
+        var refuse = false
+        preview.setList(0, listOf(a), Row::key, read) { writer, row ->
+            check(!refuse)
+            write(writer, row)
+        }
+        val screen = OahuConnection(preview)
+        val visible = screen.subscribeKeyedList(0, Row::key, read)
+        preview.onMethod(2) { {
+            change(ListOp.Insert(1, b))
+            refuse = true
+            throw AssertionError("handler check")
+        } }
+
+        val failure = assertThrows(AssertionError::class.java) { screen.call(2) }
+        assertEquals("handler check", failure.message)
+        val fault = failure.suppressed.single()
+        assertEquals("Stream 0 failed during delivery encoding: java.lang.IllegalStateException", fault.message)
+        assertEquals(fault.message, preview.reportedFault)
+        assertTrue(screen.isClosed)
+        assertEquals(listOf(a), visible.value)
+    }
+
+    @Test
     fun caughtMemberCallFromRowWriterFaultsBothReplayAndQueuedDelivery() {
         for (duringReplay in listOf(true, false)) {
             val port = OahuPreviewPort()
