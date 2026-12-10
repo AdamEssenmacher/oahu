@@ -32,6 +32,10 @@ internal sealed class DerivedState<T>
         "A derived state was subscribed to while it was starting or stopping to watch its inputs. An input's own " +
         "Subscribe, and its subscription's Dispose, must not use a derived state computed from that input.";
 
+    private const string AbandonedMessage =
+        "An exception interrupted a derived state while it was releasing its input watches. " +
+        "Observers can miss changes to inputs the state has already stopped watching.";
+
     private static readonly string TooDeepMessage =
         $"A derived state can be at most {StateWatch.MaxDepth} derived states deep, and this one would be deeper. " +
         "Each level of derived states takes stack when the state is read, subscribed to or changed. Compute a long " +
@@ -521,9 +525,33 @@ internal sealed class DerivedState<T>
 
     // The inputs stay as the release left them: those it had finished with are cleared, the others are still watched,
     // and the next release, when the state is again left unused, goes on with them, starting with the one it was at.
-    // Until then the state does not follow an input that was released. Only something nobody expects, such as running
-    // out of memory, gets here.
-    void IOahuReleasing.Abandoned() => _switching = false;
+    // Until then the state does not follow an input that was released, and an observer that subscribes meanwhile is
+    // given values that miss that input's changes. Nothing says so but a fault, so the loop faults, which ends the app.
+    // The fault is made here and not in advance: raising one allocates in any case, as the loop records and reports
+    // it. Clear the busy flag before calling the sink, which can reenter this state.
+    void IOahuReleasing.Abandoned()
+    {
+        _switching = false;
+        var loop = _loop!;
+        try
+        {
+            loop.RaiseTraced(AbandonedMessage);
+        }
+        catch (Exception)
+        {
+            // Memory may be exhausted before the fault can be created or recorded. End the process with a constant
+            // message so this fallback needs no allocation to describe the failure.
+            try
+            {
+                loop.FailFast(AbandonedMessage);
+            }
+            catch (Exception)
+            {
+                // Only a test can replace FailFast with a delegate that throws. StateWatch must finish unwinding the
+                // other states and let the original release exception reach its caller.
+            }
+        }
+    }
 
     private sealed class Watching(DerivedState<T> state, OahuLoop loop, IOahuStateWatcher watcher) : IOahuWatching
     {

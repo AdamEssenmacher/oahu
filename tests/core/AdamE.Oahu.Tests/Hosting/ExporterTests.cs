@@ -319,7 +319,7 @@ public sealed class ExporterTests
     }
 
     [Fact]
-    public void A_call_into_an_exporter_is_where_the_loops_thread_finds_that_another_thread_ended_the_loop()
+    public void A_call_into_an_exporter_is_where_the_loops_thread_finds_that_another_thread_stopped_the_loop()
     {
         using var host = new LoopHarness();
         var screen = new Screen();
@@ -327,8 +327,8 @@ public sealed class ExporterTests
         using var subscription = source.Subscribe(new RecordingObserver<int>());
         source.Set(2);
 
-        // Another thread ends the loop. What is queued is left for the loop's thread to drop.
-        OtherThread.Run(host.Loop.Dispose);
+        // Another thread stops the loop. What is queued is left for the loop's thread to drop.
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
         // The exporter has no stream to end, so only its check of the caller can find the loop ended.

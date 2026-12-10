@@ -4,6 +4,10 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers and doubles. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+
+Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
+
 ## Messages
 
 A message is the bytes of one value and nothing else. It has no header, tag, length or schema. Both sides are generated from the same contract, so the reader already knows the type of the value it reads.
@@ -74,6 +78,8 @@ Zigzag encoding maps values near zero, negative or positive, to small unsigned v
 An `int` and a `long` with the same value have the same bytes. An `int` takes 1 to 5 bytes and a `long` 1 to 10.
 
 A reader of an `int` reads the variable-length integer, then checks its value: the zigzag value must be at most 4,294,967,295. A larger value does not fit in 32 bits, and the reader rejects it. Only the value counts, not the number of bytes. So a longer form than the shortest is accepted when its value fits: `ff ff ff ff 8f 00` is read as -2,147,483,648. `80 80 80 80 10`, whose value is 4,294,967,296, is rejected, as is any longer form of a value that large.
+
+In Swift, `readInt()` returns an `Int32` and `readLong()` returns an `Int64`. Write those values with `writeInt(_:)` and `writeLong(_:)`. For a Swift `Int` from a model or control, use `try writer.writeInt(exactly: value)`. It throws `OahuWriteError.intOverflow` before writing if the value is outside the signed 32-bit range.
 
 ## Doubles
 
@@ -431,6 +437,8 @@ Every operation takes at least one byte, its tag. So a batch's count is never la
 A row is never no bytes: its `Key` is a string, and a string is at least one byte. So a list of rows is a list that [Lists](#lists) allows, and an insert or a replace is at least three bytes. The count check does not rely on it, because the tag alone is a byte. In C#, `WriteBatch` checks each row immediately after its writer returns. A row writer that wrote no bytes makes the batch throw `InvalidOperationException`. Reset the writer before reusing it.
 
 The batch's `Count` getter, its indexer and the row's `Key` getter may inspect the writer. If any of them appends bytes, resets the writer, changes its nesting depth or faults it, `WriteBatch` throws `InvalidOperationException` as soon as the accessor returns. A failure in the count getter precedes the batch header. A failure in the indexer or key getter precedes the operation’s tag and row callback.
+
+In Kotlin, `OahuWriter.encode` creates a writer for one message. The writer refuses calls that try to write from a list or batch accessor or a row key callback. If a write fails and the codec catches the exception, `encode` still throws when asked to return the message. A new call to `encode` starts with a fresh writer.
 
 A reader checks only the bytes. It does not check that an index is in range for the list, that a move's indexes are, that an insert adds a key the list does not have, or that a replace keeps the key of the row it replaces. Those depend on the list the batch applies to, so whoever applies the batch checks them there, and refuses the whole batch if one fails, as [Batches](contracts.md#batches) says. A batch whose bytes are well formed is read, whatever its indexes and keys.
 

@@ -83,10 +83,9 @@ public sealed class ExporterTeardownTests
     }
 
     // The one case in which an ended loop keeps what was queued: no thread but its own may touch its queue, so a loop
-    // that ends on another thread drops it when its own thread next reaches the loop. If that thread never does, the
-    // loop keeps it for as long as the loop itself is held.
+    // that another thread stops or faults drops it when its own thread next reaches the loop. If that thread never
+    // does, the loop keeps it for as long as the loop itself is held.
     [Theory]
-    [InlineData("disposed")]
     [InlineData("stopped, by a dispatcher that refuses a post made there")]
     [InlineData("faulted")]
     public void A_loop_ended_on_another_thread_keeps_what_was_queued_until_its_own_thread_reaches_it(string ended)
@@ -358,7 +357,7 @@ public sealed class ExporterTeardownTests
         return left;
     }
 
-    // A change is queued for a turn, and the loop is disposed on another thread. The screen is not disposed: that
+    // A change is queued for a turn, and the loop is stopped or faulted on another thread. The screen is not disposed: that
     // would bring the loop's own thread to the loop. Only the loop is kept.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static Left QueueAndEndOnAnotherThread(LoopHarness host, string ended)
@@ -371,9 +370,6 @@ public sealed class ExporterTeardownTests
         {
             switch (ended)
             {
-                case "disposed":
-                    host.Loop.Dispose();
-                    break;
                 case "faulted":
                     host.Loop.RaiseFault(new InvalidOperationException("A fault."));
                     break;

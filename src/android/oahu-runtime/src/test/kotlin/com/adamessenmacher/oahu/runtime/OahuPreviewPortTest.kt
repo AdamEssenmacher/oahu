@@ -253,6 +253,24 @@ class OahuPreviewPortTest {
     }
 
     @Test
+    fun aCaughtEncodingFailureLeavesPreviewStateUnchanged() {
+        val preview = OahuPreviewPort()
+        preview.setState(0) { it.writeInt(1) }
+        val screen = OahuConnection(preview)
+        val state = screen.subscribeState(0, OahuReader::readInt)
+        val failure = assertThrows(OahuEncodingException::class.java) {
+            preview.setState(0) { writer ->
+                writer.writeInt(2)
+                assertThrows(OahuEncodingException::class.java) { writer.writeCount(-1) }
+            }
+        }
+        assertEquals("negative-count", failure.reason)
+        assertEquals(1, state.value)
+        screen.unsubscribe(0)
+        assertEquals(1, screen.subscribeState(0, OahuReader::readInt).value)
+    }
+
+    @Test
     fun equalEditPreservesTheReplayedSignOfZero() {
         val preview = OahuPreviewPort()
         preview.setState(0) { it.writeDouble(0.0) }

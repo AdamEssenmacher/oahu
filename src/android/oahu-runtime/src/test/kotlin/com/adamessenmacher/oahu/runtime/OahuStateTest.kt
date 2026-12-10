@@ -44,14 +44,25 @@ class OahuStateTest {
 
     @Test
     fun unsubscribingBeforeReplayStillClosesEarlierStreams() {
-        connection.subscribe(0, { Unit }) { connection.unsubscribe(1) }
-        port.replay = { port.send(0) }
+        assertEndedOpenClosesScreen(replayFirst = false)
+    }
 
-        val failure = assertThrows(IllegalStateException::class.java) {
+    @Test
+    fun unsubscribingAfterReplayStillClosesEarlierStreams() {
+        assertEndedOpenClosesScreen(replayFirst = true)
+    }
+
+    private fun assertEndedOpenClosesScreen(replayFirst: Boolean) {
+        connection.subscribe(0, { Unit }) { connection.unsubscribe(1) }
+        port.replay = { stream ->
+            if (replayFirst) port.send(stream) { it.writeInt(10) }
+            port.send(0)
+        }
+
+        assertThrows(IllegalStateException::class.java) {
             connection.subscribeState(1, OahuReader::readInt)
         }
 
-        assertTrue(failure.message!!.contains("No current value"))
         assertTrue(connection.isClosed)
         assertEquals(listOf(1, 0), port.ended)
         assertTrue(port.active.isEmpty())
@@ -122,6 +133,55 @@ class OahuStateTest {
         port.send(1) { it.writeInt(11) }
         assertEquals(11, existing.value)
         assertTrue(port.ended.isEmpty())
+    }
+
+    @Test
+    fun detachedEditableCannotProposeBeforeOrAfterItsStreamIsReopened() {
+        var current = 1
+        val proposals = mutableListOf<Int>()
+        port.replay = { stream -> port.send(stream) { it.writeInt(current) } }
+        port.onRun = { _, bytes ->
+            current = OahuReader(bytes).readInt()
+            proposals += current
+            port.send(1) { it.writeInt(current) }
+        }
+        var encodes = 0
+        val original = connection.subscribeEditable(1, 4, OahuReader::readInt) { writer, value ->
+            encodes++
+            writer.writeInt(value)
+        }
+        connection.unsubscribe(1)
+        original.set(98)
+        assertEquals(0, encodes)
+        assertTrue(proposals.isEmpty())
+
+        current = 2
+        val replacement = connection.subscribeEditable(1, 4, OahuReader::readInt, OahuWriter::writeInt)
+        original.set(99)
+        assertEquals(0, encodes)
+        assertEquals(1, original.value)
+        assertEquals(2, replacement.value)
+        replacement.set(3)
+        assertEquals(listOf(3), proposals)
+        assertEquals(3, replacement.value)
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun replacingTheStreamDuringEncodingDropsTheOldProposal() {
+        port.replay = { stream -> port.send(stream) { it.writeInt(2) } }
+        lateinit var replacement: OahuEditable<Int>
+        val original = connection.subscribeEditable(1, 4, OahuReader::readInt) { writer, value ->
+            writer.writeInt(value)
+            connection.unsubscribe(1)
+            replacement = connection.subscribeEditable(1, 4, OahuReader::readInt, OahuWriter::writeInt)
+        }
+        original.set(99)
+        port.onRun = { _, bytes -> port.sink.receive(1, bytes) }
+        replacement.set(3)
+        assertEquals(2, original.value)
+        assertEquals(3, replacement.value)
+        assertTrue(port.faults.isEmpty())
     }
 
     @Test

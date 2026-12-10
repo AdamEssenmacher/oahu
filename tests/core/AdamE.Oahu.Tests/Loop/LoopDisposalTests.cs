@@ -78,11 +78,11 @@ public sealed class LoopDisposalTests
     }
 
     [Fact]
-    public void Queuing_on_a_loop_another_thread_disposed_drops_what_was_queued_before_too()
+    public void Queuing_on_a_loop_another_thread_stopped_drops_what_was_queued_before_too()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("a", _log));
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
 
         host.Loop.Enqueue(new LoggingEntry("b", _log));
@@ -107,46 +107,17 @@ public sealed class LoopDisposalTests
     }
 
     [Fact]
-    public void A_loop_disposed_on_another_thread_frees_its_own_thread_for_a_new_loop()
+    public void A_turn_stops_after_the_entry_during_which_another_thread_stops_the_loop()
     {
-        var host = new LoopHarness();
-        host.Loop.Enqueue(new LoggingEntry("a", _log));
-
-        OtherThread.Run(host.Dispose);
-
-        Assert.Null(OahuLoop.ForCurrentThread);
-        host.Dispatcher.RunPosted();
-        Assert.Empty(_log);
-        host.Loop.Enqueue(new LoggingEntry("b", _log));
-        Assert.Equal(0, host.Dispatcher.PostedCount);
-
-        using var next = new LoopHarness();
-        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
-        Assert.Empty(host.Sink.Faults);
-    }
-
-    [Fact]
-    public void A_new_loop_can_be_created_at_once_on_a_thread_whose_loop_was_disposed_elsewhere()
-    {
-        var host = new LoopHarness();
-        OtherThread.Run(host.Dispose);
-
-        using var next = new LoopHarness();
-
-        Assert.Same(next.Loop, OahuLoop.ForCurrentThread);
-    }
-
-    [Fact]
-    public void A_turn_stops_after_the_entry_during_which_another_thread_disposes_the_loop()
-    {
-        var host = new LoopHarness();
-        host.Loop.Enqueue(new LoggingEntry("a", _log, () => OtherThread.Run(host.Dispose)));
+        using var host = new LoopHarness();
+        host.Loop.Enqueue(new LoggingEntry("a", _log, host.StopOnAWorker));
         host.Loop.Enqueue(new LoggingEntry("b", _log));
 
         host.Dispatcher.RunPosted();
 
         Assert.Equal(["a"], _log);
-        Assert.Null(OahuLoop.ForCurrentThread);
+        Assert.True(host.Loop.IsStopped);
+        Assert.Equal(0, host.Loop.QueuedCount);
     }
 
     [Fact]

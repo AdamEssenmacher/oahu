@@ -100,6 +100,39 @@ class OahuKeyedListTest {
     }
 
     @Test
+    fun aCollectorCanTriggerNestedBatchesWithoutReorderingModelUpdates() = runBlocking {
+        val a = Row("a")
+        val b = Row("b")
+        val c = Row("c")
+        val d = Row("d")
+        val batches = mutableListOf<Pair<List<ListOp<Row>>, List<Row>>>()
+        val rows = subscribe(a) { operations, snapshot -> batches.add(operations to snapshot) }
+        port.onRun = { _, _ ->
+            send(ListOp.Insert(2, c))
+            send(ListOp.Insert(3, d))
+        }
+        val collector = launch(Dispatchers.Unconfined) {
+            rows.collect { if (it == listOf(a, b)) connection.call(7) }
+        }
+        try {
+            send(ListOp.Insert(1, b))
+            assertEquals(
+                listOf(
+                    listOf(ListOp.Clear, ListOp.Insert(0, a)) to listOf(a),
+                    listOf(ListOp.Insert(1, b)) to listOf(a, b),
+                    listOf(ListOp.Insert(2, c)) to listOf(a, b, c),
+                    listOf(ListOp.Insert(3, d)) to listOf(a, b, c, d),
+                ),
+                batches,
+            )
+            assertEquals(listOf(a, b, c, d), rows.value)
+            assertTrue(port.faults.isEmpty())
+        } finally {
+            collector.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun replacingTheSubscriptionDuringSnapshotPublicationDetachesItsBatchCallback() = runBlocking {
         val a = Row("a")
         val b = Row("b")

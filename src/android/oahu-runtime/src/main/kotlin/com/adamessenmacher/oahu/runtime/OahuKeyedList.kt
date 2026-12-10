@@ -1,6 +1,8 @@
 package com.adamessenmacher.oahu.runtime
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** The diagnostic carries positions and counts only. Keys and other row contents stay on the device. */
 internal class BatchRejection(position: Int, size: Int, reason: String) :
@@ -12,14 +14,36 @@ internal fun <T : Any> OahuConnection.subscribeKeyedList(
     readRow: (OahuReader) -> T,
 ): StateFlow<List<T>> = subscribeKeyedList(stream, keyOf, readRow) { _, _ -> }
 
-/** Delivers each accepted batch, including replay, with its complete snapshot inside the sink call. */
+/** Delivers accepted batches and their snapshots in order, including during replay and nested calls. */
 internal fun <T : Any> OahuConnection.subscribeKeyedList(
     stream: Int,
     keyOf: (T) -> String,
     readRow: (OahuReader) -> T,
     onBatch: (operations: List<ListOp<T>>, rows: List<T>) -> Unit,
-): StateFlow<List<T>> = subscribeCurrent(stream, { it.readBatch(readRow) }, published = onBatch) { current, operations ->
-    applyBatch(current?.value, operations, keyOf)
+): StateFlow<List<T>> {
+    var state: MutableStateFlow<List<T>>? = null
+    val pending = ArrayDeque<Pair<List<ListOp<T>>, List<T>>>()
+    openSubscription(stream, { it.readBatch(readRow) }, hasReplay = { state != null }) { operations, isActive ->
+        // Validate inside this sink call, including when earlier batches still await publication.
+        val next = applyBatch(pending.lastOrNull()?.second ?: state?.value, operations, keyOf)
+        if (!isActive()) return@openSubscription
+        pending.addLast(operations to next)
+        if (pending.size > 1) return@openSubscription
+
+        try {
+            while (pending.isNotEmpty() && isActive()) {
+                // Keep this entry in the queue while either observer can trigger another delivery.
+                val (batch, rows) = pending.first()
+                val current = state
+                if (current == null) state = MutableStateFlow(rows) else current.value = rows
+                if (isActive()) onBatch(batch, rows)
+                pending.removeFirst()
+            }
+        } finally {
+            pending.clear()
+        }
+    }
+    return checkNotNull(state).asStateFlow()
 }
 
 /**

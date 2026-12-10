@@ -11,6 +11,10 @@ TestResults/
 /src/android/.kotlin/
 /src/android/**/build/
 
+# Swift Package Manager
+.build/
+.swiftpm/
+
 # Editors
 .vs/
 .idea/

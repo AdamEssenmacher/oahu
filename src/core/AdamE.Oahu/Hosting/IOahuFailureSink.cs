@@ -3,7 +3,7 @@ namespace AdamE.Oahu.Hosting;
 /// <summary>
 /// Where an <see cref="OahuLoop"/> reports a failure: a method or an edit the screen called that threw, a method whose
 /// <see cref="Task"/> failed or was cancelled, or a callback on the screen's token that threw as the screen closed. A
-/// failure does not end the app.
+/// failure does not end the app. A hosted screen also reports failures from closing its resources, together.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,7 +25,9 @@ public interface IOahuFailureSink
     /// The loop calls it on its own thread, the UI thread, once for each failure: inside the call from the native side
     /// when the method or the edit threw, or the method's <see cref="Task"/> had already ended when it returned, and
     /// otherwise in a later pass of the run loop, after the <see cref="Task"/> has ended. For a callback on the screen's token, it is
-    /// inside <see cref="OahuExporter.Dispose()"/>.
+    /// inside <see cref="OahuExporter.Dispose()"/> for an exporter disposed directly. When an
+    /// <see cref="OahuScreen{TScreen}"/> owns teardown, its cleanup failures arrive in one
+    /// <see cref="AggregateException"/> after all cleanup steps have been attempted.
     /// </para>
     /// <para>
     /// It must not throw. A sink that throws breaks a rule of the seam: what it threw is a fault, and ends the app.
