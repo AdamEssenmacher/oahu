@@ -36,8 +36,9 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// <returns>The controller the host presents.</returns>
     /// <remarks>
     /// Keep this owner until the controller is dismissed and dispose it to close the screen. If the adapter
-    /// throws or returns null, the owner requests close and the creation error reaches the caller. The adapter
-    /// releases any partially constructed controller. If the adapter returns a controller but the screen closes
+    /// throws, it must first release anything it built; the owner requests close and the creation error reaches
+    /// the caller. If the adapter returns null, the owner requests close and the caller receives
+    /// <see cref="InvalidOperationException"/>. If the adapter returns a controller but the screen closes
     /// or the loop ends before handoff, teardown calls <paramref name="releaseUnreturnedController"/> once,
     /// before closing the native handle. On successful return the host owns the controller.
     /// A deferred close follows the same shutdown rules as <see cref="Dispose"/>.
