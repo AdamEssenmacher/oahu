@@ -447,7 +447,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 {
                     if (change.Holder is null && SymbolEqualityComparer.Default.Equals(change.Declaration, change.Use))
                         member.Alias = change;
-                    comparison.ReportBinding(member, change.WireUse, change.Before, change.After, change.Definition);
+                    comparison.ReportBinding(member, change.WireUse, change.Before, change.After, change.SelectedInInputs, change.Definition);
                     yield return new ModelProblem(ContractRules.UnseenParts, change.Declaration, change.Message, [member.Location]);
                 }
             }

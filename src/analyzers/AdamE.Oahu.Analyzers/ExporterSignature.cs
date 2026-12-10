@@ -31,7 +31,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal sealed record CodecChange(ISymbol Use, ISymbol Declaration, string Message, string WireUse, string? Holder,
-        ValueTypeModel? Before, ValueTypeModel? After, string? Definition = null);
+        ValueTypeModel? Before, ValueTypeModel? After, Dictionary<string, NamedTypeModel>? SelectedInInputs, string? Definition = null);
 
     internal IEnumerable<CodecChange> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
@@ -185,29 +185,30 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var message = $"The exporter of {model.NativeName} was written for {formerType.ToDisplayString()} at {location}, " +
                         $"but the built contract uses {currentType.ToDisplayString()}. The wire definition at this use differs from the exporter's. " +
                         $"Declare the base {(responsible.Count == 1 ? "class" : "classes")} ({declarations}) in source or post-initialization output so Oahu sees the same field type.";
-                    return new CodecChange(current, responsible[0], message, wireUse, rootType, old, now);
+                    return new CodecChange(current, responsible[0], message, wireUse, rootType, old, now, SelectedInInputs());
                 }
 
                 return new CodecChange(current, current,
                     $"The exporter uses {difference.Old} for {location}, but the built contract uses " +
                     $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
-                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, old, now, difference.Definition);
+                    "use project source or post-initialization output so Oahu sees the same aliases.", wireUse, rootType, old, now, SelectedInInputs(), difference.Definition);
 
                 bool ExplainedByAlias(string name, string recordedLine, string builtLine)
                 {
                     if (WireComparison.NamedItem(old) is not { } root || !codec.Definitions.TryGetValue(name, out var original))
                         return false;
-                    // Keep all other declarations as built and restore the original binding.
-                    // A shared child that still differs belongs to an independent omission.
-                    if (comparison.RestoredCodec(root)?.TryGetValue(name, out var restored) == true &&
-                        ContractSignature.Line(restored) == recordedLine)
-                        return true;
-
-                    // The original record can itself have gained a generated part. Select the
-                    // replacement in the generator's inputs to isolate the binding change there.
-                    return ContractSignature.Line(original) == recordedLine &&
-                        SelectedCodecInInputs(root)?.TryGetValue(name, out var selected) == true && ContractSignature.Line(selected) == builtLine;
+                    var selected = SelectedInInputs();
+                    var selectedMatches = selected is not null && WireComparison.ContainsLine(selected, name, builtLine);
+                    // At the contract member the alias diagnostic itself describes this difference.
+                    // On a field, leave a separate child change for the enclosing stream or method.
+                    if (rootType is not null && selected is not null && !selectedMatches)
+                        return false;
+                    return (comparison.RestoredCodec(root) is { } restored && WireComparison.ContainsLine(restored, name, recordedLine)) ||
+                        (selectedMatches && ContractSignature.Line(original) == recordedLine);
                 }
+
+                Dictionary<string, NamedTypeModel>? SelectedInInputs() =>
+                    WireComparison.NamedItem(now) is { } name ? SelectedCodecInInputs(name) : null;
             }
         }
 

@@ -117,7 +117,8 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         }
     }
 
-    internal void ReportBinding(Member member, string use, ValueTypeModel? before, ValueTypeModel? after, string? describedDefinition = null)
+    internal void ReportBinding(Member member, string use, ValueTypeModel? before, ValueTypeModel? after,
+        Dictionary<string, NamedTypeModel>? selectedInInputs = null, string? describedDefinition = null)
     {
         member.Reported.Bindings[use] = before;
         if (describedDefinition is not null)
@@ -138,11 +139,19 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
             if (!exported.Contains(name) || !restored.TryGetValue(name, out var sameBinding))
                 continue;
             var previous = ContractSignature.Line(Before[name]);
-            if (previous == ContractSignature.Line(After[name]) || previous != ContractSignature.Line(sameBinding))
+            var current = ContractSignature.Line(After[name]);
+            if (previous == current || previous != ContractSignature.Line(sameBinding))
+                continue;
+            // A child may have changed only within the replacement parent. Selecting that
+            // parent alone would still have produced the child codec visible at generation.
+            if (selectedInInputs is not null && !ContainsLine(selectedInInputs, name, current))
                 continue;
             member.Reported.ExplainDefinition(name, use);
         }
     }
+
+    internal static bool ContainsLine(Dictionary<string, NamedTypeModel> definitions, string name, string line) =>
+        definitions.TryGetValue(name, out var type) && ContractSignature.Line(type) == line;
 
     internal Dictionary<string, NamedTypeModel>? RestoredCodec(string oldName)
     {

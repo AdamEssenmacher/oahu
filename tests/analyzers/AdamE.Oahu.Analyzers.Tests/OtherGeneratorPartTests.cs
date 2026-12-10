@@ -1417,6 +1417,80 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_child_rebound_only_in_the_replacement_parent_keeps_its_stream_diagnostic(bool useAlias)
+    {
+        const string types = """
+            namespace Old { public sealed record Detail(App.Amount Data); }
+            namespace App
+            {
+                public sealed record Amount(int X);
+                public partial class Parent
+                {
+                    public sealed record Detail(Amount Data, int Y)
+                    {
+                        public static implicit operator Old.Detail(Detail item) => new(item.Data);
+                    }
+                }
+            }
+            """;
+        const string shape = """
+            using Old;
+            namespace App;
+            #pragma warning disable OAHU047
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            """;
+        const string child = """
+            namespace App
+            {
+                public partial class Parent
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator global::App.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        var binding = useAlias ? "global using Detail = App.Parent.Detail;" : "namespace App { public partial class Outer : Parent { } }";
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), types, shape];
+
+        var ordinary = await Run(sources, new Writes(binding + child));
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        AssertMissingChild(ordinary);
+
+        var bindingInSource = await Run([.. sources, binding], new Writes(child));
+        Assert.Contains("writer.WriteInt(value.Y)", bindingInSource.Exporter, StringComparison.Ordinal);
+        AssertMissingChild(bindingInSource);
+
+        // With the nested Amount already visible, selecting the replacement parent explains both fields.
+        var childInSource = await Run([.. sources, child], new Writes(binding));
+        Assert.Empty(childInSource.Compiler);
+        Assert.Empty(childInSource.Generator);
+        Assert.Empty(childInSource.Analyzer);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", childInSource.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", childInSource.Exporter, StringComparison.Ordinal);
+
+        var visible = await Run(sources, new Writes(binding + child, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        static void AssertMissingChild(Ran run)
+        {
+            Assert.Empty(run.Compiler);
+            Assert.Empty(run.Generator);
+            Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+            Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
+            AssertLocations(run, ["Value"]);
+            Assert.Contains("App.Parent.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_alias_reports_its_own_price_change_and_leaves_the_independent_amount_change_on_the_stream(bool suppressItem)
