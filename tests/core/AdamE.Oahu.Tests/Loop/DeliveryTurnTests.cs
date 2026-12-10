@@ -169,23 +169,34 @@ public sealed class DeliveryTurnTests
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
     }
 
-    [Fact]
-    public void A_fault_drops_the_action_waiting_for_the_end_of_the_run()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_fault_drops_pending_settlements_immediately_and_releases_claims_at_delivery_end(bool insideNativeCall)
     {
         using var host = new LoopHarness();
         var log = new List<string>();
-        host.Loop.Post(() =>
+        void FaultInsideCallback()
         {
-            host.Loop.WhenDelivered(
-                () => log.Add("the action, on a loop that takes work: " + host.Loop.TakesWork),
-                () => log.Add("the action, dropped"));
+            host.Loop.AfterDelivery(() => log.Add("claim released"));
+            host.Loop.WhenDelivered(() => log.Add("settled"), () => log.Add("settlement dropped"));
             host.Loop.RaiseFault(new InvalidOperationException("A fault."));
-            log.Add("the run goes on");
-        });
+            log.Add("callback finished");
+        }
 
-        host.Dispatcher.RunNext();
+        if (insideNativeCall)
+        {
+            var outermost = host.Loop.EnterNativeCall();
+            FaultInsideCallback();
+            host.Loop.ExitNativeCall(outermost);
+        }
+        else
+        {
+            host.Loop.Post(FaultInsideCallback);
+            host.Dispatcher.RunNext();
+        }
 
-        Assert.Equal(["the action, dropped", "the run goes on"], log);
+        Assert.Equal(["settlement dropped", "callback finished", "claim released"], log);
         Assert.Single(host.Sink.Faults);
     }
 
