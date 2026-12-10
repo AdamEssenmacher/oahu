@@ -1727,6 +1727,78 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_child_codec_still_reports_when_the_replacement_parent_is_generated(bool useAlias)
+    {
+        const string types = """
+            namespace Old { public sealed record Detail(App.Amount Data); }
+            namespace App
+            {
+                public sealed record Amount(int X);
+                public partial class Parent { }
+            }
+            """;
+        const string shape = """
+            using Old;
+            namespace App;
+            #pragma warning disable OAHU047
+            public partial class Outer { public sealed record Shape(Detail Item); }
+            """;
+        var binding = useAlias ? "global using Detail = App.Parent.Detail;" : "namespace App { public partial class Outer : Parent { } }";
+        const string parent = """
+            namespace App
+            {
+                public partial class Parent
+                {
+                    public sealed record Detail(Amount Data, int Y)
+                    {
+                        public static implicit operator Old.Detail(Detail item) => new(item.Data);
+                    }
+                }
+            }
+            """;
+        const string child = """
+            namespace App
+            {
+                public partial class Parent
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator global::App.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), types, shape];
+
+        var visible = await Run(sources, new Writes(binding + parent + child, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var parentVisible = await Run(sources, new Writes(child, initialization: binding + parent));
+        Assert.Contains("writer.WriteInt(value.Y)", parentVisible.Exporter, StringComparison.Ordinal);
+        AssertMissingChild(parentVisible);
+
+        var ordinary = await Run(sources, new Writes(binding + parent + child));
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        AssertMissingChild(ordinary);
+
+        static void AssertMissingChild(Ran run)
+        {
+            Assert.Empty(run.Compiler);
+            Assert.Empty(run.Generator);
+            Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
+            Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
+            AssertLocations(run, ["Value"]);
+            Assert.Contains("App.Parent.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task An_alias_reports_its_own_price_change_and_leaves_the_independent_amount_change_on_the_stream(bool suppressItem)

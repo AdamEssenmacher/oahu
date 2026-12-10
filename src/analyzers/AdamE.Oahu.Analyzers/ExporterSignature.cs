@@ -50,7 +50,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
-        var selectedCodecs = new Dictionary<string, Dictionary<string, NamedTypeModel>?>(StringComparer.Ordinal);
+        var selectedCodecs = new Dictionary<string, Dictionary<string, NamedTypeModel>>(StringComparer.Ordinal);
         if (bases is { IsEmpty: false })
         {
             var withoutBases = bases.WithoutAll();
@@ -229,7 +229,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     if (WireComparison.NamedItem(old) is not { } root || !codec.Definitions.TryGetValue(name, out var original))
                         return false;
                     var selected = SelectedInInputs();
-                    var selectedMatches = selected is not null && WireComparison.ContainsLine(selected, name, builtLine);
+                    var selectedMatches = WireComparison.ContainsLine(selected, name, builtLine);
                     // At the contract member the alias diagnostic itself describes this difference.
                     // On a field, leave a separate child change for the enclosing stream or method.
                     if (rootType is not null && !WireComparison.BindingCanExplain(selected, WireComparison.NamedItem(now), name, builtLine))
@@ -238,19 +238,19 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                         (selectedMatches && ContractSignature.Line(original) == recordedLine);
                 }
 
-                Dictionary<string, NamedTypeModel>? SelectedInInputs() =>
-                    WireComparison.NamedItem(now) is { } name ? SelectedCodecInInputs(name) : null;
+                Dictionary<string, NamedTypeModel> SelectedInInputs() =>
+                    WireComparison.NamedItem(now) is { } name ? SelectedCodecInInputs(name) : [];
             }
         }
 
-        Dictionary<string, NamedTypeModel>? SelectedCodecInInputs(string root)
+        Dictionary<string, NamedTypeModel> SelectedCodecInInputs(string root)
         {
             if (!selectedCodecs.TryGetValue(root, out var codec))
             {
                 var (generatorInputs, inputValues) = InputsFor(inputs);
                 codec = inputValues is not null && ResolveType(contract, generatorInputs) is { } inputContract &&
                     ResolveType(uses[root].Type, generatorInputs) is { } selected
-                    ? ContractModelBuilder.SelectedDefinitions(inputContract, selected, inputValues, cancellationToken) : null;
+                    ? ContractModelBuilder.SelectedDefinitions(inputContract, selected, inputValues, cancellationToken) : [];
                 selectedCodecs.Add(root, codec);
             }
             return codec;
