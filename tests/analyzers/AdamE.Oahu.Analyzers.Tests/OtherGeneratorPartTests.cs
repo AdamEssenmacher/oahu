@@ -393,10 +393,48 @@ public sealed class OtherGeneratorPartTests
             namespace App;
             public partial class Holder { public sealed record Detail(int X); }
             """;
+        await AssertReboundParameters(contract, original, generated);
+    }
+
+    [Fact]
+    public async Task A_recursive_field_does_not_claim_the_diagnostic_for_a_second_rebound_parameter()
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Old;
+            using static Old.Types;
+            namespace App;
+            public partial class Holder
+            {
+                [OahuContract] public interface IScreen { void Apply(Types.Detail item); void Save(Detail other); }
+            }
+            public static class Extensions
+            {
+                public static void Apply(this Holder.IScreen screen, Old.Types.Detail item) { }
+                public static void Save(this Holder.IScreen screen, Old.Types.Detail other) { }
+            }
+            """;
+        const string original = """
+            using AdamE.Oahu;
+            namespace Old;
+            public static class Types { public sealed record Detail(int Value, OahuList<Detail> Children); }
+            """;
+        const string generated = """
+            global using Types = App.Holder;
+            using AdamE.Oahu;
+            namespace App;
+            public partial class Holder { public sealed record Detail(string Value, OahuList<Detail> Children); }
+            """;
+        await AssertReboundParameters(contract, original, generated);
+    }
+
+    private static async Task AssertReboundParameters(string contract, string original, string generated)
+    {
         var late = await Run([contract, original], new Writes(generated));
         Assert.Empty(late.Compiler);
         Assert.Empty(late.Generator);
         Assert.NotNull(Dispatch(late.Output).ReducedFrom);
+        Assert.NotNull(Dispatch(late.Output, "Save").ReducedFrom);
         Assert.All(late.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
         var token = TestContext.Current.CancellationToken;
         var locations = late.Analyzer.Select(diagnostic => diagnostic.Location)
@@ -408,6 +446,7 @@ public sealed class OtherGeneratorPartTests
         Assert.Empty(visible.Generator);
         Assert.Empty(visible.Analyzer);
         Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output, "Save").ContainingType.TypeKind);
     }
 
     [Theory]
@@ -443,12 +482,12 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
     }
 
-    private static IMethodSymbol Dispatch(Compilation compilation)
+    private static IMethodSymbol Dispatch(Compilation compilation, string method = "Apply")
     {
         var token = TestContext.Current.CancellationToken;
         var tree = compilation.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
         var model = compilation.GetSemanticModel(tree);
-        var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == "Apply");
+        var group = tree.GetRoot(token).DescendantNodes().OfType<MemberAccessExpressionSyntax>().Single(access => access.Name.Identifier.ValueText == method);
         return Assert.IsAssignableFrom<IMethodSymbol>(model.GetSymbolInfo(group, token).Symbol);
     }
 

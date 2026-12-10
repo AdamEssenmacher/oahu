@@ -578,6 +578,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             if (!originalValues.TryGetValue(member, out var oldValue) && !tokenOnly.Contains(member))
                 continue;
 
+            var aliasedType = aliasedMembers.Contains(member) ? NamedItem(value) : null;
             pending.Enqueue((oldValue, value, null));
             while (pending.Count > 0)
             {
@@ -586,11 +587,12 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 if (NamedItem(edge.After) is not { } name)
                     continue;
 
-                // An alias diagnostic already explains this member's own codec. Its fields and other members
-                // can independently rebind to a generated type, even to the same one.
-                var reportedAtMember = edge.Field is null && aliasedMembers.Contains(member);
-                if (!reportedAtMember && rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
-                    locations.Add(name, (member, edge.Before != edge.After ? edge.Field : null));
+                // A recursive reference with the same wire type leads back to the codec already reported
+                // on this member. A field whose wire type changed still has its own mismatch.
+                var changedField = edge.Before != edge.After ? edge.Field : null;
+                if ((name != aliasedType || changedField is not null) && rebound.ContainsKey(name) &&
+                    (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
+                    locations.Add(name, (member, changedField));
 
                 // Where the wire names diverge, the old exporter follows a different codec from here on.
                 if (NamedItem(edge.Before) != name || !visited.Add(name))
