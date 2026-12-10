@@ -126,6 +126,8 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             return string.Join(" ", files);
         }).WithTrackingName(InputFileHashesStep);
 
+        ContractDiscovery.Register(context, readings.Select(static (reading, _) => reading.Name), inputFiles);
+
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)

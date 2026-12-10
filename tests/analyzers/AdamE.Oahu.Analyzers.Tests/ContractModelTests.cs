@@ -324,6 +324,7 @@ public sealed partial class ContractModelTests
         { "void Step(out int count);", "OAHU015", "Parameter count of Step is out." },
         { "void Step(int count = 3);", "OAHU016", "Parameter count of Step is optional." },
         { "Task Step(CancellationToken cancellation = default);", "OAHU014", "Method Step gives its token a default value." },
+        { "void Step(CancellationToken first, CancellationToken second = default);", "OAHU014", "Method Step takes more than one token." },
         { "void Step(params OahuList<int> counts);", "OAHU015", "Parameter counts of Step is params." },
         { "void Step() { }", "OAHU010", "Method Step has a body." },
         { "IOahuState<int> Count => null!;", "OAHU010", "Stream Count has a body." },
