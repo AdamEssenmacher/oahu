@@ -237,11 +237,16 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<T> observer)
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, exporterLoop: null, stream: 0);
+
+    internal IDisposable SubscribeCore(IObserver<T> observer, OahuLoop? exporterLoop, int stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        if (exporterLoop is not null && loop != exporterLoop)
+            throw new OahuFaultException(FormattableString.Invariant(
+                $"Stream {stream} cannot subscribe to an editable bound to a different loop."));
 
         return _observers.Add(loop, observer, _current);
     }

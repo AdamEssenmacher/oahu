@@ -56,6 +56,43 @@ public sealed class ExampleExporterTests
         screen.Loop.Finish();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_replacement_loop_only_forwards_an_editable_it_can_deliver(bool retainViewModel)
+    {
+        var model = new DownloadViewModel();
+        using (var first = new OahuTestLoop())
+        {
+            model.FileNameSource.Set("one.zip");
+            first.Finish();
+        }
+
+        using var replacement = new OahuTestLoop();
+        if (!retainViewModel)
+            model = new DownloadViewModel();
+
+        using var exporter = new DownloadViewModelExporter(model);
+        var sink = new RecordingSink();
+        exporter.Connect(sink);
+        exporter.Subscribe(FileName);
+
+        if (retainViewModel)
+        {
+            Assert.Empty(sink.Messages);
+            var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
+            Assert.Contains("Stream 1", fault.Message);
+            Assert.Contains("different loop", fault.Message);
+        }
+        else
+        {
+            exporter.Run(EditFileName, Bytes(writer => writer.WriteString("two.zip")));
+            Assert.Equal([Bytes(writer => writer.WriteString("a.zip")), Bytes(writer => writer.WriteString("two.zip"))], sink.Of(FileName));
+            replacement.RunPosted();
+            replacement.Finish();
+        }
+    }
+
     [Fact]
     public void A_row_of_the_keyed_list_is_sent_with_its_record_its_enum_and_its_list()
     {

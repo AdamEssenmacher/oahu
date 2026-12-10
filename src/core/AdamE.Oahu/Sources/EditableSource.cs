@@ -97,6 +97,9 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 
+    internal IDisposable SubscribeToExporter(IObserver<T> observer, Hosting.OahuLoop exporterLoop, int stream) =>
+        _state.SubscribeCore(observer, exporterLoop, stream);
+
     void IOahuWatchedState.CheckReadThread(long readToken) =>
         ((IOahuWatchedState)_state).CheckReadThread(readToken);
 
