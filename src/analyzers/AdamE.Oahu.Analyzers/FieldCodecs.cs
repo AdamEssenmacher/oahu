@@ -25,6 +25,9 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
     internal const string InputFiles = "OahuInputFiles";
 
+    // The MSBuild metadata the package sets on the project's own Compile items.
+    internal const string ProjectSource = "build_metadata.Compile.OahuProjectSource";
+
     // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
     private static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
 
@@ -131,7 +134,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
     }
 
     internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) =>
-        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
+        options.GetOptions(tree).TryGetValue(ProjectSource, out _) || inputs.Contains(FileId(compilation, tree));
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.

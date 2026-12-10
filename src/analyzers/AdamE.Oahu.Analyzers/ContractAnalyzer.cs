@@ -307,8 +307,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private const string ProjectSource = "build_metadata.Compile.OahuProjectSource";
-
     // A generator can disable every warning in its files, so OAHU047 is never placed in one: it is on a declaration of the
     // type in a file the package marks as the project's own, through MSBuild, or else on the contract's stream or
     // parameter that first reaches the type, in such a file. Roslyn's compilation has the generated declarations too,
@@ -329,7 +327,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
             location.SourceTree is { } tree &&
-            options.GetOptions(tree).TryGetValue(ProjectSource, out var source) &&
+            options.GetOptions(tree).TryGetValue(FieldCodecs.ProjectSource, out var source) &&
             bool.TryParse(source, out var marked) && marked);
     }
 

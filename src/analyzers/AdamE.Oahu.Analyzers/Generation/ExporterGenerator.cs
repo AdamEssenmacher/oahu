@@ -110,7 +110,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
                 foreach (var tree in pair.Left.SyntaxTrees)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                    if (!pair.Right.GetOptions(tree).TryGetValue(FieldCodecs.ProjectSource, out _))
                         paths.Add(FieldCodecs.InputPath(pair.Left, tree));
                 }
                 return new EquatableArray<string>(paths.ToImmutable());
