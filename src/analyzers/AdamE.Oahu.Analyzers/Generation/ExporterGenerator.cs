@@ -39,6 +39,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// <summary>The step whose output is each contract's model: equal models run nothing after it.</summary>
     internal const string ContractsStep = "Contracts";
 
+    /// <summary>The sorted fingerprints of the unmarked input paths.</summary>
+    internal const string InputFileHashesStep = "InputFileHashes";
+
     // The attribute that makes an interface a contract, as metadata names it.
     private const string Attribute = "AdamE.Oahu.OahuContractAttribute";
 
@@ -98,20 +101,30 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
 
-        // Compile items known to MSBuild already carry their provenance. In other hosts remember each input by
-        // its path so that replacing its syntax tree during an edit preserves its identity.
-        var inputFiles = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
+        // Text edits replace trees but usually preserve their paths. Keep the paths as a value so a change
+        // to source text alone can reuse the fingerprints of the last input list.
+        var inputPaths = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
             .Select(static (pair, cancellation) =>
             {
-                var files = new SortedSet<string>(StringComparer.Ordinal);
+                var paths = ImmutableArray.CreateBuilder<string>();
                 foreach (var tree in pair.Left.SyntaxTrees)
                 {
                     cancellation.ThrowIfCancellationRequested();
                     if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                        files.Add(GeneratorInputs.FileId(pair.Left, tree));
+                        paths.Add(GeneratorInputs.InputPath(pair.Left, tree));
                 }
-                return string.Join(" ", files);
+                return new EquatableArray<string>(paths.ToImmutable());
             });
+        var inputFiles = inputPaths.Select(static (paths, cancellation) =>
+        {
+            var files = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var path in paths)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                files.Add(GeneratorInputs.FileId(path));
+            }
+            return string.Join(" ", files);
+        }).WithTrackingName(InputFileHashesStep);
 
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)

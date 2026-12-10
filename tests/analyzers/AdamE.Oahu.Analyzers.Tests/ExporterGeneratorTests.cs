@@ -202,6 +202,19 @@ public sealed class ExporterGeneratorTests
         }
         """;
 
+    [Theory]
+    [InlineData("ReadPoint", false)]
+    [InlineData("ReadSize", true)]
+    public void Only_a_struct_reader_that_descends_requires_its_own_frame(string name, bool needsFrame)
+    {
+        var run = Generated.Run(StructShapes);
+        var codec = run.Output.GetTypeByMetadataName("App.Screens.StructShapesExporter+Codec")!;
+        var destinationReader = Assert.Single(codec.GetMembers(name).OfType<IMethodSymbol>(),
+            method => method.Parameters.Length == 2 && method.Parameters[1].RefKind == RefKind.Out);
+
+        Assert.Equal(needsFrame, destinationReader.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
+    }
+
     // Types of the app's own with the names generated code would otherwise reach for.
     internal const string NamesOfTheApps = """
         namespace App.Screens
@@ -861,6 +874,33 @@ public sealed class ExporterGeneratorTests
     private const string One = Usings + "namespace A;\n[OahuContract] public interface IOne { void Go(); IOahuState<int> Count { get; } }";
 
     private const string Two = Usings + "namespace B;\n[OahuContract] public interface ITwo { void Stop(); }";
+
+    [Fact]
+    public void Text_edits_reuse_unmarked_file_hashes_and_renames_change_the_exporter_metadata()
+    {
+        const string contract = Usings + "namespace A; [OahuContract] public interface IOne { void Take(Row row); }";
+        const string row = "namespace A; public sealed record Row(int X);";
+        var marked = Generated.Run(contract, row, Two);
+        var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath),
+            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+
+        var original = first.Input.SyntaxTrees[1];
+        var edited = Parse(row + " // edit", original);
+        var second = Generated.Run(first.Input.ReplaceSyntaxTree(original, edited), first.Driver);
+        Assert.Equal(IncrementalStepRunReason.Cached, Assert.Single(second.Reasons(ExporterGenerator.InputFileHashesStep)));
+        Assert.Equal(first.Files, second.Files);
+
+        var renamed = edited.WithFilePath("Moved.cs");
+        var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
+        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
+        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+
+        var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
+        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
+            StringComparison.Ordinal);
+    }
 
     [Fact]
     public void An_edit_in_another_file_runs_no_output_again()

@@ -349,7 +349,9 @@ internal static class ExporterEmitter
             code.Line("return value;");
             code.Close();
             code.Line();
-            code.Line(NoInlining);
+            // Only a reader that descends needs its own stack frame while the nested fields are read.
+            if (storage is not null)
+                code.Line(NoInlining);
             code.Line($"public static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
             code.Open();
         }

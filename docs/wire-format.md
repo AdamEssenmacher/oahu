@@ -491,6 +491,8 @@ The limit exists for two reasons. Without it, a reader of a deeply nested value 
 
 A recursive Kotlin codec can use a `DeepRecursiveFunction` and read child values with `callRecursive` inside the reader’s list, nullable, batch and record callbacks. Kotlin then keeps pending reads on the heap and finishes decoding on the thread that owns the message buffer. Each callback must consume its entire value and return to the reader. A non-local return from a list item or batch row skips the check that the item or row consumed at least one byte and can leave the rest of the sequence unread.
 
+The Kotlin conformance writer uses the same approach. A codec can call `callRecursive` inside the writer’s list, nullable, batch and record callbacks. Each callback must write its whole value and return to the writer. Encoding refuses an unfinished composite if a callback returns early from its enclosing function.
+
 For lists of C# record structs, the generated reader uses `ReadListInto` to read each item directly into the array. For nullable record structs, `ReadNullableListInto` reads each presence byte and reuses one heap slot for present values, then copies each completed value into the array.
 
 The generated C# reader can keep constructor arguments on the heap while it reads nested fields. This bounds the stack used by earlier inline fields as the reader descends. The reader still reads each field in wire order and calls the primary constructor with those values.

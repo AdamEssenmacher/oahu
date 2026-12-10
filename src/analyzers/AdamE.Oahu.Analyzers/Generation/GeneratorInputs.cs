@@ -16,11 +16,12 @@ internal static class GeneratorInputs
         bool.TryParse(source, out var marked) && marked;
 
     // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
-    internal static string FileId(Compilation compilation, SyntaxTree tree)
-    {
-        var path = compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
-        return ContractSignature.HashText(ContractSignature.Hash(path));
-    }
+    internal static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
+
+    internal static string InputPath(Compilation compilation, SyntaxTree tree) =>
+        compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
+
+    internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
 
     internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));

@@ -505,13 +505,18 @@ internal sealed partial class ContractModelBuilder
         var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
         var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
             (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
-        if (property.Type.NullableAnnotation == NullableAnnotation.Annotated)
+        var maybeNull = HasMaybeNull(property.GetAttributes()) ||
+            (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
+        var nullableStream = property.Type.NullableAnnotation == NullableAnnotation.Annotated;
+        if (nullableStream || maybeNull)
         {
             // A row and OahuUnit are never nullable, and a value that is nullable already cannot be made so. Such a
             // stream is not told to make its value nullable.
             Problem(ContractRules.StreamShape, property,
                 $"Stream {property.Name} is nullable. A stream is never null: " +
-                (kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
+                (maybeNull
+                    ? "remove [MaybeNull]" + (nullableStream ? " and the `?` on the stream." : ".")
+                    : kind == StreamKind.KeyedList || nullable || Is(of, _values.Unit)
                     ? $"write {property.Type.Name}<T>, without the `?`."
                     : $"for a value that may be absent, make the value nullable, as in {property.Type.Name}<T?>."));
             kept = false;
@@ -580,6 +585,10 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
+    private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
+        attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.MaybeNullAttribute" &&
+            attribute.AttributeConstructor is { Parameters.Length: 0 });
+
     // Reads a method, and lists it among the members if it keeps every rule.
     private void ReadMethod(IMethodSymbol method, ImmutableArray<MemberModel>.Builder members)
     {
@@ -596,11 +605,15 @@ internal sealed partial class ContractModelBuilder
         // What a method returns is void, Task or something else, which declaration it is. Its values are read as values.
         MeetDeclaration(method.ReturnType, method);
 
-        var returnsTask = Is(method.ReturnType, _values.Task) && method.ReturnNullableAnnotation != NullableAnnotation.Annotated;
+        var isTask = Is(method.ReturnType, _values.Task);
+        var maybeNullTask = isTask && HasMaybeNull(method.GetReturnTypeAttributes());
+        var returnsTask = isTask && method.ReturnNullableAnnotation != NullableAnnotation.Annotated && !maybeNullTask;
         if (method.ReturnsByRef || method.ReturnsByRefReadonly || (!method.ReturnsVoid && !returnsTask && !IsTypeParameter(method.ReturnType)))
         {
-            Problem(ContractRules.MethodReturns, method,
-                $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
+            Problem(ContractRules.MethodReturns, method, maybeNullTask && !method.ReturnsByRef && !method.ReturnsByRefReadonly
+                ? $"Method {method.Name} may return null. A Task method returns a non-nullable Task: remove [MaybeNull]" +
+                    (method.ReturnNullableAnnotation == NullableAnnotation.Annotated ? " and the `?` on Task." : ".")
+                : $"Method {method.Name} returns {(method.ReturnsByRef || method.ReturnsByRefReadonly ? "by reference" : method.ReturnType.ToDisplayString())}. " +
                 "A method returns void or Task: publish a result through a stream.");
             kept = false;
         }
