@@ -17,6 +17,7 @@ public sealed class ProbeActivity : Activity
         try
         {
             VerifyCalls();
+            VerifyBorrowedBuffers();
             VerifyRejectedBatch();
             VerifyReadOnlyMessages();
             VerifyNullFault(NullPortProbe.ConnectNull, "null sink");
@@ -43,6 +44,44 @@ public sealed class ProbeActivity : Activity
         BridgeProbe.VerifyCalls(port);
         if (host.Faults.Count != 0 || exporter.Count.Current != 322)
             throw new InvalidOperationException("The managed exporter did not finish the screen calls.");
+    }
+
+    private static unsafe void VerifyBorrowedBuffers()
+    {
+        using var host = new ProbeHost();
+        using var loop = new OahuLoop(host, host, host);
+        var exporter = new ProbeExporter();
+        using var port = new AndroidExporterPort(exporter);
+        using var portType = new JniType("com/adamessenmacher/oahu/abi/OahuPort");
+        using var bufferType = new JniType("java/nio/ByteBuffer");
+        var run = portType.GetInstanceMethod("run", "(ILjava/nio/ByteBuffer;)V");
+        var duplicate = bufferType.GetInstanceMethod("duplicate", "()Ljava/nio/ByteBuffer;");
+        var args = stackalloc JniArgumentValue[2];
+        args[0] = new JniArgumentValue(0);
+        foreach (bool direct in new[] { false, true })
+        {
+            // A managed caller owns this peer. The second call gets a fresh Java view with no managed peer.
+            using var managed = direct ? Java.Nio.ByteBuffer.AllocateDirect(1)! : Java.Nio.ByteBuffer.Allocate(1)!;
+            args[1] = new JniArgumentValue(managed.PeerReference);
+            JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+            if (managed.Remaining() != 1 || !ReferenceEquals(JniEnvironment.Runtime.ValueManager.PeekPeer(managed.PeerReference), managed))
+                throw new InvalidOperationException("A member call disposed or replaced the caller's buffer peer.");
+
+            var fresh = JniEnvironment.InstanceMethods.CallObjectMethod(managed.PeerReference, duplicate);
+            try
+            {
+                args[1] = new JniArgumentValue(fresh);
+                JniEnvironment.InstanceMethods.CallVoidMethod(port.PeerReference, run, args);
+                if (JniEnvironment.Runtime.ValueManager.PeekPeer(fresh) is not null)
+                    throw new InvalidOperationException("A member call registered a managed peer for a borrowed buffer.");
+            }
+            finally
+            {
+                JniObjectReference.Dispose(ref fresh);
+            }
+        }
+        if (host.Faults.Count != 0 || exporter.Count.Current != 0)
+            throw new InvalidOperationException("The borrowed buffers did not reach the exporter.");
     }
 
     private static void VerifyReadOnlyMessages()
