@@ -148,6 +148,51 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("writer.WriteInt(value.Count)", visible.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Each_stale_exporter_is_compared_with_its_own_inputs_and_aliases(bool aliasWasVisible)
+    {
+        const string contracts = """
+            using AdamE.Oahu;
+            namespace App;
+            [OahuContract] public interface IOne { IOahuState<First> Value { get; } }
+            [OahuContract] public interface ITwo { IOahuState<Second> Value { get; } }
+            [OahuContract] public interface IThree { IOahuState<Third> Value { get; } }
+            """;
+        const string shapes = """
+            using System;
+            using Other;
+            namespace Other { public class Anchor {} }
+            namespace App
+            {
+                public sealed record First(Double Count);
+                public sealed record Second(Double Count);
+                public sealed record Third(Double Count);
+            }
+            """;
+
+        // Only One's exporter was refreshed. It saw either this alias name, or this input path before the alias
+        // was added to it. In both cases the stale double for First is an editor edit.
+        var before = await Run(aliasWasVisible ? [contracts, shapes, ""] : [contracts, shapes], markInputs: false);
+        var refreshed = await Run([contracts, shapes, aliasWasVisible ? "global using Double = System.Double;" : ""], markInputs: false);
+        var original = before.Output.SyntaxTrees.Single(tree => tree.FilePath.EndsWith("OneExporter.g.cs", StringComparison.Ordinal));
+        var replacement = refreshed.Output.SyntaxTrees.Single(tree => tree.FilePath == original.FilePath);
+        var token = TestContext.Current.CancellationToken;
+        var alias = CSharpSyntaxTree.ParseText(CountAlias + " namespace Other { public class Double {} }",
+            (CSharpParseOptions)original.Options, aliasWasVisible ? "Generated.cs" : refreshed.ProjectSources.Last().FilePath, cancellationToken: token);
+        var output = before.Output.ReplaceSyntaxTree(original, replacement).AddSyntaxTrees(alias);
+        Assert.Empty(output.GetDiagnostics(token).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+
+        // The other two exporters saw neither. Removing the alias leaves Double ambiguous for both, requiring
+        // the fallback to each exporter's generator inputs.
+        var errors = await Analyze(output, []);
+        Assert.Equal(2, errors.Count);
+        Assert.All(errors, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Second.Count", StringComparison.Ordinal));
+        Assert.Contains(errors, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains("App.Third.Count", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Adding_an_alias_to_an_existing_unmarked_input_is_an_editor_edit()
     {
@@ -1195,7 +1240,9 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(generated.Compiler);
         Assert.Empty(generated.Generator);
-        Assert.Equal(inSource.Exporter, generated.Exporter);
+        // The post-initialization file has a recorded fingerprint. The writer and its signature must still match.
+        Assert.Equal(inSource.Exporter.Split('\n'),
+            generated.Exporter.Split('\n').Where(line => !line.Contains(FieldCodecs.InputFiles, StringComparison.Ordinal)));
         Assert.DoesNotContain("value.Item", generated.Exporter, StringComparison.Ordinal);
         if (suppress)
         {
@@ -1297,6 +1344,76 @@ public sealed class OtherGeneratorPartTests
         var error = Assert.Single(generated.Analyzer);
         Assert.Equal(ContractRules.UnseenParts, error.Id);
         Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    private const string NestedToken = "namespace App; public partial class Outer { public sealed record CancellationToken(int X); }";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_screen_token_that_becomes_a_generated_record_is_reported_on_the_parameter(bool withStream)
+    {
+        var stream = withStream ? "IOahuState<int> Count { get; }" : "";
+        var contract = $$"""
+            using AdamE.Oahu;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace App;
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { Task Apply(CancellationToken item); {{stream}} }
+            }
+            public static class Extensions
+            {
+                public static Task Apply(this Outer.IScreen screen, CancellationToken item) => Task.CompletedTask;
+            }
+            """;
+
+        var generated = await Run([contract], new Writes(NestedToken));
+        var source = await Run([contract, NestedToken]);
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Empty(source.Compiler);
+        Assert.Empty(source.Generator);
+        Assert.Empty(source.Analyzer);
+        Assert.Contains("CallTask(argument, _viewModel.Apply)", generated.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadCancellationToken", generated.Exporter, StringComparison.Ordinal);
+        Assert.Contains("CallTask<global::App.Outer.CancellationToken>", source.Exporter, StringComparison.Ordinal);
+        Assert.Contains("Codec.ReadCancellationToken", source.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Contains("cancellation token to Apply", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData("", "CancellationToken item")]
+    [InlineData("System.Threading.CancellationToken token", "CancellationToken item, System.Threading.CancellationToken token")]
+    public async Task Adding_a_wire_parameter_in_an_editor_edit_is_not_a_rebound_screen_token(string original, string editedParameters)
+    {
+        var extensionParameter = original.Length == 0 ? "" : ", " + original;
+        var contract = $$"""
+            using AdamE.Oahu;
+            using System.Threading;
+            using System.Threading.Tasks;
+            namespace App;
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { Task Apply({{original}}); Task Refresh(System.Threading.CancellationToken token); }
+            }
+            public static class Extensions { public static Task Apply(this Outer.IScreen screen{{extensionParameter}}) => Task.CompletedTask; }
+            """;
+        var before = await Run([contract], new Writes(NestedToken));
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+        var tree = before.ProjectSources.Single();
+        var edit = contract.Replace($"Task Apply({original});", $"Task Apply({editedParameters});", StringComparison.Ordinal);
+        var edited = CSharpSyntaxTree.ParseText(edit, (CSharpParseOptions)tree.Options, tree.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(tree, edited);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, [edited]));
     }
 
     [Theory]
@@ -1471,6 +1588,76 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Contains(union ? "Shape.Selected.Item" : "Shape.Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_alias_to_a_nested_record_from_post_initialization_is_reported_only_on_the_field(bool suppressField)
+    {
+        const string nested = """
+            namespace New;
+            public static class Models
+            {
+                public sealed record Double(int Amount)
+                {
+                    public static implicit operator double(Double value) => value.Amount;
+                }
+            }
+            """;
+        var shape = suppressField ? "#pragma warning disable OAHU047\n" + CountRecord : CountRecord;
+        var run = await Run([Contract(), shape], new Writes("global using Double = New.Models.Double;", initialization: nested));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        if (suppressField)
+        {
+            Assert.Empty(run.Analyzer);
+            return;
+        }
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("global using alias Double", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_nested_record_added_to_an_existing_unmarked_input_is_an_editor_edit(bool hasFields)
+    {
+        const string method = """
+            using AdamE.Oahu;
+            using Detail = System.Int32;
+            namespace App;
+            public partial class Outer { [OahuContract] public interface IScreen { void Apply(Detail item); } }
+            public static class Extensions { public static void Apply(this Outer.IScreen screen, int item) { } }
+            """;
+        string[] sources = hasFields
+            ? [Contract("IOahuState<Outer.Shape> Value { get; }"), OuterShape, ""]
+            : [method, ""];
+        var nested = hasFields ? NestedDetail : "namespace App; public partial class Outer { public sealed record Detail(int X); }";
+        var before = await Run(sources, markInputs: false);
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+
+        var source = before.ProjectSources.Last();
+        var edited = CSharpSyntaxTree.ParseText(nested, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, []));
+
+        var generated = await Run(sources, markInputs: false, new Writes(nested));
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Equal(before.Exporter, generated.Exporter);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(Location.None, error.Location);
     }
 
     [Fact]

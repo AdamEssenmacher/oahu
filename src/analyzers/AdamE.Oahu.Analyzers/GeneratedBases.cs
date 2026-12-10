@@ -6,7 +6,6 @@ using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
@@ -25,7 +24,7 @@ internal sealed class GeneratedBases
 
     internal bool IsEmpty => _bases.Count == 0;
 
-    internal static GeneratedBases Read(Compilation compilation, string? names, AnalyzerConfigOptionsProvider options,
+    internal static GeneratedBases Read(Compilation compilation, string? names, FieldCodecs fieldCodecs,
         HashSet<string> inputs, CancellationToken cancellationToken)
     {
         var result = new GeneratedBases(compilation, cancellationToken);
@@ -45,7 +44,7 @@ internal sealed class GeneratedBases
                 if (part.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { Types.Count: > 0 } list } ||
                     !SymbolEqualityComparer.Default.Equals(parent, lookup.Model(part.SyntaxTree).GetTypeInfo(list.Types[0].Type, cancellationToken).Type))
                     continue;
-                if (FieldCodecs.IsInput(compilation, part.SyntaxTree, inputs, options))
+                if (fieldCodecs.IsInput(part.SyntaxTree, inputs))
                 {
                     remove.Clear();
                     break;

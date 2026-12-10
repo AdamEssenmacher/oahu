@@ -94,9 +94,13 @@ internal static class ExporterEmitter
         }
 
         var signature = model.Signature;
-        if (!model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null))
+        if (FieldCodecs.NeedsSignature(model))
         {
             code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            // Token-only and parameterless methods have the same wire signature. Record which had a parameter to rebind.
+            var tokenOnly = string.Join(" ", model.Members.Where(member => member.TakesToken && member.Value is null).Select(member => member.Name));
+            if (tokenOnly.Length > 0)
+                code.Line($"private const string {FieldCodecs.TokenOnlyMethods} = {SymbolDisplay.FormatLiteral(tokenOnly, quote: true)};");
             if (model.InputFiles.Length > 0)
                 code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
@@ -356,7 +360,9 @@ internal static class ExporterEmitter
             code.Line("return value;");
             code.Close();
             code.Line();
-            code.Line(NoInlining);
+            // Only a reader that descends needs its own stack frame while the nested fields are read.
+            if (storage is not null)
+                code.Line(NoInlining);
             code.Line($"public static void {method}(ref {ValueCode.Reader} reader, out {type} value)");
             code.Open();
         }

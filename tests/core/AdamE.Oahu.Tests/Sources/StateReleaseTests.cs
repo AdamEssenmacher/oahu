@@ -58,6 +58,25 @@ public sealed class StateReleaseTests
             log);
     }
 
+    [Fact]
+    public void A_child_handed_back_before_an_exception_is_abandoned_before_its_parent()
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1)
+        {
+            Next = child,
+            AfterHandoff = () => throw new InvalidOperationException("Interrupted handoff."),
+        };
+
+        var failure = Assert.Throws<InvalidOperationException>(() => StateWatch.Release(parent, parent.Inputs));
+
+        Assert.Equal("Interrupted handoff.", failure.Message);
+        Assert.Equal(
+            ["parent releases input 0", "child is told its release was left", "parent is told its release was left"],
+            log);
+    }
+
     // A derived state that the exception leaves halfway through its release no longer follows the inputs it had
     // released, and nothing else would say so: its loop faults. The state is no longer busy, so it can be subscribed to
     // again.
@@ -275,6 +294,8 @@ public sealed class StateReleaseTests
 
         public Action? Releasing0 { get; set; }
 
+        public Action? AfterHandoff { get; init; }
+
         public void ReleaseInput(
             IDisposable?[] inputs, int index, out IOahuReleasing? next, out IDisposable?[]? nextInputs)
         {
@@ -290,6 +311,7 @@ public sealed class StateReleaseTests
             Releasing0?.Invoke();
             next = Next;
             nextInputs = Next?.Inputs;
+            AfterHandoff?.Invoke();
         }
 
         public void Released() => log.Add($"{name} is released");
