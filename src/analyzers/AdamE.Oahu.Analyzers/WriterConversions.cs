@@ -62,7 +62,7 @@ internal static class WriterConversions
         // Roslyn can wrap a target-typed new() in an implicit conversion to the constructed type.
         if (returned is IConversionOperation targetTyped && targetTyped.GetConversion().IsObjectCreation)
             returned = targetTyped.Operand;
-        if (returned is not IObjectCreationOperation { Constructor: { } constructor, Initializer: null } creation ||
+        if (returned is not IObjectCreationOperation { Constructor: { } constructor } creation || creation.Initializer is { Initializers.IsEmpty: false } ||
             !SymbolEqualityComparer.Default.Equals(constructor.ContainingType, result))
             return false;
 
@@ -73,10 +73,12 @@ internal static class WriterConversions
                 (constructor.IsImplicitlyDeclared || constructor.DeclaringSyntaxReferences.Any(syntax =>
                     syntax.GetSyntax(cancellationToken) is RecordDeclarationSyntax { ParameterList: not null }));
 
-        // In source the field symbols identify the primary constructor. Metadata only gives us
+        // A source record can redeclare a positional property and store a different value. Metadata only gives us
         // Deconstruct's parameters, which can also match an overload differing by a ref modifier.
         var positional = values.Declares(result)
-            ? Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default)
+            ? Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default) &&
+                fields.All(field => result.GetMembers(field.Name).OfType<IPropertySymbol>()
+                    .Any(property => ContractValues.DeclaredByParameter(property, cancellationToken)))
             : ContractValues.TakesPositionalFields(constructor, fields) && !result.InstanceConstructors.Any(other =>
                 !SymbolEqualityComparer.Default.Equals(other, constructor) && ContractValues.TakesPositionalFields(other, fields));
         return positional &&

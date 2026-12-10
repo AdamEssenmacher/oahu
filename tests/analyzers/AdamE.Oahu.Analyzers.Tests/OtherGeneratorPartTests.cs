@@ -193,17 +193,21 @@ public sealed class OtherGeneratorPartTests
     [Theory]
     [InlineData("new(0)", true, 0)]
     [InlineData("new(value.Amount)", false, 14)]
+    [InlineData("new(value.Amount) { }", false, 14)]
+    [InlineData("new(value.Amount) { Amount = 3 }", true, 6)]
+    [InlineData("new(value.Amount)", true, 8,
+        "namespace Old { public sealed partial record Detail { public int Amount { get; init; } = System.Math.Min(Amount, 4); } }")]
     [InlineData("((new Old.Detail(value.Amount)))", false, 14)]
     [InlineData("checked(new Old.Detail(value.Amount))", false, 14)]
     [InlineData("new Old.Detail(value.Amount)!", false, 14)]
     [InlineData("checked(new Old.Detail(0))!", true, 0)]
     [InlineData("(new Old.Detail(System.Math.Abs(value.Amount)))", true, 14)]
     public async Task An_unseen_alias_can_change_the_value_even_when_both_field_types_have_the_same_wire_definition(
-        string expression, bool warns, byte staleByte)
+        string expression, bool warns, byte staleByte, string generatedPart = "")
     {
         var source = $$"""
             using Old;
-            namespace Old { public sealed record Detail(int Amount); }
+            namespace Old { public sealed partial record Detail(int Amount); }
             namespace New
             {
                 public sealed record Detail(int Amount)
@@ -213,8 +217,8 @@ public sealed class OtherGeneratorPartTests
             }
             namespace App { public sealed record Shape(Detail Item); }
             """;
-        const string alias = "global using Detail = New.Detail;";
-        var late = await Run([Contract(), source], new Writes(alias));
+        var generated = "global using Detail = New.Detail;\n" + generatedPart;
+        var late = await Run([Contract(), source], new Writes(generated));
         Assert.Empty(late.Generator);
         Assert.Empty(late.Compiler);
         Assert.Equal([staleByte], Written(late));
@@ -231,7 +235,7 @@ public sealed class OtherGeneratorPartTests
             Assert.Empty(late.Analyzer);
         }
 
-        var visible = await Run([Contract(), source, alias]);
+        var visible = await Run([Contract(), source, generated]);
         Assert.Empty(visible.Generator);
         Assert.Empty(visible.Compiler);
         Assert.Empty(visible.Analyzer);

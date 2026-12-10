@@ -486,7 +486,7 @@ internal sealed partial class ContractModelBuilder
     private bool IsGenerated(IPropertySymbol property, ImmutableArray<IParameterSymbol> positional)
     {
         if (_values.Declares(property.ContainingType))
-            return property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(_cancellationToken) is ParameterSyntax);
+            return ContractValues.DeclaredByParameter(property, _cancellationToken);
 
         if (!_values.HasPositionalPropertyShape(property, _cancellationToken))
             return false;

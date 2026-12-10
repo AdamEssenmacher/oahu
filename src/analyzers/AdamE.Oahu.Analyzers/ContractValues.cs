@@ -499,6 +499,10 @@ internal sealed class ContractValues
         internal string Entry => Alias is null ? Declaration : Declaration + "=" + TokenText(Alias.NamespaceOrType);
     }
 
+    // In source the positional parameter is the declaration of the property the compiler supplies.
+    internal static bool DeclaredByParameter(IPropertySymbol property, CancellationToken cancellationToken) =>
+        property.DeclaringSyntaxReferences.All(reference => reference.GetSyntax(cancellationToken) is ParameterSyntax);
+
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
     // struct that is not readonly, and nothing a parameter cannot give its property.
