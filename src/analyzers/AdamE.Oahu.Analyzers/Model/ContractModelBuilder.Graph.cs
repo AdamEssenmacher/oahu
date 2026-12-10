@@ -48,7 +48,9 @@ internal sealed partial class ContractModelBuilder
         // records that hold each other with it: any way back from a record stays among them. Each set is one cause, and
         // is reported once, at the record of it whose full name comes first, so that every contract that reaches the set
         // names the same record, with its way back, looked for from that record alone: a way from each record of a set
-        // would cost the square of the set's size. With no rule broken, there is no record to walk.
+        // would cost the square of the set's size. Two records of one full name, under extern aliases, are of two
+        // assemblies, as a record is not generic: the one whose assembly's name comes first is reported. With no rule
+        // broken, there is no record to walk.
         var records = parts.Where(pair => !pair.Key.IsAbstract).ToArray();
         IEnumerable<INamedTypeSymbol> RecordsHeld(INamedTypeSymbol type) =>
             parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
@@ -61,7 +63,8 @@ internal sealed partial class ContractModelBuilder
         cycles.UnionWith(looped.Keys);
         foreach (var set in looped.GroupBy(pair => pair.Value, pair => pair.Key))
         {
-            var first = set.OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).First();
+            var first = set.OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal)
+                .ThenBy(type => type.ContainingAssembly.Identity.GetDisplayName(), StringComparer.Ordinal).First();
             if (PathBack(first, parts, held => looped.TryGetValue(held, out var its) && its == set.Key) is { } path)
                 reported.Add(first, (path, set.Count()));
         }

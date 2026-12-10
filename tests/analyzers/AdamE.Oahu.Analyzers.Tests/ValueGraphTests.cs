@@ -598,6 +598,44 @@ public sealed class ValueGraphTests
         Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
+    // Two records of one full name hold each other: one the project declares, and one of an assembly it references by
+    // an extern alias, built against the project's assembly. Two contracts reach the set from different ends, and each
+    // reports it at the same record, so that it is one problem: the project's own, which comes first by its assembly.
+    [Fact]
+    public async Task Two_records_of_one_full_name_on_one_cycle_are_one_problem_whichever_end_a_contract_reaches()
+    {
+        var project = Emitted("Contracts", "namespace Lib;\npublic sealed record R(int N);");
+        var other = Emitted("Other", "extern alias contracts;\nnamespace Lib;\npublic sealed record R(contracts::Lib.R Back);",
+            project.WithAliases(["contracts"]));
+
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            "extern alias other;\nusing AdamE.Oahu;\nnamespace Lib { public sealed record R(other::Lib.R Other); }\n" +
+            "[OahuContract] public interface IOne { IOahuState<global::Lib.R> Mine { get; } }\n" +
+            "[OahuContract] public interface ITwo { IOahuState<other::Lib.R> Theirs { get; } }",
+            other.WithAliases(["other"]));
+
+        Assert.Equal(["OAHU022", "OAHU022", "OAHU035"], diagnostics.Select(diagnostic => diagnostic.Id).Order(StringComparer.Ordinal));
+        var cycle = Assert.Single(diagnostics, diagnostic => diagnostic.Id == "OAHU035");
+        Assert.Equal(new Microsoft.CodeAnalysis.Text.LinePosition(2, 37), cycle.Location.GetLineSpan().StartLinePosition);
+        Assert.Equal(
+            "Record R holds itself through record fields alone: R.Other holds R, R.Back holds R. No value of it could ever " +
+            "be built. Make a field on the way nullable or a list, or hold a union with a case that ends it.",
+            cycle.GetMessage(CultureInfo.InvariantCulture));
+
+        static MetadataReference Emitted(string name, string source, params MetadataReference[] more)
+        {
+            var compilation = CSharpCompilation.Create(
+                name,
+                [CSharpSyntaxTree.ParseText(source, ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+                [.. ValueDeclarationTests.References, .. more],
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+            using var stream = new MemoryStream();
+            var result = compilation.Emit(stream, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.True(result.Success, string.Join("\n", result.Diagnostics));
+            return MetadataReference.CreateFromImage(stream.ToArray());
+        }
+    }
+
     // A chain of many cycles is one problem for each, and reading it allocates about as much as reading the same
     // records with no cycle: the work for each cycle is its own.
     [Fact]
