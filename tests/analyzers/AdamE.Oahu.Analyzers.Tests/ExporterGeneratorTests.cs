@@ -1037,6 +1037,7 @@ internal sealed record Generated(
     {
         driver ??= CSharpGeneratorDriver.Create(
             [new ExporterGenerator().AsSourceGenerator()],
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []),
             parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
             driverOptions: new GeneratorDriverOptions(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true));
         driver = driver.RunGeneratorsAndUpdateCompilation(

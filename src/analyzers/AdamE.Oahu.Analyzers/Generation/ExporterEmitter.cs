@@ -79,6 +79,8 @@ internal static class ExporterEmitter
         if (FieldCodecs.HasFields(model))
         {
             code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
+            if (model.InputFiles.Length > 0)
+                code.Line($"private const string {FieldCodecs.InputFiles} = {SymbolDisplay.FormatLiteral(model.InputFiles, quote: true)};");
             if (model.GlobalAliases.Length > 0)
                 code.Line($"private const string {FieldCodecs.Aliases} = {SymbolDisplay.FormatLiteral(model.GlobalAliases, quote: true)};");
             code.Line();

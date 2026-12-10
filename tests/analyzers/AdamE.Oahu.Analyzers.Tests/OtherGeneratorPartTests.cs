@@ -127,6 +127,44 @@ public sealed class OtherGeneratorPartTests
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_unseen_alias_resolves_an_ambiguity_introduced_by_the_same_generator()
+    {
+        const string shape = "using System; using Other; namespace Other { public class Anchor {} } " +
+            "namespace App { public sealed record Shape(Double Count); }";
+        const string generated = CountAlias + " namespace Other { public class Double {} }";
+        var run = await Run([Contract(), shape], new Writes(generated));
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Compiler);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("double for App.Shape.Count, but the built contract uses int", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var visible = await Run([Contract(), shape, generated]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Count)", visible.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Adding_an_alias_to_an_existing_unmarked_input_is_an_editor_edit()
+    {
+        var before = await Run([Contract(), CountRecord], markInputs: false);
+        var source = before.ProjectSources.Last();
+        var edited = CSharpSyntaxTree.ParseText(CountAlias + CountRecord, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, []));
+
+        var generated = await Run([Contract(), CountRecord], markInputs: false, new Writes(CountAlias));
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(Location.None, error.Location);
+    }
+
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
 
@@ -1360,13 +1398,18 @@ public sealed class OtherGeneratorPartTests
         Assert.Equal("IOahuKeyed, which makes it a row", PartsRead.Unseen(read, now with { IsKeyed = true }, ownGrown: true, rowThroughGrown: false));
     }
 
-    private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
+    private static Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references) =>
+        Run(sources, markInputs: true, other, references);
+
+    private static async Task<Ran> Run(string[] sources, bool markInputs, IIncrementalGenerator? other = null, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
+        var marked = markInputs ? compilation.SyntaxTrees : [];
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
-        var driver = CSharpGeneratorDriver.Create(generators, parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        var driver = CSharpGeneratorDriver.Create(generators, optionsProvider: new ProjectSourceOptions(marked, []),
+            parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
@@ -1378,7 +1421,7 @@ public sealed class OtherGeneratorPartTests
             [.. generator.Select(diagnostic => diagnostic.Id)],
             [.. generator.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture))],
             [.. output.GetDiagnostics(TestContext.Current.CancellationToken).Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).Select(diagnostic => diagnostic.Id)],
-            await Analyze(output, compilation.SyntaxTrees));
+            await Analyze(output, marked));
     }
 
     // A referenced project of these sources under the alias Lib, as a project or as its assembly.
@@ -1402,28 +1445,6 @@ public sealed class OtherGeneratorPartTests
         return document is null
             ? await analyzed.GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)
             : await analyzed.GetAnalyzerSemanticDiagnosticsAsync(analyzed.Compilation.GetSemanticModel(document), null, TestContext.Current.CancellationToken);
-    }
-
-    // The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
-    private sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources) : AnalyzerConfigOptionsProvider
-    {
-        private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-        private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
-        private static readonly AnalyzerConfigOptions ProjectFile = new ProjectFileOptions("true");
-        private static readonly AnalyzerConfigOptions OtherFile = new ProjectFileOptions("false");
-        public override AnalyzerConfigOptions GlobalOptions { get; } = new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
-        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
-            _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
-        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
-
-        private sealed class ProjectFileOptions(string marked) : AnalyzerConfigOptions
-        {
-            public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
-            {
-                value = KeyComparer.Equals(key, "build_metadata.Compile.OahuProjectSource") ? marked : null;
-                return value is not null;
-            }
-        }
     }
 
     private sealed record Ran(
@@ -1496,5 +1517,27 @@ public sealed class OtherGeneratorPartTests
         Ordinary,
         Initialization,
         PreCompilation,
+    }
+}
+
+// The SDK provides Compile item metadata by file path, also for a replacement tree after an edit.
+internal sealed class ProjectSourceOptions(IEnumerable<SyntaxTree> projectSources, IEnumerable<SyntaxTree> notProjectSources) : AnalyzerConfigOptionsProvider
+{
+    private readonly HashSet<string> _projectFiles = projectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+    private readonly HashSet<string> _otherFiles = notProjectSources.Select(tree => tree.FilePath).ToHashSet(StringComparer.Ordinal);
+    private static readonly AnalyzerConfigOptions ProjectFile = new ProjectFileOptions("true");
+    private static readonly AnalyzerConfigOptions OtherFile = new ProjectFileOptions("false");
+    public override AnalyzerConfigOptions GlobalOptions { get; } = new AnalyzerOptions([]).AnalyzerConfigOptionsProvider.GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
+        _projectFiles.Contains(tree.FilePath) ? ProjectFile : _otherFiles.Contains(tree.FilePath) ? OtherFile : GlobalOptions;
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => GlobalOptions;
+
+    private sealed class ProjectFileOptions(string marked) : AnalyzerConfigOptions
+    {
+        public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
+        {
+            value = KeyComparer.Equals(key, "build_metadata.Compile.OahuProjectSource") ? marked : null;
+            return value is not null;
+        }
     }
 }

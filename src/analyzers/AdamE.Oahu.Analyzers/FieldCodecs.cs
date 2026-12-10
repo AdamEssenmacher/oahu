@@ -17,6 +17,14 @@ internal static class FieldCodecs
 {
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
+    internal const string InputFiles = "OahuInputFiles";
+
+    // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
+    internal static string FileId(Compilation compilation, SyntaxTree tree)
+    {
+        var path = compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
+        return ContractSignature.HashText(ContractSignature.Hash(path));
+    }
 
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
@@ -29,11 +37,13 @@ internal static class FieldCodecs
             yield break;
 
         var visible = new HashSet<string>((Constant(Aliases) ?? "").Split(' '), StringComparer.Ordinal);
-        var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, options, cancellationToken);
+        var inputs = new HashSet<string>((Constant(InputFiles) ?? "").Split(' '), StringComparer.Ordinal);
+        var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, inputs, options, cancellationToken);
         if (withoutAliases == compilation || ContractValues.Create(withoutAliases) is not { } previousValues ||
             withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
+        Compilation? generatorInputs = null;
         var built = model.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var before = read.Types.ToDictionary(type => type.Name, StringComparer.Ordinal);
         var uses = types.ToDictionary(use => use.Type.Name, StringComparer.Ordinal);
@@ -89,7 +99,8 @@ internal static class FieldCodecs
 
                 // Two distinct C# types can have the same wire definition. Confirm the aliases change this field's
                 // encoding even with any pending editor edits applied on both sides.
-                var unaliased = ContractModelBuilder.FieldCodec(previousContract, rebound[i], previousValues, cancellationToken);
+                var unaliased = ContractModelBuilder.FieldCodec(previousContract, rebound[i], previousValues, cancellationToken)
+                    ?? CodecInGeneratorInputs(parameter);
                 if (unaliased is null || Difference(unaliased.Value.Type, unaliased.Value.Definitions, field.Type, built, cancellationToken) is null)
                     continue;
 
@@ -99,25 +110,40 @@ internal static class FieldCodecs
                     "post-initialization output so Oahu's generator sees the same aliases.", [use]);
             }
         }
+
+        // Removing just an alias can leave two imported types ambiguous when an ordinary output also declares
+        // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
+        (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(IParameterSymbol parameter)
+        {
+            generatorInputs ??= compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, inputs, options)));
+            if (parameter.DeclaringSyntaxReferences.FirstOrDefault() is not { } declaration || !generatorInputs.ContainsSyntaxTree(declaration.SyntaxTree) ||
+                generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
+                ContractValues.Create(generatorInputs) is not { } inputValues)
+                return null;
+
+            var semantic = generatorInputs.GetSemanticModel(declaration.SyntaxTree);
+            return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is IParameterSymbol input
+                ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
+        }
     }
+
+    private static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
+        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
     private static (Compilation Compilation, string Aliases) WithoutUnseenAliases(
-        Compilation compilation, HashSet<string> visible, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        Compilation compilation, HashSet<string> visible, HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var result = compilation;
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var tree in compilation.SyntaxTrees)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
-                continue;
-
             var root = tree.GetCompilationUnitRoot(cancellationToken);
             var unseen = root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 &&
                 directive.Alias is { } alias && !visible.Contains(alias.Name.Identifier.ValueText)).ToArray();
-            if (unseen.Length == 0)
+            if (unseen.Length == 0 || IsInput(compilation, tree, inputs, options))
                 continue;
 
             foreach (var directive in unseen)

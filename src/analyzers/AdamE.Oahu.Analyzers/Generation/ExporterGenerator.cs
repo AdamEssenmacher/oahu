@@ -98,12 +98,27 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Collect()
             .Select(static (names, _) => string.Join(" ", names.Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal)));
 
+        // Compile items known to MSBuild already carry their provenance. In other hosts remember each input by
+        // its path so that replacing its syntax tree during an edit preserves its identity.
+        var inputFiles = context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider)
+            .Select(static (pair, cancellation) =>
+            {
+                var files = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var tree in pair.Left.SyntaxTrees)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    if (!pair.Right.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _))
+                        files.Add(FieldCodecs.FileId(pair.Left, tree));
+                }
+                return string.Join(" ", files);
+            });
+
         var contracts = readings.Combine(clashing)
             .Where(static pair => pair.Left.Model is not null && Clash.Of(pair.Left.Name, pair.Right) == 0)
             .Select(static (pair, _) => pair.Left.Model!)
-            .Combine(globalAliases)
-            .Select(static (pair, _) => pair.Right.Length > 0 && FieldCodecs.HasFields(pair.Left)
-                ? pair.Left with { GlobalAliases = pair.Right } : pair.Left)
+            .Combine(globalAliases.Combine(inputFiles))
+            .Select(static (pair, _) => FieldCodecs.HasFields(pair.Left)
+                ? pair.Left with { GlobalAliases = pair.Right.Left, InputFiles = pair.Right.Right } : pair.Left)
             .WithTrackingName(ContractsStep);
 
         // A failure in writing one exporter is that contract's error, and the others are written.
