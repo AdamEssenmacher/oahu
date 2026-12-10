@@ -1,11 +1,14 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <!-- The generator runs in this project's own build, as it does in an app: the exporters these tests construct are
          the ones it wrote here. The project uses the public surface only, so generated code is shown to need no more. -->
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <OutputType>Exe</OutputType>
         <ImplicitUsings>enable</ImplicitUsings>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>

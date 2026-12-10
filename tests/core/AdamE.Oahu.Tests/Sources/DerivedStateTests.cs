@@ -307,6 +307,109 @@ public sealed class DerivedStateTests
         Assert.Equal(["count:3", "derived:#3", "twice:#3#3", "event:saved", "other:b"], log);
     }
 
+    [Theory]
+    [InlineData(true, false, "source:1, double:2, event:7")]
+    [InlineData(false, false, "double:2, event:7")]
+    [InlineData(false, true, "double:2, triple:3, event:7")]
+    public void An_event_published_inside_TryPost_follows_every_delivery_queued_by_the_change(
+        bool observeSource, bool observeTriple, string expected)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var source = new StateSource<int>(0);
+        var doubled = OahuState.Derive(source, value => value * 2);
+        var tripled = OahuState.Derive(source, value => value * 3);
+        var events = new EventSource<int>();
+        using var a = observeSource ? source.Subscribe(new RecordingObserver<int>("source", log)) : null;
+        using var b = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var c = observeTriple ? tripled.Subscribe(new RecordingObserver<int>("triple", log)) : null;
+        using var e = events.Subscribe(new RecordingObserver<int>("event", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            events.Publish(7);
+        };
+
+        source.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(expected, string.Join(", ", log));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void An_event_published_inside_TryPost_follows_every_derived_state_in_a_chain(bool handWritten)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var handWrittenInput = new HandWrittenState<int>(0);
+        var source = new StateSource<int>(0);
+        IOahuState<int> input = handWritten ? handWrittenInput : source;
+        var doubled = OahuState.Derive(input, value => value * 2);
+        var plusOne = OahuState.Derive(doubled, value => value + 1);
+        var events = new EventSource<int>();
+        using var a = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var b = plusOne.Subscribe(new RecordingObserver<int>("plus", log));
+        using var e = events.Subscribe(new RecordingObserver<int>("event", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            events.Publish(7);
+        };
+
+        if (handWritten)
+            handWrittenInput.SetAndDeliver(1);
+        else
+            source.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal("double:2, plus:3, event:7", string.Join(", ", log));
+    }
+
+    // A set inside TryPost queues the deliveries of its own change. It must neither get ahead of the first change's
+    // derived states nor lose any of them, whether or not either source has observers of its own.
+    [Theory]
+    [InlineData(true, "first:1, double:2, triple:3, second:10, half:5, quarter:2")]
+    [InlineData(false, "double:2, triple:3, half:5, quarter:2")]
+    public void A_state_set_inside_TryPost_follows_every_delivery_queued_by_the_change(
+        bool observeSources, string expected)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var first = new StateSource<int>(0);
+        var doubled = OahuState.Derive(first, value => value * 2);
+        var tripled = OahuState.Derive(first, value => value * 3);
+        var second = new StateSource<int>(0);
+        var half = OahuState.Derive(second, value => value / 2);
+        var quarter = OahuState.Derive(half, value => value / 2);
+        using var a = observeSources ? first.Subscribe(new RecordingObserver<int>("first", log)) : null;
+        using var b = doubled.Subscribe(new RecordingObserver<int>("double", log));
+        using var c = tripled.Subscribe(new RecordingObserver<int>("triple", log));
+        using var d = observeSources ? second.Subscribe(new RecordingObserver<int>("second", log)) : null;
+        using var e = half.Subscribe(new RecordingObserver<int>("half", log));
+        using var f = quarter.Subscribe(new RecordingObserver<int>("quarter", log));
+        log.Clear();
+        host.Dispatcher.AfterQueue = () =>
+        {
+            host.Dispatcher.AfterQueue = null;
+            second.Set(10);
+        };
+
+        first.Set(1);
+
+        Assert.Empty(log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(expected, string.Join(", ", log));
+    }
+
     [Fact]
     public void A_derived_state_delivers_behind_every_derived_state_it_is_computed_from()
     {
@@ -1878,9 +1981,7 @@ public sealed class DerivedStateTests
 
         public void Collect(List<IOahuStateWatcher> changed, long change) => Changes++;
 
-        public void QueueDelivery()
-        {
-        }
+        public IOahuLoopEntry? TakeDelivery() => null;
 
         public void InputDelivered()
         {
@@ -1910,6 +2011,38 @@ public sealed class DerivedStateTests
             Assert.Equal([expected, fold ? expected * 2 : expected + 1], observer.Values);
             Assert.Equal(0, source.WatcherCount);
             Assert.Empty(host.Sink.Faults);
+        });
+    }
+
+    [Fact]
+    public void A_screen_checks_the_available_stack_before_descending_to_a_retained_input()
+    {
+        OnSmallStack(() =>
+        {
+            var input = new StateSource<int>(1);
+            using (var first = new LoopHarness())
+                input.Set(2);
+
+            using var replacement = new LoopHarness();
+            var state = (IOahuExporterSource<int>)Deep(input, depth: 8, fold: false);
+            var stream = new ExporterStream(replacement.Loop, 0);
+            var observer = new RecordingObserver<int>();
+
+            Assert.Throws<InsufficientExecutionStackException>(() => SubscribeWhereStackRunsLow());
+            var fault = Assert.Throws<OahuFaultException>(() => state.SubscribeToExporter(observer, stream));
+            Assert.Contains("different loop", fault.Message, StringComparison.Ordinal);
+            Assert.Empty(observer.Values);
+
+            void SubscribeWhereStackRunsLow()
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[0] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    SubscribeWhereStackRunsLow();
+                else
+                    state.SubscribeToExporter(observer, stream).Dispose();
+                GC.KeepAlive(padding[0]);
+            }
         });
     }
 

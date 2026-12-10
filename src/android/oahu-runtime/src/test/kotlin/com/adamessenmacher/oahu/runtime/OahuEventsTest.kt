@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,24 @@ class OahuEventsTest {
         b.join()
         assertEquals((6..69).toList() + listOf(7, 7), first)
         assertEquals(listOf(7, 7), second)
+    }
+
+    @Test(timeout = 5_000)
+    fun failedDetachFinishesCollectorsBeforeThePortRetry() = runBlocking {
+        val events = screen.subscribeEvents(1, OahuReader::readInt)
+        val seen = mutableListOf<Int>()
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) { events.toList(seen) }
+        send(1)
+        port.beforeEnd = { error("before detach") }
+        assertThrows(IllegalStateException::class.java) { screen.unsubscribe(1) }
+        send(2)
+        collector.join()
+        assertEquals(listOf(1), seen)
+        assertEquals(setOf(1), port.active)
+        port.beforeEnd = {}
+        screen.unsubscribe(1)
+        assertTrue(port.active.isEmpty())
+        assertTrue(events.toList().isEmpty())
     }
 
     @Test(timeout = 5_000)

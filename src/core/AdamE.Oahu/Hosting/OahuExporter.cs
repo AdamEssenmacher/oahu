@@ -286,7 +286,8 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// A stream has at most one subscription. These are faults, and subscribe nothing: a stream that is subscribed
     /// already, a number that names no stream, a call before <see cref="Connect"/> and a call after
-    /// <see cref="Dispose()"/>.
+    /// <see cref="Dispose()"/>. If a built-in source or any built-in input of a derived state belongs to a different
+    /// loop, the exporter reports a fault before that stream sends a message.
     /// </para>
     /// </remarks>
     /// <param name="stream">The stream's number in its contract.</param>
@@ -619,7 +620,7 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new ValueObserver<T>(subscription, stream, write, isEditable: source is IOahuEditable<T>);
         subscription.Forwards(observer, source);
-        return source.Subscribe(observer);
+        return SubscribeSource(source, observer, stream);
     }
 
     /// <summary>Subscribes to a keyed list, and sends each batch it delivers to the sink as one message.</summary>
@@ -643,8 +644,13 @@ public abstract class OahuExporter : IDisposable
 
         var observer = new BatchObserver<T>(subscription, stream, writeRow);
         subscription.Forwards(observer, list);
-        return list.Subscribe(observer);
+        return SubscribeSource(list, observer, stream);
     }
+
+    private IDisposable SubscribeSource<T>(IObservable<T> source, IObserver<T> observer, int stream) =>
+        source is IOahuExporterSource<T> builtIn
+            ? builtIn.SubscribeToExporter(observer, new ExporterStream(_loop, stream))
+            : source.Subscribe(observer);
 
     /// <summary>
     /// Runs the member a number names: calls one of the view model's methods, with <c>Call</c> or <c>CallTask</c>, or
@@ -839,7 +845,8 @@ public abstract class OahuExporter : IDisposable
     /// one is a fault, raised before <see cref="IOahuEditable{T}.Edit"/> is called, so nothing is proposed. So is the
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
-    /// same object at every read. If the stream has no subscription at entry, the edit can proceed. When delivery
+    /// same object at every read. A built-in <see cref="EditableSource{T}"/> must belong to this exporter's loop,
+    /// even when the stream has no subscription. An unbound source binds on its first edit. When delivery
     /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
     /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
     /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
@@ -880,6 +887,11 @@ public abstract class OahuExporter : IDisposable
         // Before the edit: one given another object than the stream forwards would change a value the screen does not
         // show, and the check afterwards would compare two unrelated things.
         EditedSender(stream, editable);
+        if (editable is EditableSource<T> source && source.BindForEdit() != _loop)
+            throw new OahuFaultException(
+                $"Stream {Number(stream)} cannot edit an editable source bound to a different loop. " +
+                "Create the view model again for the new screen.");
+
         try
         {
             editable.Edit(value);
@@ -890,9 +902,14 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers.
+        // editable until the loop next delivers. A check an earlier edit registered is still the loop's, and holds the
+        // exporter. If the loop ended meanwhile, it drops that check now, as it does below for a live exporter, so
+        // nothing is kept until the outer call returns.
         if (_disposed)
+        {
+            _loop.DropWorkIfEnded();
             return;
+        }
 
         // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
         // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it

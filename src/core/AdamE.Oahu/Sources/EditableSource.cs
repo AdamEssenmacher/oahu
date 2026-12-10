@@ -25,7 +25,7 @@ namespace AdamE.Oahu;
 /// <typeparam name="T">
 /// The type of the value: a type a contract value may have, except <see cref="OahuUnit"/>.
 /// </typeparam>
-public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
+public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "An editable source was edited on a thread that has no Oahu loop. An edit binds the source to the loop of the " +
@@ -77,9 +77,11 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public void Edit(T value)
     {
-        _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
+        BindForEdit();
         _state.Set(_accept is null ? value : _accept(_state.Current, value));
     }
+
+    internal Hosting.OahuLoop BindForEdit() => _state.BindAndCheckThread(NoLoopMessage, EditedOffThreadMessage);
 
     /// <summary>
     /// Subscribes <paramref name="observer"/> to the current value and later changes, with the same synchronous
@@ -97,6 +99,9 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     /// </exception>
     public IDisposable Subscribe(IObserver<T> observer) => _state.Subscribe(observer);
 
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        _state.SubscribeCore(observer, stream);
+
     void IOahuWatchedState.CheckReadThread(long readToken) =>
         ((IOahuWatchedState)_state).CheckReadThread(readToken);
 
@@ -109,6 +114,6 @@ public sealed class EditableSource<T> : IOahuEditable<T>, IOahuWatchedState
     Exception? IOahuWatchedState.TryWatch(IOahuStateWatcher watcher, out IDisposable? watch) =>
         ((IOahuWatchedState)_state).TryWatch(watcher, out watch);
 
-    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
-        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs);
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream) =>
+        ((IOahuWatchedState)_state).CheckWatchThread(checkedInputs, stream);
 }

@@ -10,7 +10,7 @@ namespace AdamE.Oahu;
 /// does, so it has no lifetime of its own.
 /// </summary>
 internal sealed class DerivedState<T>
-    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher, IOahuReleasing
+    : IOahuState<T>, IOahuDerivedState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuStateWatcher, IOahuReleasing, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "A derived state was subscribed to on a thread that has no Oahu loop. A derived state binds to the loop of " +
@@ -240,11 +240,23 @@ internal sealed class DerivedState<T>
         Volatile.Write(ref _checkedReadToken, readToken);
     }
 
-    public IDisposable Subscribe(IObserver<T> observer)
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, null);
+
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        SubscribeCore(observer, stream);
+
+    private IDisposable SubscribeCore(IObserver<T> observer, ExporterStream? stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread();
+        if (stream is { } screen)
+        {
+            screen.CheckLoop(loop);
+            if (_builtInInputs.Length > 0)
+                CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), screen);
+        }
+
         if (WatchInputs(loop) is { } refusal)
             ExceptionDispatchInfo.Throw(refusal);
 
@@ -293,21 +305,25 @@ internal sealed class DerivedState<T>
         return null;
     }
 
-    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs)
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
-        // No stack check here, as none where a change is collected: this carries no value and stops at an input that
-        // is not Oahu's own, so the depth limit bounds the stack it takes to a few kilobytes.
-        BindAndCheckThread();
-        if (_inputs is null)
-            CheckInputWatchThreads(checkedInputs);
+        var loop = BindAndCheckThread();
+        stream?.CheckLoop(loop);
+        // A direct subscription can already be watching inputs bound to an earlier loop on this thread.
+        if (stream.HasValue || _inputs is null)
+            CheckInputWatchThreads(checkedInputs, stream);
     }
 
-    private void CheckInputWatchThreads(HashSet<IOahuWatchedState> checkedInputs)
+    private void CheckInputWatchThreads(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
     {
+        // A screen checks ownership before WatchInputs and descends even through already-watched states.
+        if (stream.HasValue)
+            StateWatch.EnsureStack();
+
         foreach (var input in _builtInInputs)
         {
             if (checkedInputs.Add(input))
-                input.CheckWatchThread(checkedInputs);
+                input.CheckWatchThread(checkedInputs, stream);
         }
     }
 
@@ -336,15 +352,13 @@ internal sealed class DerivedState<T>
 
     // Queued inside the input's change, so that this state's delivery sits behind the input's and ahead of anything
     // changed or published after it. Nothing is computed until the delivery runs.
-    void IOahuStateWatcher.QueueDelivery()
+    IOahuLoopEntry? IOahuStateWatcher.TakeDelivery()
     {
-        // Once per change since the last delivery. A loop that takes no more work drops the entry, and stays that way,
-        // so the flag staying set is right.
-        if (!_queued && _observers.Live > 0)
-        {
-            _queued = true;
-            _loop!.Enqueue(this);
-        }
+        if (_queued || _observers.Live == 0)
+            return null;
+
+        _queued = true;
+        return this;
     }
 
     // A state that cannot be watched delivered. Its replay, as this state starts watching it, queues nothing: no
@@ -365,7 +379,7 @@ internal sealed class DerivedState<T>
             loop.CheckThread(DeliveredOffThreadMessage);
         }
 
-        StateWatch.Changed(_self ??= [this]);
+        loop.Enqueue(null, _self ??= [this]);
     }
 
     /// <summary>Computes the value once and delivers it to each observer that last received a different one.</summary>
@@ -409,7 +423,7 @@ internal sealed class DerivedState<T>
             try
             {
                 if (_builtInInputs.Length > 0)
-                    CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance));
+                    CheckInputWatchThreads(new HashSet<IOahuWatchedState>(ReferenceEqualityComparer.Instance), stream: null);
             }
             catch (Exception wrongThread) when (wrongThread is InvalidOperationException)
             {

@@ -4,7 +4,7 @@ import Testing
 
 private enum Primitive: String, CaseIterable {
     case varUInt = "varuint"
-    case count, bool, int, long, double
+    case count, bool, int, long, double, string, instant, duration
 }
 
 private struct VectorFile: Decodable {
@@ -47,9 +47,13 @@ private struct Vector: CustomTestStringConvertible {
         case long(Int64)
         // Floating-point equality would equate the two zeros and reject matching NaNs.
         case doubleBits(UInt64)
+        // Compare the exact spelling of canonically equivalent strings.
+        case stringUTF8([UInt8])
+        case instant(Date)
+        case durationTicks(Int64)
     }
 
-    private enum Keys: CodingKey { case name, type, kind, hex, writes, reason, value }
+    private enum Keys: CodingKey { case name, type, kind, hex, writes, reads, reason, value }
 
     init?(from decoder: any Decoder) throws {
         let fields = try decoder.container(keyedBy: Keys.self)
@@ -83,7 +87,16 @@ private struct Vector: CustomTestStringConvertible {
         case .bool: value = .bool(try fields.decode(Bool.self, forKey: .value))
         case .int: value = .int(try fields.decode(Int32.self, forKey: .value))
         case .long: value = .long(try number(Int64.self))
+        case .instant:
+            let milliseconds = try number(Int64.self)
+            value = .instant(Date(timeIntervalSinceReferenceDate: (Double(milliseconds) - 978_307_200_000) / 1_000))
+        case .duration: value = .durationTicks(try number(Int64.self))
         case .double: value = .doubleBits(try number(UInt64.self, radix: 16))
+        case .string:
+            // Swift strings cannot contain the lone UTF-16 surrogates in encode-only inputs.
+            // Those vectors specify the string Swift must read from the reference writer's bytes.
+            let text = try fields.decode(String.self, forKey: kind == "encode-only" ? .reads : .value)
+            value = .stringUTF8(Array(text.utf8))
         }
     }
 
@@ -96,6 +109,9 @@ private struct Vector: CustomTestStringConvertible {
         case .int: result = .int(try reader.readInt())
         case .long: result = .long(try reader.readLong())
         case .double: result = .doubleBits(try reader.readDouble().bitPattern)
+        case .instant: result = .instant(try reader.readInstant())
+        case .duration: result = .durationTicks(try reader.readDurationTicks())
+        case .string: result = .stringUTF8(Array(try reader.readString().utf8))
         }
         try reader.ensureEnd()
         return result
@@ -110,6 +126,9 @@ private struct Vector: CustomTestStringConvertible {
         case .int(let number): writer.writeInt(number)
         case .long(let number): writer.writeLong(number)
         case .doubleBits(let bits): writer.writeDouble(Double(bitPattern: bits))
+        case .instant(let date): try writer.writeInstant(date)
+        case .durationTicks(let ticks): writer.writeDurationTicks(ticks)
+        case .stringUTF8(let bytes): try writer.writeString(String(decoding: bytes, as: UTF8.self))
         }
         return writer.withUnsafeBytes { Array($0) }
     }
@@ -136,6 +155,9 @@ extension OahuFormatError.Reason {
         case .truncatedBool, .truncatedDouble: "bool-or-double-truncated"
         case .invalidBool: "bool-invalid"
         case .intOverflow: "int-overflow"
+        case .stringLengthExceedsBytes: "string-length-exceeds-bytes"
+        case .instantOutOfRange: "instant-range"
+        case .invalidUTF8: "string-utf8"
         case .leftoverBytes: "leftover-bytes"
         }
     }
@@ -150,12 +172,10 @@ struct WireVectorTests {
     @Test(arguments: try VectorFile.primitives())
     private func primitive(_ vector: Vector) throws {
         switch vector.kind {
-        case "round-trip", "decode-only":
+        case "round-trip", "decode-only", "encode-only":
             let input = try bytes(#require(vector.hex))
-            let actual = try input.withUnsafeBytes { buffer in
-                var reader = OahuReader(buffer)
-                return try vector.read(&reader)
-            }
+            var reader = OahuReader(input)
+            let actual = try vector.read(&reader)
             #expect(actual == vector.value)
             if vector.kind == "round-trip" {
                 #expect(try vector.write() == input)
@@ -169,7 +189,11 @@ struct WireVectorTests {
                 switch vector.type {
                 case .bool: expectedOffset = 1
                 case .double: expectedOffset = 8
-                case .varUInt, .count, .int, .long:
+                case .string:
+                    let last = try #require(input.firstIndex { $0 < 0x80 })
+                    let length = input[...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
+                    expectedOffset = last + 1 + length
+                case .varUInt, .count, .int, .long, .instant, .duration:
                     // The first byte with a clear high bit ends even a nonminimal integer.
                     let last = try #require(input.firstIndex { $0 < 0x80 })
                     expectedOffset = last + 1
@@ -179,19 +203,17 @@ struct WireVectorTests {
             }
             // Check each failure both as a whole message and after a two-byte field.
             for prefix: [UInt8] in [[], [0xac, 0x02]] {
-                try (prefix + input).withUnsafeBytes { buffer throws in
-                    var reader = OahuReader(buffer)
-                    if !prefix.isEmpty {
-                        #expect(try reader.readVarUInt() == 300)
-                    }
-                    do throws(OahuFormatError) {
-                        _ = try vector.read(&reader)
-                        Issue.record("Accepted a malformed message")
-                    } catch {
-                        #expect(error.reason.vectorCode == vector.reason)
-                        #expect(error.offset == prefix.count + expectedOffset)
-                        #expect(reader.remaining == input.count - expectedOffset)
-                    }
+                var reader = OahuReader(prefix + input)
+                if !prefix.isEmpty {
+                    #expect(try reader.readVarUInt() == 300)
+                }
+                do throws(OahuFormatError) {
+                    _ = try vector.read(&reader)
+                    Issue.record("Accepted a malformed message")
+                } catch {
+                    #expect(error.reason.vectorCode == vector.reason)
+                    #expect(error.offset == prefix.count + expectedOffset)
+                    #expect(reader.remaining == input.count - expectedOffset)
                 }
             }
         case "refuse":

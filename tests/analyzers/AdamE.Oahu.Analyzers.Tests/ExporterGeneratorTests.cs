@@ -362,6 +362,24 @@ public sealed class ExporterGeneratorTests
             StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Referenced_constructors_with_unrecognized_priority_signatures_keep_the_default_priority()
+    {
+        var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "PriorityModels.dll"));
+        var run = Generated.Run(GeneratorCompilations.Create(Usings + """
+            namespace App;
+            [OahuContract] public interface IShapes { IOahuState<Lib.Shape> Shape { get; } }
+            [OahuContract] public interface IBroken { int Count(); }
+            """).AddReferences(reference));
+
+        Assert.Equal("ShapesExporter.g.cs", Assert.Single(run.Files).HintName);
+        run.AssertCompilesClean();
+        var refusal = Assert.Single(run.Diagnostics);
+        Assert.Equal("OAHU900", refusal.Id);
+        Assert.Contains("OAHU012 on method App.IBroken.Count()", refusal.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("OAHU012", Assert.Single(await AnalyzerDiagnostics(run.Input)).Id);
+    }
+
     // The vectors are a set that one module can hold, because the tests of every generator generate all of them into
     // one. So they compile together: each contract gets its exporter, and neither the analyzer nor the generator
     // reports anything. A vector that repeats the native name of another fails here.
@@ -971,7 +989,7 @@ public sealed class ExporterGeneratorTests
         CSharpSyntaxTree.ParseText(
             source, (CSharpParseOptions)like.Options, like.FilePath, cancellationToken: TestContext.Current.CancellationToken);
 
-    private static string WithoutVersion(string text)
+    internal static string WithoutVersion(string text)
     {
         const string before = "GeneratedCodeAttribute(\"AdamE.Oahu\", \"";
         var start = text.IndexOf(before, StringComparison.Ordinal) + before.Length;

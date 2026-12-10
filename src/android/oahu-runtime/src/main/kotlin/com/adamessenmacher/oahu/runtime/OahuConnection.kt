@@ -15,7 +15,10 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     private val port = WeakReference(host)
     // A native preview has no managed host to keep the exporter alive.
     private var preview = host as? OahuPreviewPort
-    private val subscriptions = linkedMapOf<Int, Subscription<*>>()
+    // A null handler reserves the stream until the port confirms detach by returning.
+    private val subscriptions = linkedMapOf<Int, Subscription<*>?>()
+    private val detaching = mutableSetOf<Int>()
+    private var closing = false
     private val faulted = AtomicBoolean()
     @Volatile private var closed = false
 
@@ -41,7 +44,9 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
         val host = checkNotNull(port.get()) { "The screen no longer has a port." }
-        check(stream !in subscriptions) { "Stream $stream already has a subscription." }
+        check(stream !in subscriptions) {
+            if (subscriptions[stream] == null) pendingDetach(stream) else "Stream $stream already has a subscription."
+        }
 
         // Replay can call back into any member, end this subscription or close the screen.
         val subscription = Subscription(stream, read, apply, finish)
@@ -53,7 +58,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
                 subscriptions.remove(stream)
                 subscription.finish()
             }
-            if (hasReplay != null && stream !in subscriptions) closeAfterFailedOpen(failure)
+            if (hasReplay != null && subscriptions[stream] == null) closeAfterFailedOpen(failure)
             throw failure
         }
 
@@ -82,17 +87,32 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         checkOwner()
         if (isClosed) return
         preview?.checkOutsideValueCode()
-        val subscription = subscriptions.remove(stream) ?: return
+        if (stream !in subscriptions) return
+        detach(stream, port.get())
+    }
+
+    private fun pendingDetach(stream: Int) =
+        "Stream $stream is pending detach. If unsubscribe failed, retry it before subscribing again."
+
+    private fun detach(stream: Int, host: OahuPort?) {
+        if (!detaching.add(stream)) return
+        val subscription = subscriptions.put(stream, null)
         try {
-            port.get()?.unsubscribe(stream)
+            host?.unsubscribe(stream)
+            subscriptions.remove(stream)
+            if (closed && subscriptions.isEmpty()) port.clear()
         } finally {
-            subscription.finish()
+            detaching.remove(stream)
+            subscription?.finish?.invoke()
         }
     }
 
     fun <T> bindEdit(stream: Int, member: Int, write: (OahuWriter, T) -> Unit): (T) -> Unit {
         checkOwner()
-        val isActive = subscriptions.getValue(stream).isActive
+        val subscription = checkNotNull(subscriptions[stream]) {
+            if (stream in subscriptions) pendingDetach(stream) else "Stream $stream has no subscription to bind an edit to."
+        }
+        val isActive = subscription.isActive
         return { value -> callWhile(member, isActive) { writer -> write(writer, value) } }
     }
 
@@ -123,7 +143,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         }
         val subscription = subscriptions[stream]
         if (subscription == null) {
-            fault(host, "Received a message for unsubscribed stream $stream.")
+            if (stream !in subscriptions) fault(host, "Received a message for unsubscribed stream $stream.")
             return
         }
         try {
@@ -168,24 +188,32 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
 
     override fun close() {
         checkOwner()
-        if (closed) return
+        // A reentrant close leaves the current pass in charge. A later close retries failed detaches.
+        if (closing) return
         preview?.disconnect() // May refuse teardown while a preview codec is running.
         closed = true
         val host = port.get()
-        port.clear()
-        val ending = subscriptions.values.toList()
-        subscriptions.clear()
         preview = null
-        ending.forEach { it.finish() }
-        if (host is OahuPreviewPort || faulted.get() || host == null) return
-
+        val ending = subscriptions.values.filterNotNull()
+        subscriptions.replaceAll { _, _ -> null }
         var first: Throwable? = null
-        for (subscription in ending) {
-            try {
-                host.unsubscribe(subscription.stream)
-            } catch (failure: Throwable) {
-                if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
+        closing = true
+        try {
+            ending.forEach { it.finish() }
+            if (subscriptions.isEmpty() || host is OahuPreviewPort || faulted.get() || host == null) {
+                subscriptions.clear()
+                port.clear()
+                return
             }
+            for (stream in subscriptions.keys.toList()) {
+                try {
+                    detach(stream, host)
+                } catch (failure: Throwable) {
+                    if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
+                }
+            }
+        } finally {
+            closing = false
         }
         if (first != null) throw first
     }

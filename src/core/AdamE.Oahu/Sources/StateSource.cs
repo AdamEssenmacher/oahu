@@ -80,7 +80,7 @@ namespace AdamE.Oahu;
 /// </para>
 /// </remarks>
 /// <typeparam name="T">The type of the value: a type a contract value may have.</typeparam>
-public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState
+public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatchedState, IOahuExporterSource<T>
 {
     private const string NoLoopMessage =
         "A state or editable source was subscribed to on a thread that has no Oahu loop. A source binds to the loop " +
@@ -197,16 +197,12 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         if (!_queued && _observers.Live > 0)
         {
             _queued = true;
-            loop.Enqueue(this);
+            loop.Enqueue(this, _watchers);
         }
-
-        // After this source's own entry, so that a derived state delivers behind the state it is computed from. A
-        // watcher only queues, so no user code runs here and the list cannot change.
-        //
-        // A source follows its loop: once that loop takes no more work, a change queues nothing, for a derived state
-        // either. Without this check a derived state bound to a newer loop on this thread would still deliver it.
-        if (_watchers is { Count: > 0 } watchers && loop.TakesWork)
-            StateWatch.Changed(watchers);
+        else if (_watchers is { Count: > 0 })
+        {
+            loop.Enqueue(null, _watchers);
+        }
     }
 
     /// <summary>
@@ -237,11 +233,17 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
     /// The source is bound and the caller is not on its loop's thread. The fault is reported too, and nothing is
     /// subscribed.
     /// </exception>
-    public IDisposable Subscribe(IObserver<T> observer)
+    public IDisposable Subscribe(IObserver<T> observer) => SubscribeCore(observer, null);
+
+    IDisposable IOahuExporterSource<T>.SubscribeToExporter(IObserver<T> observer, ExporterStream stream) =>
+        SubscribeCore(observer, stream);
+
+    internal IDisposable SubscribeCore(IObserver<T> observer, ExporterStream? stream)
     {
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        stream?.CheckLoop(loop);
 
         return _observers.Add(loop, observer, _current);
     }
@@ -286,8 +288,11 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
         return null;
     }
 
-    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs) =>
-        BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+    void IOahuWatchedState.CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs, ExporterStream? stream)
+    {
+        var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
+        stream?.CheckLoop(loop);
+    }
 
     // An editable source's edit also binds as a subscribe does, before its accept function runs.
     internal OahuLoop BindAndCheckThread(string noLoopMessage, string offThreadMessage)

@@ -1,6 +1,6 @@
 # Wire format test vectors
 
-`vectors.json` gives the exact bytes for values in the [wire format](../../../docs/wire-format.md) and the reason a reader must reject each malformed input. Every implementation must pass every vector. The [C# harness](../../core/AdamE.Oahu.Tests/Conformance) is the reference. The [Swift harness](../../../src/swift/OahuRuntime/Tests/OahuRuntimeTests/WireVectorTests.swift) runs the `varuint`, `count`, `bool`, `int`, `long` and `double` sections of the same file. It compares doubles by bit pattern, including signed zeros and NaN payloads.
+`vectors.json` gives the exact bytes for values in the [wire format](../../../docs/wire-format.md) and the reason a reader must reject each malformed input. Every implementation must pass every vector. The [C# harness](../../core/AdamE.Oahu.Tests/Conformance) is the reference. The [Swift harness](../../../src/swift/OahuRuntime/Tests/OahuRuntimeTests/WireVectorTests.swift) runs the `varuint`, `count`, `bool`, `int`, `long`, `double`, `string`, `instant` and `duration` sections of the same file. It compares doubles by bit pattern and strings by their UTF-8 bytes.
 
 The [Kotlin harness](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/WireVectorTest.kt) runs the same file on the JVM. Its [test codec](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/VectorCodec.kt) reads the type declarations in the file and makes the calls a generated codec would make.
 

@@ -100,6 +100,136 @@ class OahuConnectionTest {
     }
 
     @Test
+    fun failedUnsubscribeReservesTheStreamUntilRetryAndDisablesItsHandlerAndEdits() {
+        var deliveries = 0
+        connection.subscribe(4, { Unit }) { deliveries++ }
+        val edit = connection.bindEdit<Int>(4, 5) { _, _ -> error("Stale edit") }
+        val attempts = mutableListOf<Int>()
+        val failure = IllegalStateException("Before detach")
+        port.beforeEnd = { stream ->
+            attempts += stream
+            if (attempts.size == 1) {
+                connection.unsubscribe(stream)
+                port.send(stream)
+                throw failure
+            }
+        }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) })
+        assertEquals(setOf(4), port.active)
+        val reserved = assertThrows(IllegalStateException::class.java) { connection.subscribe(4, { Unit }) {} }
+        assertTrue(reserved.message.orEmpty().contains("4"))
+        assertTrue(reserved.message.orEmpty().contains("unsubscribe"))
+        val reservedEdit = assertThrows(IllegalStateException::class.java) { connection.bindEdit<Int>(4, 5) { _, _ -> } }
+        assertEquals(reserved.message, reservedEdit.message)
+        val unknownEdit = assertThrows(IllegalStateException::class.java) { connection.bindEdit<Int>(6, 5) { _, _ -> } }
+        assertTrue(unknownEdit.message.orEmpty().contains("6"))
+        port.send(4)
+        edit(1)
+        connection.unsubscribe(4)
+        connection.unsubscribe(4)
+        assertEquals(listOf(4, 4), attempts)
+        assertEquals(listOf(4), port.ended)
+        assertTrue(port.active.isEmpty())
+        assertEquals(0, deliveries)
+        assertTrue(port.faults.isEmpty())
+
+        connection.subscribe(4, { Unit }) { deliveries++ }
+        edit(2)
+        port.send(4)
+        assertEquals(1, deliveries)
+    }
+
+    @Test
+    fun closeRetriesAnUnsubscribeThatFailedBeforeDetach() {
+        connection.subscribe(4, { Unit }) { error("Late delivery") }
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            if (attempts.size == 1) error("Before detach")
+        }
+
+        assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) }
+        port.send(4)
+        connection.close()
+        connection.close()
+
+        assertEquals(listOf(4, 4), attempts)
+        assertEquals(listOf(4), port.ended)
+        assertTrue(port.active.isEmpty())
+        assertTrue(port.faults.isEmpty())
+    }
+
+    @Test
+    fun closeRetriesTheOuterDetachIfItFailsAfterClosingFromThePort() {
+        connection.subscribe(4, { Unit }) {}
+        val failure = IllegalStateException("Before detach")
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            if (attempts.size == 1) {
+                connection.close()
+                throw failure
+            }
+        }
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) })
+        assertTrue(connection.isClosed)
+        assertEquals(setOf(4), port.active)
+        connection.close()
+        assertEquals(listOf(4, 4), attempts)
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
+    fun closeRetriesOtherStreamsWhileAnExplicitUnsubscribeIsStillRunning() {
+        connection.subscribe(4, { Unit }) {}
+        connection.subscribe(5, { Unit }) {}
+        val failure = IllegalStateException("Before detach")
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            when (stream) {
+                4 -> {
+                    assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.close() })
+                    connection.close()
+                    assertEquals(setOf(4), port.active)
+                }
+                5 -> if (attempts.count { it == 5 } == 1) throw failure
+            }
+        }
+
+        connection.unsubscribe(4)
+        connection.close()
+        assertEquals(listOf(4, 5, 5), attempts)
+        assertEquals(listOf(5, 4), port.ended)
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
+    fun closeCanRetryAfterAReentrantCloseAndAnUncertainDetach() {
+        connection.subscribe(4, { Unit }) {}
+        connection.subscribe(5, { Unit }) {}
+        val attempts = mutableListOf<Int>()
+        port.beforeEnd = { stream ->
+            attempts += stream
+            if (attempts.size == 1) connection.close()
+        }
+        port.onEnd = { if (it == 5) error("After detach") }
+
+        val failure = assertThrows(IllegalStateException::class.java) { connection.unsubscribe(4) }
+        assertEquals("After detach", failure.message)
+        assertTrue(connection.isClosed)
+        assertEquals(setOf(4), port.active)
+        connection.close()
+
+        assertEquals(2, attempts.count { it == 4 })
+        assertEquals(2, attempts.count { it == 5 })
+        assertEquals(listOf(5, 4), port.ended)
+        assertTrue(port.active.isEmpty())
+    }
+
+    @Test
     fun duplicateSubscriptionsLeaveTheFirstHandlerAndFailedOpensCanRetry() {
         port.replay = { error("Open failed") }
         assertThrows(IllegalStateException::class.java) { connection.subscribe(0, { Unit }) {} }
