@@ -7,8 +7,8 @@ using AdamE.Oahu.Hosting;
 // they are called in, so no test can call them in the test run: the core's tests start this app instead, with the name
 // of a scenario, and read what it wrote and how it ended. It uses the public API only, as a host and an app do.
 //
-// A fault scenario should never return. If the fault does not end the process, it says so and exits with 0. It is also published with
-// NativeAOT, and the tests run that build too when they are given it.
+// A fault scenario should never return. If the fault does not end the process, it says so and exits with 0. It is
+// also published with NativeAOT, and the tests run that build too when they are given it.
 var scenario = args.Length == 1 ? args[0] : "";
 var dispatcher = new Dispatcher();
 using var sinkHasFault = new ManualResetEventSlim();
