@@ -19,12 +19,21 @@ private struct VectorFile: Decodable {
 
     private let vectors: [Entry]
 
-    static func primitives() throws -> [Vector] {
-        // Always test the same file as the C# codecs, regardless of the test process's working directory.
+    // Always test the same file as the C# codecs, regardless of the test process's working directory.
+    private static func contents() throws -> Data {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let file = directory.appending(path: "../../../../../tests/conformance/wire-format/vectors.json")
-        let all = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
-        return all.vectors.compactMap(\.primitive)
+        return try Data(contentsOf: directory.appending(path: "../../../../../tests/conformance/wire-format/vectors.json"))
+    }
+
+    static func primitives() throws -> [Vector] {
+        try JSONDecoder().decode(Self.self, from: contents()).vectors.compactMap(\.primitive)
+    }
+
+    /// Every vector's declared type name, read without the harness's own parsing.
+    static func declaredTypes() throws -> [String] {
+        struct Declared: Decodable { let type: String }
+        struct File: Decodable { let vectors: [Declared] }
+        return try JSONDecoder().decode(File.self, from: contents()).vectors.map(\.type)
     }
 }
 
@@ -216,6 +225,16 @@ struct WireVectorTests {
     @Test func everyPrimitiveHasVectors() throws {
         let vectors = try VectorFile.primitives()
         #expect(Set(vectors.map(\.type)) == Set(Primitive.allCases))
+    }
+
+    @Test func everyNullablePrimitiveVectorRuns() throws {
+        let vectors = try VectorFile.primitives().filter(\.isNullable)
+        let nullableNames = Set(Primitive.allCases.map { $0.rawValue + "?" })
+        let declared = try VectorFile.declaredTypes().filter(nullableNames.contains)
+        #expect(!declared.isEmpty)
+        #expect(vectors.count == declared.count)
+        #expect(vectors.contains { $0.value == .absent })
+        #expect(vectors.contains { $0.value != nil && $0.value != .absent })
     }
 
     @Test(arguments: try VectorFile.primitives())
