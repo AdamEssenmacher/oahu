@@ -245,8 +245,10 @@ public sealed class StateSource<T> : IOahuState<T>, IOahuLoopEntry, IOahuWatched
 
         var loop = BindAndCheckThread(NoLoopMessage, SubscribedOffThreadMessage);
         if (exporterLoop is not null && loop != exporterLoop)
-            throw new OahuFaultException(FormattableString.Invariant(
-                $"Stream {stream} cannot subscribe to an editable bound to a different loop."));
+            throw new OahuFaultException(
+                FormattableString.Invariant($"Stream {stream} cannot subscribe to an editable source bound to a different loop.") +
+                " The view model kept the source from an earlier loop on this thread, and a source never binds to " +
+                "another loop: create the view model again for the new screen.");
 
         return _observers.Add(loop, observer, _current);
     }

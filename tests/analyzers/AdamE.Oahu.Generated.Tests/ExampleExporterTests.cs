@@ -83,6 +83,7 @@ public sealed class ExampleExporterTests
             var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
             Assert.Contains("Stream 1", fault.Message);
             Assert.Contains("different loop", fault.Message);
+            Assert.Contains("create the view model again", fault.Message);
         }
         else
         {
@@ -118,6 +119,7 @@ public sealed class ExampleExporterTests
             var fault = Assert.Throws<OahuFaultException>(replacement.Finish);
             Assert.Contains("Stream 0", fault.Message);
             Assert.Contains("different loop", fault.Message);
+            Assert.Contains("create the view model again", fault.Message);
         }
         else
         {
