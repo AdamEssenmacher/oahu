@@ -73,18 +73,14 @@ class RecursiveReaderTest {
             ]}]"""
         ).asJsonArray
         val codec = VectorCodec(types)
-        // Plain VectorCodec recursion can fit on a requested 512 KiB stack on JDK 21.
         val message = chain(64)
-        val root = onSmallStack(stackKiB = 256) {
+        var node = onSmallStack(stackKiB = 256) {
             val reader = OahuReader(ByteBuffer.wrap(message))
-            codec.read(reader, "Node").also { reader.expectEnd() }
+            val root = codec.read(reader, "Node")
+            reader.expectEnd()
+            assertArrayEquals(message, OahuWriter.encode { codec.write(it, "Node", root) })
+            root.asJsonObject
         }
-        val encoded = onSmallStack(stackKiB = 512) {
-            OahuWriter.encode { codec.write(it, "Node", root) }
-        }
-        assertArrayEquals(message, encoded)
-
-        var node = root.asJsonObject
         for (number in 1 until 64) {
             assertEquals(number, node["number"].asInt)
             var child = node["children"]

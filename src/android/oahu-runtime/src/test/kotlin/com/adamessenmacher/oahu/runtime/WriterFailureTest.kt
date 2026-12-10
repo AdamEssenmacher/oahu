@@ -96,11 +96,23 @@ class WriterFailureTest {
     }
 
     @Test
-    fun anEarlyReturnFromAnItemCodecCannotPublishAnIncompleteList() {
-        fun writeList(writer: OahuWriter) {
+    fun anEarlyReturnFromACompositeCodecCannotPublishAnIncompleteValue() {
+        fun nullable(writer: OahuWriter) {
+            writer.writeNullable(1) { _, _ -> return }
+        }
+        fun list(writer: OahuWriter) {
             writer.writeList(listOf(1, 2)) { _, _ -> return }
         }
-        assertThrows(IllegalStateException::class.java) { OahuWriter.encode(::writeList) }
+        fun batch(writer: OahuWriter) {
+            writer.writeBatch(listOf(ListOp.Insert(0, "row")), { it }) { _, _ -> return }
+        }
+        fun record(writer: OahuWriter) {
+            writer.nested { return }
+        }
+        for (write in listOf(::nullable, ::list, ::batch, ::record)) {
+            val failure = assertThrows(write.name, IllegalStateException::class.java) { OahuWriter.encode(write) }
+            assertEquals(write.name, "A codec left a composite value unfinished.", failure.message)
+        }
     }
 
     // Indexed lookup walks a LinkedList. Its iterator traverses each node just once.
