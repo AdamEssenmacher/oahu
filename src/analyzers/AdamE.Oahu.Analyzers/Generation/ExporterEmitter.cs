@@ -85,7 +85,7 @@ internal static class ExporterEmitter
         }
 
         var signature = model.Signature;
-        if (!model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null))
+        if (FieldCodecs.HasValues(model))
         {
             code.Line($"private const string {FieldCodecs.Signature} = {SymbolDisplay.FormatLiteral(signature, quote: true)};");
             if (model.InputFiles.Length > 0)

@@ -26,15 +26,21 @@ internal static class FieldCodecs
         return ContractSignature.HashText(ContractSignature.Hash(path));
     }
 
+    internal static bool HasValues(ContractModel model) =>
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null);
+
+    internal static HashSet<string> RecordedNames(INamedTypeSymbol exporter, string name) =>
+        exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
+            ? new HashSet<string>(names.Split(' '), StringComparer.Ordinal) : [];
+
     internal static bool HasFields(ContractModel model) =>
         model.Types.Any(type => !type.Fields.IsEmpty || type.Cases.Any(each => !each.Fields.IsEmpty));
 
     internal static IEnumerable<ModelProblem> Changed(
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        Compilation compilation, HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
-        var visible = new HashSet<string>((Constant(Aliases) ?? "").Split(' '), StringComparer.Ordinal);
-        var inputs = new HashSet<string>((Constant(InputFiles) ?? "").Split(' '), StringComparer.Ordinal);
+        var visible = RecordedNames(exporter, Aliases);
         var (withoutAliases, alias) = WithoutUnseenAliases(compilation, visible, inputs, options, cancellationToken);
         if (withoutAliases == compilation || ContractValues.Create(withoutAliases) is not { } previousValues ||
             withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
@@ -68,8 +74,6 @@ internal static class FieldCodecs
                 }
             }
         }
-
-        string? Constant(string name) => exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
 
         IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
         {
@@ -124,7 +128,7 @@ internal static class FieldCodecs
         }
     }
 
-    private static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
+    internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
         options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations

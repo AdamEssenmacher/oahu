@@ -676,7 +676,9 @@ public sealed class OtherGeneratorPartTests
 
         Assert.Empty(generated.Compiler);
         Assert.Empty(generated.Generator);
-        Assert.Equal(inSource.Exporter, generated.Exporter);
+        // The post-initialization file has a recorded fingerprint. The writer and its signature must still match.
+        Assert.Equal(inSource.Exporter.Split('\n'),
+            generated.Exporter.Split('\n').Where(line => !line.Contains(FieldCodecs.InputFiles, StringComparison.Ordinal)));
         Assert.DoesNotContain("value.Item", generated.Exporter, StringComparison.Ordinal);
         if (suppress)
         {
@@ -952,6 +954,76 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("App.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Contains(union ? "Shape.Selected.Item" : "Shape.Item", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
         Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_late_alias_to_a_nested_record_from_post_initialization_is_reported_only_on_the_field(bool suppressField)
+    {
+        const string nested = """
+            namespace New;
+            public static class Models
+            {
+                public sealed record Double(int Amount)
+                {
+                    public static implicit operator double(Double value) => value.Amount;
+                }
+            }
+            """;
+        var shape = suppressField ? "#pragma warning disable OAHU047\n" + CountRecord : CountRecord;
+        var run = await Run([Contract(), shape], new Writes("global using Double = New.Models.Double;", initialization: nested));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Contains("writer.WriteDouble(value.Count)", run.Exporter, StringComparison.Ordinal);
+        if (suppressField)
+        {
+            Assert.Empty(run.Analyzer);
+            return;
+        }
+
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("global using alias Double", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Count", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_nested_record_added_to_an_existing_unmarked_input_is_an_editor_edit(bool hasFields)
+    {
+        const string method = """
+            using AdamE.Oahu;
+            using Detail = System.Int32;
+            namespace App;
+            public partial class Outer { [OahuContract] public interface IScreen { void Apply(Detail item); } }
+            public static class Extensions { public static void Apply(this Outer.IScreen screen, int item) { } }
+            """;
+        string[] sources = hasFields
+            ? [Contract("IOahuState<Outer.Shape> Value { get; }"), OuterShape, ""]
+            : [method, ""];
+        var nested = hasFields ? NestedDetail : "namespace App; public partial class Outer { public sealed record Detail(int X); }";
+        var before = await Run(sources, markInputs: false);
+        Assert.Empty(before.Compiler);
+        Assert.Empty(before.Generator);
+        Assert.Empty(before.Analyzer);
+
+        var source = before.ProjectSources.Last();
+        var edited = CSharpSyntaxTree.ParseText(nested, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var output = before.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Empty(output.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Empty(await Analyze(output, []));
+
+        var generated = await Run(sources, markInputs: false, new Writes(nested));
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Equal(before.Exporter, generated.Exporter);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(Location.None, error.Location);
     }
 
     [Fact]
