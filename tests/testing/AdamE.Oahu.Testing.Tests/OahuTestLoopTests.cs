@@ -1073,9 +1073,9 @@ public sealed class OahuTestLoopTests
 
     private const string AbandonedMessage =
         "Dispose was called on a thread other than the one that created the test loop, and the test loop has not " +
-        "ended. Nothing was disposed here: the test loop stays its thread's loop until that thread next creates a " +
-        "test loop, which disposes it there. Keep the test method synchronous, and give its async code to " +
-        "Run(Func<Task>).";
+        "ended. Dispose it on its creating thread outside a run. If that thread still records this test loop, " +
+        "the next test loop created there outside one of its runs will dispose it. Keep the test method synchronous, " +
+        "and give its async code to Run(Func<Task>).";
 
     // An async test that awaits outside a run resumes on another thread, and its using declaration's dispose is refused
     // there. Its test loop stays its thread's loop until that thread creates the next test loop, which disposes it on
@@ -1174,6 +1174,27 @@ public sealed class OahuTestLoopTests
 
         using var next = new OahuTestLoop();
         next.Finish();
+    }
+
+    [Fact]
+    public void A_superseded_test_loop_can_still_be_disposed_on_its_own_thread()
+    {
+        using var first = new OahuTestLoop();
+        var ran = false;
+        ContextOf(first).Post(_ => ran = true, null);
+        first.Loop.Dispose();
+        using (var second = new OahuTestLoop())
+            second.Finish();
+
+        var refusal = Assert.IsType<InvalidOperationException>(OnOtherThread(first.Dispose));
+        Assert.Equal(AbandonedMessage, refusal.Message);
+
+        using var third = new OahuTestLoop();
+        first.RunPosted();
+        Assert.True(ran);
+        first.Dispose();
+        Assert.Throws<ObjectDisposedException>(first.RunPosted);
+        third.Finish();
     }
 
     // A dispatcher that creates a test loop from IsOnThread, while the thread's loop is being created, is refused with
