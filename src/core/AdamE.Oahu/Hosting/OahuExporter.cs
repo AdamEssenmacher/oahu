@@ -885,8 +885,9 @@ public abstract class OahuExporter : IDisposable
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
     /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
-    /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
-    /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
+    /// stream that is not subscribed or has sent nothing yet, once exporter teardown begins, or once the loop ends.
+    /// If an edit requests an owned screen's close, teardown waits for native close to return. Verification can
+    /// still read <see cref="IOahuState{T}.Current"/> in the meantime. Reading it and comparing the values is
     /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec. That code
     /// can still end the loop, and so can another thread while it runs. Once the loop ends, the exporter skips any remaining comparisons.
     /// </para>

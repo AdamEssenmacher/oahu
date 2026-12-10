@@ -174,7 +174,7 @@ With the switch enabled, a delivery turn verifies settlement at its end if no na
 
 While the exporter checks settlement, work reached by the run loop waits as it does inside any [run of the loop](loop.md#posting-work). The value the exporter last sent to the screen for that editable must then be equal to `Current`, compared as [Equality](#equality) says. If it is not, the implementation settled late or delivered out of order, as one does that delivers after an `await`, a timer or a posted callback, or an older value after a newer one: that is a [fault](architecture.md#other-operations). `EditableSource<T>` always passes.
 
-The check is skipped where nothing could be delivered: for an editable the screen has not subscribed to, or to which nothing has been sent yet, after the exporter is disposed, and once the loop has ended. In those cases it runs none of the implementation's code: it does not read `Current`.
+The exporter skips the check if the stream has no subscription or has sent no value, if exporter teardown has begun, or if the loop has ended. If an edit calls `Dispose()` on an owned exporter, the call requests a deferred close. Verification can still read `Current` after `Dispose()` returns and before exporter teardown begins.
 
 The loop can also end while the check runs: `Current` and `Equals` are the implementation's code, which may dispose the loop, and another thread may stop or fault it at any time. When the loop ends, the exporter skips any remaining settlement checks.
 
