@@ -551,6 +551,59 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(Generated.Run(compilation).Files);
     }
 
+    // A broken project's parameter type nested in a type the project cannot find: the call's error names the outer type,
+    // which is the same broken declaration, so the project is one cause, once.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_nested_type_of_a_missing_type_is_its_broken_project_s_one_cause(bool retarget)
+    {
+        var detail = Library("Detail", DetailTypes);
+        var types = "public sealed record Holder(int N) { public Holder(Absent<int>.Nested m) : this(0) { } }";
+        var project = retarget
+            ? Project("Values", types + " public class Marker { public Detail? Item => null; }", true, detail)
+            : Project("Values", types, true);
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); }", project);
+
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.EndsWith(OwnErrors, await Message(compilation), StringComparison.Ordinal);
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    private static readonly Dictionary<string, string> ConversionPaths = new(StringComparer.Ordinal)
+    {
+        ["a contravariant type argument"] = "public interface IIn<in T> { } public sealed record Item(int N) : IDetail; " +
+            "public sealed record Entry(int N) : IIn<IDisposable>; public sealed record Holder(Entry E) { public Holder(IIn<Item> e) : this(new Entry(0)) { } }",
+        ["an array's element"] = "public interface IOut<out T> { } public sealed record Item(int N) : IDetail; " +
+            "public sealed record Entry(int N) : IOut<Item[]>; public sealed record Holder(Entry E) { public Holder(IOut<IDisposable[]> e) : this(new Entry(0)) { } }",
+        ["a base class's interface"] = "public interface IOut<out T> { } public abstract record Base(int N) : IDetail; public sealed record Item(int N) : Base(N); " +
+            "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { public Holder(IOut<IDisposable> e) : this(new Entry(0)) { } }",
+    };
+
+    // A conversion the call checks can read the interfaces of a type an argument's type or a constructor's parameter
+    // type reaches: through a contravariant type argument, an array's element, or a base class's interface. The
+    // interface the call needs is the one a later field needs: one cause, at the call's use.
+    [Theory]
+    [InlineData("a contravariant type argument")]
+    [InlineData("an array's element")]
+    [InlineData("a base class's interface")]
+    public async Task An_interface_a_conversion_reaches_is_the_cause_a_field_shares(string through)
+    {
+        var types = ConversionPaths[through];
+        var detail = Library("Detail", DetailTypes);
+        var values = Library("Values", types + " public sealed record Keeper(IDetail D);", detail);
+        const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }";
+        var compilation = Compile(Head + contract, values);
+        const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
+        var complete = Generated.Run(Compile(Head + alone, values, detail));
+
+        Assert.Contains("CS0012", Errors(Compile(Head + alone, values).AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
+        Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
     // Whether the generated call reads the dependency decides it: generated with the dependency, the exporter compiles;
     // without it, its call gives CS0012 exactly where the contract gets OAHU045 and no exporter, and otherwise the
     // exporter is written as it is with the dependency, and compiles.

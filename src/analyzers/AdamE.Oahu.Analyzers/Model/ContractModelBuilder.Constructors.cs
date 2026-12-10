@@ -134,73 +134,61 @@ internal sealed partial class ContractModelBuilder
         constructor.IsVararg ? arity == constructor.Parameters.Length + 1 :
         arity <= constructor.Parameters.Length && constructor.Parameters.Skip(arity).All(p => p.IsOptional);
 
+    // The missing bases and interfaces of each type a conversion the call checks could reach: the fields' types and the
+    // parameter types of each constructor generated code may call, with their type arguments of either variance, their
+    // array elements, bases and interfaces. The compiler's message, not a copy of its conversion rules, picks the one it
+    // needed: a candidate it does not name matches nothing. Each type is visited once, which ends the walk for a type
+    // that reaches itself.
     private IEnumerable<Unfound> InterfaceCauses(ConstructorSite site)
     {
-        foreach (var type in ConversionInputs(site).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default))
-        {
-            foreach (var writer in type.AllInterfaces.Cast<ITypeSymbol>().Prepend(type))
-            {
-                _cancellationToken.ThrowIfCancellationRequested();
-                for (var i = 0; i < writer.Interfaces.Length; i++)
-                    if (writer.Interfaces[i] is IErrorTypeSymbol missing)
-                        yield return new Unfound(missing, site.Record, writer, InterfaceIndex: i, Reader: site.Reader);
-            }
-        }
-    }
-
-    // An overload conversion can read the interfaces of the field itself, or of an argument of an
-    // implemented covariant interface. Follow the matching parameter type one argument at a time.
-    // This bounds the search even for a type T that implements IOut<IOut<T>>.
-    private IEnumerable<ITypeSymbol> ConversionInputs(ConstructorSite site)
-    {
-        var conversions = new Stack<(ITypeSymbol From, ITypeSymbol To)>();
-        var inputs = site.Parameters.Select(field =>
-            field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
-                ? nullable.TypeArguments[0] : field.Type).ToArray();
-        foreach (var input in inputs)
-            yield return input;
-
-        foreach (var constructor in site.Record.InstanceConstructors)
-        {
-            var parameters = constructor.Parameters;
-            if (parameters.IsEmpty || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
-                continue;
-            var last = parameters[parameters.Length - 1];
-            var expanded = last.IsParams && inputs.Length >= last.Ordinal;
-            if (!expanded && !ReadsSignature(constructor, inputs.Length))
-                continue;
-            for (var i = 0; i < Math.Min(inputs.Length, parameters.Length); i++)
-                conversions.Push((inputs[i], parameters[i].Type));
-            if (expanded)
-                foreach (var element in TypeParts(last.Type))
-                    for (var i = last.Ordinal; i < inputs.Length; i++)
-                        conversions.Push((inputs[i], element));
-        }
-
-        while (conversions.Count > 0)
+        var pending = new Stack<ITypeSymbol>(site.Parameters.Select(field => field.Type).Concat(site.Record.InstanceConstructors
+            .Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract))
+            .SelectMany(constructor => constructor.Parameters.Select(parameter => parameter.Type))));
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        while (pending.Count > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var (source, destination) = conversions.Pop();
-            if (destination is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: > 0 } target ||
-                SymbolEqualityComparer.Default.Equals(source, target))
+            var type = pending.Pop();
+            if (type is IErrorTypeSymbol || !seen.Add(type))
                 continue;
-            foreach (var implemented in source.AllInterfaces.Cast<ITypeSymbol>().Prepend(source).OfType<INamedTypeSymbol>())
+            if (type is IArrayTypeSymbol array)
             {
-                if (!Is(implemented, target.OriginalDefinition))
-                    continue;
-                for (var i = 0; i < target.Arity; i++)
-                {
-                    if (target.TypeParameters[i].Variance != VarianceKind.Out ||
-                        SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[i], target.TypeArguments[i]))
-                        continue;
-                    yield return implemented.TypeArguments[i];
-                    conversions.Push((implemented.TypeArguments[i], target.TypeArguments[i]));
-                }
+                pending.Push(array.ElementType);
+                continue;
+            }
+
+            if (type is not INamedTypeSymbol named)
+                continue;
+            foreach (var argument in named.TypeArguments)
+                pending.Push(argument);
+            if (named.BaseType is IErrorTypeSymbol missingBase)
+                yield return new Unfound(missingBase, site.Record, named, Reader: site.Reader);
+            else if (named.BaseType is { } baseType)
+                pending.Push(baseType);
+            for (var i = 0; i < named.Interfaces.Length; i++)
+            {
+                if (named.Interfaces[i] is IErrorTypeSymbol missing)
+                    yield return new Unfound(missing, site.Record, named, InterfaceIndex: i, Reader: site.Reader);
+                else
+                    pending.Push(named.Interfaces[i]);
             }
         }
     }
 
+    // Whether the error names the type, or a type it is nested in: the compiler reports a missing outer type where a
+    // signature names a type nested in it, and the signature's type is that broken declaration.
     private static bool Matches(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
+    {
+        for (ITypeSymbol? at = type; at is not null; at = at.ContainingType)
+        {
+            if (MatchesOne(error, assemblies, at))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool MatchesOne(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
     {
         var identity = type.ContainingAssembly?.Identity;
         if (!assemblies.IsEmpty && (identity is null || !assemblies.Contains(identity)))
