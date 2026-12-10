@@ -970,8 +970,7 @@ public sealed class ExporterGeneratorTests
         const string row = "namespace A; public sealed record Row(int X);";
         var marked = Generated.Run(contract, row, Two);
         var first = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
-        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath),
-            first.Files.Single(file => file.HintName == "OneExporter.g.cs").Text, StringComparison.Ordinal);
+        Assert.Contains(GeneratorInputs.FileId(first.Input.SyntaxTrees[1].FilePath), FilesRead(first));
 
         var original = first.Input.SyntaxTrees[1];
         var edited = Parse(row + " // edit", original);
@@ -981,13 +980,45 @@ public sealed class ExporterGeneratorTests
 
         var renamed = edited.WithFilePath("Moved.cs");
         var third = Generated.Run(second.Input.ReplaceSyntaxTree(edited, renamed), second.Driver);
-        var exporter = third.Files.Single(file => file.HintName == "OneExporter.g.cs").Text;
-        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), exporter, StringComparison.Ordinal);
-        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), exporter, StringComparison.Ordinal);
+        var files = FilesRead(third);
+        Assert.Contains(GeneratorInputs.FileId("Moved.cs"), files);
+        Assert.DoesNotContain(GeneratorInputs.FileId(original.FilePath), files);
 
         var markedAgain = Generated.Run(third.Input, third.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([renamed], [])));
-        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), markedAgain.Files.Single(file => file.HintName == "OneExporter.g.cs").Text,
-            StringComparison.Ordinal);
+        Assert.DoesNotContain(GeneratorInputs.FileId("Moved.cs"), FilesRead(markedAgain));
+
+        static HashSet<string> FilesRead(Generated run) => GeneratorInputs.Parse(GeneratorInputs.Read(run.Output.GetTypeByMetadataName("A.OneExporter")!));
+    }
+
+    [Fact]
+    public void Large_exporter_snapshots_keep_every_unmarked_path_in_eight_bytes_per_fingerprint()
+    {
+        var sources = Enumerable.Repeat("// unrelated", 2000).ToArray();
+        for (var i = 0; i < 20; i++)
+        {
+            var parameter = i < 10 ? $"Row{i}" : "int";
+            sources[i] = Usings + $"namespace A; public sealed record Row{i}(int X); " +
+                $"[OahuContract] public interface ISample{i} {{ void Take({parameter} value); }}";
+        }
+        sources[20] = Two;
+        var marked = Generated.Run(sources);
+        var run = Generated.Run(marked.Input, marked.Driver.WithUpdatedAnalyzerConfigOptions(new ProjectSourceOptions([], [])));
+        var expected = run.Input.SyntaxTrees.Select(tree => GeneratorInputs.FileId(tree.FilePath)).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < 20; i++)
+        {
+            var snapshot = GeneratorInputs.Read(run.Output.GetTypeByMetadataName($"A.Sample{i}Exporter")!);
+            Assert.Equal(21337, snapshot.Length);
+            Assert.True(expected.SetEquals(GeneratorInputs.Parse(snapshot)));
+        }
+        Assert.Empty(GeneratorInputs.Read(run.Output.GetTypeByMetadataName("B.TwoExporter")!));
+    }
+
+    [Fact]
+    public void An_existing_exporters_hexadecimal_input_snapshot_is_still_readable()
+    {
+        const string first = "0123456789abcdef";
+        const string second = "ffeeddccbbaa0099";
+        Assert.True(GeneratorInputs.Parse($"{first} {second}").SetEquals([first, second]));
     }
 
     [Fact]

@@ -295,7 +295,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     Add(contract, problem);
             }
 
-            if (discovered is not null && discovered.Missed(contract, compilation, options))
+            if (discovered is not null && discovered.Missed(contract, exporterSignature))
             {
                 Add(contract, new ModelProblem(ContractRules.UnseenContract, contract,
                     $"Oahu's generator did not see contract {contract.ToDisplayString()}, so it did not write " +
@@ -376,7 +376,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
         {
             var inputs = GeneratorInputs.Read(exporter);
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, ExporterSignature.RecordedSet(inputs), cancellationToken))
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, exporterSignature, exporterSignature.InputFiles(inputs), cancellationToken))
                 yield return problem;
 
             if (ExporterSignature.HasFields(original))
