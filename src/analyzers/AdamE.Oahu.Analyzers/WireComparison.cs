@@ -123,7 +123,7 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
         member.Reported.Bindings[use] = before;
         if (describedDefinition is not null)
             member.Reported.ExplainDefinition(describedDefinition, use);
-        if (NamedItem(before) is not { } oldName || NamedItem(after) is null)
+        if (NamedItem(before) is not { } oldName || NamedItem(after) is not { } newName)
             return;
 
         // Read the original C# type against today's declarations. A difference that persists
@@ -144,11 +144,16 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
                 continue;
             // A child may have changed only within the replacement parent. Selecting that
             // parent alone would still have produced the child codec visible at generation.
-            if (selectedInInputs is not null && !ContainsLine(selectedInInputs, name, current))
+            if (!BindingCanExplain(selectedInInputs, newName, name, current))
                 continue;
             member.Reported.ExplainDefinition(name, use);
         }
     }
+
+    // A diagnostic on a changed binding describes the selected type itself even when one
+    // of its fields could not be read. Its children need their own evidence in the inputs.
+    internal static bool BindingCanExplain(Dictionary<string, NamedTypeModel>? selected, string? root, string name, string line) =>
+        selected is null || (name == root && !selected.ContainsKey(name)) || ContainsLine(selected, name, line);
 
     internal static bool ContainsLine(Dictionary<string, NamedTypeModel> definitions, string name, string line) =>
         definitions.TryGetValue(name, out var type) && ContractSignature.Line(type) == line;

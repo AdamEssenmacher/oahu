@@ -226,7 +226,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                     var selectedMatches = selected is not null && WireComparison.ContainsLine(selected, name, builtLine);
                     // At the contract member the alias diagnostic itself describes this difference.
                     // On a field, leave a separate child change for the enclosing stream or method.
-                    if (rootType is not null && selected is not null && !selectedMatches)
+                    if (rootType is not null && !WireComparison.BindingCanExplain(selected, WireComparison.NamedItem(now), name, builtLine))
                         return false;
                     return (comparison.RestoredCodec(root) is { } restored && WireComparison.ContainsLine(restored, name, recordedLine)) ||
                         (selectedMatches && ContractSignature.Line(original) == recordedLine);
@@ -244,7 +244,7 @@ internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigO
                 var (generatorInputs, inputValues) = InputsFor(inputs);
                 codec = inputValues is not null && ResolveType(contract, generatorInputs) is { } inputContract &&
                     ResolveType(uses[root].Type, generatorInputs) is { } selected
-                    ? ContractModelBuilder.NamedCodec(inputContract, selected, inputValues, cancellationToken) : null;
+                    ? ContractModelBuilder.SelectedDefinitions(inputContract, selected, inputValues, cancellationToken) : null;
                 selectedCodecs.Add(root, codec);
             }
             return codec;

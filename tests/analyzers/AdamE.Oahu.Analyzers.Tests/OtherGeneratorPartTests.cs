@@ -1649,9 +1649,11 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_child_rebound_only_in_the_replacement_parent_keeps_its_stream_diagnostic(bool useAlias)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_child_rebound_only_in_the_replacement_parent_keeps_its_stream_diagnostic(bool useAlias, bool generatedTag)
     {
         const string types = """
             namespace Old { public sealed record Detail(App.Amount Data); }
@@ -1660,7 +1662,7 @@ public sealed class OtherGeneratorPartTests
                 public sealed record Amount(int X);
                 public partial class Parent
                 {
-                    public sealed record Detail(Amount Data, int Y)
+                    public sealed record Detail(Amount Data, int Y, Tag Flag)
                     {
                         public static implicit operator Old.Detail(Detail item) => new(item.Data);
                     }
@@ -1686,25 +1688,27 @@ public sealed class OtherGeneratorPartTests
             }
             """;
         var binding = useAlias ? "global using Detail = App.Parent.Detail;" : "namespace App { public partial class Outer : Parent { } }";
-        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), types, shape];
+        const string tag = "namespace App { public enum Tag { One, Two } }";
+        var lateTag = generatedTag ? tag : "";
+        string[] sources = [Contract("IOahuState<Outer.Shape> Value { get; }"), types + (generatedTag ? "" : tag), shape];
 
-        var ordinary = await Run(sources, new Writes(binding + child));
+        var ordinary = await Run(sources, new Writes(binding + child + lateTag));
         Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
         AssertMissingChild(ordinary);
 
-        var bindingInSource = await Run([.. sources, binding], new Writes(child));
+        var bindingInSource = await Run([.. sources, binding + lateTag], new Writes(child));
         Assert.Contains("writer.WriteInt(value.Y)", bindingInSource.Exporter, StringComparison.Ordinal);
         AssertMissingChild(bindingInSource);
 
         // With the nested Amount already visible, selecting the replacement parent explains both fields.
-        var childInSource = await Run([.. sources, child], new Writes(binding));
+        var childInSource = await Run([.. sources, child], new Writes(binding + lateTag));
         Assert.Empty(childInSource.Compiler);
         Assert.Empty(childInSource.Generator);
         Assert.Empty(childInSource.Analyzer);
         Assert.DoesNotContain("writer.WriteInt(value.Y)", childInSource.Exporter, StringComparison.Ordinal);
         Assert.DoesNotContain("writer.WriteInt(value.Z)", childInSource.Exporter, StringComparison.Ordinal);
 
-        var visible = await Run(sources, new Writes(binding + child, Output.Initialization));
+        var visible = await Run(sources, new Writes(binding + child + lateTag, Output.Initialization));
         Assert.Empty(visible.Compiler);
         Assert.Empty(visible.Generator);
         Assert.Empty(visible.Analyzer);
