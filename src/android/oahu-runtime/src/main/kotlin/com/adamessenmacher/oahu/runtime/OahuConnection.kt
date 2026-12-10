@@ -24,27 +24,38 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
     }
 
     /** One callback per occurrence, including consecutive equal events. */
-    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) {
+    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit) =
+        subscribe(stream, read, apply) {}
+
+    fun <T> subscribe(stream: Int, read: (OahuReader) -> T, apply: (T) -> Unit, finish: () -> Unit) {
         checkOwner()
         check(!isClosed) { "Cannot subscribe after the screen closed." }
         val host = checkNotNull(port.get()) { "The screen no longer has a port." }
         check(stream !in subscriptions) { "Stream $stream already has a subscription." }
 
         // Replay can call back into any member, end this subscription or close the screen.
-        val subscription = Subscription(stream, read, apply)
+        val subscription = Subscription(stream, read, apply, finish)
         subscriptions[stream] = subscription
         try {
             host.subscribe(stream)
         } catch (failure: Throwable) {
-            if (subscriptions[stream] === subscription) subscriptions.remove(stream)
+            if (subscriptions[stream] === subscription) {
+                subscriptions.remove(stream)
+                subscription.finish()
+            }
             throw failure
         }
     }
 
     fun unsubscribe(stream: Int) {
         checkOwner()
-        if (isClosed || subscriptions.remove(stream) == null) return
-        port.get()?.unsubscribe(stream)
+        if (isClosed) return
+        val subscription = subscriptions.remove(stream) ?: return
+        try {
+            port.get()?.unsubscribe(stream)
+        } finally {
+            subscription.finish()
+        }
     }
 
     fun call(member: Int, write: (OahuWriter) -> Unit = {}) {
@@ -87,6 +98,7 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         val stream: Int,
         val read: (OahuReader) -> T,
         val apply: (T) -> Unit,
+        val finish: () -> Unit,
     ) {
         fun deliver(reader: OahuReader) {
             val value = read(reader)
@@ -113,14 +125,15 @@ internal class OahuConnection(host: OahuPort) : OahuSink, AutoCloseable {
         closed = true
         val host = port.get()
         port.clear()
-        val streams = subscriptions.keys.toList()
+        val ending = subscriptions.values.toList()
         subscriptions.clear()
+        ending.forEach { it.finish() }
         if (faulted.get() || host == null) return
 
         var first: Throwable? = null
-        for (stream in streams) {
+        for (subscription in ending) {
             try {
-                host.unsubscribe(stream)
+                host.unsubscribe(subscription.stream)
             } catch (failure: Throwable) {
                 if (first == null) first = failure else if (failure !== first) first.addSuppressed(failure)
             }
