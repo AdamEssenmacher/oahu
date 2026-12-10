@@ -202,6 +202,19 @@ public sealed class ExporterGeneratorTests
         }
         """;
 
+    [Theory]
+    [InlineData("ReadPoint", false)]
+    [InlineData("ReadSize", true)]
+    public void Only_a_struct_reader_that_descends_requires_its_own_frame(string name, bool needsFrame)
+    {
+        var run = Generated.Run(StructShapes);
+        var codec = run.Output.GetTypeByMetadataName("App.Screens.StructShapesExporter+Codec")!;
+        var destinationReader = Assert.Single(codec.GetMembers(name).OfType<IMethodSymbol>(),
+            method => method.Parameters.Length == 2 && method.Parameters[1].RefKind == RefKind.Out);
+
+        Assert.Equal(needsFrame, destinationReader.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining));
+    }
+
     // Types of the app's own with the names generated code would otherwise reach for.
     internal const string NamesOfTheApps = """
         namespace App.Screens
