@@ -372,11 +372,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             signature != model.Signature && ContractSignature.Parse(signature).Model is { } original)
         {
             var inputs = GeneratorInputs.Read(exporter);
-            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs), cancellationToken))
-                yield return problem;
-
             fieldErrors = fieldCodecs.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
             foreach (var problem in fieldErrors)
+                yield return problem;
+            foreach (var problem in ReboundTypes(contract, exporter, model, original, types, values, fieldCodecs, FieldCodecs.RecordedSet(inputs), fieldErrors, cancellationToken))
                 yield return problem;
         }
 
@@ -481,7 +480,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static IEnumerable<ModelProblem> ReboundTypes(
         INamedTypeSymbol contract, INamedTypeSymbol exporter, ContractModel model, ContractModel original,
         ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, FieldCodecs fieldCodecs,
-        HashSet<string> inputs, CancellationToken cancellationToken)
+        HashSet<string> inputs, ModelProblem[] aliasErrors, CancellationToken cancellationToken)
     {
         // A marked compile item or a recorded input can change in the editor before generation runs again.
         var candidates = types.Where(use => use.Type.ContainingType is not null && values.Declares(use.Type) &&
@@ -513,7 +512,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var tokenOnly = FieldCodecs.RecordedSet(FieldCodecs.Recorded(exporter, FieldCodecs.TokenOnlyMethods));
         // A method that still takes the screen token may have gained a separate value parameter in an editor edit.
         tokenOnly.IntersectWith(model.Members.Where(member => member.Value is not null && !member.TakesToken).Select(member => member.Name));
-        var changed = ChangedWireUses(model, original, rebound, tokenOnly, cancellationToken);
+        var aliasedMembers = new HashSet<string>(aliasErrors
+            .Where(error => SymbolEqualityComparer.Default.Equals(error.Symbol.ContainingType, contract))
+            .Select(error => error.Symbol is IParameterSymbol parameter ? parameter.ContainingSymbol.Name : error.Symbol.Name),
+            System.StringComparer.Ordinal);
+        var changed = ChangedWireUses(model, original, rebound, tokenOnly, aliasedMembers, cancellationToken);
         foreach (var use in candidates)
         {
             if (!changed.TryGetValue(use.Type.Name, out var at))
@@ -540,7 +543,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
     // partial record. It cannot make its stream the location for a stale codec used on another stream.
     private static Dictionary<string, (string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
-        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, CancellationToken cancellationToken)
+        Dictionary<string, ITypeSymbol?> rebound, HashSet<string> tokenOnly, HashSet<string> aliasedMembers, CancellationToken cancellationToken)
     {
         var before = original.Types.ToDictionary(type => type.Name);
         var after = model.Types.ToDictionary(type => type.Name);
@@ -563,7 +566,10 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 if (NamedItem(edge.After) is not { } name)
                     continue;
 
-                if (rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
+                // An alias diagnostic already explains this member's own codec. Its fields and other members
+                // can independently rebind to a generated type, even to the same one.
+                var reportedAtMember = edge.Field is null && aliasedMembers.Contains(member);
+                if (!reportedAtMember && rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
                     locations.Add(name, (member, edge.Before != edge.After ? edge.Field : null));
 
                 // Where the wire names diverge, the old exporter follows a different codec from here on.

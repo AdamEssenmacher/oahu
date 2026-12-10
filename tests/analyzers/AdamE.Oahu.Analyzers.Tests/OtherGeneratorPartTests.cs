@@ -242,6 +242,47 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Fact]
+    public async Task A_generated_nested_type_is_reported_once_per_rebound_use_with_or_without_an_alias()
+    {
+        const string contract = """
+            using System;
+            using AdamE.Oahu;
+            using Old;
+            namespace App;
+            public partial class Holder
+            {
+                [OahuContract] public interface IScreen { void Apply(Double item); void Save(Detail other); }
+            }
+            public static class Extensions
+            {
+                public static void Apply(this Holder.IScreen screen, double item) { }
+                public static void Save(this Holder.IScreen screen, Old.Detail other) { }
+            }
+            """;
+        const string original = "namespace Old; public sealed record Detail(string Text);";
+        const string generated = """
+            global using Double = App.Holder.Detail;
+            namespace App;
+            public partial class Holder { public sealed record Detail(int X); }
+            """;
+        var late = await Run([contract, original], new Writes(generated));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.NotNull(Dispatch(late.Output).ReducedFrom);
+        Assert.All(late.Analyzer, diagnostic => Assert.Equal(ContractRules.UnseenParts, diagnostic.Id));
+        var token = TestContext.Current.CancellationToken;
+        var locations = late.Analyzer.Select(diagnostic => diagnostic.Location)
+            .Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan));
+        Assert.Equal(["item", "other"], locations.Order(StringComparer.Ordinal));
+
+        var visible = await Run([contract, original, generated]);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal(TypeKind.Interface, Dispatch(visible.Output).ContainingType.TypeKind);
+    }
+
     [Theory]
     [InlineData("CancellationToken", "System.Int32", "System.Threading.CancellationToken", "the screen's cancellation token", "int")]
     [InlineData("Int32", "System.Threading.CancellationToken", "int", "int", "the screen's cancellation token")]
