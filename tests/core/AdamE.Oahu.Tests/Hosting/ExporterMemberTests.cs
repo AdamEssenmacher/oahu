@@ -330,6 +330,7 @@ public sealed class ExporterMemberTests
         OtherThread.Run(() => pending.SetException(broken));
 
         Assert.Empty(host.Failures.Failures);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
         Assert.Equal(Environment.CurrentManagedThreadId, host.Failures.ThreadOf(broken));
@@ -346,6 +347,7 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(Save, NoValue);
 
         pending.SetResult();
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         AssertNothingWentWrong(host);
@@ -363,6 +365,7 @@ public sealed class ExporterMemberTests
         screen.Exporter.Run(Save, NoValue);
 
         pending.SetException([first, second]);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         Assert.Same(first, Assert.Single(host.Failures.Failures));
@@ -382,6 +385,7 @@ public sealed class ExporterMemberTests
             screen.Exporter.Dispose();
 
         pending.SetCanceled(TestContext.Current.CancellationToken);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         Assert.IsAssignableFrom<OperationCanceledException>(Assert.Single(host.Failures.Failures));
@@ -471,6 +475,8 @@ public sealed class ExporterMemberTests
                 break;
         }
 
+        if (pending.Task.IsCompleted)
+            WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         AssertNothingWentWrong(host);
@@ -487,6 +493,7 @@ public sealed class ExporterMemberTests
 
         // Its own timeout, say, observed before the screen closed.
         pending.SetCanceled(TestContext.Current.CancellationToken);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
         screen.Exporter.Dispose();
 
@@ -505,6 +512,7 @@ public sealed class ExporterMemberTests
         // Cancelled by something of its own, then the screen closes before the loop's thread observes it.
         pending.SetCanceled(TestContext.Current.CancellationToken);
         screen.Exporter.Dispose();
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         AssertNothingWentWrong(host);
@@ -525,6 +533,7 @@ public sealed class ExporterMemberTests
 
         // A real failure is not hidden behind the cancellations that came before it.
         pending.SetException(withCancellations ? [new OperationCanceledException(), broken] : [broken]);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
@@ -542,6 +551,7 @@ public sealed class ExporterMemberTests
         var broken = new InvalidOperationException("Broken after the close.");
 
         pending.SetException(broken);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
 
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
@@ -565,6 +575,7 @@ public sealed class ExporterMemberTests
         Assert.False(closed.IsAlive, "The closed screen's exporter is still reachable.");
         var broken = new InvalidOperationException("Broken after the close.");
         pending.SetException(broken);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
@@ -587,6 +598,7 @@ public sealed class ExporterMemberTests
         Assert.False(closed.IsAlive, "What the async local held when the method was called is still reachable.");
         var broken = new InvalidOperationException("Broken after the close.");
         pending.SetException(broken);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
@@ -615,6 +627,7 @@ public sealed class ExporterMemberTests
 
         // The loop's dispatcher is the one way to its thread: a context of the app's is not kept or used for it.
         Assert.Equal(0, context.Posts);
+        WaitForTaskPost(host);
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
@@ -648,6 +661,8 @@ public sealed class ExporterMemberTests
         }
 
         pending.SetException(new InvalidOperationException("Broken after the loop."));
+        if (how == "stopped")
+            Assert.True(SpinWait.SpinUntil(() => !host.Loop.TakesWork, TimeSpan.FromSeconds(10)));
         host.Dispatcher.Mode = PostMode.Queues;
         host.Dispatcher.RunPosted();
 
@@ -678,12 +693,13 @@ public sealed class ExporterMemberTests
     [Fact]
     public void A_task_whose_failure_waits_for_a_later_pass_when_the_loop_ends_is_not_reported()
     {
-        var host = new LoopHarness();
+        using var host = new LoopHarness();
         var screen = new Screen();
         var pending = new TaskCompletionSource();
         screen.ViewModel.SaveTask = () => pending.Task;
         screen.Exporter.Run(Save, NoValue);
         pending.SetException(new InvalidOperationException("Broken while the loop still ran."));
+        WaitForTaskPost(host);
         Assert.Equal(1, host.Dispatcher.PostedCount);
 
         host.Dispose();
@@ -1556,6 +1572,7 @@ public sealed class ExporterMemberTests
         var broken = new InvalidOperationException("Broken later.");
         OtherThread.Run(() => pending.SetException(broken));
         var reportedInside = -1;
+        WaitForTaskPost(host);
         screen.ViewModel.AfterIncrement = () =>
         {
             host.Dispatcher.RunPosted();
@@ -1569,6 +1586,12 @@ public sealed class ExporterMemberTests
         host.Dispatcher.RunPosted();
         Assert.Same(broken, Assert.Single(host.Failures.Failures));
     }
+
+    // Completing the task can queue its continuation to the thread pool. Draining the dispatcher
+    // observes its outcome only after that continuation has posted it.
+    private static void WaitForTaskPost(LoopHarness host) =>
+        Assert.True(SpinWait.SpinUntil(() => host.Dispatcher.PostedCount != 0, TimeSpan.FromSeconds(10)),
+            "The exporter did not post the completed task's outcome.");
 
     private static void AssertNothingWentWrong(LoopHarness host)
     {
