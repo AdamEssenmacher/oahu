@@ -12,8 +12,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 
 namespace AdamE.Oahu.Analyzers;
 
-/// <summary>Compares the wire types of fields in the exporter's signature with their types in the built contract.</summary>
-internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptionsProvider options)
+/// <summary>Compares field codecs and row identity in the exporter's signature with the built contract.</summary>
+internal sealed class ExporterSignature(Compilation compilation, AnalyzerConfigOptionsProvider options)
 {
     // An analyzer pass can see exporters generated before different edits. Reuse a compilation only when the
     // exporter recorded the same inputs (and, when removing aliases, the same visible alias names).
@@ -37,7 +37,8 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         string inputs, CancellationToken cancellationToken)
     {
-        var (withoutAliases, alias, previousValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
+        var (withoutAliases, alias, unaliasedValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
+        var previousValues = withoutAliases == compilation ? values : unaliasedValues;
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
@@ -49,6 +50,26 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             cancellationToken.ThrowIfCancellationRequested();
             var use = uses[type.Name];
             if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
+                continue;
+
+            if (original.IsKeyed != type.IsKeyed)
+            {
+                // Project files known to MSBuild or present at generation keep their current edits here.
+                // A newly added, unmarked project file is indistinguishable from ordinary generator output.
+                var (inputsOnly, inputsOnlyValues) = InputsFor(inputs);
+                if (inputsOnly.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(use.Type)) is { } inputType &&
+                    inputsOnlyValues?.Keyed is { } keyed &&
+                    inputType.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default) == original.IsKeyed)
+                {
+                    var row = type.IsKeyed ? "keyed" : "unkeyed";
+                    var previous = original.IsKeyed ? "keyed" : "unkeyed";
+                    yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
+                        $"The exporter treats {use.Type.ToDisplayString()} as {previous}, but the built contract treats it as {row}. " +
+                        "Regenerate the exporter after a source edit. If another generator supplies the interface or alias that changes its row identity, use project source or post-initialization output.", [use.Use]);
+                }
+            }
+
+            if (withoutAliases == compilation)
                 continue;
 
             foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields))
@@ -119,6 +140,31 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             return semantic.GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) is IParameterSymbol input
                 ? ContractModelBuilder.FieldCodec(inputContract, input, inputValues, cancellationToken) : null;
         }
+    }
+
+    /// <summary>
+    /// Whether a declaration of the type that the generator did not see, in neither project source nor its inputs, lists
+    /// a base type that is IOahuKeyed or extends it: then that part, and not an interface or alias another generator
+    /// supplies, is what made the type a row.
+    /// </summary>
+    internal bool UnseenPartListsRow(INamedTypeSymbol exporter, INamedTypeSymbol type, INamedTypeSymbol keyed, CancellationToken cancellationToken)
+    {
+        var inputs = RecordedSet(GeneratorInputs.Read(exporter));
+        foreach (var reference in type.DeclaringSyntaxReferences)
+        {
+            if (GeneratorInputs.IsInput(compilation, reference.SyntaxTree, inputs, options) ||
+                reference.GetSyntax(cancellationToken) is not TypeDeclarationSyntax { BaseList: { } bases })
+                continue;
+
+            var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
+            foreach (var each in bases.Types)
+            {
+                if (semantic.GetTypeInfo(each.Type, cancellationToken).Type is INamedTypeSymbol named &&
+                    (SymbolEqualityComparer.Default.Equals(named, keyed) || named.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default)))
+                    return true;
+            }
+        }
+        return false;
     }
 
     internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
