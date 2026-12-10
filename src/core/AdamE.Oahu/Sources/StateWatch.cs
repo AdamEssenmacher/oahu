@@ -111,6 +111,30 @@ internal interface IOahuStateWatcher
     void InputDelivered();
 }
 
+// Keep the closed interface chosen by each adapter when Derive accepts a wider value type.
+internal interface IStateBacking<out T>
+{
+    IStateBacking<T>? Next { get; }
+    IOahuState<T> Input { get; }
+}
+
+internal sealed class StateBacking<T>(IOahuState<T> state) : IStateBacking<T>, IOahuState<T>
+{
+    private IOahuState<T> State { get; } = state;
+
+    public IStateBacking<T>? Next => State.BackingForDerivation;
+
+    // Built-in states have a single value interface and the graph needs their watch, version and depth.
+    // For a custom state, dispatch both operations through the interface the adapter actually forwards to.
+    public IOahuState<T> Input => State is IOahuWatchedState ? State : this;
+    public T Current => State.Current;
+    public IDisposable Subscribe(IObserver<T> observer) => State.Subscribe(observer);
+
+    // A cycle revisits the same object through the same closed interface, regardless of its own equality.
+    public override bool Equals(object? obj) => obj is StateBacking<T> other && ReferenceEquals(State, other.State);
+    public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(State);
+}
+
 internal static class StateWatch
 {
     private const string OutOfStackMessage =
@@ -312,17 +336,17 @@ internal static class StateWatch
         if (input.BackingForDerivation is not { } backing)
             return input;
 
-        HashSet<IOahuState<T>>? visited = null;
-        while (backing.BackingForDerivation is { } next)
+        HashSet<IStateBacking<T>>? visited = null;
+        while (backing.Next is { } next)
         {
-            visited ??= new(ReferenceEqualityComparer.Instance) { input };
+            visited ??= [];
             if (!visited.Add(backing))
                 throw new InvalidOperationException("A state adapter's backing states form a cycle.");
 
             backing = next;
         }
 
-        return backing;
+        return backing.Input;
     }
 
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>

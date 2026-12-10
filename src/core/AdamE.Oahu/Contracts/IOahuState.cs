@@ -65,5 +65,5 @@ public interface IOahuState<out T> : IObservable<T>
     T Current { get; }
 
     // Dispatch through the same closed interface as Current. A type can forward one state view and own another.
-    internal IOahuState<T>? BackingForDerivation => null;
+    internal IStateBacking<T>? BackingForDerivation => null;
 }

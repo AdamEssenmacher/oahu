@@ -16,6 +16,6 @@ public interface IOahuStateAdapter<out T> : IOahuState<T>
     /// </remarks>
     IOahuState<T> BackingState { get; }
 
-    IOahuState<T>? IOahuState<T>.BackingForDerivation => BackingState
-        ?? throw new InvalidOperationException("A state adapter must have a backing state.");
+    IStateBacking<T>? IOahuState<T>.BackingForDerivation => new StateBacking<T>(
+        BackingState ?? throw new InvalidOperationException("A state adapter must have a backing state."));
 }

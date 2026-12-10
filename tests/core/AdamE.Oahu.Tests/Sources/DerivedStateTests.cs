@@ -2067,7 +2067,8 @@ public sealed class DerivedStateTests
         using var host = new LoopHarness();
         var log = new List<string>();
         var source = new StateSource<string>("a");
-        IOahuState<object> widened = new Adapter<string>(source);
+        var backing = new TitleAdapterWithObjectState(source, new StateSource<object>(42));
+        IOahuState<object> widened = new Adapter<string>(backing);
         var calls = 0;
         var derived = OahuState.Derive(widened, value =>
         {
@@ -2121,11 +2122,37 @@ public sealed class DerivedStateTests
         Assert.Equal(["draft", "published"], titles.Values);
     }
 
-    private sealed class TitleAdapterWithObjectState(IOahuState<string> title, IOahuState<object> count)
-        : IOahuStateAdapter<string>, IOahuState<object>
+    [Fact]
+    public void A_widened_adapter_reads_and_subscribes_to_its_declared_backing_view()
     {
-        public IOahuState<string> BackingState => title;
+        using var host = new LoopHarness();
+        var title = new StateSource<string>("draft");
+        var count = new StateSource<object>(42);
+        IOahuState<object> widened = new Adapter<string>(new TitleAndCountState(title, count));
+        var derived = OahuState.Derive(widened, static value => value);
+        var observer = new RecordingObserver<object>();
 
+        Assert.Equal("draft", derived.Current);
+        using var subscription = derived.Subscribe(observer);
+        count.Set(43);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["draft"], observer.Values);
+
+        title.Set("published");
+        host.Dispatcher.RunPosted();
+        Assert.Equal("published", derived.Current);
+        Assert.Equal(["draft", "published"], observer.Values);
+    }
+
+    private sealed class TitleAdapterWithObjectState(IOahuState<string> title, IOahuState<object> count)
+        : TitleAndCountState(title, count), IOahuStateAdapter<string>
+    {
+        public IOahuState<string> BackingState { get; } = title;
+    }
+
+    private class TitleAndCountState(IOahuState<string> title, IOahuState<object> count)
+        : IOahuState<string>, IOahuState<object>
+    {
         string IOahuState<string>.Current => title.Current;
         object IOahuState<object>.Current => count.Current;
 
