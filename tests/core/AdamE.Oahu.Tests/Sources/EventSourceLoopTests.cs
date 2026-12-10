@@ -10,24 +10,16 @@ public sealed class EventSourceLoopTests
     public void Subscribe_needs_an_observer_and_binds_nothing_without_one()
     {
         var source = new EventSource<int>();
-        LoopHarness? there = null;
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             Assert.Throws<ArgumentNullException>("observer", () => source.Subscribe(null!));
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            using var host = new LoopHarness();
-            using var subscription = source.Subscribe(new RecordingObserver<int>());
-            Assert.Empty(host.Sink.Faults);
-            Assert.Empty(there!.Sink.Faults);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        using var host = new LoopHarness();
+        using var subscription = source.Subscribe(new RecordingObserver<int>());
+        Assert.Empty(host.Sink.Faults);
+        Assert.Empty(there.Sink.Faults);
     }
 
     [Fact]
@@ -71,55 +63,38 @@ public sealed class EventSourceLoopTests
         using var host = new LoopHarness();
         var source = new EventSource<int>();
         using var subscription = source.Subscribe(new RecordingObserver<int>());
-        LoopHarness? there = null;
         Exception? thrown = null;
-
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             thrown = Record.Exception(() => source.Publish(1));
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            var caught = Assert.IsType<OahuFaultException>(thrown);
-            Assert.Contains("published to off its loop's thread", caught.Message);
-            Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
-            Assert.Empty(there!.Sink.Faults);
-            Assert.Equal(0, there.Dispatcher.PostedCount);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("published to off its loop's thread", caught.Message);
+        Assert.Equal(caught.Message, Assert.Single(host.Sink.Faults).Message);
+        Assert.Empty(there.Sink.Faults);
+        Assert.Equal(0, there.Dispatcher.PostedCount);
     }
 
     [Fact]
     public void A_source_binds_at_its_first_publish_on_a_thread_with_a_loop()
     {
         var source = new EventSource<int>();
-        LoopHarness? there = null;
-        OtherThread.Run(() =>
+        using var elsewhere = new LoopElsewhere(() =>
         {
-            there = new LoopHarness();
             source.Publish(1);
         });
+        var there = elsewhere.Harness;
 
-        try
-        {
-            using var host = new LoopHarness();
+        using var host = new LoopHarness();
 
-            var thrown = Record.Exception(() => source.Subscribe(new RecordingObserver<int>()));
+        var thrown = Record.Exception(() => source.Subscribe(new RecordingObserver<int>()));
 
-            var caught = Assert.IsType<OahuFaultException>(thrown);
-            Assert.Contains("subscribed to off its loop's thread", caught.Message);
-            Assert.Single(there!.Sink.Faults);
-            Assert.Empty(host.Sink.Faults);
-        }
-        finally
-        {
-            there!.Dispose();
-        }
+        var caught = Assert.IsType<OahuFaultException>(thrown);
+        Assert.Contains("subscribed to off its loop's thread", caught.Message);
+        Assert.Single(there.Sink.Faults);
+        Assert.Empty(host.Sink.Faults);
     }
 
     [Fact]
@@ -232,7 +207,7 @@ public sealed class EventSourceLoopTests
     }
 
     [Fact]
-    public void A_publish_without_observers_after_off_thread_disposal_releases_the_pending_occurrence()
+    public void A_publish_without_observers_after_another_thread_stopped_the_loop_releases_the_pending_occurrence()
     {
         using var host = new LoopHarness();
         var source = new EventSource<object>();
@@ -241,7 +216,7 @@ public sealed class EventSourceLoopTests
         var occurrence = PublishNew(source);
         subscription.Dispose();
 
-        OtherThread.Run(host.Dispose);
+        host.StopOnAWorker();
         Assert.Equal(1, host.Loop.QueuedCount);
         source.Publish(new object());
 

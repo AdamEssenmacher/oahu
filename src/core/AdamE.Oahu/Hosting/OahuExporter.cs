@@ -53,8 +53,8 @@ namespace AdamE.Oahu.Hosting;
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
 /// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
-/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
-/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
+/// loop is held if that thread never does. Another thread ends a loop by raising a fault, or by a post the dispatcher
+/// refuses, such as the one that would observe a method's task that ended there. Only the loop's own thread disposes it.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
@@ -891,20 +891,29 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
-        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        // editable until the loop next delivers.
         if (_disposed)
             return;
 
-        var settling = _settling;
-        if (settling is null)
+        // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
+        // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it
+        // has ended. A later edit has the loop drop what it holds if it has ended, which drops the checks registered
+        // then. Either way the exporter is told, and has no checks left.
+        if (_settling is null)
         {
-            _settling = settling = [];
+            _settling = [];
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
+        else
+        {
+            _loop.DropWorkIfEnded();
+        }
+
+        if (_settling is null)
+            return;
 
         // Keep identity through delivery even when value verification is off. The delegate is shared per T.
-        settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
+        _settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
             exporter.CheckSettled(number, (IOahuEditable<T>)source));
     }
 

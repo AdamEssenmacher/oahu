@@ -173,7 +173,7 @@ While the exporter checks settlement, work reached by the run loop waits as it d
 
 The check is skipped where nothing could be delivered: for an editable the screen has not subscribed to, or to which nothing has been sent yet, after the exporter is disposed, and once the loop has ended. In those cases it runs none of the implementation's code: it does not read `Current`.
 
-The loop can also end while the check runs: `Current` and `Equals` are the implementation's code, and another thread may dispose the loop at any time. When the loop ends, the exporter skips any remaining settlement checks.
+The loop can also end while the check runs: `Current` and `Equals` are the implementation's code, which may dispose the loop, and another thread may stop or fault it at any time. When the loop ends, the exporter skips any remaining settlement checks.
 
 The check sees only what has reached the screen when it compares. A value that changes later, after an `await`, is not caught: it is a new change, sent as any other. And it finds only whether the two agree at that moment. An implementation that delivers its result during `Edit` breaks the rule that no observer runs while `Edit` is on the stack, yet it passes, because the result has reached the screen by the time the check compares.
 
