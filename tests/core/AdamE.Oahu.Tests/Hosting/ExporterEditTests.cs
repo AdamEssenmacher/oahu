@@ -1140,6 +1140,7 @@ public sealed class ExporterEditTests
         Assert.Equal(2, screen.ViewModel.FreshEdits);
         var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
         Assert.Contains("Edits of stream 5 used different objects during one delivery", fault.Message);
+        Assert.Contains("a property that makes a new editable at each read", fault.Message);
         Assert.Empty(host.Failures.Failures);
     }
 

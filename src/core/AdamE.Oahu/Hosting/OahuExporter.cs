@@ -950,7 +950,9 @@ public abstract class OahuExporter : IDisposable
         {
             throw new OahuFaultException(
                 $"Edits of stream {Number(stream)} used different objects during one delivery. " +
-                "Every edit must use the editable the stream forwards when delivery finishes.");
+                "Every edit must use the editable the stream forwards when delivery finishes. A stream's property " +
+                "returns the same object each time it is read: the likely cause is a property that makes a new " +
+                "editable at each read.");
         }
 
         if (!ReferenceEquals(source, editable))
