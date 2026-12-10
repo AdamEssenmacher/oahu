@@ -587,7 +587,10 @@ internal sealed partial class ContractModelBuilder
 
         var parameters = method.Parameters;
         var tokens = parameters.Where(parameter => Is(parameter.Type, _values.CancellationToken)).ToArray();
-        // A missing token name is the compiler's to report, even when the method also takes too many tokens.
+        // A token with no name, as in `Task Save(CancellationToken);`, is the compiler's to report: a contract is always
+        // the compilation's own. No rule of names reads a token's name, which native code never sees, so this is what
+        // withholds the model from a method whose one token keeps every other rule. Beside a second token it is left to
+        // the compiler all the same, and OAHU014 is reported once, on the method.
         foreach (var unnamed in tokens.Where(token => token.Name.Length == 0))
             LeaveToCompiler(unnamed);
 
