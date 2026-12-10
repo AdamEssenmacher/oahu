@@ -39,7 +39,18 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
         CancellationToken cancellationToken)
     {
-        if (Constant(Signature) is not { } text || text == model.Signature || ContractSignature.Parse(text).Model is not { } read)
+        if (Constant(Signature) is not { } text)
+            yield break;
+
+        var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        var conversions = WriterConversions.Find(compilation, codecs, types, values, cancellationToken);
+        var sameSignature = text == model.Signature;
+        if (sameSignature && conversions.Count == 0)
+            yield break;
+
+        // With equal signatures the current model already holds every recorded wire definition.
+        var read = sameSignature ? model : ContractSignature.Parse(text).Model;
+        if (read is null)
             yield break;
 
         var inputs = Constant(InputFiles) ?? "";
@@ -82,7 +93,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
                 continue;
 
-            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields))
+            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields, type.Name))
                 yield return problem;
 
             if (type.Cases.IsEmpty)
@@ -94,7 +105,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             {
                 if (cases.TryGetValue(each.Name, out var oldCase))
                 {
-                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields))
+                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields, type.Name))
                         yield return problem;
                 }
             }
@@ -102,7 +113,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
         string? Constant(string name) => exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
 
-        IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields)
+        IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields, string writerType)
         {
             if (oldFields.IsEmpty || fields.IsEmpty ||
                 withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
@@ -118,17 +129,29 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 if (!previous.TryGetValue(field.Name, out var old) || i >= rebound.Length || rebound[i].Name != field.Name)
                     continue;
 
-                if (ChangedValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", use) is { } problem)
+                if (ChangedValue(parameters[i], rebound[i], old.Type, field.Type, $"{holder.ToDisplayString()}.{field.Name}", use, writerType) is { } problem)
                     yield return problem;
             }
         }
 
-        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use)
+        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use, string? writerType = null)
         {
             if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                 ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
-                SameBinding(previousType, currentType) || Difference(old, before, now, built, cancellationToken) is not { } difference)
+                SameBinding(previousType, currentType))
                 return null;
+
+            if (sameSignature || Difference(old, before, now, built, cancellationToken) is not { } difference)
+            {
+                if (writerType is null || old != now || now.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
+                    codecs!.GetMembers("Write" + writerType).Length == 0 || !SameBinding(WriterConversions.Underlying(previousType), target))
+                    return null;
+
+                return new ModelProblem(ContractRules.ConvertedField, current,
+                    $"The writer for {name} converts {currentType.ToDisplayString()} to {target.ToDisplayString()} using a user-defined conversion. " +
+                    $"The wire definitions match, but the conversion can change the value. If another generator supplies {alias}, " +
+                    "use project source or post-initialization output so Oahu sees the same aliases.", [use]);
+            }
 
             // Apply current editor edits on both sides so a previously generated signature alone cannot cause an error.
             var unaliased = ContractModelBuilder.ValueCodec(previousContract, previous, previousValues, cancellationToken)

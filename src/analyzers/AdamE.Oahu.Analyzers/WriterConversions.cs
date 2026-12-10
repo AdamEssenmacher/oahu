@@ -1,0 +1,69 @@
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Threading;
+using AdamE.Oahu.Analyzers.Model;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
+
+namespace AdamE.Oahu.Analyzers;
+
+internal static class WriterConversions
+{
+    // A reader-only type has no writer. For each written type, compare the actual writer parameter
+    // before building any speculative compilation. Most exporters match here, even in a big project.
+    internal static Dictionary<string, ITypeSymbol> Find(Compilation compilation, INamedTypeSymbol? codecs,
+        ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values, CancellationToken cancellationToken)
+    {
+        var converted = new Dictionary<string, ITypeSymbol>(System.StringComparer.Ordinal);
+        if (codecs is null)
+            return converted;
+
+        foreach (var (type, _) in types)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var method = codecs.GetMembers("Write" + type.Name).OfType<IMethodSymbol>().FirstOrDefault();
+            if (method is not { Parameters.Length: 2 })
+                continue;
+
+            var target = method.Parameters[1].Type;
+            if (!SymbolEqualityComparer.Default.Equals(type, target) &&
+                compilation.ClassifyConversion(type, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { } conversion } &&
+                !CopiesFields(compilation, conversion, values, cancellationToken))
+            {
+                converted.Add(type.Name, target);
+            }
+        }
+        return converted;
+    }
+
+    internal static ITypeSymbol Underlying(ITypeSymbol type) =>
+        type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
+            ? nullable.TypeArguments[0] : type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+
+    // Recognize a direct copy of the positional properties into the primary constructor. An opaque
+    // operator may preserve every value too. Its use is a warning and the build can still proceed.
+    private static bool CopiesFields(Compilation compilation, IMethodSymbol conversion, ContractValues values, CancellationToken cancellationToken)
+    {
+        if (conversion.Parameters[0].Type is not INamedTypeSymbol { IsRecord: true, IsAbstract: false } ||
+            conversion.ReturnType is not INamedTypeSymbol { IsRecord: true, IsAbstract: false } result ||
+            conversion.DeclaringSyntaxReferences.FirstOrDefault() is not { } reference || !compilation.ContainsSyntaxTree(reference.SyntaxTree) ||
+            reference.GetSyntax(cancellationToken) is not ConversionOperatorDeclarationSyntax declaration)
+            return false;
+
+        var expression = declaration.ExpressionBody?.Expression ??
+            (declaration.Body is { Statements.Count: 1 } body && body.Statements[0] is ReturnStatementSyntax statement ? statement.Expression : null);
+        if (expression is null || compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(expression, cancellationToken)
+            is not IObjectCreationOperation { Constructor: { } constructor, Initializer: null } creation ||
+            !SymbolEqualityComparer.Default.Equals(constructor.ContainingType, result))
+            return false;
+
+        var fields = values.PositionalParameters(constructor.ContainingType, cancellationToken);
+        return Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default) &&
+            creation.Arguments.All(argument => argument.Value is IPropertyReferenceOperation { Instance: IParameterReferenceOperation source } property &&
+                SymbolEqualityComparer.Default.Equals(source.Parameter, conversion.Parameters[0]) && property.Property.Name == argument.Parameter?.Name &&
+                argument.InConversion.IsIdentity);
+    }
+}

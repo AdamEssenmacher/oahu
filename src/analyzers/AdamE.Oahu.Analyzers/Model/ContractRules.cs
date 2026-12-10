@@ -59,6 +59,7 @@ internal static class ContractRules
     internal const string UnseenParts = "OAHU047";
     internal const string ZeroByteConstruction = "OAHU048";
     internal const string UnseenContract = "OAHU051";
+    internal const string ConvertedField = "OAHU052";
 }
 
 /// <summary>

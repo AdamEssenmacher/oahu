@@ -262,7 +262,7 @@ public sealed class OtherGeneratorTests
         Written(output, exporter, writer, assembly => Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!, arguments)!);
 
     // The bytes the exporter's codec writes for the value built in the compiled output, read through it as an app runs it.
-    private static byte[] Written(Compilation output, string exporter, string writer, Func<System.Reflection.Assembly, object> value)
+    internal static byte[] Written(Compilation output, string exporter, string writer, Func<System.Reflection.Assembly, object> value)
     {
         using var image = new MemoryStream();
         var emitted = output.Emit(image, cancellationToken: TestContext.Current.CancellationToken);

@@ -63,6 +63,111 @@ public sealed class OtherGeneratorPartTests
             StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("0", true, 0)]
+    [InlineData("value.Amount", false, 14)]
+    [InlineData("System.Math.Abs(value.Amount)", true, 14)]
+    public async Task An_unseen_alias_can_change_the_value_even_when_both_field_types_have_the_same_wire_definition(
+        string expression, bool warns, byte staleByte)
+    {
+        var source = $$"""
+            using Old;
+            namespace Old { public sealed record Detail(int Amount); }
+            namespace New
+            {
+                public sealed record Detail(int Amount)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new({{expression}});
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        const string alias = "global using Detail = New.Detail;";
+        var late = await Run([Contract(), source], new Writes(alias));
+        Assert.Empty(late.Generator);
+        Assert.Empty(late.Compiler);
+        Assert.Equal([staleByte], Written(late));
+        if (warns)
+        {
+            var warning = Assert.Single(late.Analyzer);
+            Assert.Equal(ContractRules.ConvertedField, warning.Id);
+            Assert.Equal(DiagnosticSeverity.Warning, warning.Severity);
+            Assert.Equal("Item", warning.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(warning.Location.SourceSpan));
+            Assert.Contains("App.Shape.Item converts New.Detail to Old.Detail", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(late.Analyzer);
+        }
+
+        var visible = await Run([Contract(), source, alias]);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Analyzer);
+        Assert.Equal([0x0E], Written(visible));
+
+        static byte[] Written(Ran run) => OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape", assembly =>
+        {
+            var item = Activator.CreateInstance(assembly.GetType("New.Detail", throwOnError: true)!, 7);
+            return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, item)!;
+        });
+    }
+
+    [Fact]
+    public async Task A_conversion_that_always_selects_one_fieldless_union_case_is_not_a_positional_copy()
+    {
+        const string source = """
+            using Old;
+            namespace Old
+            {
+                public abstract record Detail
+                {
+                    public sealed record One : Detail;
+                    public sealed record Two : Detail;
+                }
+            }
+            namespace New
+            {
+                public abstract record Detail
+                {
+                    public sealed record One : Detail;
+                    public sealed record Two : Detail;
+                    public static implicit operator Old.Detail(Detail value) => new Old.Detail.One();
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); }
+            """;
+        var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail;"));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
+    }
+
+    [Fact]
+    public async Task A_writer_on_another_stream_does_not_make_a_reader_only_parent_apply_a_field_writer_conversion()
+    {
+        const string source = """
+            using Old;
+            namespace Old { public sealed record Detail(int Amount); }
+            namespace New
+            {
+                public sealed record Detail(int Amount)
+                {
+                    public static implicit operator Old.Detail(Detail value) => new(0);
+                    public static implicit operator Detail(Old.Detail value) => new(value.Amount);
+                }
+            }
+            namespace App { public sealed record Shape(Detail Item); public sealed record Sent(Detail Other); }
+            """;
+        var contract = Contract("IOahuState<Sent> Stream { get; } void Apply(Shape item);");
+        var run = await Run([contract, source], new Writes("global using Detail = New.Detail;"));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var warning = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.ConvertedField, warning.Id);
+        Assert.Contains("App.Sent.Other", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     private const string EquivalentRecords = """
         using Old;
         namespace Old { public sealed record Detail(int Amount); }

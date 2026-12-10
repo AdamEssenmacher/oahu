@@ -160,6 +160,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     private static readonly DiagnosticDescriptor ZeroByteConstructionRule = new(
         ContractRules.ZeroByteConstruction, "A zero-byte record fits the construction budget", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
+    private static readonly DiagnosticDescriptor ConvertedFieldRule = new(
+        ContractRules.ConvertedField, "A generated field writer applies a user-defined conversion", "{0}", "Contracts", DiagnosticSeverity.Warning, isEnabledByDefault: true);
+
     private static readonly DiagnosticDescriptor UnseenContractRule = new(
         ContractRules.UnseenContract, "Oahu's generator sees the contract declaration and its attribute", "{0}", "Contracts", DiagnosticSeverity.Error, isEnabledByDefault: true);
 
@@ -214,6 +217,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         UnseenPartsRule,
         ZeroByteConstructionRule,
         UnseenContractRule,
+        ConvertedFieldRule,
     }.ToImmutableDictionary(rule => rule.Id);
 
     /// <inheritdoc />
@@ -307,7 +311,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract
+            var (on, location, message) = problem.Rule is ContractRules.UnseenParts or ContractRules.UnseenContract or ContractRules.ConvertedField
                 ? PlaceUnseenParts(contract, problem, options)
                 : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
