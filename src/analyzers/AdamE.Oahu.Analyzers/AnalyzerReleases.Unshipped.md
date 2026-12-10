@@ -38,7 +38,7 @@ OAHU033 | Contracts | Error | Two fields of a contract record have equal names, 
 OAHU034 | Contracts | Error | A union a contract uses has no case that can be built.
 OAHU035 | Contracts | Error | A record holds itself through record fields alone.
 OAHU036 | Contracts | Error | A list's item is a record that is no bytes.
-OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
+OAHU037 | Contracts | Error | A record or union that implements IOahuKeyed has no positional string Key, has a Key that accepts or may return null, implements IOahuKeyed.Key otherwise, or has a field named Id, or a keyed list's row is not such a record or union.
 OAHU038 | Contracts | Error | A reference type of a contract or of a value it uses has no nullable annotation.
 OAHU039 | Contracts | Error | A name in a contract has a character other than an ASCII letter, digit or underscore.
 OAHU040 | Contracts | Error | A name in a contract does not start with a letter.

@@ -475,6 +475,43 @@ public sealed class ValueDeclarationTests
         Assert.StartsWith($"Referenced.Item.Count, in Values: Field Item.Count {expected}.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    // A referenced row's key accepts only non-null strings, as a row in source does. A compiled assembly keeps [AllowNull]
+    // of the positional Key on the constructor's parameter, not on the out parameter of Deconstruct, and keeps the
+    // property's [MaybeNull] and [AllowNull] on the property.
+    [Theory]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item's Key parameter accepts null.", Referenced.AsProject)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item's Key parameter accepts null.", Referenced.AsAssembly)]
+    [InlineData("[System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item's Key parameter accepts null.", Referenced.AsReferenceAssembly)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key", "Item.Key may return null.", Referenced.AsProject)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key", "Item.Key may return null.", Referenced.AsAssembly)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.MaybeNull] string Key", "Item.Key may return null.", Referenced.AsReferenceAssembly)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item.Key accepts null.", Referenced.AsProject)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item.Key accepts null.", Referenced.AsAssembly)]
+    [InlineData("[property: System.Diagnostics.CodeAnalysis.AllowNull] string Key", "Item.Key accepts null.", Referenced.AsReferenceAssembly)]
+    public async Task A_referenced_row_whose_key_accepts_or_returns_null_is_reported_on_the_stream(
+        string key, string expected, Referenced how)
+    {
+        var values = Library($$"""
+            namespace Referenced;
+
+            public sealed record Item({{key}}, int Count) : AdamE.Oahu.IOahuKeyed;
+            """, how);
+
+        var diagnostics = await Diagnostics("""
+            using AdamE.Oahu;
+
+            [OahuContract]
+            public interface IScreen
+            {
+                IOahuKeyedList<Referenced.Item> Items { get; }
+            }
+            """, values);
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU037 Items", Described(diagnostic));
+        Assert.Contains($"{expected} A row's key is a string, never null.", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     // Generated code builds a record by naming its fields, so a referenced record has a constructor that takes them by
     // name and type. One whose only marked Deconstruct gives a field no constructor takes is refused.
     [Theory]
