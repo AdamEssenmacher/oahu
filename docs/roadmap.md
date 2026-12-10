@@ -41,8 +41,8 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
   - For a container, check that its controller receives the checked handle, the sink receives the initial value and a later change, and dismissal ends delivery.
   - For a mount, use a fresh exporter. Resolve the returned ID to the checked handle and verify that closing the owner removes the ID once before native close.
-  - Try a stale provider hash. Verify that native creation and presentation never start, then retry successfully with the same exporter and a matching provider.
-  - Request an unregistered contract and verify that the error identifies it before the provider is called. For a model implementing two registered contracts, check the exporter name and hash for each selection.
+  - Try a stale provider hash. Verify that native creation and presentation never start and that the caller still owns the exporter. Then retry with the same exporter and a matching provider, and verify that ownership passes to the returned owner only on that successful attempt.
+  - Request an unregistered contract. Verify that the error names the contract and that the provider is never called. For a model implementing two registered contracts, check the exporter name and hash for each selection.
 
 ## iOS
 
