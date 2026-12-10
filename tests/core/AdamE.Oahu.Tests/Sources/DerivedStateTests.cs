@@ -2014,6 +2014,38 @@ public sealed class DerivedStateTests
         });
     }
 
+    [Fact]
+    public void A_screen_checks_the_available_stack_before_descending_to_a_retained_input()
+    {
+        OnSmallStack(() =>
+        {
+            var input = new StateSource<int>(1);
+            using (var first = new LoopHarness())
+                input.Set(2);
+
+            using var replacement = new LoopHarness();
+            var state = (IOahuExporterSource<int>)Deep(input, depth: 8, fold: false);
+            var stream = new ExporterStream(replacement.Loop, 0);
+            var observer = new RecordingObserver<int>();
+
+            Assert.Throws<InsufficientExecutionStackException>(() => SubscribeWhereStackRunsLow());
+            var fault = Assert.Throws<OahuFaultException>(() => state.SubscribeToExporter(observer, stream));
+            Assert.Contains("different loop", fault.Message, StringComparison.Ordinal);
+            Assert.Empty(observer.Values);
+
+            void SubscribeWhereStackRunsLow()
+            {
+                Span<byte> padding = stackalloc byte[1024];
+                padding[0] = 1;
+                if (System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+                    SubscribeWhereStackRunsLow();
+                else
+                    state.SubscribeToExporter(observer, stream).Dispose();
+                GC.KeepAlive(padding[0]);
+            }
+        });
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

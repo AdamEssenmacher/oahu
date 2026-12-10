@@ -64,7 +64,7 @@ internal sealed partial class ContractModelBuilder
         {
             // A case is a record, so a case that implements IOahuKeyed when its union does not is a row of its own. The
             // cases of a keyed union are its union's row, and CheckRow reads them there.
-            foreach (var @case in ContractValues.UnionCases(type).Where(@case => IsKeyed(@case)))
+            foreach (var @case in ReadCases(type).Where(@case => IsKeyed(@case)))
                 CheckRow(@case);
         }
     }
@@ -97,7 +97,8 @@ internal sealed partial class ContractModelBuilder
                 "position on the wire.");
         }
 
-        // Each member is compared with the first one before it of each number and of each name.
+        // Each member is compared with the first one before it of each number and of each name. A name declared twice
+        // is reported beside the compiler's error. A name with no key is compared with none (ContractNames).
         var numbers = new Dictionary<object, IFieldSymbol>();
         var names = new Dictionary<string, IFieldSymbol>(StringComparer.Ordinal);
         foreach (var member in members)
@@ -110,7 +111,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (names.TryGetValue(key, out var sameName))
+            if (key is not null && names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
@@ -119,7 +120,7 @@ internal sealed partial class ContractModelBuilder
 
             if (!numbers.ContainsKey(member.ConstantValue!))
                 numbers.Add(member.ConstantValue!, member);
-            if (!names.ContainsKey(key))
+            if (key is not null && !names.ContainsKey(key))
                 names.Add(key, member);
         }
     }
@@ -133,15 +134,35 @@ internal sealed partial class ContractModelBuilder
                 "derives from no record.");
         }
 
+        // A union's own parameters are its fields, which each case takes: read whatever cases it has.
+        foreach (var field in _values.PositionalParameters(union, _cancellationToken))
+            Meet(field.Type, field);
+
         CheckRecord(union, union: null);
-        var cases = ContractValues.UnionCases(union).ToArray();
-        if (cases.Length == 0)
+
+        // A union whose only cases are generic has cases, each refused as generic. Only the cases that are read are
+        // checked. Any other nested type that derives from the union is no record, so no case: its author meant a case,
+        // which is not known, and a value of it would reach generated code that knows no case of it. It is reported
+        // wherever it is, whatever other cases the union has: beside the compiler's CS8865 where the contract's project
+        // declares it, as another generator may make its base another type, and the generator then has only this to
+        // say why it writes no exporter. The union is not known to have no case, and the graph takes the type for a
+        // case that ends the union, as it does a generic case.
+        var meant = ContractValues.MeantCases(union).ToArray();
+        foreach (var nested in meant)
+        {
+            Problem(ContractRules.Unions, nested,
+                $"{nested.ToDisplayString()} derives from the union {union.Name} but is not a record, so it is no case. A " +
+                "union's case is a sealed record declared directly inside it.", of: union);
+        }
+
+        if (!ContractValues.UnionCases(union).Any() && meant.Length == 0)
         {
             Problem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
                 "declared directly inside it that derives from it.");
         }
 
+        var cases = ReadCases(union).ToArray();
         foreach (var @case in cases)
         {
             CheckName(@case, "Case", isType: true);
@@ -229,7 +250,7 @@ internal sealed partial class ContractModelBuilder
         var positionalNames = new HashSet<string>(positional.Concat(unionPositional).Select(parameter => parameter.Name));
 
         // A case's fields that repeat its union's are named, and checked, on the union.
-        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => inherited.Name == parameter.Name)))
+        foreach (var field in positional.Where(parameter => !unionPositional.Any(inherited => ContractNames.Same(inherited.Name, parameter.Name))))
             CheckName(field, "Field");
 
         // A field-like event keeps its handlers in a field the compiler writes, named like the event. Of a compiled
@@ -359,7 +380,24 @@ internal sealed partial class ContractModelBuilder
 
         // Generated code builds a record from its fields, by an accessible constructor that takes exactly them: the
         // primary one, or, for a record with no fields, the one without parameters. A record that is not accessible
-        // itself is reported as that.
+        // itself is reported as that. What a referenced record's other constructors take is not read: which of them
+        // the exporter needs is a question of its own. A constructor the project declares is not read either: a type its
+        // parameter names that cannot be found is the compiler's error there. A module linked into the contract's
+        // assembly is the assembly's but was compiled on its own, and its record shows no fields here, so what its
+        // constructors take is read: a type one of them names that cannot be found is then the reason given.
+        if (!record.IsAbstract)
+        {
+            foreach (var constructor in record.InstanceConstructors.Where(constructor => _values.Declares(constructor) &&
+                !_values.Compiles(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
+            {
+                foreach (var input in constructor.Parameters)
+                {
+                    foreach (var unfound in UnfoundIn(input.Type))
+                        _unfound.Add(new Unfound(unfound, input, input));
+                }
+            }
+        }
+
         if (!record.IsAbstract && _values.IsAccessibleToGeneratedCode(record, _contract) && !record.InstanceConstructors.Any(constructor =>
             Takes(constructor) && _values.IsAccessibleToGeneratedCode(constructor, _contract)))
         {
@@ -375,7 +413,8 @@ internal sealed partial class ContractModelBuilder
         if (union is not null)
             CheckCaseParameters(union, unionPositional, record, positional);
 
-        foreach (var group in positional.GroupBy(parameter => ContractNames.Key(parameter.Name)))
+        // A parameter of a name already declared is reported beside the compiler's error.
+        foreach (var group in ContractNames.Group(positional, parameter => parameter.Name))
         {
             var first = group.First();
             foreach (var other in group.Skip(1))
@@ -515,17 +554,17 @@ internal sealed partial class ContractModelBuilder
         (_values.Declares(property.ContainingType) ? property.IsImplicitlyDeclared : _values.Marks(property, _cancellationToken));
 
     // A case takes each of its union's parameters, with its name and type, and passes exactly that parameter. Whether it
-    // passes it is seen only in a case the compilation declares.
+    // passes it is seen only in a case the compilation declares. A parameter with no name is no name to take or pass,
+    // and none of these checks reads it: CheckName reports it, or leaves it to the compiler.
     private void CheckCaseParameters(
         INamedTypeSymbol union,
         ImmutableArray<IParameterSymbol> unionPositional,
         INamedTypeSymbol @case,
         ImmutableArray<IParameterSymbol> casePositional)
     {
-        foreach (var parameter in unionPositional)
+        foreach (var parameter in unionPositional.Where(parameter => parameter.Name.Length > 0))
         {
-            if (!casePositional.Any(own => own.Name == parameter.Name &&
-                SymbolEqualityComparer.IncludeNullability.Equals(own.Type, parameter.Type)))
+            if (!casePositional.Any(own => ContractNames.Same(own.Name, parameter.Name) && SameType(own.Type, parameter.Type)))
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} has no parameter {parameter.Name} of type " +
@@ -535,7 +574,8 @@ internal sealed partial class ContractModelBuilder
 
         // A parameter named like a property the case inherits gets no property of its own, so its argument is dropped. A
         // private member of the union counts too: a case is nested in its union, so the compiler takes it as inherited.
-        foreach (var parameter in casePositional.Where(own => !unionPositional.Any(inherited => inherited.Name == own.Name)))
+        foreach (var parameter in casePositional.Where(own => own.Name.Length > 0 &&
+            !unionPositional.Any(inherited => ContractNames.Same(inherited.Name, own.Name))))
         {
             // An abstract one is overridden by the parameter's property, or the case does not compile.
             if (_values.Members(union).Any(member => member.Name == parameter.Name && !member.IsStatic && !member.IsAbstract &&
@@ -547,7 +587,11 @@ internal sealed partial class ContractModelBuilder
             }
         }
 
-        if (unionPositional.IsEmpty || !_values.Declares(@case))
+        // Of the union's parameters, only those the case takes are asked for: one it does not take is reported above, and
+        // what it would pass is not known. A case that takes none has nothing to pass, however it calls its union.
+        var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+        var taken = names.Where(name => casePositional.Any(own => ContractNames.Same(own.Name, name))).ToArray();
+        if (taken.Length == 0 || !_values.Declares(@case))
             return;
 
         foreach (var reference in @case.DeclaringSyntaxReferences)
@@ -562,13 +606,15 @@ internal sealed partial class ContractModelBuilder
             // it: a positional argument after a named one out of its place does not compile. Each is the case's own
             // parameter of that name, so the order the case writes them in does not matter. The names are checked against
             // the union's parameters, each taken once: the compiler checks them only against the constructor the call
-            // binds to, and names of another constructor's parameters take the call to that one.
-            var names = unionPositional.Select(parameter => parameter.Name).ToArray();
+            // binds to, and an argument the union's parameters have no place for, or two for one of them, takes the call
+            // to another constructor.
             var passed = arguments?.Select((argument, index) =>
                 (Argument: argument, To: argument.NameColon?.Name.Identifier.ValueText ?? names.ElementAtOrDefault(index))).ToArray();
-            var passes = passed is not null && passed.Length == names.Length &&
-                new HashSet<string?>(passed.Select(each => each.To)).SetEquals(names) &&
-                passed.All(each =>
+            var passes = passed is not null &&
+                passed.All(each => each.To is { } to && names.Contains(to)) &&
+                passed.Select(each => each.To).Distinct(StringComparer.Ordinal).Count() == passed.Length &&
+                taken.All(name => passed.Any(each => each.To == name)) &&
+                passed.Where(each => taken.Contains(each.To)).All(each =>
                     each.Argument.Expression is IdentifierNameSyntax identifier &&
                     identifier.Identifier.ValueText == each.To &&
                     each.Argument.RefKindKeyword.IsKind(SyntaxKind.None));
@@ -576,10 +622,17 @@ internal sealed partial class ContractModelBuilder
             {
                 Problem(ContractRules.DerivedRecords, @case,
                     $"Case {union.Name}.{@case.Name} does not pass each of its own parameters to {union.Name}'s of the same " +
-                    $"name, unchanged: ({string.Join(", ", names)}).");
+                    $"name, unchanged: ({string.Join(", ", taken)}).");
             }
         }
     }
+
+    // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
+    // what its annotation would be is not known.
+    private static bool SameType(ITypeSymbol one, ITypeSymbol other) =>
+        Oblivious(one) || Oblivious(other)
+            ? SymbolEqualityComparer.Default.Equals(one, other)
+            : SymbolEqualityComparer.IncludeNullability.Equals(one, other);
 
     // No reference type of a contract's, record's, union's or case's streams, parameters or fields lacks a nullable
     // annotation, which is what enabling nullable reference types gives it. Only the types are read, not the setting, so
@@ -604,10 +657,11 @@ internal sealed partial class ContractModelBuilder
     }
 
     // A type with no nullable annotation, or with one inside it, as in OahuList<string>, a struct. Only a reference type
-    // can lack one: a value type is always annotated, in source and in a compiled assembly alike.
+    // can lack one: a value type is always annotated, in source and in a compiled assembly alike. Of a type parameter the
+    // annotation is not known either.
     private static bool Oblivious(ITypeSymbol type) =>
-        type.NullableAnnotation == NullableAnnotation.None ||
-        type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious);
+        !IsTypeParameter(type) &&
+        (type.NullableAnnotation == NullableAnnotation.None || type is INamedTypeSymbol named && named.TypeArguments.Any(Oblivious));
 
     // The rules of a row, which is a record or a union that implements IOahuKeyed, wherever the contract uses it: it has
     // a positional string Key, which is what IOahuKeyed returns, and no field named Id. A keyed list takes nothing else
@@ -615,6 +669,7 @@ internal sealed partial class ContractModelBuilder
     private void CheckRow(INamedTypeSymbol type)
     {
         var key = _values.PositionalParameters(type, _cancellationToken).FirstOrDefault(parameter => parameter.Name == "Key");
+        var accepted = false;
         if (key is null)
         {
             Problem(ContractRules.Rows, type, type.IsAbstract
@@ -628,21 +683,26 @@ internal sealed partial class ContractModelBuilder
             Problem(ContractRules.Rows, key,
                 $"Row {type.Name}'s Key is a {key.Type.ToDisplayString()}. A row's key is a string, never null.");
         }
+        else
+        {
+            accepted = true;
+        }
 
         // The property of the positional Key: the row's own, or, for a case that is a row of its own, its union's when
         // the union has a positional Key too. The case's parameter then gets no property, and passes its value on. A
-        // union that is a row derives from no record. Without a positional Key there is no property the key should be,
-        // and the row is refused for that alone.
+        // union that is a row derives from no record. Without a positional Key, a string never null, there is no property
+        // the key should be: a key of another type needs an implementation of its own, and the row is refused for that
+        // alone.
         var holder = type.BaseType is { IsAbstract: true, IsRecord: true } union &&
             _values.PositionalParameters(union, _cancellationToken).Any(parameter => parameter.Name == "Key")
                 ? union
                 : type;
-        if (key is not null && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
+        if (accepted && _values.Keyed?.GetMembers("Key").OfType<IPropertySymbol>().FirstOrDefault() is { } keyed)
         {
             // An implementation is reported where it is declared, in words that name no row. However many rows have it,
             // as the cases of a keyed union do, or keyed cases of one that is not, which are read one by one, it is one
             // problem: Build keeps one of each rule, symbol and message.
-            foreach (var owner in type.IsAbstract ? ContractValues.UnionCases(type).ToArray() : new[] { type })
+            foreach (var owner in type.IsAbstract ? ReadCases(type).ToArray() : new[] { type })
             {
                 if (owner.FindImplementationForInterfaceMember(keyed) is { } implementation &&
                     !(implementation is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: true } property &&
@@ -658,7 +718,7 @@ internal sealed partial class ContractModelBuilder
         var unionFields = type.IsAbstract
             ? _values.PositionalParameters(type, _cancellationToken).Select(parameter => parameter.Name).ToArray()
             : [];
-        var owners = type.IsAbstract ? new[] { type }.Concat(ContractValues.UnionCases(type)) : new[] { type };
+        var owners = type.IsAbstract ? new[] { type }.Concat(ReadCases(type)) : new[] { type };
         foreach (var owner in owners)
         {
             var own = SymbolEqualityComparer.Default.Equals(owner, type);

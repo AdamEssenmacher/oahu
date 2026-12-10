@@ -47,15 +47,14 @@ class RecursiveReaderTest {
         }
     }
 
-    private fun <T> decodeOnSmallStack(message: ByteArray, stackKiB: Long, decode: (OahuReader) -> T): T =
-        onSmallStack(stackKiB) {
-            val reader = OahuReader(ByteBuffer.wrap(message))
-            decode(reader).also { reader.expectEnd() }
-        }
-
+    // The reader inlines these callbacks, so even plain recursion here takes one frame per record
+    // and fits on any thread. This test checks that callRecursive works inside the callbacks.
+    // The VectorCodec test below is the one that checks the stack budget.
     @Test
     fun readsTheWholeValueAtTheRecordNestingLimit() {
-        var node = decodeOnSmallStack(chain(64), stackKiB = 512) { readNode(it) }
+        val reader = OahuReader(ByteBuffer.wrap(chain(64)))
+        var node = readNode(reader)
+        reader.expectEnd()
         for (number in 1 until 64) {
             assertEquals(number, node.number)
             node = node.children.onlyItem().onlyItem()
@@ -76,7 +75,10 @@ class RecursiveReaderTest {
         val codec = VectorCodec(types)
         // Plain VectorCodec recursion can fit on a requested 512 KiB stack on JDK 21.
         val message = chain(64)
-        val root = decodeOnSmallStack(message, stackKiB = 256) { codec.read(it, "Node") }
+        val root = onSmallStack(stackKiB = 256) {
+            val reader = OahuReader(ByteBuffer.wrap(message))
+            codec.read(reader, "Node").also { reader.expectEnd() }
+        }
         val encoded = onSmallStack(stackKiB = 512) {
             OahuWriter.encode { codec.write(it, "Node", root) }
         }

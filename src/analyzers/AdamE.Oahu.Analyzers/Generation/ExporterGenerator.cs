@@ -66,10 +66,10 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Reads a contract's model, its problems and the types it uses, as <see cref="ContractModelBuilder.BuildWithTypes"/>
-    /// does.
+    /// Reads a contract's model, its problems, the types it uses and what it leaves to the compiler, as
+    /// <see cref="ContractModelBuilder.BuildWithTypes"/> does.
     /// </summary>
-    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types) Builder(
+    internal delegate (ContractModel? Model, ImmutableArray<ModelProblem> Problems, ImmutableArray<ContractModelBuilder.TypeUse> Types, ImmutableArray<ISymbol> Left, ImmutableArray<string> Unfound) Builder(
         INamedTypeSymbol contract, ContractValues values, CancellationToken cancellation);
 
     /// <inheritdoc />
@@ -144,13 +144,13 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             if (values is null || !values.IsContract(contract) || !HasFirstAttribute(declaration, contract))
                 return null;
 
-            var (model, problems, types) = _build(contract, values, cancellation);
+            var (model, problems, types, left, unfound) = _build(contract, values, cancellation);
             return new ContractReading(
                 MetadataName(contract),
                 ContractNames.Key(ContractModelBuilder.NativeName(contract.Name)),
                 types.Select(static use => new UsedType(ContractNames.Key(use.Type.Name), Identity(use.Type))).ToImmutableArray(),
                 model,
-                model is null ? NoExporter.Read(contract, problems, compilation, cancellation) : null);
+                model is null ? NoExporter.Read(contract, problems, !left.IsEmpty, unfound, compilation, cancellation) : null);
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
@@ -205,28 +205,30 @@ public sealed class ExporterGenerator : IIncrementalGenerator
     /// How many problems each contract has with the names of the others, as
     /// <see cref="ContractModelBuilder.NativeNameClashes"/> gives them, from the keys the names are compared by. A
     /// contract has one when another has its native name; and for each type it uses, one when another contract's
-    /// native name is the type's name, and one when another contract uses another type of that name. Only the
-    /// contracts that have one are given, each by its metadata name, in the order of the contracts.
+    /// native name is the type's name, and one when another contract uses another type of that name. A type with its
+    /// own contract's native name is OAHU022 there, and that use is left out of both sides, as the builder leaves it
+    /// out. Only the contracts that have one are given, each by its metadata name, in the order of the contracts.
     /// </summary>
     internal static EquatableArray<Clash> Clashing(ImmutableArray<ModuleNames> contracts)
     {
+        // A name with no key is compared with none, as the builder compares none: no key of null is looked up.
         var natives = contracts.Select(static (contract, index) => (contract.NativeKey, index))
             .ToLookup(static native => native.NativeKey, static native => native.index, StringComparer.Ordinal);
-        var named = contracts.SelectMany(static contract => contract.Types)
-            .ToLookup(static type => type.Key, static type => type.Identity, StringComparer.Ordinal);
+        var named = contracts.SelectMany(static contract => Compared(contract))
+            .ToLookup(static type => type.Key!, static type => type.Identity, StringComparer.Ordinal);
 
         var clashes = ImmutableArray.CreateBuilder<Clash>();
         for (var index = 0; index < contracts.Length; index++)
         {
             var contract = contracts[index];
-            var count = natives[contract.NativeKey].Any(other => other != index) ? 1 : 0;
+            var count = contract.NativeKey is { } nativeKey && natives[nativeKey].Any(other => other != index) ? 1 : 0;
             var mine = new HashSet<string>(contract.Types.Select(static type => type.Identity), StringComparer.Ordinal);
-            foreach (var type in contract.Types)
+            foreach (var type in Compared(contract))
             {
-                if (natives[type.Key].Any(other => other != index))
+                if (natives[type.Key!].Any(other => other != index))
                     count++;
 
-                if (named[type.Key].Any(other => !mine.Contains(other)))
+                if (named[type.Key!].Any(other => !mine.Contains(other)))
                     count++;
             }
 
@@ -235,6 +237,9 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         }
 
         return clashes.ToImmutable();
+
+        static IEnumerable<UsedType> Compared(ModuleNames contract) =>
+            contract.Types.Where(type => type.Key is not null && !string.Equals(type.Key, contract.NativeKey, StringComparison.Ordinal));
     }
 
     // The compilation's values. A compilation that does not reference the core has none, and then nothing is read
@@ -260,7 +265,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
 /// <param name="Types">Each enum, record and union it uses, in the builder's order: none when the reading failed.</param>
 /// <param name="Model">Its model, or null when it has a problem.</param>
 /// <param name="Refused">What the error says of a contract with no model, or null when it has one.</param>
-internal sealed record ContractReading(string Name, string NameKey, EquatableArray<UsedType> Types, ContractModel? Model, Refused? Refused)
+internal sealed record ContractReading(string Name, string? NameKey, EquatableArray<UsedType> Types, ContractModel? Model, Refused? Refused)
 {
     private const string Global = "global::";
 
@@ -273,13 +278,13 @@ internal sealed record ContractReading(string Name, string NameKey, EquatableArr
 }
 
 /// <summary>A type a contract uses: the key its name is compared by, and what tells it from another type of that name.</summary>
-internal readonly record struct UsedType(string Key, string Identity);
+internal readonly record struct UsedType(string? Key, string Identity);
 
 /// <summary>What a contract puts in the generated module, by the keys its names are compared by.</summary>
 /// <param name="Name">The contract's metadata name.</param>
 /// <param name="NativeKey">The key of its native name.</param>
 /// <param name="Types">The types it uses.</param>
-internal sealed record ModuleNames(string Name, string NativeKey, EquatableArray<UsedType> Types);
+internal sealed record ModuleNames(string Name, string? NativeKey, EquatableArray<UsedType> Types);
 
 /// <summary>A contract whose names clash with another contract's, by its metadata name, and how many problems that is.</summary>
 internal sealed record Clash(string Name, int Count)

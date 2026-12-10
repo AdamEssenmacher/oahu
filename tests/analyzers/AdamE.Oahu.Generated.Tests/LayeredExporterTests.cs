@@ -105,21 +105,7 @@ public sealed class LayeredExporterTests
         }
 
         var bytes = writer.GetCompletedSpan().ToArray();
-        loop.Run(() =>
-        {
-            s_maximum = 0;
-            s_start = StackPosition();
-            try
-            {
-                exporter.Run(0, bytes);
-            }
-            finally
-            {
-                s_start = 0;
-            }
-        });
-        TestContext.Current.TestOutputHelper?.WriteLine($"Maximum sampled reader stack use: {s_maximum} bytes.");
-        Assert.InRange(s_maximum, 1L, (long)SmallStack);
+        loop.Run(() => AssertReaderStackBudget(() => exporter.Run(0, bytes)));
         Assert.Equal(expected, Assert.IsType<WideLayer>(Assert.Single(standIn.Calls).Value));
 
         // One more layer puts its inline field at depth 65. The reader rejects it before decoding the field.
@@ -130,6 +116,64 @@ public sealed class LayeredExporterTests
         Assert.Equal(bytes.Length, format.Offset);
         Assert.Contains("nesting depth 65", format.Message, StringComparison.Ordinal);
         Assert.Single(standIn.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Wide_list_items_fit_the_stack_budget_at_the_depth_limit(bool nullable) =>
+        OnThread(8 * 1024 * 1024, () => ReadWideList(nullable));
+
+    private static void ReadWideList(bool nullable)
+    {
+        using var loop = new OahuTestLoop();
+        var (viewModel, standIn) = StandInViewModel.Of(typeof(IWideListViewModel));
+        var exporter = new WideListViewModelExporter((IWideListViewModel)viewModel);
+        loop.Run(() => exporter.Connect(new RecordingSink()));
+
+        // Each item and its Children union take two levels. End samples the stack at depth 64.
+        const int items = OahuFormat.MaxNestingDepth / 2;
+        var writer = new OahuWriter();
+        WideChildren children = new WideChildren.End();
+        for (var i = 0; i < items; i++)
+        {
+            writer.WriteCount(nullable ? 2 : 1);
+            if (nullable)
+            {
+                writer.WritePresence(false);
+                writer.WritePresence(true);
+            }
+            writer.WriteInt(i);
+            writer.WriteIndex(i == items - 1 ? 2 : nullable ? 1 : 0, 3);
+
+            var item = new WideListItem(new WideField(items - i - 1), children);
+            children = nullable ? new WideChildren.MaybeItems([null, item]) : new WideChildren.Items([item]);
+        }
+
+        var bytes = writer.GetCompletedSpan().ToArray();
+        loop.Run(() => AssertReaderStackBudget(() => exporter.Run(nullable ? 1 : 0, bytes)));
+
+        var received = Assert.Single(standIn.Calls).Value;
+        if (children is WideChildren.MaybeItems maybe)
+            Assert.Equal(maybe.Values, Assert.IsType<OahuList<WideListItem?>>(received));
+        else
+            Assert.Equal(((WideChildren.Items)children).Values, Assert.IsType<OahuList<WideListItem>>(received));
+    }
+
+    private static void AssertReaderStackBudget(Action read)
+    {
+        s_maximum = 0;
+        s_start = StackPosition();
+        try
+        {
+            read();
+        }
+        finally
+        {
+            s_start = 0;
+        }
+        TestContext.Current.TestOutputHelper?.WriteLine($"Maximum sampled reader stack use: {s_maximum} bytes.");
+        Assert.InRange(s_maximum, 1L, (long)SmallStack);
     }
 
     private static void WriteAndRead()

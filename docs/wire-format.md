@@ -4,7 +4,7 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
-The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles and strings. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) implements variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations. Its `OahuReader` owns a snapshot of the message. Passing a `[UInt8]` shares the array’s copy-on-write storage. Passing an `UnsafeRawBufferPointer` copies its bytes during initialization, so decoding can continue after the buffer’s lifetime ends. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
 
 Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
 
@@ -180,7 +180,9 @@ The [Kotlin runtime](../src/android/oahu-runtime) uses `java.time.Instant`. Its 
 
 The format fixes only the bytes and the valid range. A writer must never write an instant outside the range. Each native codec specifies how it handles values outside that range.
 
-Notes for implementers. A Swift `Date` is a `Double` of seconds since 2001-01-01T00:00:00Z. Across the valid range, neighbouring `Date` values are at most 2^-15 seconds apart, so every millisecond has its own nearest `Date`. To write a `Date`, take the nearest millisecond. If that millisecond converts back to the same `Date`, write it. Otherwise, write the millisecond rounded down. To read, convert the millisecond to the nearest `Date`.
+In Swift, `readInstant()` and `writeInstant(_:)` use Foundation’s `Date`. An invalid wire instant leaves the reader at the start of the field. The writer refuses a nonfinite date or a date outside UTC years 0001 through 9999 before appending bytes. Swift’s `readDurationTicks()` and `writeDurationTicks(_:)` use an `Int64` count of 100-nanosecond ticks, preserving the full range of a C# `TimeSpan`.
+
+A Swift `Date` is a `Double` of seconds since 2001-01-01T00:00:00Z. Across the valid range, neighbouring `Date` values are at most 2^-15 seconds apart, so every millisecond has its own nearest `Date`. To write a `Date`, take the nearest millisecond. If that millisecond converts back to the same `Date`, write it. Otherwise, write the millisecond rounded down. To read, convert the millisecond to the nearest `Date`.
 
 A Kotlin `kotlin.time.Duration` is exact to the nanosecond up to 4,611,686,018,426,999,999 nanoseconds, about ±146 years. Beyond that it holds whole milliseconds, cut towards zero, so up to 9,999 ticks are lost. `TimeSpan.MaxValue` and `TimeSpan.MinValue` arrive 5,807 and 5,808 ticks closer to zero. Two more traps: multiplying ticks by 100 to get nanoseconds overflows a `Long` beyond 92,233,720,368,547,758 ticks, about ±292 years, and `inWholeNanoseconds` saturates beyond about ±292 years. A Kotlin codec that must keep every tick keeps the count as a `Long`.
 
@@ -490,6 +492,8 @@ The limit exists for two reasons. Without it, a reader of a deeply nested value 
 A recursive Kotlin codec can use a `DeepRecursiveFunction` and read child values with `callRecursive` inside the reader’s list, nullable, batch and record callbacks. Kotlin then keeps pending reads on the heap and finishes decoding on the thread that owns the message buffer. Each callback must consume its entire value and return to the reader. A non-local return from a list item or batch row skips the check that the item or row consumed at least one byte and can leave the rest of the sequence unread.
 
 The Kotlin conformance writer uses the same approach. A codec can call `callRecursive` inside the writer’s list, nullable, batch and record callbacks. Each callback must write its whole value and return to the writer. Encoding refuses an unfinished composite if a callback returns early from its enclosing function.
+
+For lists of C# record structs, the generated reader uses `ReadListInto` to read each item directly into the array. For nullable record structs, `ReadNullableListInto` reads each presence byte and reuses one heap slot for present values, then copies each completed value into the array.
 
 The generated C# reader can keep constructor arguments on the heap while it reads nested fields. This bounds the stack used by earlier inline fields as the reader descends. The reader still reads each field in wire order and calls the primary constructor with those values.
 

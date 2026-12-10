@@ -349,7 +349,7 @@ public sealed class ExporterGeneratorTests
 
         Assert.Empty(run.Files);
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
-        Assert.Contains(" The contract has 2 problems, and gets its exporter when they are fixed. ", text, StringComparison.Ordinal);
+        Assert.Contains(" The contract has 2 problems. ", text, StringComparison.Ordinal);
         Assert.Contains(
             " Problem 1 of 2: OAHU028 on constructor App.Reading.Reading(long) at Source0.cs(17,12): Reading has the " +
             "constructor App.Reading.Reading(long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
@@ -360,6 +360,24 @@ public sealed class ExporterGeneratorTests
             "constructor App.Shape.Named.Named(string, long) with [OverloadResolutionPriority(1)], above the constructor that takes its fields.",
             text,
             StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Referenced_constructors_with_unrecognized_priority_signatures_keep_the_default_priority()
+    {
+        var reference = MetadataReference.CreateFromFile(Path.Combine(AppContext.BaseDirectory, "Fixtures", "PriorityModels.dll"));
+        var run = Generated.Run(GeneratorCompilations.Create(Usings + """
+            namespace App;
+            [OahuContract] public interface IShapes { IOahuState<Lib.Shape> Shape { get; } }
+            [OahuContract] public interface IBroken { int Count(); }
+            """).AddReferences(reference));
+
+        Assert.Equal("ShapesExporter.g.cs", Assert.Single(run.Files).HintName);
+        run.AssertCompilesClean();
+        var refusal = Assert.Single(run.Diagnostics);
+        Assert.Equal("OAHU900", refusal.Id);
+        Assert.Contains("OAHU012 on method App.IBroken.Count()", refusal.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("OAHU012", Assert.Single(await AnalyzerDiagnostics(run.Input)).Id);
     }
 
     // The vectors are a set that one module can hold, because the tests of every generator generate all of them into
