@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Xunit;
 
 namespace AdamE.Oahu.Analyzers.Tests;
@@ -95,10 +96,36 @@ public sealed class WireDepthTests
             .Order(StringComparer.Ordinal));
     }
 
+    [Fact]
+    public async Task A_required_union_with_a_chain_of_64_records_exceeds_the_wire_limit()
+    {
+        var source = """
+            using AdamE.Oahu;
+            [OahuContract]
+            public interface IScreen { void Take(Choice argument); }
+
+            public abstract record Choice
+            {
+                public sealed record Only(D1 Value) : Choice;
+            }
+            """ + "\n" + Records(1);
+
+        var diagnostic = Assert.Single(await ValueDeclarationTests.Diagnostics(source));
+        Assert.Equal("OAHU050", diagnostic.Id);
+        Assert.Equal("argument", diagnostic.Location.SourceTree!.GetText(TestContext.Current.CancellationToken)
+            .ToString(diagnostic.Location.SourceSpan));
+        Assert.Contains("value of nesting depth 65", diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var run = Generated.Run(source);
+        Assert.Empty(run.Files);
+        Assert.Equal("OAHU900", Assert.Single(run.Diagnostics).Id);
+    }
+
     // The argument is read at depth 64, and the same value is written back at depth 64 as a state, as a keyed-list
     // row, which a batch and its operations add no depth to, and as an event.
-    [Fact]
-    public void A_required_chain_of_64_records_round_trips_through_the_generated_exporter()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_required_chain_at_depth_64_round_trips_through_the_generated_exporter(bool startsWithUnion)
     {
         var source = """
             using System;
@@ -153,13 +180,13 @@ public sealed class WireDepthTests
                         posted.Dequeue()();
                 }
 
-                public static Dictionary<int, byte[]> RoundTrip()
+                public static Dictionary<int, byte[]> RoundTrip(byte[] argument)
                 {
                     var probe = new Probe();
                     using var loop = new OahuLoop(probe, probe, probe);
                     using var exporter = new ScreenExporter(probe);
                     exporter.Connect(probe);
-                    exporter.Run(0, new byte[] { 42 });
+                    exporter.Run(0, argument);
                     exporter.Subscribe(0);
                     exporter.Subscribe(1);
                     exporter.Subscribe(2);
@@ -169,18 +196,25 @@ public sealed class WireDepthTests
                     return probe.error is { } error ? throw error : probe.messages;
                 }
             }
-            """ + "\n" + Records(1);
+            """ + "\n" + (startsWithUnion ? """
+            public abstract record D1(D2 Next)
+            {
+                public sealed record Only(D2 Next) : D1(Next);
+            }
+            """ + "\n" + Records(2) : Records(1));
 
         var run = Generated.Run(source);
+        Assert.Empty(await run.Output.WithAnalyzers([new ContractAnalyzer()]).GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
         Assert.Empty(run.Diagnostics);
         using var assembly = new MemoryStream();
         var emitted = run.Output.Emit(assembly, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, Generated.Lines(emitted.Diagnostics));
         var probe = Assembly.Load(assembly.ToArray()).GetType("Probe", throwOnError: true)!;
-        var messages = (Dictionary<int, byte[]>)probe.GetMethod("RoundTrip")!.Invoke(null, null)!;
+        byte[] argument = startsWithUnion ? [0, 42] : [42];
+        var messages = (Dictionary<int, byte[]>)probe.GetMethod("RoundTrip")!.Invoke(null, [argument])!;
         Assert.Equal([0, 1, 2], messages.Keys.Order());
-        Assert.Equal(new byte[] { 42 }, messages[0]);
-        Assert.Equal(new byte[] { 42 }, messages[2]);
+        Assert.Equal(argument, messages[0]);
+        Assert.Equal(argument, messages[2]);
         Assert.Equal(42, messages[1][^1]);
     }
 }
