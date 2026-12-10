@@ -728,13 +728,6 @@ public sealed class OahuLoop : IDisposable
         }
     }
 
-    // A native close must wait for a later UI pass, even if the loop stops delivering app work.
-    internal void DeferScreenClose(Action close)
-    {
-        Debug.Assert(_dispatcher.IsOnThread && InNativeCall);
-        (_screenCloses ??= []).Add(close);
-    }
-
     // Once a run or the last native call has ended: posts a turn for entries still queued, as a posted turn that
     // arrived while value code ran delivered none of them, and for actions given to WhenDelivered that have not run,
     // as those given while the last phase ran or during a message handed out outside a run. Then posts again the work
@@ -750,6 +743,13 @@ public sealed class OahuLoop : IDisposable
         if (_queue.Count > 0 || HasDeliveryActions)
             PostTurn();
         PostWaiting();
+    }
+
+    // A native close must wait for a later UI pass, even if the loop stops delivering app work.
+    internal void DeferScreenClose(Action close)
+    {
+        Debug.Assert(_dispatcher.IsOnThread && InNativeCall);
+        (_screenCloses ??= []).Add(close);
     }
 
     private void PostScreenCloses(List<Action> closes)
