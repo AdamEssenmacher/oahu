@@ -4,6 +4,10 @@ Oahu's C# and native code exchange values as bytes in the format this page speci
 
 This page covers the whole format: messages, variable-length integers, counts, booleans, signed integers, doubles, strings, instants and durations, colors, nullable values, lists, records, the no-value type, enums, unions, the batches of a keyed list and the nesting depth of records and unions.
 
+The Swift [`OahuRuntime` package](../src/swift/OahuRuntime) currently implements variable-length integers and counts. Its `OahuReader` borrows a buffer for one call. Read the fields in order and call `ensureEnd()` before applying the value. A failed read throws `OahuFormatError` with the cause and the zero-based offset of the value or first leftover byte. The reader stays at that offset.
+
+Swift's `OahuWriter` appends fields to its own buffer. A Swift `Int` can hold counts outside the wire range, so `writeCount(_:)` throws `OahuWriteError` for a negative count or one above `Int32.max` before appending any bytes. After writing the whole message, use `withUnsafeBytes` to send it within the closure.
+
 ## Messages
 
 A message is the bytes of one value and nothing else. It has no header, tag, length or schema. Both sides are generated from the same contract, so the reader already knows the type of the value it reads.

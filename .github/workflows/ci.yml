@@ -83,6 +83,11 @@ jobs:
         if: ${{ !cancelled() && steps.debug-build.outcome == 'success' }}
         run: dotnet test tests/core/AdamE.Oahu.Tests -c Debug --no-build
 
+      # Keep Swift in the required macOS check and run it even if a .NET step failed.
+      - name: Test Swift runtime
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: swift test --package-path src/swift/OahuRuntime -c release -Xswiftc -warnings-as-errors
+
   format-and-pack:
     name: Format and pack
     runs-on: ubuntu-latest
