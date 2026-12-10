@@ -22,39 +22,27 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
 
     internal const string Signature = "OahuSignature";
     internal const string Aliases = "OahuGlobalAliases";
-    internal const string InputFiles = "OahuInputFiles";
+    internal const string TokenOnlyMethods = "OahuTokenOnlyMethods";
 
-    // Both hosts see the compiler's path map. Keep the compact identity in generated metadata, never the path.
-    private static string FileId(Compilation compilation, SyntaxTree tree) => FileId(InputPath(compilation, tree));
+    internal static bool NeedsSignature(ContractModel model) =>
+        !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null || member.TakesToken);
 
-    internal static string InputPath(Compilation compilation, SyntaxTree tree) =>
-        compilation.Options.SourceReferenceResolver?.NormalizePath(tree.FilePath, baseFilePath: null) ?? tree.FilePath;
-
-    internal static string FileId(string path) => ContractSignature.HashText(ContractSignature.Hash(path));
+    internal static string Recorded(INamedTypeSymbol exporter, string name) =>
+        exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string ?? "";
 
     internal static bool HasValues(ContractModel model) =>
         !model.Streams.IsEmpty || model.Members.Any(member => member.Value is not null);
 
     internal IEnumerable<ModelProblem> Changed(
-        INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        CancellationToken cancellationToken)
+        INamedTypeSymbol exporter, INamedTypeSymbol contract, ContractModel model, ContractModel read, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
+        string inputs, bool sameSignature, CancellationToken cancellationToken)
     {
-        if (Constant(Signature) is not { } text)
-            yield break;
-
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
         var conversions = WriterConversions.Find(compilation, codecs, types, values, cancellationToken);
-        var sameSignature = text == model.Signature;
         if (sameSignature && conversions.Count == 0)
             yield break;
 
-        // With equal signatures the current model already holds every recorded wire definition.
-        var read = sameSignature ? model : ContractSignature.Parse(text).Model;
-        if (read is null)
-            yield break;
-
-        var inputs = Constant(InputFiles) ?? "";
-        var (withoutAliases, alias, previousValues) = Comparison(Constant(Aliases) ?? "", inputs, cancellationToken);
+        var (withoutAliases, alias, previousValues) = Comparison(Recorded(exporter, Aliases), inputs, cancellationToken);
         if (previousValues is null || withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } previousContract)
             yield break;
 
@@ -111,8 +99,6 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             }
         }
 
-        string? Constant(string name) => exporter.GetMembers(name).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue as string;
-
         IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields, string writerType)
         {
             if (oldFields.IsEmpty || fields.IsEmpty ||
@@ -150,7 +136,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 // Ordinary output can hide the original type even after its alias is removed.
                 if (!SameBinding(WriterConversions.Underlying(previousType), target))
                 {
-                    var (generatorInputs, _) = GeneratorInputs(inputs);
+                    var (generatorInputs, _) = InputsFor(inputs);
                     if (Rebind(generatorInputs, current) is not IParameterSymbol input || !SameBinding(WriterConversions.Underlying(input.Type), target))
                         return null;
                 }
@@ -177,7 +163,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         // a competing type. Recover the binding in the generator's inputs, keeping current edits to those files.
         (ValueTypeModel Type, Dictionary<string, NamedTypeModel> Definitions)? CodecInGeneratorInputs(ISymbol parameter)
         {
-            var (generatorInputs, inputValues) = GeneratorInputs(inputs);
+            var (generatorInputs, inputValues) = InputsFor(inputs);
             if (inputValues is null || generatorInputs.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(contract)) is not { } inputContract ||
                 Rebind(generatorInputs, parameter) is not { } input)
                 return null;
@@ -190,13 +176,12 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
                 ? generatorInputs.GetSemanticModel(declaration.SyntaxTree).GetDeclaredSymbol(declaration.GetSyntax(cancellationToken), cancellationToken) : null;
     }
 
-    internal static bool IsInput(Compilation compilation, SyntaxTree tree, HashSet<string> inputs, AnalyzerConfigOptionsProvider options) =>
-        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out _) || inputs.Contains(FileId(compilation, tree));
+    internal bool IsInput(SyntaxTree tree, HashSet<string> inputs) => GeneratorInputs.IsInput(compilation, tree, inputs, options);
 
     // Only file-scope directives can be global. Keep the rest of each generated file, including its declarations
     // and preprocessing directives. Compile items marked false are still inputs that the generator sees.
-    private static (Compilation Compilation, string Aliases) WithoutUnseenAliases(
-        Compilation compilation, HashSet<string> visible, HashSet<string> inputs, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+    private (Compilation Compilation, string Aliases) WithoutUnseenAliases(
+        HashSet<string> visible, HashSet<string> inputs, CancellationToken cancellationToken)
     {
         var result = compilation;
         var names = new SortedSet<string>(StringComparer.Ordinal);
@@ -206,7 +191,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             var root = tree.GetCompilationUnitRoot(cancellationToken);
             var unseen = root.Usings.Where(directive => directive.GlobalKeyword.RawKind != 0 &&
                 directive.Alias is { } alias && !visible.Contains(alias.Name.Identifier.ValueText)).ToArray();
-            if (unseen.Length == 0 || IsInput(compilation, tree, inputs, options))
+            if (unseen.Length == 0 || GeneratorInputs.IsInput(compilation, tree, inputs, options))
                 continue;
 
             foreach (var directive in unseen)
@@ -276,24 +261,23 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
         var key = (aliases, inputs);
         if (!_withoutAliases.TryGetValue(key, out var comparison))
         {
-            var (previous, removed) = WithoutUnseenAliases(compilation, RecordedSet(aliases), RecordedSet(inputs), options, cancellationToken);
+            var (previous, removed) = WithoutUnseenAliases(RecordedSet(aliases), RecordedSet(inputs), cancellationToken);
             comparison = (previous, removed, previous == compilation ? null : ContractValues.Create(previous));
             _withoutAliases.Add(key, comparison);
         }
         return comparison;
     }
 
-    private (Compilation Compilation, ContractValues? Values) GeneratorInputs(string inputs)
+    internal (Compilation Compilation, ContractValues? Values) InputsFor(string inputs)
     {
         if (!_generatorInputs.TryGetValue(inputs, out var comparison))
         {
-            var files = RecordedSet(inputs);
-            var previous = compilation.RemoveSyntaxTrees(compilation.SyntaxTrees.Where(tree => !IsInput(compilation, tree, files, options)));
+            var previous = GeneratorInputs.Current(compilation, options, RecordedSet(inputs));
             comparison = (previous, ContractValues.Create(previous));
             _generatorInputs.Add(inputs, comparison);
         }
         return comparison;
     }
 
-    private static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);
+    internal static HashSet<string> RecordedSet(string text) => new(text.Split(' '), StringComparer.Ordinal);
 }

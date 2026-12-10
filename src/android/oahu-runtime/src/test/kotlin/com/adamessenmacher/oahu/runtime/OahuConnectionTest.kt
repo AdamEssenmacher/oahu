@@ -298,6 +298,25 @@ class OahuConnectionTest {
     }
 
     @Test
+    fun aCodecThatBreaksTheReaderRulesFaultsWithTheCauseBeforeApplying() {
+        fun unfinished(reader: OahuReader): String = reader.nested { return "partial" }
+        fun emptyItems(reader: OahuReader): List<Unit> = reader.readList { }
+        for ((read, cause) in listOf(
+            ::unfinished to "A codec left a composite value unfinished.",
+            ::emptyItems to "A list item must consume at least one byte.",
+        )) {
+            val host = TestPort()
+            val link = OahuConnection(host)
+            var callbacks = 0
+            link.subscribe(0, read) { callbacks++ }
+            host.sink.receive(0, ByteBuffer.wrap(byteArrayOf(1, 0)))
+            assertEquals("Stream 0 failed during delivery: $cause", host.faults.single())
+            assertTrue(link.isClosed)
+            assertEquals(0, callbacks)
+        }
+    }
+
+    @Test
     fun nullBufferAtTheJvmBoundaryFaultsBeforeApplying() {
         var callbacks = 0
         connection.subscribe(3, { Unit }) { callbacks++ }

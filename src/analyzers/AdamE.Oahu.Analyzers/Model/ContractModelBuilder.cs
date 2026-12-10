@@ -354,8 +354,9 @@ internal sealed partial class ContractModelBuilder
         CheckAcrossTypes();
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
+        var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
-            Namespace(contract), IsPublic(contract), ExternAliases(types));
+            Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -513,8 +514,7 @@ internal sealed partial class ContractModelBuilder
         var of = ((INamedTypeSymbol)property.Type).TypeArguments[0];
         var nullable = of is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } ||
             (of.IsReferenceType && of.NullableAnnotation == NullableAnnotation.Annotated);
-        var maybeNull = HasMaybeNull(property.GetAttributes()) ||
-            (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
+        var maybeNull = MayReturnNull(property);
         var nullableStream = property.Type.NullableAnnotation == NullableAnnotation.Annotated;
         if (nullableStream || maybeNull)
         {
@@ -549,7 +549,7 @@ internal sealed partial class ContractModelBuilder
             kept = false;
         }
 
-        var value = Value(((INamedTypeSymbol)property.Type).TypeArguments[0], property, unitAllowed: kind == StreamKind.Events);
+        var value = MemberValue(of, property, unitAllowed: kind == StreamKind.Events);
 
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
         // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
@@ -593,8 +593,18 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
+    private static bool MayReturnNull(IPropertySymbol property) =>
+        HasMaybeNull(property.GetAttributes()) ||
+        (property.GetMethod is { } getter && HasMaybeNull(getter.GetReturnTypeAttributes()));
+
     private static bool HasMaybeNull(ImmutableArray<AttributeData> attributes) =>
-        attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == "System.Diagnostics.CodeAnalysis.MaybeNullAttribute" &&
+        HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.MaybeNullAttribute");
+
+    private static bool HasAllowNull(ImmutableArray<AttributeData> attributes) =>
+        HasAttribute(attributes, "System.Diagnostics.CodeAnalysis.AllowNullAttribute");
+
+    private static bool HasAttribute(ImmutableArray<AttributeData> attributes, string name) =>
+        attributes.Any(attribute => attribute.AttributeClass?.ToDisplayString() == name &&
             attribute.AttributeConstructor is { Parameters.Length: 0 });
 
     // Reads a method, and lists it among the members if it keeps every rule.
@@ -704,7 +714,7 @@ internal sealed partial class ContractModelBuilder
         }
 
         // Every value is read, so that each one that is not a value is reported, whatever else is wrong.
-        var types = values.Select(parameter => Value(parameter.Type, parameter, unitAllowed: false)).ToArray();
+        var types = values.Select(parameter => MemberValue(parameter.Type, parameter, unitAllowed: false)).ToArray();
         if (types.Any(type => type is null))
             kept = false;
 
@@ -1022,7 +1032,7 @@ internal sealed partial class ContractModelBuilder
             }
             else
             {
-                _types[reading.Type] = reading.Model();
+                _types[reading.Type] = reading.Model(_cancellationToken);
                 _reading.Pop();
             }
         }
@@ -1075,11 +1085,18 @@ internal sealed partial class ContractModelBuilder
         // Adds the field NextField gave last, once its type is read.
         internal void Add(FieldModel field) => _fields.Add(field);
 
-        internal NamedTypeModel Model() => kind == NamedKind.Record
+        internal NamedTypeModel Model(CancellationToken cancellationToken) => kind == NamedKind.Record
             ? new NamedTypeModel(kind, type.Name, _read[0].Fields, ImmutableArray<CaseModel>.Empty, ImmutableArray<string>.Empty,
                 keyed, name, type.IsValueType, parts, interfaces)
             : new NamedTypeModel(kind, type.Name, ImmutableArray<FieldModel>.Empty, _read.ToImmutable(), ImmutableArray<string>.Empty,
-                keyed, name, type.IsValueType, parts, interfaces);
+                keyed, name, type.IsValueType, parts, interfaces, CaseCandidates(cancellationToken));
+
+        // A late alias can replace an already bound base as well as supply a missing one. Record only nested
+        // declarations the generator saw and omitted, so an entirely new case in the editor does not match.
+        private ImmutableArray<string> CaseCandidates(CancellationToken cancellationToken) => !values.Declares(type) ? [] :
+            [.. type.GetTypeMembers().Where(nested => nested is { IsRecord: true, TypeKind: TypeKind.Class, IsSealed: true, Arity: 0 } &&
+                    !SymbolEqualityComparer.Default.Equals(nested.BaseType, type))
+                .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
