@@ -51,6 +51,8 @@ internal sealed class ContractValues
 
     internal INamedTypeSymbol List => _list;
 
+    internal TypeLookup TypeLookup(CancellationToken cancellationToken) => new(_compilation, cancellationToken);
+
     /// <summary>
     /// Whether the compilation being read declares a type. A type of a referenced project has syntax too, in that
     /// project's compilation, so this asks for the assembly and not for syntax. The compilation being read is the one

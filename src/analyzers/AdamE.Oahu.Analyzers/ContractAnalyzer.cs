@@ -472,8 +472,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // Follow lookup at the field itself: an unqualified name can be inherited by an enclosing type,
     // and a qualified name can be inherited by its qualifier. A base repeated in source was visible to Oahu.
     // Only reached after a codec and hash mismatch. The field and the base lists may be in different
-    // syntax trees, and a symbol action has no semantic model for either declaration.
-#pragma warning disable RS1030
+    // syntax trees, and each name is bound in its own tree.
     private static INamedTypeSymbol? GeneratedBase(ContractModelBuilder.TypeUse use, HashSet<string> classesWithoutBase, Compilation compilation,
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
@@ -484,14 +483,15 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         var pending = new Queue<INamedTypeSymbol>();
         var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-        var semantic = compilation.GetSemanticModel(reference.SyntaxTree);
-        foreach (var name in fieldType.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        var lookup = new TypeLookup(compilation, cancellationToken);
+        foreach (var (name, semantic) in lookup.Names(fieldType))
         {
             if (name.Identifier.ValueText != use.Type.Name ||
                 !SymbolEqualityComparer.Default.Equals(semantic.GetSymbolInfo(name, cancellationToken).Symbol, use.Type))
                 continue;
 
-            TraceName(name, use.DirectUse.ContainingType, semantic);
+            var enclosing = name.FirstAncestorOrSelf<UsingDirectiveSyntax>() is null ? use.DirectUse.ContainingType : null;
+            TraceName(name, enclosing, semantic);
         }
 
         // Each queued class supplied an inherited member along a lookup path. Its base may be
@@ -508,7 +508,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                     continue;
 
                 var baseName = bases[0].Type;
-                var model = compilation.GetSemanticModel(part.SyntaxTree);
+                var model = lookup.Model(part.SyntaxTree);
                 if (!SymbolEqualityComparer.Default.Equals(type.BaseType, model.GetTypeInfo(baseName, cancellationToken).Type))
                     continue;
 
@@ -524,12 +524,19 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         return null;
 
         // For Group.Detail, either Detail is inherited by Group or Group itself is inherited.
-        // Walk the written name back to its root. An alias supplies its target independently.
+        // Walk the written name back to its root, continuing at the target of a using alias.
         void TraceName(SimpleNameSyntax? component, INamedTypeSymbol? enclosing, SemanticModel model)
         {
-            while (component is not null && component.Parent is not AliasQualifiedNameSyntax &&
-                model.GetAliasInfo(component, cancellationToken) is null)
+            while (component is not null && component.Parent is not AliasQualifiedNameSyntax)
             {
+                if (lookup.AliasTarget(component, model) is { } target)
+                {
+                    component = Rightmost(target);
+                    model = lookup.Model(target.SyntaxTree);
+                    enclosing = null; // A using directive has namespace scope.
+                    continue;
+                }
+
                 var qualifier = component.Parent is QualifiedNameSyntax qualified && qualified.Right == component ? qualified.Left : null;
                 if (model.GetSymbolInfo(component, cancellationToken).Symbol is INamedTypeSymbol { ContainingType: { } owner })
                 {
@@ -572,7 +579,6 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         static SimpleNameSyntax? Rightmost(TypeSyntax? type) => type is QualifiedNameSyntax path ? path.Right : type as SimpleNameSyntax;
     }
-#pragma warning restore RS1030
 
     // Read the hash literal passed to OahuExporter by the constructor ExporterEmitter writes.
     private static ulong? ExportedHash(INamedTypeSymbol exporter, CancellationToken cancellationToken)

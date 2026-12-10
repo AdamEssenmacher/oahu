@@ -421,27 +421,28 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    private const string InheritedGroup = """
+        namespace App;
+        public class Group { public sealed record Detail(int X); }
+        public partial class Outer { public class Middle : Group { } }
+        public class Parent
+        {
+            public class Group
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator global::App.Group.Detail(Detail d) => new(d.X);
+                }
+            }
+        }
+        """;
+
     [Theory]
     [InlineData(Output.Ordinary)]
     [InlineData(Output.Initialization)]
     public async Task A_generated_base_can_rebind_the_name_in_an_ancestors_handwritten_base_list(Output output)
     {
-        const string source = """
-            namespace App;
-            public class Group { public sealed record Detail(int X); }
-            public partial class Outer { public class Middle : Group { } }
-            public class Leaf : Outer.Middle { public sealed record Shape(Detail Item); }
-            public class Parent
-            {
-                public class Group
-                {
-                    public sealed record Detail(int X, int Y)
-                    {
-                        public static implicit operator global::App.Group.Detail(Detail d) => new(d.X);
-                    }
-                }
-            }
-            """;
+        const string source = InheritedGroup + "\npublic class Leaf : Outer.Middle { public sealed record Shape(Detail Item); }";
         var run = await Run([Contract("IOahuState<Leaf.Shape> Value { get; }"), source], new Writes(OuterBase, output));
         Assert.Empty(run.Compiler);
         Assert.Empty(run.Generator);
@@ -458,6 +459,67 @@ public sealed class OtherGeneratorPartTests
             Assert.Contains("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
             Assert.Empty(run.Analyzer);
         }
+    }
+
+    [Theory]
+    [InlineData("public sealed record Shape(Outer.Middle.Detail Item);", "Shape")]
+    [InlineData("public partial class Outer { public sealed record Shape(Selected Item); }", "Outer.Shape")]
+    [InlineData("public sealed record Shape(Selected Item);", "Shape")]
+    public async Task A_qualified_field_tracks_the_base_that_supplies_its_type_even_through_an_alias(string declaration, string shape)
+    {
+        var sources = new[]
+        {
+            Contract($"IOahuState<{shape}> Value {{ get; }}"), InheritedGroup, "namespace App; " + declaration,
+            "global using Selected = App.Outer.Middle.Detail;",
+        };
+        var ordinary = await Run(sources, new Writes(OuterBase));
+        Assert.Empty(ordinary.Compiler);
+        Assert.Empty(ordinary.Generator);
+        Assert.Contains("writer.WriteInt(value.X)", ordinary.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(ordinary.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Equal("Outer", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+
+        var visible = await Run(sources, new Writes(OuterBase, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Empty(visible.Analyzer);
+    }
+
+    [Fact]
+    public async Task A_handwritten_base_list_can_use_an_alias_whose_target_inherits_a_different_type()
+    {
+        const string source = """
+            namespace App;
+            public class Group { public class Box { public sealed record Detail(int X); } }
+            public partial class Outer { public class Middle : Group { } }
+            public class Leaf : SelectedBox { public sealed record Shape(Detail Item); }
+            public class Parent
+            {
+                public class Group
+                {
+                    public class Box
+                    {
+                        public sealed record Detail(int X, int Y)
+                        {
+                            public static implicit operator global::App.Group.Box.Detail(Detail d) => new(d.X);
+                        }
+                    }
+                }
+            }
+            """;
+        var run = await Run([Contract("IOahuState<Leaf.Shape> Value { get; }"), source, "global using SelectedBox = App.Outer.Middle.Box;"],
+            new Writes(OuterBase));
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

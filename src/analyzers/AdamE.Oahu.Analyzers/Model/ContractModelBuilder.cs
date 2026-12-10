@@ -101,6 +101,8 @@ internal sealed partial class ContractModelBuilder
     private readonly Dictionary<INamedTypeSymbol, (ISymbol Through, INamedTypeSymbol? Reader)> _reachedThrough =
         new(SymbolEqualityComparer.Default);
     private readonly INamedTypeSymbol _contract;
+    private readonly HashSet<INamedTypeSymbol> _qualifiedScopes = new(SymbolEqualityComparer.Default);
+    private readonly TypeLookup _lookup;
 
     // The records and unions whose fields are being read, the innermost on top: each was reached through a field of the
     // one below it. The types are walked with this stack, not with one call inside another for each type, so that a
@@ -110,6 +112,7 @@ internal sealed partial class ContractModelBuilder
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
         _contract = contract;
+        _lookup = values.TypeLookup(cancellationToken);
         _values = values;
         _cancellationToken = cancellationToken;
     }
@@ -280,7 +283,7 @@ internal sealed partial class ContractModelBuilder
     {
         var visited = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         var names = new List<string>();
-        var scopes = new Stack<INamedTypeSymbol>();
+        var scopes = new Stack<INamedTypeSymbol>(_qualifiedScopes);
         foreach (var used in _order.Append(_contract))
         {
             if (used.ContainingType is { } scope)
@@ -297,13 +300,34 @@ internal sealed partial class ContractModelBuilder
             if (type.ContainingType is { } outer)
                 scopes.Push(outer);
             if (type.BaseType is { SpecialType: not SpecialType.System_Object } parent)
+            {
                 scopes.Push(parent);
+                foreach (var part in type.DeclaringSyntaxReferences)
+                {
+                    if (part.GetSyntax(_cancellationToken) is TypeDeclarationSyntax { BaseList.Types: { Count: > 0 } bases })
+                    {
+                        foreach (var qualifier in Qualifiers(bases[0].Type))
+                            scopes.Push(qualifier);
+                    }
+                }
+            }
             else if (type.TypeKind == TypeKind.Class && !type.IsStatic && type.BaseType?.SpecialType == SpecialType.System_Object &&
                 IsPartial(type) && CanHaveUnseenParts(type, _values, _cancellationToken))
                 names.Add(ExporterGenerator.MetadataName(type));
         }
 
         return [.. names.OrderBy(name => name, StringComparer.Ordinal)];
+    }
+
+    // A qualified name can inherit a member through a class outside the field's enclosing types.
+    private IEnumerable<INamedTypeSymbol> Qualifiers(TypeSyntax type)
+    {
+        foreach (var (name, model) in _lookup.Names(type))
+        {
+            if (name.Parent is QualifiedNameSyntax qualified && qualified.Right == name &&
+                model.GetSymbolInfo(qualified.Left, _cancellationToken).Symbol is INamedTypeSymbol scope)
+                yield return scope;
+        }
     }
 
     private void CheckInterface(INamedTypeSymbol contract)
@@ -770,6 +794,10 @@ internal sealed partial class ContractModelBuilder
     // reporting why the type is none of them.
     private string? Named(INamedTypeSymbol type, ISymbol where)
     {
+        if (type.ContainingType is not null && where is IParameterSymbol parameter && _values.Declares(parameter.ContainingType) &&
+            parameter.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(_cancellationToken) is ParameterSyntax { Type: { } field })
+            _qualifiedScopes.UnionWith(Qualifiers(field));
+
         if (_types.ContainsKey(type))
             return type.Name;
 
