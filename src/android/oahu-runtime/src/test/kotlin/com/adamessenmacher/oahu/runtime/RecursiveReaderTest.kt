@@ -74,6 +74,8 @@ class RecursiveReaderTest {
         ).asJsonArray
         val codec = VectorCodec(types)
         val message = chain(64)
+        // A plain-recursion VectorCodec can read this value on a requested 512 KiB stack on JDK 21.
+        // On 256 KiB it overflows while reading and while writing, so keep the stack this small.
         var node = onSmallStack(stackKiB = 256) {
             val reader = OahuReader(ByteBuffer.wrap(message))
             val root = codec.read(reader, "Node")
