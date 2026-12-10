@@ -163,17 +163,24 @@ internal static class StateWatch
     /// </remarks>
     internal static void Release(IOahuReleasing state, IDisposable?[] inputs)
     {
-        var releasing = t_releasing ??= [];
-        var outer = releasing.Count;
-        releasing.Add(new Releasing(state, inputs));
+        var outer = t_releasing?.Count ?? 0;
+        IOahuReleasing? pending = state;
+        IDisposable?[]? pendingInputs = inputs;
 
         // No rule of Oahu's has an exception leave this loop: what an input's own code throws is a fault, raised where
         // it is caught, and a fault unwinds nothing. What nobody expects still can, such as running out of memory as
         // the list grows.
         try
         {
-            while (releasing.Count > outer)
+            var releasing = t_releasing ??= [];
+            do
             {
+                if (pending is not null)
+                {
+                    releasing.Add(new Releasing(pending, pendingInputs!));
+                    pending = null;
+                }
+
                 var innermost = releasing[^1];
                 if (innermost.Next == innermost.Inputs.Length)
                 {
@@ -184,18 +191,21 @@ internal static class StateWatch
 
                 var index = innermost.Next;
                 releasing[^1] = innermost with { Next = index + 1 };
-                innermost.State.ReleaseInput(innermost.Inputs, index, out var next, out var nextInputs);
-                if (next is not null)
-                    releasing.Add(new Releasing(next, nextInputs!));
+                innermost.State.ReleaseInput(innermost.Inputs, index, out pending, out pendingInputs);
             }
+            while (releasing.Count > outer);
         }
         finally
         {
+            // Taking a state's inputs already marked it busy. If creating or growing the list threw, this
+            // innermost state never entered the list and still owns its input watches.
+            pending?.Abandoned();
+
             // Only after such an exception is anything of this call's left. The list is the thread's: it would keep
             // those states and their inputs for as long as the thread lives, and a release this one runs inside would
             // go on with them as its own. Each is told that its release was left, innermost first, so that it does not
             // stay busy for good. It is not told that the release is over, as it is not.
-            while (releasing.Count > outer)
+            while (t_releasing is { } releasing && releasing.Count > outer)
             {
                 var left = releasing[^1];
                 releasing.RemoveAt(releasing.Count - 1);
