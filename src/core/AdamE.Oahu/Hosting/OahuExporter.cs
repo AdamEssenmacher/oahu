@@ -97,12 +97,13 @@ public abstract class OahuExporter : IDisposable
     /// <returns>A fresh exporter owned by the caller.</returns>
     /// <exception cref="ArgumentNullException">The view model is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The contract has no registration or more than one, or the calling thread has no loop.
+    /// The contract has no registration or more than one, its registrations cannot be read, its registration creates
+    /// no exporter, or the calling thread has no loop.
     /// </exception>
     public static OahuExporter Create<TContract>(TContract viewModel) where TContract : class
     {
         ArgumentNullException.ThrowIfNull(viewModel);
-        var factory = Registration<TContract>.Factories switch
+        var factory = Registration<TContract>.Read() switch
         {
             [var only] => only,
             [] => throw new InvalidOperationException($"No exporter is registered for contract '{typeof(TContract)}'."),
@@ -110,18 +111,40 @@ public abstract class OahuExporter : IDisposable
                 $"{several.Length} exporters are registered for contract '{typeof(TContract)}': " +
                 string.Join(", ", several.Select(registration => $"'{registration.GetType()}'")) + "."),
         };
-        return factory.CreateExporter(viewModel);
+        return factory.CreateExporter(viewModel) ?? throw new InvalidOperationException(
+            $"Exporter registration '{factory.GetType()}' for contract '{typeof(TContract)}' created no exporter.");
     }
 
-    // Every registration is read, so that more than one is reported on each call rather than failing the type's
-    // initialization, which would stay failed. They are in the order of their type's full name.
+    // Every registration is read, so that more than one is reported on each call. They are in the order of their
+    // type's full name. They are read on the first call rather than in the type's initialization, and kept only once
+    // read: a registration that cannot be read, such as one whose constructor throws, is reported naming the contract,
+    // on each call, rather than failing the type's initialization, which would stay failed.
     private static class Registration<TContract> where TContract : class
     {
-        internal static readonly OahuExporterRegistrationAttribute<TContract>[] Factories =
-        [
-            .. typeof(TContract).Assembly.GetCustomAttributes<OahuExporterRegistrationAttribute<TContract>>()
-                .OrderBy(registration => registration.GetType().FullName, StringComparer.Ordinal),
-        ];
+        private static OahuExporterRegistrationAttribute<TContract>[]? s_factories;
+
+        internal static OahuExporterRegistrationAttribute<TContract>[] Read()
+        {
+            if (Volatile.Read(ref s_factories) is { } factories)
+                return factories;
+
+            try
+            {
+                factories =
+                [
+                    .. typeof(TContract).Assembly.GetCustomAttributes<OahuExporterRegistrationAttribute<TContract>>()
+                        .OrderBy(registration => registration.GetType().FullName, StringComparer.Ordinal),
+                ];
+            }
+            catch (Exception exception)
+            {
+                throw new InvalidOperationException(
+                    $"The exporter registrations for contract '{typeof(TContract)}' could not be read.", exception);
+            }
+
+            Volatile.Write(ref s_factories, factories);
+            return factories;
+        }
     }
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>

@@ -44,7 +44,7 @@ A host can also select the declared contract and ask for its registered exporter
 var exporter = OahuExporter.Create<IDownloadViewModel>(viewModel);
 ```
 
-The generator records a factory in the assembly that declares the contract. Each call creates a fresh exporter bound to the supplied instance. A model that implements two contracts can be exported through either interface. Passing a type with no registration raises an `InvalidOperationException` naming that type. So does a type with more than one registration, on every call, naming each registration. The caller owns the exporter until `CreateOwnedScreen` succeeds.
+The generator records a factory in the assembly that declares the contract. Each call creates a fresh exporter bound to the supplied instance. A model that implements two contracts can be exported through either interface. Passing a type with no registration raises an `InvalidOperationException` naming that type. So does a type with more than one registration, on every call, naming each registration. So does a registration that cannot be read, such as one whose constructor throws, naming the contract and carrying the failure, and a registration that creates no exporter, naming it. Neither is kept: the next call reads the registrations again. The caller owns the exporter until `CreateOwnedScreen` succeeds.
 
 The exporter holds that view model for as long as the exporter itself is held, and holds nothing else of its own: what writes and reads the contract's values is static, and keeps no value. So an exporter that is kept after it is disposed keeps the view model, and nothing else of the screen.
 

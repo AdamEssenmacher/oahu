@@ -180,6 +180,43 @@ public sealed class ScreenContractTests
 
     private sealed class TwiceRegistered : App.Twice.ITwiceRegisteredViewModel;
 
+    [Fact]
+    public void A_registration_that_cannot_be_read_is_reported_naming_the_contract_and_read_again_on_the_next_call()
+    {
+        using var loop = new OahuTestLoop();
+        var model = new BrokenlyRegistered();
+
+        // Each call reads the registrations again, so the failure was not kept as the type's initialization.
+        for (var call = 1; call <= 2; call++)
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create<App.Broken.IThrowingRegistrationViewModel>(model));
+            Assert.Equal("The exporter registrations for contract 'App.Broken.IThrowingRegistrationViewModel' could not be read.", error.Message);
+            Assert.IsType<NotSupportedException>(Innermost(error));
+            Assert.Equal(call, App.Broken.ThrowingRegistrationAttribute.Constructed);
+        }
+
+        loop.Finish();
+    }
+
+    [Fact]
+    public void A_registration_that_creates_no_exporter_is_reported_naming_it_and_the_contract()
+    {
+        using var loop = new OahuTestLoop();
+        var error = Assert.Throws<InvalidOperationException>(() => OahuExporter.Create<App.Broken.INullRegistrationViewModel>(new BrokenlyRegistered()));
+        Assert.Equal("Exporter registration 'App.Broken.NullRegistrationAttribute' for contract " +
+            "'App.Broken.INullRegistrationViewModel' created no exporter.", error.Message);
+        loop.Finish();
+    }
+
+    private static Exception Innermost(Exception exception)
+    {
+        while (exception.InnerException is { } inner)
+            exception = inner;
+        return exception;
+    }
+
+    private sealed class BrokenlyRegistered : App.Broken.IThrowingRegistrationViewModel, App.Broken.INullRegistrationViewModel;
+
     private sealed record Controller(RecordingSink Content);
 
     private sealed class ViewModel : IItemViewModel, App.Outer.IEmptyViewModel
