@@ -62,12 +62,7 @@ internal sealed partial class ContractModelBuilder
             // compiler names it: the assembly, or a linked module, which the compilation's assembly would not name.
             var user = values.Declares(writer) ? writer.ContainingModule.Name : writer.ContainingAssembly?.Name ?? "the assembly that uses it";
             var original = type is IErrorTypeSymbol ? OriginalType(entry) : null;
-            var cause = original is IErrorTypeSymbol
-                ? (writer.ContainingAssembly?.Identity.ToString(), writer.ContainingModule.Name, null)
-                : call is not null && type is not IErrorTypeSymbol
-                    ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), null)
-                    : Definition(type);
-            if (!given.Add(cause))
+            if (!given.Add(CauseKey(entry, original)))
                 continue;
 
             if (call is not null)
@@ -150,6 +145,13 @@ internal sealed partial class ContractModelBuilder
             }
         return original;
     }
+
+    private static (string?, string?, string?) CauseKey(Unfound entry, ITypeSymbol? original) =>
+        original is IErrorTypeSymbol
+            ? (entry.Writer.ContainingAssembly?.Identity.ToString(), entry.Writer.ContainingModule.Name, null)
+            : entry.Call is { } call && entry.Type is not IErrorTypeSymbol
+                ? (call.Id, call.GetMessage(CultureInfo.InvariantCulture), null)
+                : Definition(entry.Type);
 
     // Aligning a reference supplies the same missing definition to every declaration that uses it, whatever its arguments.
     private static (string?, string?, string?) Definition(ITypeSymbol type) =>

@@ -56,9 +56,10 @@ internal sealed partial class ContractModelBuilder
                 // diagnostic Roslyn formats for each symbol. The resulting cause keeps the declaration and definition.
                 var assemblies = bound.GetUnreferencedAssemblyIdentities(error);
                 var matches = candidates.Where(cause => Matches(error, assemblies, cause.Type)).ToArray();
-                // A short compiler name can describe two distinct definitions in the same assembly. In that
-                // case retain the one compiler error, without assigning it to either declaration by guesswork.
-                var cause = matches.Length > 0 && matches.All(match => Definition(match.Type) == Definition(matches[0].Type))
+                // Several matching signatures can belong to the same broken project. If the possible fixes
+                // differ, keep the compiler error without assigning it to a declaration by guesswork.
+                var cause = matches.Length > 0 && (matches.Length == 1 ||
+                    matches.Select(match => CauseKey(match, OriginalType(match))).Distinct().Take(2).Count() == 1)
                     ? matches[0]
                     : new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader);
                 _unfound.Add(cause with { Call = error });
@@ -138,7 +139,7 @@ internal sealed partial class ContractModelBuilder
     {
         foreach (var type in ConversionInputs(site).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default))
         {
-            foreach (var writer in type.AllInterfaces.Cast<ITypeSymbol>().Prepend(type))
+            foreach (var writer in BaseTypesAndSelf(type).Concat(type.AllInterfaces))
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 for (var i = 0; i < writer.Interfaces.Length; i++)
@@ -148,12 +149,13 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // An overload conversion can read the interfaces of the field itself, or of an argument of an
-    // implemented covariant interface. Follow the matching parameter type one argument at a time.
-    // This bounds the search even for a type T that implements IOut<IOut<T>>.
+    // A conversion can read interfaces of an array element or a variant argument. Contravariance reverses
+    // the conversion and can lead back to an interface with ever larger type arguments. Roslyn also bounds
+    // its variance comparisons to 50 levels (ConversionsBase.HasVariantConversion).
     private IEnumerable<ITypeSymbol> ConversionInputs(ConstructorSite site)
     {
-        var conversions = new Stack<(ITypeSymbol From, ITypeSymbol To)>();
+        const int maxVarianceDepth = 50;
+        var conversions = new Queue<(ITypeSymbol From, ITypeSymbol To, int Depth)>();
         var inputs = site.Parameters.Select(field =>
             field.Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
                 ? nullable.TypeArguments[0] : field.Type).ToArray();
@@ -170,19 +172,32 @@ internal sealed partial class ContractModelBuilder
             if (!expanded && !ReadsSignature(constructor, inputs.Length))
                 continue;
             for (var i = 0; i < Math.Min(inputs.Length, parameters.Length); i++)
-                conversions.Push((inputs[i], parameters[i].Type));
+                conversions.Enqueue((inputs[i], parameters[i].Type, 0));
             if (expanded)
                 foreach (var element in TypeParts(last.Type))
                     for (var i = last.Ordinal; i < inputs.Length; i++)
-                        conversions.Push((inputs[i], element));
+                        conversions.Enqueue((inputs[i], element, 0));
         }
 
+        // Breadth-first traversal reaches a pair at its shallowest variance depth first.
+        var seen = new Dictionary<ITypeSymbol, HashSet<ITypeSymbol>>(SymbolEqualityComparer.Default);
         while (conversions.Count > 0)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var (source, destination) = conversions.Pop();
-            if (destination is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: > 0 } target ||
+            var (source, destination, depth) = conversions.Dequeue();
+            while (source is IArrayTypeSymbol fromArray && destination is IArrayTypeSymbol toArray &&
+                fromArray.Rank == toArray.Rank && fromArray.IsSZArray == toArray.IsSZArray)
+            {
+                source = fromArray.ElementType;
+                destination = toArray.ElementType;
+                yield return source;
+            }
+            if (depth >= maxVarianceDepth || destination is not INamedTypeSymbol { TypeKind: TypeKind.Interface, Arity: > 0 } target ||
                 SymbolEqualityComparer.Default.Equals(source, target))
+                continue;
+            if (!seen.TryGetValue(source, out var targets))
+                seen.Add(source, targets = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default));
+            if (!targets.Add(target))
                 continue;
             foreach (var implemented in source.AllInterfaces.Cast<ITypeSymbol>().Prepend(source).OfType<INamedTypeSymbol>())
             {
@@ -190,11 +205,15 @@ internal sealed partial class ContractModelBuilder
                     continue;
                 for (var i = 0; i < target.Arity; i++)
                 {
-                    if (target.TypeParameters[i].Variance != VarianceKind.Out ||
-                        SymbolEqualityComparer.Default.Equals(implemented.TypeArguments[i], target.TypeArguments[i]))
+                    var variance = target.TypeParameters[i].Variance;
+                    var from = implemented.TypeArguments[i];
+                    var to = target.TypeArguments[i];
+                    if (variance == VarianceKind.None || SymbolEqualityComparer.Default.Equals(from, to))
                         continue;
-                    yield return implemented.TypeArguments[i];
-                    conversions.Push((implemented.TypeArguments[i], target.TypeArguments[i]));
+                    if (variance == VarianceKind.In)
+                        (from, to) = (to, from);
+                    yield return from;
+                    conversions.Enqueue((from, to, depth + 1));
                 }
             }
         }
@@ -202,19 +221,33 @@ internal sealed partial class ContractModelBuilder
 
     private static bool Matches(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
     {
+        // A project's signature can name Absent<int>.Nested while the compiler reports the
+        // unresolved outer Absent<>. Keep the signature's declaration as the cause in either case.
+        if (error.Id == "CS0246")
+        {
+            for (var at = type as IErrorTypeSymbol; at is not null; at = at.ContainingType as IErrorTypeSymbol)
+                if (Says(ShortName(at)))
+                    return true;
+            return false;
+        }
+
         var identity = type.ContainingAssembly?.Identity;
         if (!assemblies.IsEmpty && (identity is null || !assemblies.Contains(identity)))
             return false;
-        var shortName = type.OriginalDefinition.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        var shortName = ShortName(type);
         object?[]? arguments = error.Id switch
         {
             "CS0012" when identity is not null => [shortName, identity.ToString()],
             "CS0731" when identity is not null && type is INamedTypeSymbol forwarded => [ExporterGenerator.MetadataName(forwarded), identity.Name],
             "CS7069" when identity is not null => [shortName, identity.Name],
-            "CS0246" => [shortName],
             _ => null,
         };
-        return arguments is not null && error.GetMessage(CultureInfo.InvariantCulture) ==
-            Diagnostic.Create(error.Descriptor, Location.None, arguments).GetMessage(CultureInfo.InvariantCulture);
+        return arguments is not null && Says(arguments);
+
+        bool Says(params object?[] args) => error.GetMessage(CultureInfo.InvariantCulture) ==
+            Diagnostic.Create(error.Descriptor, Location.None, args).GetMessage(CultureInfo.InvariantCulture);
+
+        static string ShortName(ITypeSymbol symbol) => symbol.OriginalDefinition.WithNullableAnnotation(NullableAnnotation.None)
+            .ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
     }
 }

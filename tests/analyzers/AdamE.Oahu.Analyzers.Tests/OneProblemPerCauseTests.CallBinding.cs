@@ -368,11 +368,15 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task One_broken_project_is_one_constructor_cause_with_either_symbol_representation(bool retarget)
+    [InlineData(false, "Missing", null)]
+    [InlineData(true, "Missing", null)]
+    [InlineData(true, "Absent<int>.Nested", null)]
+    [InlineData(true, "Absent<int>.First", "Absent<int>.Second")]
+    public async Task One_broken_project_is_one_constructor_cause_with_either_symbol_representation(
+        bool retarget, string missing, string? other)
     {
-        var types = "public sealed record Holder(int N) { public Holder(Missing m) : this(0) { } } " +
+        var overload = other is null ? "" : $"public Holder({other} x, int n = 0) : this(0) {{ }}";
+        var types = $"public sealed record Holder(int N) {{ public Holder({missing} m) : this(0) {{ }} {overload} }} " +
             "public sealed record Keeper(int N) { public Keeper(Absent m) : this(0) { } }";
         var project = retarget
             ? Project("Values", types + " public class Marker { public Detail? Item => null; }", true, Library("Detail", DetailTypes))
@@ -443,14 +447,18 @@ public sealed partial class OneProblemPerCauseTests
     }
 
     [Theory]
-    [InlineData("Item", "IOut<IDisposable>")]
-    [InlineData("IOut<Item>", "IOut<IOut<IDisposable>>")]
-    [InlineData("Item", "params IOut<IDisposable>[]")]
-    public async Task A_covariant_constructor_conversion_and_a_field_share_the_missing_interface(string source, string target)
+    [InlineData("IOut<Item>", "IOut<IDisposable>")]
+    [InlineData("IOut<IOut<Item>>", "IOut<IOut<IDisposable>>")]
+    [InlineData("IOut<Item>", "params IOut<IDisposable>[]")]
+    [InlineData("IIn<IDisposable>", "IIn<Item>")]
+    [InlineData("IOut<Item[]>", "IOut<IDisposable[]>")]
+    [InlineData("IOut<Derived>", "IOut<IDisposable>")]
+    public async Task A_variant_constructor_conversion_and_a_field_share_the_missing_interface(string source, string target)
     {
         var detail = Library("Detail", DetailTypes);
-        var values = Library("Values", "public interface IOut<out T> { } public class Item : IDetail { } " +
-            $"public sealed record Entry(int N) : IOut<{source}>; public sealed record Holder(Entry E) " +
+        var values = Library("Values", "public interface IOut<out T> { } public interface IIn<in T> { } " +
+            "public class Item : IDetail { } public class Derived : Item { } " +
+            $"public sealed record Entry(int N) : {source}; public sealed record Holder(Entry E) " +
             $"{{ public Holder({target} value) : this(E: new Entry(0)) {{ }} }} public sealed record Keeper(IDetail D);", detail);
         const string contract = "[OahuContract] public interface IScreen { void Save(Holder first);";
         var call = Compile(Head + contract + " }", values);
