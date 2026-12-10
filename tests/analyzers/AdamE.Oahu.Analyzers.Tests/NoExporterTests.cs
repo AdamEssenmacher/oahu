@@ -316,22 +316,29 @@ public sealed class NoExporterTests
         Assert.True(unbound >= 1, found);
     }
 
-    // Where the compiler can report that a nested type's base cannot be bound: the type's declarations, and each using
-    // directive that declares an alias of the name its base list gives, which the semantic model does not give for an
-    // alias whose target cannot be bound.
+    // The compiler can report an unbound base in the type declaration or at the alias target. Only the leading
+    // identifier of a base name can be an alias. Its directive is in the import scopes even when the target is unbound.
     private static IEnumerable<SyntaxReference> Unbinding(Compilation compilation, INamedTypeSymbol nested)
     {
-        var names = nested.DeclaringSyntaxReferences
-            .Select(declaration => declaration.GetSyntax(TestContext.Current.CancellationToken))
-            .OfType<TypeDeclarationSyntax>()
-            .SelectMany(declaration => declaration.BaseList?.Types ?? [])
-            .Select(type => type.Type).OfType<IdentifierNameSyntax>()
-            .Select(name => name.Identifier.ValueText).ToHashSet(StringComparer.Ordinal);
-        var aliases = compilation.SyntaxTrees
-            .SelectMany(tree => tree.GetRoot(TestContext.Current.CancellationToken).DescendantNodes().OfType<UsingDirectiveSyntax>())
-            .Where(directive => directive.Alias is { } alias && names.Contains(alias.Name.Identifier.ValueText))
-            .Select(directive => directive.GetReference());
-        return nested.DeclaringSyntaxReferences.Concat(aliases);
+        var cancellation = TestContext.Current.CancellationToken;
+        foreach (var declaration in nested.DeclaringSyntaxReferences)
+        {
+            yield return declaration;
+            if (declaration.GetSyntax(cancellation) is not TypeDeclarationSyntax { BaseList: { } bases })
+                continue;
+
+            var model = compilation.GetSemanticModel(declaration.SyntaxTree);
+            foreach (var entry in bases.Types)
+            {
+                if (entry.Type.GetFirstToken().Parent is not IdentifierNameSyntax first)
+                    continue;
+
+                var alias = model.GetImportScopes(first.SpanStart, cancellation).SelectMany(scope => scope.Aliases)
+                    .FirstOrDefault(candidate => candidate.Name == first.Identifier.ValueText);
+                if (alias?.DeclaringSyntaxReferences.FirstOrDefault() is { } directive)
+                    yield return directive;
+            }
+        }
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,
