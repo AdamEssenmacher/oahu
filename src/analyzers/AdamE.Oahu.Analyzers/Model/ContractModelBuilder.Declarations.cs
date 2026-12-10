@@ -591,7 +591,7 @@ internal sealed partial class ContractModelBuilder
         // Of the union's parameters, only those the case takes are asked for: one it does not take is reported above, and
         // what it would pass is not known. A case that takes none has nothing to pass, however it calls its union.
         var names = unionPositional.Select(parameter => parameter.Name).ToArray();
-        var taken = names.Where(name => casePositional.Any(own => ContractNames.Same(own.Name, name))).ToArray();
+        var taken = names.Where(name => name.Length > 0 && casePositional.Any(own => ContractNames.Same(own.Name, name))).ToArray();
         if (taken.Length == 0 || !_values.Declares(@case))
             return;
 
@@ -617,6 +617,8 @@ internal sealed partial class ContractModelBuilder
             {
                 foreach (var (argument, to) in passed)
                 {
+                    if (to is "")
+                        continue;
                     if (to is null || !names.Contains(to))
                         extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";
                     else if (!destinations.Add(to))
