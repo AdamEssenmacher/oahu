@@ -168,6 +168,29 @@ public sealed class OtherGeneratorPartTests
     private const string CountAlias = "global using Double = System.Int32;";
     private const string CountRecord = "using System; namespace App; public sealed record Shape(Double Count);";
 
+    [Fact]
+    public async Task A_new_unmarked_alias_file_can_be_project_source_awaiting_regeneration()
+    {
+        var before = await Run([Contract(), CountRecord], markInputs: false);
+        var regenerated = await Run([Contract(), CountRecord, CountAlias], markInputs: false);
+        var edited = before.Output.AddSyntaxTrees(regenerated.ProjectSources.Last());
+        Assert.Empty(edited.GetDiagnostics(TestContext.Current.CancellationToken).Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains("writer.WriteDouble(value.Count)", before.Exporter, StringComparison.Ordinal);
+
+        var error = Assert.Single(await Analyze(edited, []));
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal(Location.None, error.Location);
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("double for App.Shape.Count, but the built contract uses int", message, StringComparison.Ordinal);
+        Assert.Contains("Regenerate the exporter after a source edit.", message, StringComparison.Ordinal);
+        Assert.Contains("If another generator supplies the global using alias Double", message, StringComparison.Ordinal);
+
+        Assert.Empty(regenerated.Generator);
+        Assert.Empty(regenerated.Compiler);
+        Assert.Empty(regenerated.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Count)", regenerated.Exporter, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(CountRecord)]
     [InlineData("using System; namespace App; public sealed partial record Shape(Double Count);")]

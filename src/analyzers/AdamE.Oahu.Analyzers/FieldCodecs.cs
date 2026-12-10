@@ -106,8 +106,8 @@ internal static class FieldCodecs
 
                 yield return new ModelProblem(ContractRules.UnseenParts, parameter,
                     $"The exporter uses {difference.Old} for {holder.ToDisplayString()}.{field.Name}, but the built contract uses " +
-                    $"{difference.New}. Declare {alias} in source, or use " +
-                    "post-initialization output so Oahu's generator sees the same aliases.", [use]);
+                    $"{difference.New}. Regenerate the exporter after a source edit. If another generator supplies {alias}, " +
+                    "use project source or post-initialization output so Oahu sees the same aliases.", [use]);
             }
         }
 
