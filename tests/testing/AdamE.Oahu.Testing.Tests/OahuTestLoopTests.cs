@@ -882,9 +882,11 @@ public sealed class OahuTestLoopTests
     public async Task An_async_test_that_resumes_on_another_thread_after_a_run_ended_the_test_loop_disposes_it_there(string ends)
     {
         var testThread = Environment.CurrentManagedThreadId;
-        using var test = new OahuTestLoop { RunTimeout = TimeSpan.FromMilliseconds(50) };
+        using var test = new OahuTestLoop();
         if (ends == "times out")
         {
+            // Only the run that is meant to time out has a short deadline.
+            test.RunTimeout = TimeSpan.FromMilliseconds(50);
             var unfinished = new TaskCompletionSource();
             Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
         }
@@ -906,6 +908,59 @@ public sealed class OahuTestLoopTests
 
     // On the test's own thread, a dispose after a run ended the test loop completes the end, as it did before: Finish
     // then finds the test loop disposed.
+    // The same on another thread, where an async test can resume, after each way a run ends the test loop.
+    [Theory]
+    [InlineData("times out")]
+    [InlineData("faults")]
+    [InlineData("runs queued work that throws")]
+    public void A_dispose_on_another_thread_after_a_run_ended_the_test_loop_leaves_Finish_nothing_to_finish(string ends)
+    {
+        using var test = new OahuTestLoop();
+        EndInARun(test, ends);
+
+        Assert.Null(OnOtherThread(test.Dispose));
+
+        Assert.Throws<ObjectDisposedException>(test.Finish);
+    }
+
+    // A run that ended the test loop leaves Finish to run, until the test loop is disposed.
+    [Theory]
+    [InlineData("times out")]
+    [InlineData("faults")]
+    [InlineData("runs queued work that throws")]
+    public void Finish_runs_after_a_run_that_ended_the_test_loop(string ends)
+    {
+        using var test = new OahuTestLoop();
+        EndInARun(test, ends);
+
+        Assert.Null(Record.Exception(test.Finish));
+    }
+
+    private static void EndInARun(OahuTestLoop test, string ends)
+    {
+        switch (ends)
+        {
+            case "times out":
+                test.RunTimeout = TimeSpan.FromMilliseconds(50);
+                var unfinished = new TaskCompletionSource();
+                Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+                break;
+            case "faults":
+                var source = new StateSource<int>(0);
+                source.Subscribe(new Observer<int>(value =>
+                {
+                    if (value == 1)
+                        throw new InvalidOperationException("The observer broke.");
+                }));
+                Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+                break;
+            default:
+                Assert.Throws<InvalidCastException>(() =>
+                    test.Run(() => SynchronizationContext.Current!.Post(_ => throw new InvalidCastException(), null)));
+                break;
+        }
+    }
+
     [Fact]
     public void A_dispose_after_a_run_that_timed_out_leaves_Finish_nothing_to_finish()
     {

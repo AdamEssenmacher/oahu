@@ -112,7 +112,8 @@ public sealed class LoopConcurrencyTests
     }
 
     // Four threads each raise two faults of their own and one they share, and drain off the loop's thread, which is a
-    // fault too; one of them disposes the loop. Meanwhile the loop's thread queues work, drains and pumps.
+    // fault too; one of them tries to dispose the loop, which throws there and disposes nothing. Meanwhile the loop's
+    // thread queues work, drains and pumps, and it disposes the loop once the four have been joined.
     private static void RunStressIteration(int iteration)
     {
         var dispatcher = new FakeDispatcher();

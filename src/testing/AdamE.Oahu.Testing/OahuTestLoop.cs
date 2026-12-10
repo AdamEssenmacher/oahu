@@ -28,11 +28,15 @@ public sealed class OahuTestLoop : IDisposable
 {
     private readonly Host _host;
 
-    // Guards _queue and _over, and is pulsed when work is queued. No user code runs, and nothing is
-    // thrown, under it.
+    // Guards _queue, _over and _disposedElsewhere, and is pulsed when work is queued. No user code runs, and nothing
+    // is thrown, under it.
     private readonly object _gate = new();
     private readonly Queue<Action> _queue = new();
     private bool _over;
+
+    // A Dispose on another thread, of a test loop that was over: Finish then finds the test loop disposed, as it would
+    // after a Dispose on the test loop's thread.
+    private bool _disposedElsewhere;
 
     // The test loop's thread only.
     private bool _faultThrown;
@@ -180,7 +184,7 @@ public sealed class OahuTestLoop : IDisposable
     public void Finish()
     {
         CheckThreadAndNotRunning(nameof(Finish));
-        if (_ended)
+        if (_ended || DisposedElsewhere)
             throw Over();
 
         bool left;
@@ -236,8 +240,9 @@ public sealed class OahuTestLoop : IDisposable
         // A test loop that is over had its loop disposed on its own thread: by Finish or Dispose, by a run that timed out
         // or threw the loop's first fault, or by queued work that threw. On another thread, where an async test can
         // resume after that, only the run's context is left to let go of, which is safe on any thread. On the test
-        // loop's own thread the end is completed as before, and a second end changes nothing.
-        if (!IsOnThread && IsOver)
+        // loop's own thread the end is completed as before, and a second end changes nothing. Either way the test loop
+        // counts as disposed from then on.
+        if (!IsOnThread && DisposeIfOver())
         {
             _host.Detach();
             return;
@@ -256,6 +261,27 @@ public sealed class OahuTestLoop : IDisposable
         {
             lock (_gate)
                 return _over;
+        }
+    }
+
+    private bool DisposedElsewhere
+    {
+        get
+        {
+            lock (_gate)
+                return _disposedElsewhere;
+        }
+    }
+
+    // Records a dispose on another thread, if the test loop is over, under the lock that ends it.
+    private bool DisposeIfOver()
+    {
+        lock (_gate)
+        {
+            if (!_over)
+                return false;
+            _disposedElsewhere = true;
+            return true;
         }
     }
 
