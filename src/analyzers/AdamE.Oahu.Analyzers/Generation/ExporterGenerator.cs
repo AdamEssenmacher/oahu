@@ -95,18 +95,16 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             .Select(static (pair, _) => pair.Left.Model!)
             .WithTrackingName(ContractsStep);
 
-        // A failure in writing one exporter is that contract's error, and the others are written.
-        context.RegisterSourceOutput(contracts, (output, model) =>
-        {
-            try
+        // Only exporters with a candidate need the other generator inputs. Keep their checksums
+        // in the value compared before emission, so an equal model still reuses the generated file.
+        context.RegisterSourceOutput(contracts.Where(static model => !HasCaseCandidates(model)), Write);
+        var withCandidates = contracts.Where(static model => HasCaseCandidates(model))
+            .Combine(context.CompilationProvider.Combine(context.AnalyzerConfigOptionsProvider))
+            .Select(static (input, cancellation) => input.Left with
             {
-                output.AddSource(ExporterEmitter.HintName(model), _emit(model));
-            }
-            catch (Exception failure) when (failure is not OperationCanceledException)
-            {
-                output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
-            }
-        });
+                CaseInputChecksums = GeneratorInputs.UnmarkedChecksums(input.Right.Left, input.Right.Right, cancellation),
+            });
+        context.RegisterSourceOutput(withCandidates, Write);
 
         // The error for each contract with no exporter, as text. A contract with its exporter gives none, so the
         // output below has nothing to run for it.
@@ -119,8 +117,7 @@ public sealed class ExporterGenerator : IIncrementalGenerator
         // This output writes no file. It is joined to the compilation, so it runs on every edit while a contract has
         // no exporter, and that is what lets it place the error in the contract's syntax tree, where a #pragma reaches
         // it. It takes the run's errors together, so that a clash of names, which asks for every contract of the
-        // compilation, is asked for once in a run. With no error there is nothing to take, and it does not run. The
-        // output that writes files is not joined to the compilation, and stays cached.
+        // compilation, is asked for once in a run. With no error there is nothing to take, and it does not run.
         var errors = refusals.Collect()
             .SelectMany(static (all, _) => all.IsEmpty ? ImmutableArray<ImmutableArray<Refusal>>.Empty : [all]);
         context.RegisterSourceOutput(errors.Combine(context.CompilationProvider), static (output, pair) =>
@@ -128,6 +125,21 @@ public sealed class ExporterGenerator : IIncrementalGenerator
             foreach (var error in NoExporter.Report(pair.Left, pair.Right, () => ValuesIn(pair.Right), output.CancellationToken))
                 output.ReportDiagnostic(error);
         });
+    }
+
+    private static bool HasCaseCandidates(ContractModel model) => model.Types.Any(type => !type.CaseCandidates.IsEmpty);
+
+    // A failure in writing one exporter is that contract's error, and the others are written.
+    private void Write(SourceProductionContext output, ContractModel model)
+    {
+        try
+        {
+            output.AddSource(ExporterEmitter.HintName(model), _emit(model));
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            output.ReportDiagnostic(NoExporter.NotWritten(model, failure));
+        }
     }
 
     // Reads one attributed interface. The result holds no symbol: the builder's problems, which do, stay here, and

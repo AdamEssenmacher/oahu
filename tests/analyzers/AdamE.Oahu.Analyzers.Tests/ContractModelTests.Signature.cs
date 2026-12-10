@@ -89,6 +89,7 @@ public sealed partial class ContractModelTests
         // as such a reference gives it.
         model = model with
         {
+            CaseInputChecksums = ImmutableArray.Create("test-input-checksum"),
             ExternAliases = ImmutableArray.Create("Models"),
             Types = model.Types.Select(type => type.Kind == NamedKind.Union
                 ? type with { CaseCandidates = ImmutableArray.Create(type.QualifiedName + ".Extra RootAlias") }

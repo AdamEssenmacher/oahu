@@ -281,7 +281,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 Add(contract, problem);
             if (model is not null)
             {
-                foreach (var problem in ExporterOmissions(contract, model, types, values, options, cancellationToken))
+                foreach (var problem in ExporterOmissions(contract, model, types, values, compilation, options, cancellationToken))
                     Add(contract, problem);
             }
         }
@@ -329,12 +329,8 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         return (contract, Location.None, problem.Message);
 
         Location? InProjectSource(ISymbol symbol) => symbol.Locations.FirstOrDefault(location =>
-            location.SourceTree is { } tree && IsProjectSource(tree, options));
+            location.SourceTree is { } tree && GeneratorInputs.IsProjectSource(tree, options));
     }
-
-    private static bool IsProjectSource(SyntaxTree tree, AnalyzerConfigOptionsProvider options) =>
-        options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
-        bool.TryParse(source, out var marked) && marked;
 
     // Cases and partial declarations that the exporter could not see when it was written. The analyzer reads the
     // model from the project as built, with every generator's output. With no exporter, or none
@@ -344,7 +340,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // name is another, which can be file-local, in a file of its own, beside the exporter.
     private static IEnumerable<ModelProblem> ExporterOmissions(
         INamedTypeSymbol contract, ContractModel model, ImmutableArray<ContractModelBuilder.TypeUse> types, ContractValues values,
-        AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
+        Compilation compilation, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         if (!model.Types.Any(type => type.Kind == NamedKind.Union || PartsRead.Read(type)))
             yield break;
@@ -366,6 +362,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (entries is not null)
         {
             var candidates = new HashSet<string>(entries.Split('\n'), System.StringComparer.Ordinal);
+            Compilation? inputs = null;
             foreach (var union in model.Types.Where(type => type.Kind == NamedKind.Union))
             {
                 var use = uses[union.Name];
@@ -379,8 +376,18 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
                     // An ordinary generator can add a global alias. It cannot edit an existing alias target
                     // or add a using directive to one of the project's own files.
-                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !IsProjectSource(alias.SyntaxTree, options);
+                    var couldBeNewAlias = @base.Alias is { GlobalKeyword.RawKind: not 0 } alias && !GeneratorInputs.IsProjectSource(alias.SyntaxTree, options);
                     if (!candidates.Contains(@base.Entry) && !(couldBeNewAlias && candidates.Contains(@base.Declaration)))
+                        continue;
+
+                    // Rebind in the current project with only the other inputs the generator saw (including
+                    // post-initialization sources). If source edits now make the case visible, regeneration
+                    // will include it. A case that still needs ordinary generator output remains an error.
+                    inputs ??= GeneratorInputs.Current(compilation, options, candidates, cancellationToken);
+                    var tree = @case.DeclaringSyntaxReferences[0].SyntaxTree;
+                    var current = inputs.ContainsSyntaxTree(tree) ? inputs : inputs.AddSyntaxTrees(tree);
+                    var rebound = current.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(@case));
+                    if (rebound is not null && SymbolEqualityComparer.Default.Equals(rebound.BaseType, rebound.ContainingType))
                         continue;
 
                     yield return new ModelProblem(ContractRules.UnseenCase, use.Type,

@@ -88,7 +88,9 @@ internal static class ExporterEmitter
         var candidates = model.Types.SelectMany(type => type.CaseCandidates).ToArray();
         if (candidates.Length > 0)
         {
-            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", candidates), true)};");
+            // A case entry includes its base after a space. An input checksum is base64 and has no spaces.
+            var entries = candidates.Concat(model.CaseInputChecksums);
+            code.Line($"private const string {CaseCandidates} = {SymbolDisplay.FormatLiteral(string.Join("\n", entries), true)};");
             code.Line();
         }
 

@@ -1335,13 +1335,76 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("case global::App.Holder.Shape.Extra ", direct.Exporter, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task Editing_a_namespace_import_leaves_a_stale_exporter_quiet(bool global, bool parentsFromInitialization)
+    {
+        const string Shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : Parent.Shape; } }";
+        const string Parents = "namespace V1 { public class Parent { public abstract record Shape; } } " +
+            "namespace V2 { public class Parent : App.Holder { } }";
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        string[] sources = [contract, global ? Shape : "using V1; " + Shape, parentsFromInitialization ? "" : Parents, global ? "global using V1;" : ""];
+        var other = parentsFromInitialization ? new Writes(Parents, Output.Initialization) : null;
+        var run = await Run(sources, other);
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.Empty(run.Analyzer);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", run.Exporter, StringComparison.Ordinal);
+
+        var file = global ? 3 : 1;
+        sources[file] = sources[file].Replace("using V1;", "using V2;", StringComparison.Ordinal);
+        var source = run.ProjectSources.Single(tree => tree.FilePath == $"Source{file}.cs");
+        var edited = CSharpSyntaxTree.ParseText(sources[file], (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = run.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal("App.Holder.Shape", stale.GetTypeByMetadataName("App.Holder+Shape+Extra")!.BaseType!.ToDisplayString());
+        Assert.Empty(await Analyze(stale, run.ProjectSources));
+
+        var saved = await Run(sources, other);
+        Assert.Empty(saved.Compiler);
+        Assert.Empty(saved.Generator);
+        Assert.Empty(saved.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", saved.Exporter, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_generated_global_namespace_import_that_supplies_the_qualifier_is_reported()
+    {
+        const string Shape = "namespace App; public class Holder { public abstract record Shape { public sealed record End : Shape; " +
+            "public sealed record Extra : Parent.Shape; } }";
+        const string Parent = "namespace Imported; public class Parent : App.Holder { }";
+        const string Import = "global using Imported;";
+        var contract = Contract("IOahuState<Holder.Shape> Value { get; }");
+        var late = await Run([contract, Shape, Parent], new Writes(Import));
+        Assert.Empty(late.Compiler);
+        Assert.Empty(late.Generator);
+        Assert.Equal(ContractRules.UnseenCase, Assert.Single(late.Analyzer).Id);
+        Assert.DoesNotContain("case global::App.Holder.Shape.Extra ", late.Exporter, StringComparison.Ordinal);
+
+        var source = late.ProjectSources.Single(tree => tree.FilePath == "Source1.cs");
+        var edited = CSharpSyntaxTree.ParseText("using System; " + Shape, (CSharpParseOptions)source.Options, source.FilePath,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var stale = late.Output.ReplaceSyntaxTree(source, edited);
+        Assert.Equal(ContractRules.UnseenCase, Assert.Single(await Analyze(stale, late.ProjectSources)).Id);
+
+        var early = await Run([contract, Shape, Parent, Import]);
+        Assert.Empty(early.Compiler);
+        Assert.Empty(early.Generator);
+        Assert.Empty(early.Analyzer);
+        Assert.Contains("case global::App.Holder.Shape.Extra ", early.Exporter, StringComparison.Ordinal);
+    }
+
     private static async Task<Ran> Run(string[] sources, IIncrementalGenerator? other = null, params MetadataReference[] references)
     {
         var compilation = GeneratorCompilations.Create(sources).AddReferences(references);
         ISourceGenerator[] generators = other is null
             ? [new ExporterGenerator().AsSourceGenerator()]
             : [new ExporterGenerator().AsSourceGenerator(), other.AsSourceGenerator()];
-        var driver = CSharpGeneratorDriver.Create(generators, parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options);
+        var driver = CSharpGeneratorDriver.Create(generators, parseOptions: (CSharpParseOptions)compilation.SyntaxTrees.First().Options,
+            optionsProvider: new ProjectSourceOptions(compilation.SyntaxTrees, []));
         driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out var generator, TestContext.Current.CancellationToken);
         var files = output.SyntaxTrees.Except(compilation.SyntaxTrees).ToList();
         var exporter = files.SingleOrDefault(tree => tree.FilePath.EndsWith("ScreenExporter.g.cs", StringComparison.Ordinal));
