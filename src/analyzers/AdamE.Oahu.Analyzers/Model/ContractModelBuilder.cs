@@ -1144,21 +1144,25 @@ internal sealed partial class ContractModelBuilder
     private bool IsKeyed(ITypeSymbol type) =>
         _values.Keyed is { } keyed && type.AllInterfaces.Contains(keyed, SymbolEqualityComparer.Default);
 
+    private static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol type)
+    {
+        for (var at = type; at is not null; at = at.BaseType)
+            yield return at;
+    }
+
     // Notes each interface a type implements that cannot be found, where a rule refuses the type for not implementing
     // IOahuKeyed, which such an interface might extend. Each is written by the type or interface that names it. The
     // first type a declaration's base list names is its base when it cannot be found, though it may be an interface, so
     // a base that cannot be found is noted too.
     private void MeetInterfaces(ITypeSymbol type)
     {
-        var writers = new List<ITypeSymbol>();
-        for (var at = type; at is not null; at = at.BaseType)
+        foreach (var at in BaseTypesAndSelf(type))
         {
-            writers.Add(at);
             if (at.BaseType is { } next)
                 MeetDeclaration(next, type, at, baseUse: BaseUse.KeyedRow);
         }
 
-        foreach (var writer in writers.Concat(type.AllInterfaces))
+        foreach (var writer in BaseTypesAndSelf(type).Concat(type.AllInterfaces))
         {
             for (var i = 0; i < writer.Interfaces.Length; i++)
                 MeetDeclaration(writer.Interfaces[i], type, writer, i);

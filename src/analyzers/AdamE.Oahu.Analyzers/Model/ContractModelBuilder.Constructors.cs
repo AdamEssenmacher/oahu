@@ -24,7 +24,7 @@ internal sealed partial class ContractModelBuilder
         var options = compilation.SyntaxTrees.FirstOrDefault()?.Options as CSharpParseOptions ?? CSharpParseOptions.Default;
         var scope = compilation.GetCompilationNamespace(_contract.ContainingNamespace)!;
         var helper = Enumerable.Range(0, int.MaxValue).Select(i => "OahuCalls" + i.ToString(CultureInfo.InvariantCulture))
-            .First(name => !scope.GetMembers(name).Any());
+            .First(name => !scope.GetMembers(name).Any() && !model.ExternAliases.Contains("@" + name));
         var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
         var sites = new List<ConstructorSite>();
         CodecUsage.Reached<INamedTypeSymbol>(_decoded,
@@ -56,9 +56,10 @@ internal sealed partial class ContractModelBuilder
                 // diagnostic Roslyn formats for each symbol. The resulting cause keeps the declaration and definition.
                 var assemblies = bound.GetUnreferencedAssemblyIdentities(error);
                 var matches = candidates.Where(cause => Matches(error, assemblies, cause.Type)).ToArray();
-                // A short compiler name can describe two distinct definitions in the same assembly. In that
-                // case retain the one compiler error, without assigning it to either declaration by guesswork.
-                var cause = matches.Length > 0 && matches.All(match => Definition(match.Type) == Definition(matches[0].Type))
+                // Several matching signatures can belong to the same broken project. If the possible fixes
+                // differ, keep the compiler error without assigning it to a declaration by guesswork.
+                var cause = matches.Length > 0 && (matches.Length == 1 ||
+                    matches.Select(match => CauseKey(match, OriginalType(match))).Distinct().Take(2).Count() == 1)
                     ? matches[0]
                     : new Unfound(site.Record, site.Record, site.Record, Reader: site.Reader);
                 _unfound.Add(cause with { Call = error });
@@ -134,16 +135,16 @@ internal sealed partial class ContractModelBuilder
         constructor.IsVararg ? arity == constructor.Parameters.Length + 1 :
         arity <= constructor.Parameters.Length && constructor.Parameters.Skip(arity).All(p => p.IsOptional);
 
-    // The missing bases and interfaces of each type a conversion the call checks could reach: the fields' types and the
-    // parameter types of each constructor generated code may call, with their type arguments of either variance, their
-    // array elements, bases and interfaces. The compiler's message, not a copy of its conversion rules, picks the one it
-    // needed: a candidate it does not name matches nothing. Each type is visited once, which ends the walk for a type
-    // that reaches itself.
+    // The missing bases and interfaces of each type a conversion the call checks could reach: the parameter types of each
+    // constructor generated code may call, the one that takes the fields included, with their type arguments of either
+    // variance, their array elements, bases and interfaces. The compiler's message, not a copy of its conversion rules,
+    // picks the one it needed: a candidate it does not name matches nothing. Each type is visited once, which ends the
+    // walk for a type that reaches itself.
     private IEnumerable<Unfound> InterfaceCauses(ConstructorSite site)
     {
-        var pending = new Stack<ITypeSymbol>(site.Parameters.Select(field => field.Type).Concat(site.Record.InstanceConstructors
+        var pending = new Stack<ITypeSymbol>(site.Record.InstanceConstructors
             .Where(constructor => _values.IsAccessibleToGeneratedCode(constructor, _contract))
-            .SelectMany(constructor => constructor.Parameters.Select(parameter => parameter.Type))));
+            .SelectMany(constructor => constructor.Parameters.Select(parameter => parameter.Type)));
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         while (pending.Count > 0)
         {
@@ -175,34 +176,35 @@ internal sealed partial class ContractModelBuilder
         }
     }
 
-    // Whether the error names the type, or a type it is nested in: the compiler reports a missing outer type where a
-    // signature names a type nested in it, and the signature's type is that broken declaration.
     private static bool Matches(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
     {
-        for (ITypeSymbol? at = type; at is not null; at = at.ContainingType)
+        // A project's signature can name Absent<int>.Nested while the compiler reports the
+        // unresolved outer Absent<>. Keep the signature's declaration as the cause in either case.
+        if (error.Id == "CS0246")
         {
-            if (MatchesOne(error, assemblies, at))
-                return true;
+            for (var at = type as IErrorTypeSymbol; at is not null; at = at.ContainingType as IErrorTypeSymbol)
+                if (Says(ShortName(at)))
+                    return true;
+            return false;
         }
 
-        return false;
-    }
-
-    private static bool MatchesOne(Diagnostic error, ImmutableArray<AssemblyIdentity> assemblies, ITypeSymbol type)
-    {
         var identity = type.ContainingAssembly?.Identity;
         if (!assemblies.IsEmpty && (identity is null || !assemblies.Contains(identity)))
             return false;
-        var shortName = type.OriginalDefinition.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
+        var shortName = ShortName(type);
         object?[]? arguments = error.Id switch
         {
             "CS0012" when identity is not null => [shortName, identity.ToString()],
             "CS0731" when identity is not null && type is INamedTypeSymbol forwarded => [ExporterGenerator.MetadataName(forwarded), identity.Name],
             "CS7069" when identity is not null => [shortName, identity.Name],
-            "CS0246" => [shortName],
             _ => null,
         };
-        return arguments is not null && error.GetMessage(CultureInfo.InvariantCulture) ==
-            Diagnostic.Create(error.Descriptor, Location.None, arguments).GetMessage(CultureInfo.InvariantCulture);
+        return arguments is not null && Says(arguments);
+
+        bool Says(params object?[] args) => error.GetMessage(CultureInfo.InvariantCulture) ==
+            Diagnostic.Create(error.Descriptor, Location.None, args).GetMessage(CultureInfo.InvariantCulture);
+
+        static string ShortName(ITypeSymbol symbol) => symbol.OriginalDefinition.WithNullableAnnotation(NullableAnnotation.None)
+            .ToDisplayString(SymbolDisplayFormat.CSharpShortErrorMessageFormat);
     }
 }
