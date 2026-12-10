@@ -1133,12 +1133,16 @@ public sealed class ExporterEditTests
         screen.Exporter.Run(EditTouchies, IntBytes(5));
         screen.ViewModel.Touchies.Delivers = Delivery.Never;
         var checking = false;
+        var ended = false;
         var compared = 0;
         screen.ViewModel.Touchies.Edited = () => checking = true;
         screen.ViewModel.Touchies.Reading = () =>
         {
             if (checking)
+            {
                 End(host, ends);
+                ended = true;
+            }
         };
         screen.ViewModel.Comparing = () =>
         {
@@ -1148,7 +1152,8 @@ public sealed class ExporterEditTests
 
         screen.Exporter.Run(EditTouchies, IntBytes(6));
 
-        Assert.True(checking);
+        Assert.True(ended);
+        Assert.True(host.Loop.IsDisposedOrStopped);
         Assert.Equal(0, compared);
         Assert.Empty(host.Sink.Faults);
     }
