@@ -134,6 +134,47 @@ public sealed class TeardownTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Resubscribing_between_edits_in_one_delivery_requires_the_same_editable(bool replaceEditable)
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        var first = new EditableSource<TeardownPage>(new TeardownPage("original"));
+        var second = replaceEditable ? new EditableSource<TeardownPage>(new TeardownPage("replacement")) : first;
+        screen.ViewModel.Draft = first;
+        exporter.Connect(new RecordingSink(stream =>
+        {
+            if (stream != Title)
+                return;
+
+            exporter.Run(EditDraft, Bytes("first edit"));
+            exporter.Unsubscribe(Draft);
+            screen.ViewModel.Draft = second;
+            exporter.Subscribe(Draft);
+            exporter.Run(EditDraft, Bytes("second edit"));
+        }));
+        exporter.Subscribe(Draft);
+
+        exporter.Subscribe(Title);
+        var thrown = Record.Exception(loop.RunPosted);
+        loop.Finish();
+
+        Assert.Equal("second edit", second.Current.Text);
+        if (replaceEditable)
+        {
+            Assert.Equal("first edit", first.Current.Text);
+            var fault = Assert.IsType<OahuFaultException>(thrown);
+            Assert.Contains("Edits of stream 2 used different objects during one delivery", fault.Message);
+        }
+        else
+        {
+            Assert.Null(thrown);
+        }
+    }
+
+    [Theory]
     [InlineData("the screen is disposed, and nothing is kept")]
     [InlineData("the screen is disposed, and its exporter is kept")]
     [InlineData("every stream is unsubscribed, and the exporter is kept, not disposed")]
