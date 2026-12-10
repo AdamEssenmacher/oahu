@@ -82,11 +82,10 @@ public abstract class OahuExporter : IDisposable
     private static readonly bool VerifyEditSettlement =
         AppContext.TryGetSwitch("AdamE.Oahu.VerifyEditSettlement", out var enabled) && enabled;
 
-    // The settlement checks of the edits made since the last delivery, by stream: a later edit of a stream replaces
-    // the check of an earlier one. The loop runs them once that delivery has reached the screen.
+    // One settlement check per edited stream. CommonSource is null once distinct objects have handled its edits.
     private Dictionary<int, PendingEdit>? _settling;
 
-    private readonly record struct PendingEdit(object Source, Action<OahuExporter, int, object> Check);
+    private readonly record struct PendingEdit(object? CommonSource, Action<OahuExporter, int, object?> Check);
 
     /// <summary>Creates an exporter for a contract, that belongs to the calling thread's loop.</summary>
     /// <remarks>
@@ -803,8 +802,8 @@ public abstract class OahuExporter : IDisposable
     /// same object forwarded as something other than an editable of <typeparamref name="T"/>. The usual cause is a
     /// property of the view model that makes a new editable each time it is read: a stream's property returns the
     /// same object at every read. If the stream has no subscription at entry, the edit can proceed. When delivery
-    /// finishes, the exporter checks the pending edit against the subscription then in effect, including one opened
-    /// during the edit. Both identity checks apply regardless of the settlement verification switch. A null
+    /// finishes, every edit of the stream must have used the object of the subscription then in effect, including one
+    /// opened during an edit. Both identity checks apply regardless of the settlement verification switch. A null
     /// <paramref name="editable"/> is a fault that names the stream, as a null stream is for <see cref="Forward"/>.
     /// </para>
     /// <para>
@@ -866,9 +865,12 @@ public abstract class OahuExporter : IDisposable
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
 
-        // Keep identity through delivery even when value verification is off. The delegate is shared per T.
-        settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
-            exporter.CheckSettled(number, (IOahuEditable<T>)source));
+        // A single subscription cannot match two distinct editables. Remember the mismatch until delivery finishes.
+        var commonSource = settling.TryGetValue(stream, out var previous) && !ReferenceEquals(previous.CommonSource, editable)
+            ? null
+            : editable;
+        settling[stream] = new PendingEdit(commonSource, static (exporter, number, source) =>
+            exporter.CheckSettled(number, (IOahuEditable<T>?)source));
     }
 
     // The loop ended before the checks ran. They hold the editables that were edited, and an exporter that is never
@@ -895,7 +897,7 @@ public abstract class OahuExporter : IDisposable
 
             try
             {
-                edit.Check(this, stream, edit.Source);
+                edit.Check(this, stream, edit.CommonSource);
             }
             catch (Exception fault)
             {
@@ -904,12 +906,13 @@ public abstract class OahuExporter : IDisposable
         }
     }
 
-    private void CheckSettled<T>(int stream, IOahuEditable<T> editable)
+    private void CheckSettled<T>(int stream, IOahuEditable<T>? editable)
     {
         // Nothing of the view model's runs for a stream that has been sent nothing to compare with. The stream can
         // have been subscribed since the edit, so what it forwards is looked at again.
         if (EditedSender(stream, editable) is not { HasSent: true } sender || !VerifyEditSettlement)
             return;
+        Debug.Assert(editable is not null, "A subscribed sender matched this editable.");
 
         // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
         // is still subscribed afterwards. They can still end the loop, and so can another thread. Once the loop is
@@ -938,7 +941,7 @@ public abstract class OahuExporter : IDisposable
     // What sends the stream an edit names, for the check of what the edit settled on. Null when nothing is checked:
     // the stream is not subscribed, or is being opened and has forwarded nothing yet. What a subscribed stream forwards
     // must be the editable itself, as an editable of T.
-    private ValueObserver<T>? EditedSender<T>(int stream, IOahuEditable<T> editable)
+    private ValueObserver<T>? EditedSender<T>(int stream, IOahuEditable<T>? editable)
     {
         if (!_subscriptions.TryGetValue(stream, out var subscription) || subscription.Source is not { } source)
             return null;

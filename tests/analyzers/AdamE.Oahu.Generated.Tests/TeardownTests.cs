@@ -85,22 +85,44 @@ public sealed class TeardownTests
         loop.Finish();
     }
 
-    [Fact]
-    public void Subscribing_to_a_different_editable_during_an_edit_faults_with_verification_off()
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(2, true)]
+    [InlineData(2, false)]
+    public void Pending_edits_check_identity_against_the_final_subscription_with_verification_off(
+        int laterEdits, bool keepSubscription)
     {
         using var loop = new OahuTestLoop();
         var screen = new Screen();
-        screen.Exporter.Connect(screen.Sink);
-        screen.ViewModel.DraftSource.DuringEdit = () =>
+        var exporter = screen.Exporter;
+        var first = screen.ViewModel.DraftSource;
+        var second = new CustomEditable();
+        first.DuringEdit = () =>
         {
-            screen.ViewModel.Draft = new CustomEditable();
-            screen.Exporter.Subscribe(Draft);
+            screen.ViewModel.Draft = second;
+            exporter.Subscribe(Draft);
         };
 
-        screen.Exporter.Run(EditDraft, Bytes("edited"));
+        exporter.Connect(new RecordingSink(stream =>
+        {
+            if (stream != Title)
+                return;
+            exporter.Run(EditDraft, Bytes("first"));
+            for (var i = 0; i < laterEdits; i++)
+                exporter.Run(EditDraft, Bytes("second"));
+            if (!keepSubscription)
+                exporter.Unsubscribe(Draft);
+        }));
 
-        var fault = Assert.Throws<OahuFaultException>(loop.Finish);
-        Assert.Contains("different object", fault.Message);
+        exporter.Subscribe(Title);
+        var thrown = Record.Exception(loop.Finish);
+
+        Assert.Equal("first", first.Current.Text);
+        Assert.Equal(laterEdits == 0 ? "no draft" : "second", second.Current.Text);
+        if (keepSubscription)
+            Assert.Contains("different object", Assert.IsType<OahuFaultException>(thrown).Message);
+        else
+            Assert.Null(thrown);
     }
 
     [Theory]
