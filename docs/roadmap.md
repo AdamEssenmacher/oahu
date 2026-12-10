@@ -60,7 +60,7 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
 
   The [Kotlin reader and writer](../src/android/oahu-runtime) cover every value kind and keyed-list batch. CI runs the [shared wire vectors](../tests/conformance/wire-format/README.md) on the JVM. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
 
-  Next, exercise the port and sink with a test port, including synchronous replay and calls back into the port during delivery. The wire reader checks the bytes of a batch. The connection still needs to check the operations against the current list and report a rejected batch without publishing any of it.
+  The [Kotlin connection](architecture.md#the-kotlin-connection) now routes messages by stream number and calls members through a port. JVM tests exercise replay, events, nested calls, faults and close with a synchronous test port. The Android binding still follows in milestone 17.
 
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 

@@ -107,6 +107,14 @@ The class is the native **mount registry**, which issues mount IDs and resolves 
 
 The host finds an app's screen provider by a class name derived from the contract, so an app's native library is never bound. Android has the same shapes over JNI, with a `ByteBuffer` in place of the pointer.
 
+### The Kotlin connection
+
+The [connection](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/runtime/OahuConnection.kt) runs on the thread that creates it. The host must create it on the UI thread and own the [port](../src/android/oahu-runtime/src/main/kotlin/com/adamessenmacher/oahu/abi/OahuPort.kt) until the screen closes. The connection holds the port weakly so the managed exporter can own the sink without keeping itself alive through the screen.
+
+One sink receives all streams for the screen. The connection installs each handler before subscribing, so replay can arrive immediately. It decodes the whole buffer and checks for trailing bytes before applying a value. The handler can unsubscribe, call a member or close the screen during replay. Each member call gets its own direct buffer, so a nested call cannot overwrite the outer call's argument.
+
+Closing the connection detaches all handlers before unsubscribing the streams. A sink failure stops delivery before the connection reports it to the port on the calling thread. The host must end the process there. A test port can return to inspect the fault. If the fatal reporter itself throws, the runtime halts the process to keep the exception inside the native boundary.
+
 ## Layers
 
 The layers, in the order they are built. Each builds only on layers above it, though not on all of them: the contract model, analyzer and C# generator do not use the loop or the exporter, and the property-change adapter uses none of the Swift or iOS layers. The [roadmap](roadmap.md) follows this order.
