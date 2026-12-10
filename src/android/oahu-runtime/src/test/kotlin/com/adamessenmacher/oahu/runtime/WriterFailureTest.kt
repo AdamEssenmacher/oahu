@@ -95,6 +95,14 @@ class WriterFailureTest {
         assertSame(original, failure)
     }
 
+    @Test
+    fun anEarlyReturnFromAnItemCodecCannotPublishAnIncompleteList() {
+        fun writeList(writer: OahuWriter) {
+            writer.writeList(listOf(1, 2)) { _, _ -> return }
+        }
+        assertThrows(IllegalStateException::class.java) { OahuWriter.encode(::writeList) }
+    }
+
     // Indexed lookup walks a LinkedList. Its iterator traverses each node just once.
     private class SequentialList<T>(items: List<T>) : LinkedList<T>(items) {
         override fun get(index: Int): T = throw AssertionError("Indexed lookup at $index")
