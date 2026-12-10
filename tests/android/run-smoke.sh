@@ -22,7 +22,8 @@ if [[ -z $cleared ]]; then
 fi
 
 # am start can report an error and still exit 0, so check what it prints.
-launch=$(adb shell am start -W -n "$package/.ProbeActivity")
+# Its errors go to stderr, which adb keeps apart from stdout, so capture both.
+launch=$(adb shell am start -W -n "$package/.ProbeActivity" 2>&1)
 echo "$launch"
 if grep -q 'Error' <<< "$launch"; then
     echo 'The smoke activity did not start.' >&2
