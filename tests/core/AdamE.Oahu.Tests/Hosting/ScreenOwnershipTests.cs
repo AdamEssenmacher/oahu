@@ -340,6 +340,103 @@ public sealed class ScreenOwnershipTests
         Assert.Equal(["current", "owned"], log);
     }
 
+    [Fact]
+    public void Only_one_controller_can_be_created_even_if_the_factory_reenters()
+    {
+        using var host = new LoopHarness();
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
+        var controller = new object();
+        Assert.Throws<ArgumentNullException>(() => screen.CreateContainer<object>(null!));
+
+        var result = screen.CreateContainer(_ =>
+        {
+            Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object()));
+            return controller;
+        });
+
+        Assert.Same(controller, result);
+        Assert.Throws<InvalidOperationException>(() => screen.CreateContainer(_ => new object()));
+        screen.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ => new object()));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Theory]
+    [InlineData("throw")]
+    [InlineData("null")]
+    [InlineData("shutdown")]
+    public void Failed_container_creation_closes_the_screen_and_preserves_the_creation_error(string cause)
+    {
+        using var host = new LoopHarness();
+        var log = new List<string>();
+        var original = new FormatException();
+        var cleanup = new Exception("native close");
+        var exporter = new Exporter { UnsubscribeAction = () => log.Add("unsubscribe") };
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ =>
+        {
+            log.Add("native");
+            throw cleanup;
+        }, new Cleanup(() => log.Add("owned")));
+        exporter.Subscribe(0);
+
+        var error = Record.Exception(() => screen.CreateContainer<object>(_ =>
+        {
+            if (cause == "throw")
+                throw original;
+            if (cause == "null")
+                return null!;
+            host.Loop.Dispose();
+            return new object();
+        }));
+
+        if (cause == "throw")
+            Assert.Same(original, error);
+        else
+            Assert.IsType<InvalidOperationException>(error);
+        screen.Dispose();
+        Assert.Equal(["native", "unsubscribe", "owned"], log);
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(cleanup, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_close_during_controller_creation_waits_for_a_later_pass_and_prevents_presentation()
+    {
+        using var host = new LoopHarness();
+        var closed = 0;
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => closed++);
+
+        Assert.Throws<ObjectDisposedException>(() => screen.CreateContainer(_ =>
+        {
+            screen.Dispose();
+            host.Dispatcher.RunPosted();
+            return new object();
+        }));
+
+        Assert.Equal(0, closed);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(1, closed);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_worker_cannot_construct_a_platform_controller()
+    {
+        using var host = new LoopHarness();
+        using var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => { });
+        var called = false;
+        var error = OtherThread.Catch(() => screen.CreateContainer(_ =>
+        {
+            called = true;
+            return new object();
+        }));
+
+        Assert.False(called);
+        Assert.IsType<OahuFaultException>(error);
+        Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+    }
+
     private sealed class Cleanup(Action action) : IDisposable
     {
         public void Dispose() => action();

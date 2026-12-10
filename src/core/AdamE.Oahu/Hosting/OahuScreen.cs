@@ -10,6 +10,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     private Action<TScreen>? _closeScreen;
     private IDisposable? _owned;
     private bool _closeRequested;
+    private bool _containerRequested;
 
     internal OahuScreen(OahuLoop loop, OahuExporter exporter, TScreen handle, Action<TScreen> closeScreen, IDisposable? owned)
     {
@@ -23,6 +24,64 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// <summary>The native screen handle. Read it on the UI thread.</summary>
     /// <exception cref="ObjectDisposedException">Teardown has begun.</exception>
     public TScreen Handle => _handle ?? throw new ObjectDisposedException(nameof(OahuScreen<TScreen>));
+
+    /// <summary>Asks the platform to put this screen in a view controller, once, on the UI thread.</summary>
+    /// <typeparam name="TController">The platform's controller type.</typeparam>
+    /// <param name="createController">Builds a controller for the checked native screen handle.</param>
+    /// <returns>The controller the host presents.</returns>
+    /// <remarks>
+    /// Keep this owner until the controller is dismissed and dispose it to close the screen. If the adapter
+    /// throws or returns null, the owner requests close and the creation error reaches the caller. The adapter
+    /// releases any partially constructed controller. A deferred close follows the same shutdown rules as
+    /// <see cref="Dispose"/>.
+    /// </remarks>
+    /// <exception cref="ArgumentNullException">The controller factory is null.</exception>
+    /// <exception cref="ObjectDisposedException">The screen is closing or closed.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The loop has ended, creation has already started, or the adapter returned null.
+    /// </exception>
+    /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
+    public TController CreateContainer<TController>(Func<TScreen, TController> createController) where TController : class
+    {
+        _loop.CheckExporterCall("A container must be created on its screen's UI thread.");
+        ArgumentNullException.ThrowIfNull(createController);
+        var handle = CheckContainerLifetime();
+        if (_containerRequested)
+            throw new InvalidOperationException("This screen already has a container or is creating one.");
+
+        _containerRequested = true;
+        try
+        {
+            TController controller;
+            var outermost = _loop.EnterNativeCall();
+            try
+            {
+                controller = createController(handle)
+                    ?? throw new InvalidOperationException("The platform returned a null container.");
+            }
+            finally
+            {
+                _loop.ExitNativeCall(outermost);
+            }
+
+            // Controller construction and the outermost delivery can both run host code.
+            CheckContainerLifetime();
+            return controller;
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    private TScreen CheckContainerLifetime()
+    {
+        ObjectDisposedException.ThrowIf(_closeRequested || _handle is null, this);
+        if (!_loop.TakesWork)
+            throw new InvalidOperationException("A container cannot be created after the screen's loop has ended.");
+        return _handle;
+    }
 
     /// <summary>Closes the native screen, disposes its exporter, then disposes the host-owned resource, once.</summary>
     /// <remarks>

@@ -33,7 +33,7 @@ The core is the `AdamE.Oahu` package. Its milestones are the first seven [layers
 
   A host can construct a [generated exporter](contracts.md#the-generated-exporter) directly from a view model and call its [`CreateScreen` method](architecture.md#the-wire-format-and-the-fixed-interface). The core checks the screen provider's contract before handing it the exporter. Both containers and mounts will use this entry point.
 
-  A host can create an owned screen with `CreateOwnedScreen`. Disposing the owner closes the native screen, its exporter and the optional host-owned resource in [teardown order](architecture.md#other-operations). Containers and mounts come next and will share this connection and close path. Exporter registration can supply the exporter once milestone 6 provides it.
+  A host can create an owned screen with `CreateOwnedScreen`. Disposing the owner closes the native screen, its exporter and the optional host-owned resource in [teardown order](architecture.md#other-operations). A host can call `CreateContainer` on that owner to obtain a platform controller. Mounts come next and will share this connection and close path. Exporter registration can supply the exporter once milestone 6 provides it.
 
 ## iOS
 
