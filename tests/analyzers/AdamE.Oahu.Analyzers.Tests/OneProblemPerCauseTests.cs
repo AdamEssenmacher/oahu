@@ -865,15 +865,18 @@ public sealed partial class OneProblemPerCauseTests
         Assert.EndsWith(" " + named, text, StringComparison.Ordinal);
     }
 
-    // Two unions hold each other through their cases, and the one case that could end them both derives from a base
-    // that cannot be found. Each union is said to have no case that can be built, and each verdict rests on that case:
-    // the analyzer leaves both to the compiler's error, and the generator names the case in each.
-    [Fact]
-    public async Task Unions_that_hold_each_other_beside_a_nested_type_whose_base_cannot_be_found_are_the_compiler_s_error()
+    // A union that cannot be built rests on each union it reaches through what cannot be built: one it holds each other
+    // with, or one it only holds, apart from its own cycle. Where the one case that could end that union derives from a
+    // base that cannot be found, every verdict on the way rests on it: the analyzer leaves each to the compiler's error,
+    // and the generator names the case in each.
+    [Theory]
+    [InlineData("public abstract record A { public sealed record A1(B Held) : A; }\n" +
+        "public abstract record B { public sealed record B1(A Held) : B; public sealed record Square(int N) : Shap; }", "B.Square")]
+    [InlineData("public abstract record A { public sealed record Loop(A Inner) : A; public sealed record HoldsC(C Held) : A; }\n" +
+        "public abstract record C { public sealed record Again(C Inner) : C; public sealed record End(int N) : Shap; }", "C.End")]
+    public async Task Unions_whose_way_rests_on_a_nested_type_whose_base_cannot_be_found_are_the_compiler_s_error(string types, string named)
     {
-        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(A value); }\n" +
-            "public abstract record A { public sealed record A1(B Held) : A; }\n" +
-            "public abstract record B { public sealed record B1(A Held) : B; public sealed record Square(int N) : Shap; }");
+        var compilation = Compile(Head + "namespace App;\n[OahuContract] public interface IScreen { void Save(A value); }\n" + types);
 
         Assert.Equal(["CS0246"], Errors(compilation));
         Assert.Empty(await Diagnostics(compilation));
@@ -882,18 +885,19 @@ public sealed partial class OneProblemPerCauseTests
         Assert.Empty(await Diagnostics(run.Output));
         var text = Assert.Single(run.Diagnostics).GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(" The contract has 2 problems.", text, StringComparison.Ordinal);
-        foreach (var union in new[] { "A", "B" })
+        var other = named.Split('.')[0];
+        foreach (var union in new[] { "A", other })
         {
             Assert.Contains($": OAHU034 on record App.{union} at ", text, StringComparison.Ordinal);
             Assert.Matches($"Union {union} has no case that can be built: [^:]*?\\. No value of it could ever be sent\\. Add a case that ends it, " +
-                "or make a field on the way nullable or a list\\. B\\.Square, which derives from Shap, is not read as a case: its base cannot " +
-                "be found here\\.", text);
+                $"or make a field on the way nullable or a list\\. {named.Replace(".", "\\.", StringComparison.Ordinal)}, which derives from Shap, " +
+                "is not read as a case: its base cannot be found here\\.", text);
         }
     }
 
-    // A union that cannot be built rests only on the unions it holds each other with, and only on their nested types:
-    // another union that cannot be built, apart from them, or a type nested in a record they hold, which is no case,
-    // leaves its own verdict standing, and the analyzer reports it beside the compiler's error.
+    // A union that cannot be built rests only on the unions it reaches through what cannot be built, and only on their
+    // nested types: another union that cannot be built, which reaches none of them, or a type nested in a record they
+    // hold, which is no case, leaves its own verdict standing, and the analyzer reports it beside the compiler's error.
     [Theory]
     [InlineData("[OahuContract] public interface IScreen { void Save(Shape value); void Take(Other value); }\n" +
         "public abstract record Shape { public sealed record Loop(Shape Inner) : Shape; public sealed record Square(int N) : Shap; }\n" +

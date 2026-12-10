@@ -24,8 +24,8 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
-    /// The nested types, of the union or of a union it holds each other with, whose base the compiler cannot bind in
-    /// this compilation's source. Any one of them may be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
+    /// The nested types, of the union or of a union it reaches through what cannot be built, whose base the compiler
+    /// cannot bind in this compilation's source. Any one of them may be the missing case or the case that ends the union. Oahu's generator cannot tell a base that is mistyped from
     /// one that another generator writes, such as an alias of the union, so it reports the problem and names them. The
     /// analyzer sees the build with every generator's output, where such a base is the compiler's error, the one cause:
     /// it does not report the problem. Empty for every other problem.
@@ -1282,14 +1282,13 @@ internal sealed partial class ContractModelBuilder
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
 
     // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
-    // verdict may rest on named: each, of the union or of another the verdict rests on, declared in this compilation's
-    // source whose base the compiler cannot bind, with what makes one a case, which holds whatever its base is: a
-    // mistyped name, or one another generator declares. A union that cannot be built rests on every union it and its
-    // cases hold each other with, as fixing any of them may end them all.
+    // verdict may rest on named: each, of the union or of another the verdict rests on, as Unbound says, with what
+    // makes one a case, which holds whatever its base is: a mistyped name, or one another generator declares. A union
+    // that cannot be built rests on every union it reaches through what cannot be built, as fixing any of them may end
+    // the way to it.
     private void UnionProblem(string rule, INamedTypeSymbol union, string message, IEnumerable<INamedTypeSymbol>? on = null)
     {
-        ImmutableArray<INamedTypeSymbol> unbound = [.. (on ?? [union]).SelectMany(held => held.GetTypeMembers()).Where(nested =>
-            nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested))];
+        ImmutableArray<INamedTypeSymbol> unbound = [.. (on ?? [union]).SelectMany(Unbound)];
         if (unbound.Length > 0)
         {
             var one = unbound.Length == 1;
@@ -1304,6 +1303,11 @@ internal sealed partial class ContractModelBuilder
 
         _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });
     }
+
+    // A union's nested types declared in this compilation's source whose base the compiler cannot bind: none is read as
+    // a case, though one may be meant as one.
+    private IEnumerable<INamedTypeSymbol> Unbound(INamedTypeSymbol union) =>
+        union.GetTypeMembers().Where(nested => nested is { BaseType.TypeKind: TypeKind.Error } && _values.Compiles(nested));
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.

@@ -102,6 +102,49 @@ internal sealed partial class ContractModelBuilder
             type => parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
                 .Where(held => !built.Contains(held)));
 
+        // The unions each union that cannot be built rests on: each union with a nested type whose base the compiler
+        // cannot bind, which it reaches through what cannot be built, as fixing that base may give it a case that
+        // ends the way. Found back from each such union, which are few, over who holds what cannot be built.
+        var restsOn = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
+        var unboundUnions = parts.Keys.Where(type => type.IsAbstract && !built.Contains(type) && Unbound(type).Any())
+            .OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).ToArray();
+        if (unboundUnions.Length > 0)
+        {
+            var holders = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
+            foreach (var holder in parts.Keys.Where(type => !built.Contains(type)))
+            {
+                foreach (var held in parts[holder].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
+                    .Where(held => !built.Contains(held)))
+                {
+                    if (!holders.TryGetValue(held, out var those))
+                        holders.Add(held, those = []);
+                    those.Add(holder);
+                }
+            }
+
+            foreach (var unboundUnion in unboundUnions)
+            {
+                var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default) { unboundUnion };
+                var next = new Stack<INamedTypeSymbol>([unboundUnion]);
+                while (next.Count > 0)
+                {
+                    var type = next.Pop();
+                    if (type.IsAbstract)
+                    {
+                        if (!restsOn.TryGetValue(type, out var unions))
+                            restsOn.Add(type, unions = []);
+                        unions.Add(unboundUnion);
+                    }
+
+                    foreach (var holder in holders.TryGetValue(type, out var those) ? those : [])
+                    {
+                        if (seen.Add(holder))
+                            next.Push(holder);
+                    }
+                }
+            }
+        }
+
         foreach (var type in parts.Keys)
         {
             if (reported.TryGetValue(type, out var cycle))
@@ -131,8 +174,7 @@ internal sealed partial class ContractModelBuilder
                     $"Union {type.Name} has no case that can be built: each holds a value that cannot be built, through " +
                     $"{string.Join(", ", blocked)}. No value of it could ever be sent. Add a case that ends it, or make a " +
                     "field on the way nullable or a list.",
-                    stuck.Where(pair => pair.Value == stuck[type] && pair.Key.IsAbstract).Select(pair => pair.Key)
-                        .OrderBy(held => held.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal));
+                    restsOn.TryGetValue(type, out var unions) ? unions : []);
             }
         }
 
