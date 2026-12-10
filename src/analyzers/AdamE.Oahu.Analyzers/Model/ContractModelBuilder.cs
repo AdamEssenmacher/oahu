@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using AdamE.Oahu.Analyzers.Generation;
 using Microsoft.CodeAnalysis;
@@ -113,6 +114,18 @@ internal sealed partial class ContractModelBuilder
 
     // The types that cannot be found that the rules met, in the order they met them, as Meet says.
     private readonly List<Unfound> _unfound = [];
+
+    private readonly List<(INamedTypeSymbol Owner, INamedTypeSymbol Record, int Arity)> _referencedRecords = [];
+
+    // Each value the exporter would build from native code, in the order it is read: an editable's edit and each value a
+    // method takes. A member refused for another reason is listed too, so that a constructor's type that cannot be read
+    // is reported before that reason, as a field's is.
+    private readonly List<ValueTypeModel> _decoded = [];
+
+    // Two equal wire values can refer to different C# declarations while name conflicts are still being diagnosed.
+    // Keep the binding of each occurrence in the builder only. The incremental model remains symbol-free.
+    private sealed record BoundValue(INamedTypeSymbol Type, ISymbol Use, int UnfoundCount);
+    private readonly ConditionalWeakTable<ValueTypeModel, BoundValue> _bindings = new();
 
     private ContractModelBuilder(INamedTypeSymbol contract, ContractValues values, CancellationToken cancellationToken)
     {
@@ -347,6 +360,7 @@ internal sealed partial class ContractModelBuilder
         var qualifiedName = QualifiedName(contract);
         CheckQualifiedNames(contract, qualifiedName);
         var referencedTypes = _order.Where(type => !_values.Declares(type)).Select(type => type.Name).ToImmutableArray();
+        MeetDecodedConstructors();
         return new ContractModel(NativeName(contract.Name), streams.ToImmutable(), members.ToImmutable(), types, qualifiedName,
             Namespace(contract), IsPublic(contract), ExternAliases(types), referencedTypes);
     }
@@ -542,6 +556,8 @@ internal sealed partial class ContractModelBuilder
         }
 
         var value = MemberValue(of, property, unitAllowed: kind == StreamKind.Events);
+        if (kind == StreamKind.Editable && value is not null)
+            _decoded.Add(value);
 
         // A keyed list's row is a row, a record or a union that implements IOahuKeyed. The keyed list's own constraint
         // tells the compiler so of a struct, and of a class. The model is also read from source that breaks the
@@ -709,6 +725,7 @@ internal sealed partial class ContractModelBuilder
         var types = values.Select(parameter => MemberValue(parameter.Type, parameter, unitAllowed: false)).ToArray();
         if (types.Any(type => type is null))
             kept = false;
+        _decoded.AddRange(types.OfType<ValueTypeModel>());
 
         var value = values.Length == 1 && types[0] is { } only ? new ParameterModel(values[0].Name, only) : null;
 
@@ -788,21 +805,25 @@ internal sealed partial class ContractModelBuilder
     private ValueTypeModel? Value(ITypeSymbol type, ISymbol where, bool unitAllowed)
     {
         Meet(type, where);
-        return ReadValue(type, where, unitAllowed, 0);
+        var value = ReadValue(type, where, unitAllowed, 0, out var named);
+        if (value is not null && named is not null)
+            _bindings.Add(value, new BoundValue(named, where, _unfound.Count));
+        return value;
     }
 
     // One list too many is reported where it is met, and what it holds is not read.
-    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists)
+    private ValueTypeModel? ReadValue(ITypeSymbol type, ISymbol where, bool unitAllowed, int lists, out INamedTypeSymbol? definition)
     {
+        definition = null;
         _cancellationToken.ThrowIfCancellationRequested();
         if (IsTypeParameter(type))
             return null;
 
         if (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable)
-            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists));
+            return Nullable(ReadValue(nullable.TypeArguments[0], where, unitAllowed: false, lists, out definition));
 
         if (type.IsReferenceType && type.NullableAnnotation == NullableAnnotation.Annotated)
-            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists));
+            return Nullable(ReadValue(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated), where, unitAllowed: false, lists, out definition));
 
         switch (type.SpecialType)
         {
@@ -845,13 +866,16 @@ internal sealed partial class ContractModelBuilder
                 }
 
                 _lists.Add((named.TypeArguments[0], where));
-                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1) is { } item
+                return ReadValue(named.TypeArguments[0], where, unitAllowed: false, lists + 1, out definition) is { } item
                     ? new ValueTypeModel(ValueKind.List, false, item)
                     : null;
             }
 
             if (Named(named, where) is { } name)
+            {
+                definition = named;
                 return new ValueTypeModel(ValueKind.Named, false, Name: name);
+            }
             return null;
         }
 
@@ -889,10 +913,11 @@ internal sealed partial class ContractModelBuilder
     // Reads only the declaration of a stream type, method return type or potential row base or interface. Its type
     // arguments cannot change which declaration it is. Writer names the declaration that refers to the type when it
     // differs from the symbol being checked, such as an interface that extends another interface.
-    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null)
+    private void MeetDeclaration(ITypeSymbol type, ISymbol where, ISymbol? writer = null, int? interfaceIndex = null,
+        BaseUse baseUse = BaseUse.None)
     {
         if (type.TypeKind == TypeKind.Error)
-            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex));
+            _unfound.Add(new Unfound(type, where, writer ?? where, InterfaceIndex: interfaceIndex, Base: baseUse));
     }
 
     // A nullable value of the type given. A nullable value's type cannot itself be nullable in C#.
@@ -1091,6 +1116,46 @@ internal sealed partial class ContractModelBuilder
                 .Select(nested => values.ReadCaseBase(name, nested, cancellationToken)?.Entry).OfType<string>()];
     }
 
+    private void MeetDecodedConstructors()
+    {
+        if (_referencedRecords.Count == 0)
+            return;
+
+        var records = _referencedRecords.ToLookup(entry => entry.Owner, SymbolEqualityComparer.Default);
+        CodecUsage.Reached<INamedTypeSymbol>(_decoded,
+            value => _bindings.TryGetValue(value, out var binding) ? binding.Type : null,
+            symbol => _types[symbol]!, SymbolEqualityComparer.Default, CheckConstructors, _cancellationToken);
+
+        void CheckConstructors(INamedTypeSymbol owner, ValueTypeModel root)
+        {
+            if (!_bindings.TryGetValue(root, out var binding))
+                return;
+
+            foreach (var (_, record, arity) in records[owner])
+            {
+                foreach (var constructor in record.InstanceConstructors)
+                {
+                    if (!NeedsSignature(constructor, arity) || !_values.IsAccessibleToGeneratedCode(constructor, _contract))
+                        continue;
+
+                    foreach (var input in constructor.Parameters)
+                    {
+                        _cancellationToken.ThrowIfCancellationRequested();
+                        foreach (var (unfound, path) in UnfoundParts(input.Type))
+                            _unfound.Add(new Unfound(unfound, input, input, path, Reader: binding));
+                    }
+                }
+            }
+        }
+    }
+
+    // Roslyn collects use-site diagnostics from overloads of matching normal-form arity, including ref
+    // parameters. Optional trailing parameters may be omitted. The required __arglist slot is absent from
+    // IMethodSymbol.Parameters. Tests compile the generated positional call with the reference removed.
+    private static bool NeedsSignature(IMethodSymbol constructor, int arguments) =>
+        constructor.IsVararg ? arguments == constructor.Parameters.Length + 1 :
+            arguments <= constructor.Parameters.Length && constructor.Parameters.Skip(arguments).All(parameter => parameter.IsOptional);
+
     // A union's cases that are read. A generic case is refused, OAHU023, as Named refuses a generic record, and is then
     // unknown as a whole: no rule reads its fields, its key or its name.
     private static IEnumerable<INamedTypeSymbol> ReadCases(INamedTypeSymbol union) =>
@@ -1111,7 +1176,7 @@ internal sealed partial class ContractModelBuilder
         {
             writers.Add(at);
             if (at.BaseType is { } next)
-                MeetDeclaration(next, type, at);
+                MeetDeclaration(next, type, at, baseUse: BaseUse.KeyedRow);
         }
 
         foreach (var writer in writers.Concat(type.AllInterfaces))
