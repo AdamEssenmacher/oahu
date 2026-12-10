@@ -136,8 +136,10 @@ internal class OahuReader(message: ByteBuffer) {
     }
 
     // Inline composite callbacks so a recursive codec can call DeepRecursiveScope.callRecursive
-    // while a field, item or row is being read. A non-local return skips the decrement,
+    // while a field, item or row is being read. Each callback must consume its whole value
+    // and return to the reader. Only a non-local exit is detected: it skips the decrement,
     // so expectEnd rejects the message even if a later field consumes the remaining bytes.
+    // A callback that returns normally after reading too little is not detected here.
     private inline fun <T> readCallback(read: () -> T): T {
         openCallbacks++
         val result = read()
