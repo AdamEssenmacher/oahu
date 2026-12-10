@@ -401,6 +401,8 @@ public sealed class ScreenOwnershipTests
 
         if (cause == "throw")
             Assert.Same(original, error);
+        else if (cause == "null")
+            Assert.Equal("The platform returned a null container.", Assert.IsType<InvalidOperationException>(error).Message);
         else
             Assert.IsType<InvalidOperationException>(error);
         string[] expectedSteps = cause == "shutdown"
@@ -670,6 +672,8 @@ public sealed class ScreenOwnershipTests
         }
         else if (scenario == "registration throws") Assert.Same(registration, error);
         else if (scenario == "registered") Assert.Null(error);
+        else if (scenario == "null ID")
+            Assert.Equal("The native registry returned a null mount ID.", Assert.IsType<InvalidOperationException>(error).Message);
         else Assert.IsType<InvalidOperationException>(error);
         screen.Dispose();
         screen.Dispose();

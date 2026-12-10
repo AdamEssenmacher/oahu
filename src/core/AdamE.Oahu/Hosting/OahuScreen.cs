@@ -41,12 +41,14 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// <see cref="InvalidOperationException"/>. If the adapter returns a controller but the screen closes
     /// or the loop ends before handoff, teardown calls <paramref name="releaseUnreturnedController"/> once,
     /// before closing the native handle. On successful return the host owns the controller.
-    /// A deferred close follows the same shutdown rules as <see cref="Dispose"/>.
+    /// A deferred close follows the same shutdown rules as <see cref="Dispose"/>. A screen is presented once,
+    /// as a container or a mount: after either has started, both calls throw.
     /// </remarks>
     /// <exception cref="ArgumentNullException">Either callback is null.</exception>
     /// <exception cref="ObjectDisposedException">The screen is closing or closed, even if the loop has also ended.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The loop has ended and the screen is not closing, creation has already started, or the adapter returned null.
+    /// The loop has ended and the screen is not closing, a container or mount has already started, or the adapter
+    /// returned null.
     /// </exception>
     /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
     public TController CreateContainer<TController>(Func<TScreen, TController> createController,
@@ -55,7 +57,8 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
         _loop.CheckExporterCall("A container must be created on its screen's UI thread.");
         ArgumentNullException.ThrowIfNull(createController);
         ArgumentNullException.ThrowIfNull(releaseUnreturnedController);
-        return Present(createController, releaseUnreturnedController, releaseOnClose: false);
+        return Present(createController, releaseUnreturnedController, releaseOnClose: false,
+            "The platform returned a null container.");
     }
 
     /// <summary>Registers the checked native screen on the UI thread and returns the native registry's ID.</summary>
@@ -69,16 +72,23 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
     /// or shutdown prevents handoff to the caller. A registration error requests close and reaches the caller.
     /// Removal errors join the other teardown failures. Deferred close follows the rules of <see cref="Dispose"/>.
     /// </remarks>
+    /// <exception cref="ArgumentNullException">Either callback is null.</exception>
+    /// <exception cref="ObjectDisposedException">The screen is closing or closed, even if the loop has also ended.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The loop has ended and the screen is not closing, a container or mount has already started, or the registry
+    /// returned a null ID.
+    /// </exception>
+    /// <exception cref="OahuFaultException">The call broke the exporter's thread or reentrancy rules.</exception>
     public TId RegisterMount<TId>(Func<TScreen, TId> register, Action<TId> unregister) where TId : notnull
     {
         _loop.CheckExporterCall("A mount must be registered on its screen's UI thread.");
         ArgumentNullException.ThrowIfNull(register);
         ArgumentNullException.ThrowIfNull(unregister);
-        return Present(register, unregister, releaseOnClose: true);
+        return Present(register, unregister, releaseOnClose: true, "The native registry returned a null mount ID.");
     }
 
-    private TResult Present<TResult>(Func<TScreen, TResult> create, Action<TResult> release, bool releaseOnClose)
-        where TResult : notnull
+    private TResult Present<TResult>(Func<TScreen, TResult> create, Action<TResult> release, bool releaseOnClose,
+        string nullResultMessage) where TResult : notnull
     {
         var handle = CheckPresentationLifetime();
         if (_presentationRequested)
@@ -92,7 +102,7 @@ public sealed class OahuScreen<TScreen> : IDisposable where TScreen : class
             try
             {
                 result = create(handle)
-                    ?? throw new InvalidOperationException("The platform returned a null presentation result.");
+                    ?? throw new InvalidOperationException(nullResultMessage);
                 _releasePresentation = () => release(result);
             }
             finally
