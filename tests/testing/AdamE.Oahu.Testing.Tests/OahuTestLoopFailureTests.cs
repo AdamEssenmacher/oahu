@@ -452,7 +452,7 @@ public sealed class OahuTestLoopFailureTests
     {
         var cancellation = TestContext.Current.CancellationToken;
         var dispose = Task.Run(test.Dispose, cancellation);
-        SpinWait.SpinUntil(() => dispose.IsCompleted);
+        SpinWait.SpinUntil(() => dispose.IsCompleted || cancellation.IsCancellationRequested);
         AggregateException? refusal;
         try
         {
