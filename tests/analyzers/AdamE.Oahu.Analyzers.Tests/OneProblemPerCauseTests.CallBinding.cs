@@ -587,6 +587,9 @@ public sealed partial class OneProblemPerCauseTests
             "public sealed record Entry(int N) : IOut<Item[]>; public sealed record Holder(Entry E) { public Holder(IOut<IDisposable[]> e) : this(new Entry(0)) { } }",
         ["a base class's interface"] = "public interface IOut<out T> { } public abstract record Base(int N) : IDetail; public sealed record Item(int N) : Base(N); " +
             "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { public Holder(IOut<IDisposable> e) : this(new Entry(0)) { } }",
+        ["a missing base class"] = "public interface IOut<out T> { } public sealed record Item(int N) : DetailRecord(N); " +
+            "public sealed record Entry(int N) : IOut<Item>; public sealed record Holder(Entry E) { public Holder(IOut<IDisposable> e) : this(new Entry(0)) { } } " +
+            "public sealed record Keeper(DetailRecord D);",
     };
 
     // A conversion the call checks can read the interfaces of a type an argument's type or a constructor's parameter
@@ -596,11 +599,12 @@ public sealed partial class OneProblemPerCauseTests
     [InlineData("a contravariant type argument")]
     [InlineData("an array's element")]
     [InlineData("a base class's interface")]
+    [InlineData("a missing base class")]
     public async Task An_interface_a_conversion_reaches_is_the_cause_a_field_shares(string through)
     {
         var types = ConversionPaths[through];
         var detail = Library("Detail", DetailTypes);
-        var values = Library("Values", types + " public sealed record Keeper(IDetail D);", detail);
+        var values = Library("Values", types + (types.Contains("record Keeper(", StringComparison.Ordinal) ? "" : " public sealed record Keeper(IDetail D);"), detail);
         const string contract = "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }";
         var compilation = Compile(Head + contract, values);
         const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
@@ -608,6 +612,29 @@ public sealed partial class OneProblemPerCauseTests
 
         Assert.Contains("CS0012", Errors(Compile(Head + alone, values).AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Empty(Errors(compilation));
+        Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
+        Assert.Empty(Generated.Run(compilation).Files);
+    }
+
+    // Only a constructor generated code may call is one the call converts its arguments for: a private one's parameter
+    // types lead to no candidate, so an interface of the same short name they reach makes no ambiguity. A project's
+    // compilation shows its private constructors, where metadata leaves them out.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_private_constructor_s_types_are_not_candidates_of_the_call(bool compiled)
+    {
+        var detail = Library("Detail", "namespace A { public interface ITag { } } namespace B { public interface ITag { } }");
+        const string types = "public interface IOut<out T> { } public sealed record Item(int N) : A.ITag; " +
+            "public sealed record Other(int N) : B.ITag; public sealed record Entry(int N) : IOut<Item>; " +
+            "public sealed record Holder(Entry E) { public Holder(IOut<IDisposable> e) : this(new Entry(0)) { } private Holder(Other o) : this(new Entry(0)) { } } " +
+            "public sealed record Keeper(A.ITag T);";
+        var values = compiled ? Library("Values", types, detail) : Project("Values", types, detail);
+        const string alone = "[OahuContract] public interface IScreen { void Save(Holder first); }";
+        var compilation = Compile(Head + "[OahuContract] public interface IScreen { void Save(Holder first); void Keep(Keeper next); }", values);
+        var complete = Generated.Run(Compile(Head + alone, values, detail));
+
+        Assert.Equal(["CS0012"], Errors(Compile(Head + alone, values).AddSyntaxTrees(Assert.Single(complete.GeneratedTrees))));
         Assert.Equal(["OAHU045 first"], await Diagnostics(compilation));
         Assert.Empty(Generated.Run(compilation).Files);
     }
