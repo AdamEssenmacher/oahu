@@ -183,6 +183,30 @@ public sealed class ScreenOwnershipTests
     }
 
     [Fact]
+    public void A_close_reached_by_posted_work_waits_for_the_turn_to_end()
+    {
+        using var host = new LoopHarness();
+        var exporter = new Exporter();
+        var log = new List<string>();
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => log.Add("closed"));
+        host.Loop.Post(() =>
+        {
+            host.Dispatcher.RunNext();
+            log.Add("work returned");
+        });
+        exporter.Action = screen.Dispose;
+        exporter.Run(0, []);
+
+        host.Dispatcher.RunNext();
+        Assert.Equal(["work returned"], log);
+        Assert.Equal(1, host.Dispatcher.PostedCount);
+
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["work returned", "closed"], log);
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
     public void Shutdown_can_finish_an_accepted_close_if_the_dispatcher_has_stopped_pumping()
     {
         using var host = new LoopHarness();
