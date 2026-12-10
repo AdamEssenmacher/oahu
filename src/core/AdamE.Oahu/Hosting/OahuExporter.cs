@@ -892,19 +892,22 @@ public abstract class OahuExporter : IDisposable
         if (_disposed)
             return;
 
-        // The loop can have ended during the edit, by this edit's code or by another thread. Its thread finds that out
-        // here, and this edit adds no check: the loop drops the checks an earlier edit registered, and tells the
-        // exporter. A loop that ends after this takes no check, and tells the exporter at once, below.
-        if (_loop.DropWorkIfEnded())
-            return;
-
+        // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
+        // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it
+        // has ended. A later edit has the loop drop what it holds if it has ended, which drops the checks registered
+        // then. Either way the exporter is told, and has no checks left.
         if (_settling is null)
         {
             _settling = [];
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
-            if (_settling is null)
-                return;
         }
+        else
+        {
+            _loop.DropWorkIfEnded();
+        }
+
+        if (_settling is null)
+            return;
 
         // Keep identity through delivery even when value verification is off. The delegate is shared per T.
         _settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
