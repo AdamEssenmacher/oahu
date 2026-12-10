@@ -159,7 +159,7 @@ public sealed class NoExporterTests
     [Fact]
     public async Task For_every_source_the_tests_hold_the_error_quotes_what_the_analyzer_reports_where_it_reports_it()
     {
-        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0, named = 0;
+        int errors = 0, quoted = 0, counted = 0, alone = 0, withExporter = 0, clashing = 0, left = 0, named = 0, unbound = 0;
         foreach (var held in TestSources.All)
         {
             var run = Generated.Run(held);
@@ -264,15 +264,27 @@ public sealed class NoExporterTests
                 if (reading.Refused is not { } refused)
                     continue;
 
-                // The error counts the builder's problems as the builder gives them, and quotes the first of them.
+                // The error counts the builder's problems as the builder gives them, and quotes the first of them. A
+                // union's problem beside a nested type whose base the compiler cannot bind is the generator's alone:
+                // the analyzer sees the build, where that base is the compiler's error there, and reports nothing of it.
                 var contract = Assert.Single(contracts, contract => contract.ToDisplayString() == reading.Contract);
                 var built = ContractModelBuilder.Build(contract, ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken).Problems;
                 counted++;
                 Assert.Equal(built.Length, refused.Count);
                 Assert.Equal(Math.Min(refused.Count, NoExporter.Quoted), refused.Problems.Length);
-                foreach (var problem in refused.Problems)
+                foreach (var (problem, index) in refused.Problems.Select((problem, index) => (problem, index)))
                 {
                     quoted++;
+                    if (!built[index].Unbound.IsEmpty)
+                    {
+                        unbound++;
+                        Assert.DoesNotContain(reported, diagnostic => Quotes(problem, diagnostic));
+                        Assert.All(built[index].Unbound, nested => Assert.Contains(run.Input.GetDiagnostics(TestContext.Current.CancellationToken),
+                            error => error.Severity == DiagnosticSeverity.Error && error.Location.SourceTree is { } tree &&
+                                nested.DeclaringSyntaxReferences.Any(declaration => declaration.SyntaxTree == tree && declaration.Span.Contains(error.Location.SourceSpan.Start))));
+                        continue;
+                    }
+
                     Assert.True(
                         reported.Any(diagnostic => Quotes(problem, diagnostic)),
                         $"The analyzer reports nothing that this quotes:\n{problem}\nIt reports:\n{Generated.Lines(reported)}\nThe source:\n{held}");
@@ -284,12 +296,14 @@ public sealed class NoExporterTests
             if (contracts.Count == 1 && readings[0].Refused is { } only)
             {
                 alone++;
-                Assert.True(reported.Length == only.Count, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
+                var generatorsAlone = ContractModelBuilder.Build(contracts.Single(), ContractValues.Create(run.Input)!, TestContext.Current.CancellationToken)
+                    .Problems.Count(problem => !problem.Unbound.IsEmpty);
+                Assert.True(reported.Length == only.Count - generatorsAlone, $"{only.Count} counted.\n{Generated.Lines(reported)}\nThe source:\n{held}");
             }
         }
 
         // Without these floors a harvest that found nothing would pass.
-        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors, {named} naming a type the generator could not find.";
+        var found = $"{errors} errors, {quoted} problems quoted, {counted} counts compared with the builder's and {alone} with the analyzer's, {withExporter} exporters, {clashing} contracts with a clash of names, {left} left to the compiler's errors, {named} naming a type the generator could not find, {unbound} the generator's alone, beside a base the compiler cannot bind.";
         Assert.True(errors >= 200, found);
         Assert.True(quoted >= 200, found);
         Assert.True(counted >= 200, found);
@@ -298,6 +312,7 @@ public sealed class NoExporterTests
         Assert.True(clashing >= 30, found);
         Assert.True(left >= 3, found);
         Assert.True(named >= 50, found);
+        Assert.True(unbound >= 1, found);
     }
 
     // A problem of a type in a referenced assembly or project is placed on the nearest use of it in the compilation,

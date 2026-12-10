@@ -24,6 +24,16 @@ namespace AdamE.Oahu.Analyzers.Model;
 internal sealed record ModelProblem(string Rule, ISymbol Symbol, string Message, IEnumerable<ISymbol> Uses)
 {
     /// <summary>
+    /// The nested types of the union the problem is of, which the project declares, and whose base the compiler cannot
+    /// bind, so that none is read as a case: the union is said to have no case, or none that ends it, though one of them
+    /// may be meant as one. Oahu's generator cannot tell a base that is mistyped from one that another generator
+    /// writes, such as an alias of the union, so it reports the problem and names them. The analyzer sees the build
+    /// with every generator's output, where such a base is the compiler's error, the one cause: it does not report the
+    /// problem. Empty for every other problem.
+    /// </summary>
+    internal ImmutableArray<INamedTypeSymbol> Unbound { get; init; } = [];
+
+    /// <summary>
     /// Where the contract's compilation shows the problem. A diagnostic can only be on the compilation's own source, so
     /// this is what breaks the rule when that is declared there, and otherwise the nearest use of it that is: the field
     /// of a record there, or the contract's stream or parameter, or at last the contract. Everything that reports a
@@ -1271,6 +1281,26 @@ internal sealed partial class ContractModelBuilder
     // A problem of a symbol the contract did not reach itself is used where the type it is a problem of is.
     private void Problem(string rule, ISymbol symbol, string message, INamedTypeSymbol? of = null) =>
         _problems.Add(new ModelProblem(rule, symbol, message, Uses(of ?? symbol)));
+
+    // That a union has no case, or none that can be built, as ModelProblem.Unbound says, with the nested types the
+    // verdict may rest on named: each that the project declares whose base the compiler cannot bind.
+    private void UnionProblem(string rule, INamedTypeSymbol union, string message)
+    {
+        ImmutableArray<INamedTypeSymbol> unbound = [.. union.GetTypeMembers().Where(nested =>
+            nested is { TypeKind: TypeKind.Class, BaseType.TypeKind: TypeKind.Error } && _values.Declares(nested))];
+        if (unbound.Length > 0)
+        {
+            var one = unbound.Length == 1;
+            var each = unbound.Select(nested => $"{union.Name}.{nested.Name}, which derives from {nested.BaseType!.ToDisplayString()}").ToArray();
+            var names = one ? each[0] : string.Join(", ", each.Take(each.Length - 1)) + ", and " + each[each.Length - 1];
+            message += $" {names}, {(one ? "is" : "are")} not read as {(one ? "a case" : "cases")}: {(one ? "its base" : "their bases")} " +
+                $"cannot be found here. If {(one ? unbound[0].BaseType!.ToDisplayString() : "one of them")} names the union through " +
+                "another generator's output, declare it in source or in a generator's post-initialization output, which " +
+                "Oahu's generator sees.";
+        }
+
+        _problems.Add(new ModelProblem(rule, union, message, Uses(union)) { Unbound = unbound });
+    }
 
     // How the contract reaches the type the symbol is or is in, the nearest use first: what that type was first reached
     // through, then what the type being read then was, and so on to the contract's own stream or parameter.

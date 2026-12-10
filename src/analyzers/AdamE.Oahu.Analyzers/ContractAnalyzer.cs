@@ -287,7 +287,11 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         {
             var (model, problems, types, _, _) = ContractModelBuilder.BuildWithTypes(contract, values, recordCaseCandidates: false, cancellationToken);
             read.Add((contract, types));
-            foreach (var problem in problems)
+
+            // A union said to have no case, or none that ends it, beside a nested type whose base the compiler cannot
+            // bind here, where every generator's output is, is the compiler's error there: fixing it gives the union a
+            // case, or brings the problem back, then right.
+            foreach (var problem in problems.Where(problem => problem.Unbound.IsEmpty))
                 Add(contract, problem);
             if (model is not null)
             {

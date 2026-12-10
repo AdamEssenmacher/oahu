@@ -168,7 +168,7 @@ internal sealed partial class ContractModelBuilder
 
         if (!ContractValues.UnionCases(union).Any() && meant.Length == 0)
         {
-            Problem(ContractRules.Unions, union,
+            UnionProblem(ContractRules.Unions, union,
                 $"Union {union.Name} has no case. A union is an abstract record with at least one case: a sealed record " +
                 "declared directly inside it that derives from it.");
         }
