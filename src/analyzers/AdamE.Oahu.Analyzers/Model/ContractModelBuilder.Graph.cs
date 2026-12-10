@@ -40,13 +40,15 @@ internal sealed partial class ContractModelBuilder
         // A record that holds itself through records alone is reported, and the rest is judged as if it were fixed: a
         // union with a case that holds such a record has a case that ends it once the record is, so it is not reported
         // too. A union is reported only when its cases need it again however the records are fixed.
-        var cycles = new Dictionary<INamedTypeSymbol, List<(Part Part, Holding Holding)>>(SymbolEqualityComparer.Default);
+        var cycles = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        var reported = new Dictionary<INamedTypeSymbol, (List<(Part Part, Holding Holding)> Path, int Records)>(SymbolEqualityComparer.Default);
 
         // A record ends when every record it holds ends. A record that holds itself never ends, and neither does one
-        // that holds it. Of the records that do not end, those on a cycle are found in one walk, and the way back is
-        // looked for from each of those alone, within its own cycle: a record that only leads to a cycle has none, and
-        // any way back from a record stays among the records that reach it and that it reaches. With no rule broken,
-        // there is no record to walk.
+        // that holds it. Of the records that do not end, those on a cycle are found in one walk, each with the set of
+        // records that hold each other with it: any way back from a record stays among them. Each set is one cause, and
+        // is reported once, at the record of it whose full name comes first, so that every contract that reaches the set
+        // names the same record, with its way back, looked for from that record alone: a way from each record of a set
+        // would cost the square of the set's size. With no rule broken, there is no record to walk.
         var records = parts.Where(pair => !pair.Key.IsAbstract).ToArray();
         IEnumerable<INamedTypeSymbol> RecordsHeld(INamedTypeSymbol type) =>
             parts[type].SelectMany(part => part.Fields).Select(field => field.Type).OfType<INamedTypeSymbol>()
@@ -56,11 +58,12 @@ internal sealed partial class ContractModelBuilder
         var looped = OnCycles(
             records.Select(pair => pair.Key).Where(type => !ends.Contains(type)),
             type => RecordsHeld(type).Where(held => !ends.Contains(held)));
-        foreach (var type in records.Select(pair => pair.Key).Where(looped.ContainsKey))
+        cycles.UnionWith(looped.Keys);
+        foreach (var set in looped.GroupBy(pair => pair.Value, pair => pair.Key))
         {
-            var cycle = looped[type];
-            if (PathBack(type, parts, held => looped.TryGetValue(held, out var its) && its == cycle) is { } path)
-                cycles.Add(type, path);
+            var first = set.OrderBy(type => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), StringComparer.Ordinal).First();
+            if (PathBack(first, parts, held => looped.TryGetValue(held, out var its) && its == set.Key) is { } path)
+                reported.Add(first, (path, set.Count()));
         }
 
         // The records and unions that can be built: a record when everything it holds can, and a union when one of its
@@ -70,7 +73,7 @@ internal sealed partial class ContractModelBuilder
         // A record on a cycle is taken at depth 1, the least it can have however its cycle is fixed, so a depth
         // past the limit is one that no fix of the cycle brings back within it.
         var tooDeep = new Dictionary<INamedTypeSymbol, int>(SymbolEqualityComparer.Default);
-        var built = Closure(parts, cycles.Keys, HeldFields, (type, depth) =>
+        var built = Closure(parts, cycles, HeldFields, (type, depth) =>
         {
             if (depth > MaxWireDepth)
                 tooDeep.Add(type, depth);
@@ -98,12 +101,17 @@ internal sealed partial class ContractModelBuilder
 
         foreach (var type in parts.Keys)
         {
-            if (cycles.TryGetValue(type, out var path))
+            if (reported.TryGetValue(type, out var cycle))
             {
+                // The records of the set the way back does not go through hold each other too, and are named only by
+                // their number, so the message stays short however large the set is.
+                var others = cycle.Records - cycle.Path.Count;
                 Problem(ContractRules.Cycles, type,
-                    $"Record {type.Name} holds itself through record fields alone: {Describe(path)}. No value of it " +
-                    "could ever be built. Make a field on the way nullable or a list, or hold a union with a case " +
-                    "that ends it.");
+                    $"Record {type.Name} holds itself through record fields alone: {Describe(cycle.Path)}. No value of " +
+                    "it could ever be built. " +
+                    (others > 0 ? $"It and {others} more record{(others == 1 ? "" : "s")} not on this way hold each other " +
+                        "through record fields alone: once this way is fixed, a way back left among them is reported. " : "") +
+                    "Make a field on the way nullable or a list, or hold a union with a case that ends it.");
                 continue;
             }
 
@@ -357,8 +365,19 @@ internal sealed partial class ContractModelBuilder
         return null;
     }
 
-    private static string Describe(List<(Part Part, Holding Holding)> path) =>
-        string.Join(", ", path.Select(step => $"{step.Part.Owner.Name}.{step.Holding.Field.Name} holds {step.Holding.Type!.Name}"));
+    // A way back, each step of it while it is short, and otherwise its first steps and its last, with the number of the
+    // steps between them.
+    private static string Describe(List<(Part Part, Holding Holding)> path)
+    {
+        static string Step((Part Part, Holding Holding) step) =>
+            $"{step.Part.Owner.Name}.{step.Holding.Field.Name} holds {step.Holding.Type!.Name}";
+
+        const int Shown = 8;
+        if (path.Count <= 2 * Shown)
+            return string.Join(", ", path.Select(Step));
+
+        return $"{string.Join(", ", path.Take(Shown).Select(Step))}, then {path.Count - Shown - 1} fields more, then {Step(path[path.Count - 1])}";
+    }
 
     // A record's fields, or one case's.
     private sealed record Part(INamedTypeSymbol Owner, ImmutableArray<Holding> Fields);

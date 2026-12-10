@@ -69,7 +69,7 @@ public sealed class ValueGraphTests
         { "a union and a record that hold each other", [Stream, Stream + "\n    IOahuState<Holder> Holder { get; }", Types, Types + "\n\npublic sealed record Holder(Wrap Wrap);\n\npublic abstract record Wrap\n{\n    public sealed record Of(Holder Holder) : Wrap;\n}"], ["OAHU034 Wrap"] },
         { "a union with a case that ends it in a list only", [Stream, Stream + "\n    IOahuState<Chain> Chain { get; }", Types, Types + "\n\npublic abstract record Chain\n{\n    public sealed record Link(Chain Next) : Chain;\n    public sealed record Many(OahuList<Chain> All) : Chain;\n}"], [] },
         { "a record that holds itself", [Stream, Stream + "\n    IOahuState<Loop> Loop { get; }", Types, Types + "\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
-        { "two records that hold each other", [Stream, Stream + "\n    IOahuState<Ping> Ping { get; }", Types, Types + "\n\npublic sealed record Ping(Pong Pong);\n\npublic sealed record Pong(Ping Ping);"], ["OAHU035 Ping", "OAHU035 Pong"] },
+        { "two records that hold each other", [Stream, Stream + "\n    IOahuState<Ping> Ping { get; }", Types, Types + "\n\npublic sealed record Ping(Pong Pong);\n\npublic sealed record Pong(Ping Ping);"], ["OAHU035 Ping"] },
         { "a record that holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Outer> Outer { get; }", Types, Types + "\n\npublic sealed record Outer(Loop Loop);\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
         { "a union whose cases hold a record that holds itself", [Stream, Stream + "\n    IOahuState<Choice> Choice { get; }", Types, Types + "\n\npublic abstract record Choice\n{\n    public sealed record Looped(Loop Loop) : Choice;\n}\n\npublic sealed record Loop(int Value, Loop Next);"], ["OAHU035 Loop"] },
         { "a union whose case that ends it holds a record that holds itself", [Stream, Stream + "\n    IOahuState<Value> Value { get; }", Types, Types + "\n\npublic abstract record Value\n{\n    public sealed record End(Broken Data) : Value;\n    public sealed record Chain(Value Next) : Value;\n}\n\npublic sealed record Broken(int N, Broken Next);"], ["OAHU035 Broken"] },
@@ -526,5 +526,97 @@ public sealed class ValueGraphTests
                 return (problems, GC.GetAllocatedBytesForCurrentThread() - before);
             });
         }
+    }
+
+    // The records of a ring hold each other, which is one cause, so the ring is one problem, at the record whose name
+    // comes first, with the way back from it: every step while there are at most 16, and otherwise the first 8, the
+    // number of the rest and the last. A way back from each record of a ring of 3,000 took 3,000 searches and a message
+    // of 3,000 steps for each, some 3 GiB; now the ring is searched once, and reading it allocates about as much as
+    // reading the same records with no cycle.
+    [Fact]
+    public void A_ring_of_records_is_one_problem_whatever_its_size()
+    {
+        const int Length = 3_000;
+        var (ring, ringBytes) = ReadRing(Length, nullableBack: false);
+        var (chain, chainBytes) = ReadRing(Length, nullableBack: true);
+
+        var problem = Assert.Single(ring);
+        Assert.Equal($"{ContractRules.Cycles} T0", $"{problem.Rule} {problem.Symbol.Name}");
+        Assert.Equal(
+            "Record T0 holds itself through record fields alone: T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, " +
+            "T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, T6.Next holds T7, T7.Next holds T8, then 2991 fields " +
+            "more, then T2999.Next holds T0. No value of it could ever be built. Make a field on the way nullable or a " +
+            "list, or hold a union with a case that ends it.",
+            problem.Message);
+        Assert.Equal(ContractRules.MinimumWireDepth, Assert.Single(chain).Rule);
+        Assert.True(ringBytes < 3 * chainBytes, $"The ring allocated {ringBytes} bytes, and the same records with no cycle {chainBytes}.");
+    }
+
+    // A way back of 16 steps is given whole, and one of 17 shortened.
+    [Theory]
+    [InlineData(16, "T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, " +
+        "T6.Next holds T7, T7.Next holds T8, T8.Next holds T9, T9.Next holds T10, T10.Next holds T11, T11.Next holds T12, " +
+        "T12.Next holds T13, T13.Next holds T14, T14.Next holds T15, T15.Next holds T0")]
+    [InlineData(17, "T0.Next holds T1, T1.Next holds T2, T2.Next holds T3, T3.Next holds T4, T4.Next holds T5, T5.Next holds T6, " +
+        "T6.Next holds T7, T7.Next holds T8, then 8 fields more, then T16.Next holds T0")]
+    public void A_ring_s_way_back_is_given_whole_while_it_is_short(int length, string way)
+    {
+        var problem = Assert.Single(ReadRing(length, nullableBack: false).Problems);
+        Assert.Equal($"Record T0 holds itself through record fields alone: {way}. No value of it could ever be built. Make a " +
+            "field on the way nullable or a list, or hold a union with a case that ends it.", problem.Message);
+    }
+
+    // Records that hold each other through more than one way back are one problem, at the record whose name comes first,
+    // wherever the contract reaches them, with its shortest way back, and the number of the records the way does not go
+    // through.
+    [Theory]
+    [InlineData("A", "public sealed record A(B B, C C);\npublic sealed record B(A A);\npublic sealed record C(A A);",
+        "Record A holds itself through record fields alone: A.B holds B, B.A holds A. No value of it could ever be built. " +
+        "It and 1 more record not on this way hold each other through record fields alone: once this way is fixed, a way " +
+        "back left among them is reported. Make a field on the way nullable or a list, or hold a union with a case that ends it.")]
+    [InlineData("A", "public sealed record A(B B);\npublic sealed record B(C C, D D);\npublic sealed record C(A A);\npublic sealed record D(B B);",
+        "Record A holds itself through record fields alone: A.B holds B, B.C holds C, C.A holds A. No value of it could " +
+        "ever be built. It and 1 more record not on this way hold each other through record fields alone: once this way " +
+        "is fixed, a way back left among them is reported. Make a field on the way nullable or a list, or hold a union " +
+        "with a case that ends it.")]
+    [InlineData("F", "public sealed record C(D D);\npublic sealed record D(E E);\npublic sealed record E(C C, F F);\npublic sealed record F(E E);",
+        "Record C holds itself through record fields alone: C.D holds D, D.E holds E, E.C holds C. No value of it could " +
+        "ever be built. It and 1 more record not on this way hold each other through record fields alone: once this way " +
+        "is fixed, a way back left among them is reported. Make a field on the way nullable or a list, or hold a union " +
+        "with a case that ends it.")]
+    public async Task Records_that_hold_each_other_more_than_one_way_are_one_problem(string top, string types, string message)
+    {
+        var diagnostics = await ValueDeclarationTests.Diagnostics(
+            $"using AdamE.Oahu;\n[OahuContract]\npublic interface IScreen {{ IOahuState<{top}> Value {{ get; }} }}\n{types}");
+
+        var diagnostic = Assert.Single(diagnostics);
+        Assert.Equal("OAHU035", diagnostic.Id);
+        Assert.Equal(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
+    }
+
+    // The records T0 to T{length - 1}, each holding the next, and the last holding the first, or the first's nullable.
+    private static (ImmutableArray<ModelProblem> Problems, long Allocated) ReadRing(int length, bool nullableBack)
+    {
+        var source = new System.Text.StringBuilder(
+            "using AdamE.Oahu;\n[OahuContract]\npublic interface IRing { IOahuState<T0> Top { get; } }\n");
+        for (var i = 0; i < length - 1; i++)
+            source.Append(CultureInfo.InvariantCulture, $"public sealed record T{i}(T{i + 1} Next);\n");
+        source.Append(CultureInfo.InvariantCulture, $"public sealed record T{length - 1}(T0{(nullableBack ? "?" : "")} Next);\n");
+        var compilation = CSharpCompilation.Create(
+            "Contracts",
+            [CSharpSyntaxTree.ParseText(source.ToString(), ValueDeclarationTests.Parse, cancellationToken: TestContext.Current.CancellationToken)],
+            ValueDeclarationTests.References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        var contract = compilation.GetTypeByMetadataName("IRing")!;
+        var values = ContractValues.Create(compilation)!;
+
+        return ContractModelTests.OnASmallStack(() =>
+        {
+            // The first reading binds the compilation's symbols, which is the same work for the ring and the chain.
+            ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var (_, problems) = ContractModelBuilder.Build(contract, values, TestContext.Current.CancellationToken);
+            return (problems, GC.GetAllocatedBytesForCurrentThread() - before);
+        });
     }
 }
