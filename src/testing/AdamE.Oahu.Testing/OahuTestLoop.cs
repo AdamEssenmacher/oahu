@@ -38,11 +38,6 @@ public sealed class OahuTestLoop : IDisposable
         "test loop, which disposes it there. Keep the test method synchronous, and give its async code to " +
         "Run(Func<Task>).";
 
-    private const string NotDisposedMessage =
-        "This thread's test loop has not been disposed, so the thread cannot have another: dispose it on this thread " +
-        "first. A test loop whose Dispose was refused on another thread is the exception: the thread's next test loop " +
-        "disposes it, unless that one is created inside one of its runs.";
-
     // The test loop of each thread, from its creation until its loop is disposed. Only a test's teardown disposes a
     // test loop, so one whose Dispose was refused on another thread is over, and the thread's next test loop finishes
     // its end there, on its own thread. Weak: while the test loop's loop is the thread's, the loop holds the test loop
@@ -93,9 +88,11 @@ public sealed class OahuTestLoop : IDisposable
         }
         catch (InvalidOperationException alreadyHasALoop) when (CurrentOnThread is not null)
         {
-            // The thread's test loop is still its loop. Any other loop, or one the thread is still creating, keeps the
-            // loop's own message, which names both.
-            throw new InvalidOperationException(NotDisposedMessage, alreadyHasALoop);
+            // A live wrapper can outlast a directly disposed Loop. Core knows why construction failed.
+            throw new InvalidOperationException(
+                alreadyHasALoop.Message + " If the existing loop belongs to an OahuTestLoop, dispose that test loop " +
+                "on this thread outside a run.",
+                alreadyHasALoop);
         }
 
         t_current = new WeakReference<OahuTestLoop>(this);

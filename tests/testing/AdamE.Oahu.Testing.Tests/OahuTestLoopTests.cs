@@ -1077,11 +1077,6 @@ public sealed class OahuTestLoopTests
         "test loop, which disposes it there. Keep the test method synchronous, and give its async code to " +
         "Run(Func<Task>).";
 
-    private const string NotDisposedMessage =
-        "This thread's test loop has not been disposed, so the thread cannot have another: dispose it on this thread " +
-        "first. A test loop whose Dispose was refused on another thread is the exception: the thread's next test loop " +
-        "disposes it, unless that one is created inside one of its runs.";
-
     // An async test that awaits outside a run resumes on another thread, and its using declaration's dispose is refused
     // there. Its test loop stays its thread's loop until that thread creates the next test loop, which disposes it on
     // that thread, and the thread goes on with the new one.
@@ -1164,13 +1159,30 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    [Fact]
+    public void A_retained_test_loop_whose_loop_was_disposed_does_not_mask_a_bare_loop()
+    {
+        using var previous = new OahuTestLoop();
+        previous.Loop.Dispose();
+
+        var host = new LoopHost();
+        using (new OahuLoop(host, host, host))
+        {
+            var error = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
+            Assert.StartsWith("This thread already has an Oahu loop or is creating one.", error.Message);
+        }
+
+        using var next = new OahuTestLoop();
+        next.Finish();
+    }
+
     // A dispatcher that creates a test loop from IsOnThread, while the thread's loop is being created, is refused with
     // the loop's own message, which names a loop being created: no loop exists yet to dispose.
     [Fact]
     public void A_test_loop_created_while_the_thread_creates_its_loop_is_refused_with_the_loop_s_own_message()
     {
         Exception? nested = null;
-        var host = new ReenteringHost(() => nested = Record.Exception(() => new OahuTestLoop()));
+        var host = new LoopHost(() => nested = Record.Exception(() => new OahuTestLoop()));
 
         using (new OahuLoop(host, host, host))
         {
@@ -1222,8 +1234,9 @@ public sealed class OahuTestLoopTests
         }
 
         var error = Assert.IsType<InvalidOperationException>(thrown);
-        Assert.Equal(NotDisposedMessage, error.Message);
-        Assert.IsType<InvalidOperationException>(error.InnerException);
+        var cause = Assert.IsType<InvalidOperationException>(error.InnerException);
+        Assert.StartsWith(cause.Message, error.Message);
+        Assert.Contains("If the existing loop belongs to an OahuTestLoop", error.Message);
         var ran = false;
         ContextOf(first).Post(_ => ran = true, null);
         first.RunPosted();
@@ -1365,8 +1378,8 @@ public sealed class OahuTestLoopTests
         return thrown;
     }
 
-    /// <summary>A loop's host whose dispatcher calls back once, the first time the loop asks whether it is on its thread.</summary>
-    private sealed class ReenteringHost(Action reenter) : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
+    /// <summary>A host with an optional callback for the first check of its dispatcher thread.</summary>
+    private sealed class LoopHost(Action? reenter = null) : IOahuDispatcher, IOahuFaultSink, IOahuFailureSink
     {
         private Action? _reenter = reenter;
 
