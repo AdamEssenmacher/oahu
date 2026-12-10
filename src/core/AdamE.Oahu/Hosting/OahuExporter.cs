@@ -160,6 +160,11 @@ public abstract class OahuExporter : IDisposable
     public TScreen CreateScreen<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
     {
         _loop.CheckExporterCall(OffThreadMessage);
+        return CreateScreenCore(provider);
+    }
+
+    private TScreen CreateScreenCore<TScreen>(IOahuScreenProvider<TScreen> provider) where TScreen : class
+    {
         ArgumentNullException.ThrowIfNull(provider);
 
         var outermost = _loop.EnterNativeCall();
@@ -220,8 +225,9 @@ public abstract class OahuExporter : IDisposable
     public OahuScreen<TScreen> CreateOwnedScreen<TScreen>(IOahuScreenProvider<TScreen> provider,
         Action<TScreen> closeScreen, IDisposable? owned = null) where TScreen : class
     {
+        _loop.CheckExporterCall(OffThreadMessage);
         ArgumentNullException.ThrowIfNull(closeScreen);
-        var handle = CreateScreen(provider);
+        var handle = CreateScreenCore(provider);
         return new OahuScreen<TScreen>(_loop, this, handle, closeScreen, owned);
     }
 

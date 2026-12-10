@@ -201,6 +201,50 @@ public sealed class ScreenOwnershipTests
     }
 
     [Fact]
+    public void The_thread_check_precedes_validation_of_the_close_callback()
+    {
+        using var host = new LoopHarness();
+        using var exporter = new Exporter();
+
+        var error = OtherThread.Catch(() => exporter.CreateOwnedScreen(new Provider(), null!));
+
+        var fault = Assert.IsType<OahuFaultException>(Assert.Single(host.Sink.Faults));
+        Assert.Equal(fault.Message, Assert.IsType<OahuFaultException>(error).Message);
+    }
+
+    [Fact]
+    public void A_cancellation_callbacks_aggregate_is_one_failure_inside_the_cleanup_report()
+    {
+        using var host = new LoopHarness();
+        var failure = new AggregateException(new InvalidOperationException(), new FormatException());
+        var exporter = new Exporter { CancelAction = () => throw failure };
+        var screen = exporter.CreateOwnedScreen(new Provider(), _ => { });
+        exporter.Run(1, []);
+
+        screen.Dispose();
+
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(failure, Assert.Single(report.InnerExceptions));
+        Assert.Empty(host.Sink.Faults);
+    }
+
+    [Fact]
+    public void A_sink_that_throws_while_reporting_teardown_failures_raises_a_fault()
+    {
+        using var host = new LoopHarness();
+        var cleanup = new Exception("native cleanup");
+        var sink = new Exception("failure sink");
+        host.Failures.Reporting = _ => throw sink;
+        var screen = new Exporter().CreateOwnedScreen(new Provider(), _ => throw cleanup);
+
+        screen.Dispose();
+
+        var report = Assert.IsType<AggregateException>(Assert.Single(host.Failures.Failures));
+        Assert.Same(cleanup, Assert.Single(report.InnerExceptions));
+        Assert.Same(sink, Assert.Single(host.Sink.Faults));
+    }
+
+    [Fact]
     public void A_worker_cannot_claim_or_perform_the_close()
     {
         using var host = new LoopHarness();
