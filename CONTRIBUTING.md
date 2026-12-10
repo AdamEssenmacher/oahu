@@ -47,7 +47,8 @@ dotnet publish "$probe" -c Release -p:ProbePlatform=-android -r "$rid" -p:Androi
 adb install -r "$probe/bin/Release/net11.0-android/$rid/publish/$package-Signed.apk"
 since=$(adb shell date '+%m-%d\ %H:%M:%S.000')
 adb shell am start -S -n "$package/.Main"
-adb logcat -T "$since" -m 1 -e 'PASS registered ItemViewModel|FATAL EXCEPTION' -s OahuRegistration:I AndroidRuntime:E
+adb logcat -T "$since" -m 1 -e 'PASS registered ItemViewModel|FATAL EXCEPTION' -s OahuRegistration:I AndroidRuntime:E | \
+    grep -F 'PASS registered ItemViewModel'
 ```
 
 ### Swift runtime
