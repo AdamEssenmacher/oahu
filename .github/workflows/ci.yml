@@ -130,6 +130,8 @@ jobs:
                   missing_ids.discard(package_id)
                   if package_id == "AdamE.Oahu" and "analyzers/dotnet/cs/AdamE.Oahu.Analyzers.dll" not in archive.namelist():
                       errors.append(f"No contract analyzer in {package.name}")
+                  if package_id == "AdamE.Oahu" and "buildTransitive/AdamE.Oahu.props" not in archive.namelist():
+                      errors.append(f"No contract analyzer source metadata in {package.name}")
               if not package.with_suffix(".snupkg").is_file():
                   errors.append(f"No symbol package for {package.name}")
 

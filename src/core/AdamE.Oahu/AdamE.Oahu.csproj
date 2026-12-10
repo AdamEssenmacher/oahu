@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+    <Import Project="buildTransitive/AdamE.Oahu.props" />
+
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -15,6 +17,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <None Update="buildTransitive/AdamE.Oahu.props" Pack="true" PackagePath="buildTransitive/AdamE.Oahu.props" />
         <!-- Only the core's own test project may see its internals; no package gets this access. -->
         <InternalsVisibleTo Include="AdamE.Oahu.Tests" />
     </ItemGroup>

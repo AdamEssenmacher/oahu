@@ -219,6 +219,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 return;
 
             var compilation = start.Compilation;
+            var options = start.Options.AnalyzerConfigOptionsProvider;
             var gate = new object();
             Dictionary<ISymbol, List<Diagnostic>>? owned = null;
 
@@ -241,7 +242,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 lock (gate)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    owned ??= Index(compilation, values, cancellationToken);
+                    owned ??= Index(compilation, values, options, cancellationToken);
                     return owned.TryGetValue(type, out var diagnostics) ? diagnostics : [];
                 }
             }
@@ -253,7 +254,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
     // contract's. A problem of something outside the compilation, in a referenced assembly or project, is on the nearest
     // use of it in the compilation, as the problem's own Place says.
     private static Dictionary<ISymbol, List<Diagnostic>> Index(
-        Compilation compilation, ContractValues values, CancellationToken cancellationToken)
+        Compilation compilation, ContractValues values, AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var owned = new Dictionary<ISymbol, List<Diagnostic>>(SymbolEqualityComparer.Default);
         var reported = new HashSet<(string Rule, Location Location, string Message)>();
@@ -284,7 +285,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         void Add(INamedTypeSymbol contract, ModelProblem problem)
         {
-            var (on, location, message) = problem.Shown(contract, compilation);
+            var (on, location, message) = problem.Rule == ContractRules.UnseenParts
+                ? PlaceUnseenParts(problem, options)
+                : problem.Shown(contract, compilation);
             var owner = Owner(on, contract);
             if (!reported.Add((problem.Rule, location, message)))
                 return;
@@ -293,6 +296,26 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 owned.Add(owner, diagnostics = []);
             diagnostics.Add(Diagnostic.Create(Rules[problem.Rule], location, message));
         }
+    }
+
+    // A generator can disable every warning in its files. Place OAHU047 on a declaration from the project's Compile
+    // items, which the package marks through MSBuild. Roslyn's final compilation includes the generated declarations
+    // too, even when their hint names and contents look exactly like source. Without a marked declaration, use the
+    // contract's stream or parameter, so the app can see and suppress the diagnostic there.
+    private static (ISymbol On, Location Location, string Message) PlaceUnseenParts(ModelProblem problem, AnalyzerConfigOptionsProvider options)
+    {
+        foreach (var location in problem.Symbol.Locations)
+        {
+            if (location.SourceTree is { } tree &&
+                options.GetOptions(tree).TryGetValue("build_metadata.Compile.OahuProjectSource", out var source) &&
+                bool.TryParse(source, out var marked) && marked)
+            {
+                return (problem.Symbol, location, problem.Message);
+            }
+        }
+
+        var use = problem.Uses.Single();
+        return (use, use.Locations[0], problem.Message);
     }
 
     // The parts of the contract's partial types that Oahu's generator did not see, as the exporter it wrote says what it
