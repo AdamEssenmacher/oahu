@@ -58,7 +58,9 @@ The Kotlin runtime starts alongside the core and iOS work. Its wire tests run on
 
 - [ ] **15. Kotlin runtime.** The Kotlin reader and writer, passing the format's test vectors; the fixed interface over JNI; the connection; events and keyed lists; the preview port; the Compose container and mount. Checks the same atomic rejection and fault report for an invalid keyed-list batch as the Swift runtime. Adds Gradle builds to continuous integration.
 
-  The [runtime](../src/android/oahu-runtime) reads and writes scalar values, nullable values, lists, records, enums and unions. CI builds the module and runs every [shared wire vector](../tests/conformance/wire-format/README.md) except the keyed-list batches. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
+  The [Kotlin reader and writer](../src/android/oahu-runtime) cover every value kind and keyed-list batch. CI runs the [shared wire vectors](../tests/conformance/wire-format/README.md) on the JVM. See [Build and test](../CONTRIBUTING.md#build-and-test) to run them locally.
+
+  Next, exercise the port and sink with a test port, including synchronous replay and calls back into the port during delivery. The wire reader checks the bytes of a batch. The connection still needs to check the operations against the current list and report a rejected batch without publishing any of it.
 
 - [ ] **16. Kotlin emitter.** The generated Kotlin for a contract, and its conformance suite. The suite checks [generated type names](contracts.md#names) in their Kotlin scopes. It verifies that references to runtime, platform and generated types resolve to the intended declarations, including through package qualifiers, and checks diagnostics for reserved names and unresolved clashes.
 

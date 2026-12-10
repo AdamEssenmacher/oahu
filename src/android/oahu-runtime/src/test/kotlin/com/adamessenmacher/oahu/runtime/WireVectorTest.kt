@@ -10,7 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 
-/** One test per supported vector in the same file the C# codecs use. */
+/** One test per vector in the same file the C# codecs use. */
 @RunWith(Parameterized::class)
 class WireVectorTest(private val name: String, private val vector: JsonObject) {
     companion object {
@@ -22,7 +22,6 @@ class WireVectorTest(private val name: String, private val vector: JsonObject) {
         @Parameterized.Parameters(name = "{0}")
         fun cases(): List<Array<Any>> = file["vectors"].asJsonArray
             .map { it.asJsonObject }
-            .filterNot { it["type"].asString.startsWith("batch<") }
             .map { arrayOf(it["name"].asString, it) }
             .also { check(it.isNotEmpty()) }
     }

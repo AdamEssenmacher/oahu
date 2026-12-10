@@ -1,6 +1,6 @@
 # Wire format test vectors
 
-`vectors.json` is the executable form of [the wire format page](../../../docs/wire-format.md). It gives the exact bytes for each value and the reason a reader must reject each malformed sequence. Every implementation of the format must pass every vector. Each runs the file through a test harness of its own. The [C# harness](../../core/AdamE.Oahu.Tests/Conformance) is the reference. The [Kotlin harness](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/WireVectorTest.kt) runs every vector for the types implemented so far.
+`vectors.json` is the executable form of [the wire format page](../../../docs/wire-format.md). It gives the exact bytes for each value and the reason a reader must reject each malformed sequence. Every implementation of the format must pass every vector. The [C# harness](../../core/AdamE.Oahu.Tests/Conformance) is the reference. The [Kotlin harness](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/WireVectorTest.kt) runs the same file on the JVM. Its [test codec](../../../src/android/oahu-runtime/src/test/kotlin/com/adamessenmacher/oahu/runtime/VectorCodec.kt) reads the type declarations in the file and makes the calls a generated codec would make.
 
 ## The file
 

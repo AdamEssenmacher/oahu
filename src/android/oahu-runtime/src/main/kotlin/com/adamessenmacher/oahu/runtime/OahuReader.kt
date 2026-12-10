@@ -133,19 +133,44 @@ internal class OahuReader(message: ByteBuffer) {
     fun <T : Any> readNullable(read: (OahuReader) -> T): T? =
         if (readFlag("presence-invalid", "presence-invalid")) read(this) else null
 
-    fun <T> readList(read: (OahuReader) -> T): List<T> {
+    private fun readSequenceCount(batch: Boolean): Int {
         val start = input.position()
         val count = readCount()
-        // Every item occupies at least one byte. Check the bound before allocating.
-        if (count > remaining) {
-            input.position(start)
-            throw OahuFormatException("list-count-exceeds-bytes", start)
+        // Each item or operation needs at least one byte. Check before allocating.
+        val reason = when {
+            batch && count == 0 -> "batch-empty"
+            count <= remaining -> return count
+            batch -> "batch-count-exceeds-bytes"
+            else -> "list-count-exceeds-bytes"
         }
+        input.position(start)
+        throw OahuFormatException(reason, start)
+    }
+
+    private fun <T> readItem(read: (OahuReader) -> T): T {
+        val before = remaining
+        val item = read(this)
+        check(remaining < before) { "A list item must consume at least one byte." }
+        return item
+    }
+
+    fun <T> readList(read: (OahuReader) -> T): List<T> {
+        val count = readSequenceCount(batch = false)
+        return buildList(count) { repeat(count) { add(readItem(read)) } }
+    }
+
+    fun <T : Any> readBatch(readRow: (OahuReader) -> T): List<ListOp<T>> {
+        val count = readSequenceCount(batch = true)
         return buildList(count) {
             repeat(count) {
-                val before = remaining
-                add(read(this@OahuReader))
-                check(remaining < before) { "A list item must consume at least one byte." }
+                val operation = when (readBounded(4uL, "tag-range")) {
+                    0 -> ListOp.Insert(readCount(), readItem(readRow))
+                    1 -> ListOp.Remove(readCount())
+                    2 -> ListOp.Move(readCount(), readCount())
+                    3 -> ListOp.Replace(readCount(), readItem(readRow))
+                    else -> ListOp.Clear
+                }
+                add(operation)
             }
         }
     }

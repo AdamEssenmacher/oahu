@@ -82,10 +82,55 @@ internal class OahuWriter private constructor() {
     fun <T> writeList(items: List<T>, write: (OahuWriter, T) -> Unit) {
         val count = items.size
         writeCount(count)
+        for (index in 0 until count) writeItem(items[index], write)
+    }
+
+    private fun <T> writeItem(item: T, write: (OahuWriter, T) -> Unit) {
+        val before = output.size()
+        write(this, item)
+        check(output.size() > before) { "A list item must occupy at least one byte." }
+    }
+
+    fun <T : Any> writeBatch(operations: List<ListOp<T>>, key: (T) -> String, writeRow: (OahuWriter, T) -> Unit) {
+        val count = operations.size
+        if (count == 0) throw OahuEncodingException("empty-batch")
+        writeCount(count)
+
+        fun row(tag: Int, index: Int, item: T) {
+            checkKey(key(item))
+            output.write(tag)
+            writeCount(index)
+            writeItem(item, writeRow)
+        }
+
         for (index in 0 until count) {
-            val before = output.size()
-            write(this, items[index])
-            check(output.size() > before) { "A list item must occupy at least one byte." }
+            when (val op = operations[index]) {
+                is ListOp.Insert -> row(0, op.index, op.item)
+                is ListOp.Remove -> {
+                    output.write(1)
+                    writeCount(op.index)
+                }
+                is ListOp.Move -> {
+                    output.write(2)
+                    writeCount(op.from)
+                    writeCount(op.to)
+                }
+                is ListOp.Replace -> row(3, op.index, op.item)
+                ListOp.Clear -> output.write(4)
+            }
+        }
+    }
+
+    // Replacing a lone surrogate or a NUL on either platform could merge two distinct keys.
+    private fun checkKey(key: String) {
+        var index = 0
+        while (index < key.length) {
+            val char = key[index++]
+            if (char == '\u0000' || char.isLowSurrogate()) throw OahuEncodingException("row-key")
+            if (char.isHighSurrogate()) {
+                if (index == key.length || !key[index].isLowSurrogate()) throw OahuEncodingException("row-key")
+                index++
+            }
         }
     }
 

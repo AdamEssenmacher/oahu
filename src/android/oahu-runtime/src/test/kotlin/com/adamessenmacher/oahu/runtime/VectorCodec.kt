@@ -22,6 +22,11 @@ internal class VectorCodec(types: JsonArray) {
             val itemType = type.removeSurrounding("list<", ">")
             return JsonArray().apply { reader.readList { read(it, itemType) }.forEach { add(it) } }
         }
+        if (type.startsWith("batch<")) {
+            val rowType = type.removeSurrounding("batch<", ">")
+            val operations = reader.readBatch { read(it, rowType) }
+            return JsonArray().apply { operations.forEach { add(operationJson(it)) } }
+        }
 
         return when (type) {
             "varuint" -> JsonPrimitive(reader.readVarUInt().toString())
@@ -78,6 +83,16 @@ internal class VectorCodec(types: JsonArray) {
             writer.writeList(value.asJsonArray.asList()) { w, item -> write(w, itemType, item) }
             return
         }
+        if (type.startsWith("batch<")) {
+            val rowType = type.removeSurrounding("batch<", ">")
+            val union = declarations.getValue(rowType).has("union")
+            fun key(row: JsonElement): String {
+                val fields = if (union) row.asJsonObject.entrySet().single().value else row
+                return text(fields.asJsonObject["Key"])
+            }
+            writer.writeBatch(value.asJsonArray.map(::operation), ::key) { w, row -> write(w, rowType, row) }
+            return
+        }
 
         when (type) {
             "varuint" -> writer.writeVarUInt(value.asString.toULong())
@@ -121,6 +136,40 @@ internal class VectorCodec(types: JsonArray) {
                 fields(cases[index].asJsonObject["fields"].asJsonArray, payload.asJsonObject)
             }
         }
+    }
+
+    private fun operation(value: JsonElement): ListOp<JsonElement> {
+        val (name, body) = value.asJsonObject.entrySet().single()
+        val fields = body.asJsonObject
+        return when (name) {
+            "insert" -> ListOp.Insert(fields["index"].asInt, fields["item"])
+            "remove" -> ListOp.Remove(fields["index"].asInt)
+            "move" -> ListOp.Move(fields["from"].asInt, fields["to"].asInt)
+            "replace" -> ListOp.Replace(fields["index"].asInt, fields["item"])
+            "clear" -> ListOp.Clear
+            else -> error("Unknown operation $name")
+        }
+    }
+
+    private fun operationJson(op: ListOp<JsonElement>): JsonObject {
+        val body = JsonObject()
+        fun indexed(name: String, index: Int, item: JsonElement? = null): String {
+            body.addProperty("index", index)
+            if (item != null) body.add("item", item)
+            return name
+        }
+        val name = when (op) {
+            is ListOp.Insert -> indexed("insert", op.index, op.item)
+            is ListOp.Remove -> indexed("remove", op.index)
+            is ListOp.Move -> {
+                body.addProperty("from", op.from)
+                body.addProperty("to", op.to)
+                "move"
+            }
+            is ListOp.Replace -> indexed("replace", op.index, op.item)
+            ListOp.Clear -> "clear"
+        }
+        return JsonObject().apply { add(name, body) }
     }
 
     // An array of UTF-16 code units preserves lone surrogates through the JSON parser.
