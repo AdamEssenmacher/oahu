@@ -5,12 +5,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import com.adamessenmacher.oahu.abi.OahuMounts
 
-/** Render an issued mount in the caller's composition, including its theme and navigation scopes. */
+/**
+ * Render [id] in the caller's composition. Use a distinct [destinationKey] for each destination
+ * whose state should survive recreation, with the same value and hash code when restored.
+ */
 @Composable
-public fun OahuMount(id: Long) {
-    key(id) {
+public fun OahuMount(id: Long, destinationKey: Any = id) {
+    key(destinationKey) {
         // An outgoing destination can finish its exit animation after its ID is unregistered.
-        val content = remember { OahuMounts.resolve(id) }
+        val content = remember(id) { OahuMounts.resolve(id) }
         content?.invoke()
     }
 }
