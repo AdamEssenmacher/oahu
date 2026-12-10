@@ -111,7 +111,7 @@ internal sealed partial class ContractModelBuilder
                     "contract enum have one number.");
             }
 
-            if (member.Name.Length > 0 && names.TryGetValue(key, out var sameName))
+            if (names.TryGetValue(key, out var sameName))
             {
                 Problem(ContractRules.Enums, member,
                     $"Enum member {type.Name}.{member.Name} has the name of {sameName.Name}, compared ignoring letter case " +
