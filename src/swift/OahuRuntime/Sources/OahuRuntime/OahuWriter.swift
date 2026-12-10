@@ -4,6 +4,8 @@ public enum OahuWriteError: Error, Equatable {
     case negativeCount
     /// A count exceeded the largest signed 32-bit integer.
     case countTooLarge
+    /// A Swift Int was outside the signed 32-bit range of a contract int.
+    case intOverflow
 }
 
 /// Builds one message by appending values in wire order.
@@ -28,6 +30,33 @@ public struct OahuWriter {
         guard count >= 0 else { throw OahuWriteError.negativeCount }
         guard count <= Int32.max else { throw OahuWriteError.countTooLarge }
         writeVarUInt(UInt64(count))
+    }
+
+    /// Writes one byte, zero for false or one for true.
+    public mutating func writeBool(_ value: Bool) {
+        bytes.append(value ? 1 : 0)
+    }
+
+    /// Writes a signed 32-bit integer using the same encoding as a long of equal value.
+    public mutating func writeInt(_ value: Int32) {
+        writeLong(Int64(value))
+    }
+
+    /// Writes a Swift Int as a contract int, throwing before writing if it cannot fit in 32 bits.
+    public mutating func writeInt(exactly value: Int) throws(OahuWriteError) {
+        guard let number = Int32(exactly: value) else { throw OahuWriteError.intOverflow }
+        writeInt(number)
+    }
+
+    /// Writes a signed 64-bit integer using zigzag and the shortest unsigned encoding.
+    public mutating func writeLong(_ value: Int64) {
+        let zigzag = (value << 1) ^ (value >> 63)
+        writeVarUInt(UInt64(bitPattern: zigzag))
+    }
+
+    /// Writes the eight bytes of the double's bit pattern in little-endian order.
+    public mutating func writeDouble(_ value: Double) {
+        Swift.withUnsafeBytes(of: value.bitPattern.littleEndian) { bytes.append(contentsOf: $0) }
     }
 
     /// Lends the written bytes to the caller for the duration of the closure.

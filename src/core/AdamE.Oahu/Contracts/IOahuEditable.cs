@@ -26,8 +26,9 @@ namespace AdamE.Oahu;
 /// <para>
 /// What the native model and the exporter do, which is not the implementation's work: the screen does not take an
 /// edited value for itself, and shows only what the view model publishes. The exporter delivers the result of an edit
-/// before the outermost native call returns. An edit the screen makes while it is receiving a message is delivered
-/// later in the delivery turn already running. An edit that changes nothing leaves the screen showing the value it
+/// in the running delivery turn, or in the drain of the outermost native call that encloses it, such as an outermost
+/// subscription or screen creation replaying current values. After a message a custom source sends outside both, it
+/// is delivered in the next delivery turn. An edit that changes nothing leaves the screen showing the value it
 /// already had.
 /// </para>
 /// </remarks>
@@ -60,7 +61,8 @@ public interface IOahuEditable<T> : IOahuState<T>
     /// </para>
     /// <para>
     /// Settling is not delivering. No observer runs while <see cref="Edit"/> is on the stack. The exporter delivers the
-    /// result before the outermost native call returns, and that is not the implementation's work.
+    /// result afterwards, as the remarks on <see cref="IOahuEditable{T}"/> describe, and that is not the
+    /// implementation's work.
     /// </para>
     /// <para>
     /// The result is what <see cref="IOahuState{T}.Current"/> holds when <see cref="Edit"/> returns, so an edit cannot

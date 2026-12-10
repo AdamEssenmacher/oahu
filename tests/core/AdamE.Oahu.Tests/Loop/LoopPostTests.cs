@@ -403,11 +403,10 @@ public sealed class LoopPostTests
 
         host.Dispatcher.RunNext();
 
-        // The entry goes on after the fault, and so does the turn, with the entries already queued. The work that
-        // waited for the run to end is dropped: the loop is faulted.
+        // The active entry returns from the pump. Both the queued entry and the waiting work are dropped.
         Assert.Same(fault, host.Sink.TakeEnd());
         Assert.Same(fault, Assert.Single(host.Sink.Faults));
-        Assert.Equal(["a", "pump returned", "b"], _log);
+        Assert.Equal(["a", "pump returned"], _log);
         Assert.False(host.Loop.IsTurnRunning);
         Assert.Equal(0, host.Dispatcher.PostedCount);
     }

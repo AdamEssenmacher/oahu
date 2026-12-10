@@ -13,10 +13,8 @@ namespace AdamE.Oahu.Hosting;
 /// </para>
 /// <para>
 /// From the moment a fault is raised the loop takes no more work. That matters only where
-/// <see cref="HandleFatalFault"/> returns, as a test's does. A turn that faults at any delivery limit drops its
-/// remaining entries. For other faults, the running turn continues with the entries already queued. If a delivery would
-/// exceed the observer limit after disposal or dispatcher refusal has stopped the loop, the observer is skipped without
-/// a delivery-limit fault. The loop runs no further turns.
+/// <see cref="HandleFatalFault"/> returns, as a test's does. The active callback may return. The turn then skips subsequent
+/// observers and drops the remaining entries. The loop runs no further turns.
 /// </para>
 /// <para>
 /// It may be called on any thread, and on several at the same time, so an implementation must be thread-safe.
@@ -38,9 +36,7 @@ public interface IOahuFaultSink
     /// </para>
     /// <para>
     /// The host of a unit test implements it to record the fault and return, so that the test can fail with it. The
-    /// loop is faulted then: it takes no more work and starts no new turn. A turn that is running when the sink
-    /// returns still goes on with the entries already queued, so observers later in it receive their values, unless
-    /// the fault was one of the turn's delivery limits, which drops them.
+    /// loop is faulted then: it takes no more work and starts no new turn. The test can inspect the first fault.
     /// </para>
     /// <para>
     /// It must not throw. If it throws, the loop ends the process itself, with a fail-fast whose message names the

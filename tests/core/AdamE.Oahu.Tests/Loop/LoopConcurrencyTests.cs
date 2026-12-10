@@ -9,7 +9,7 @@ public sealed class LoopConcurrencyTests
     private readonly List<string> _log = [];
 
     [Fact]
-    public void A_fault_from_another_thread_during_a_turn_lets_it_finish_the_queue_and_drops_what_comes_after()
+    public void A_fault_from_another_thread_drops_the_next_entry_in_the_running_turn()
     {
         using var host = new LoopHarness();
         host.Loop.Enqueue(new LoggingEntry("first", _log, () =>
@@ -21,7 +21,7 @@ public sealed class LoopConcurrencyTests
 
         host.Dispatcher.RunNext();
 
-        Assert.Equal(["first", "second"], _log);
+        Assert.Equal(["first"], _log);
         Assert.Single(host.Sink.Faults);
         host.Sink.TakeEnd();
         Assert.Equal(0, host.Dispatcher.PostedCount);
@@ -75,7 +75,7 @@ public sealed class LoopConcurrencyTests
     }
 
     [Fact]
-    public void Faults_and_disposal_from_other_threads_during_turns_report_each_fault_once_and_lose_none()
+    public void Faults_and_a_dispose_from_other_threads_during_turns_report_each_fault_once_lose_none_and_dispose_nothing()
     {
         for (var iteration = 0; iteration < 300; iteration++)
             RunStressIteration(iteration);
@@ -112,7 +112,8 @@ public sealed class LoopConcurrencyTests
     }
 
     // Four threads each raise two faults of their own and one they share, and drain off the loop's thread, which is a
-    // fault too; one of them disposes the loop. Meanwhile the loop's thread queues work, drains and pumps.
+    // fault too; one of them tries to dispose the loop, which throws there and disposes nothing. Meanwhile the loop's
+    // thread queues work, drains and pumps, and it disposes the loop once the four have been joined.
     private static void RunStressIteration(int iteration)
     {
         var dispatcher = new FakeDispatcher();
@@ -121,8 +122,6 @@ public sealed class LoopConcurrencyTests
         var loop = CreateLoop(dispatcher, sink, failFasts);
 
         var faultRaised = 0;
-        var disposed = 0;
-        var ranAfterDisposal = 0;
         var violations = new ConcurrentQueue<string>();
         var own = Enumerable.Range(0, 8).Select(index => new InvalidOperationException($"Fault {index}.")).ToArray();
         var shared = new InvalidOperationException("Shared.");
@@ -150,10 +149,20 @@ public sealed class LoopConcurrencyTests
                     }
                 }
 
+                // Only the loop's thread disposes it: here the dispose throws, and the loop is as it was.
                 if (id == (iteration & 3))
                 {
-                    loop.Dispose();
-                    Volatile.Write(ref disposed, 1);
+                    try
+                    {
+                        loop.Dispose();
+                        violations.Enqueue("A dispose off the loop's thread did not throw.");
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+
+                    if (loop.IsDisposedOrStopped)
+                        violations.Enqueue("A dispose off the loop's thread disposed the loop.");
                 }
             });
             thread.Start();
@@ -169,8 +178,6 @@ public sealed class LoopConcurrencyTests
             {
                 if (queuedAfterFault)
                     violations.Enqueue($"Entry {name}, queued after a fault, ran.");
-                if (Volatile.Read(ref disposed) == 1 && Interlocked.Increment(ref ranAfterDisposal) > 1)
-                    violations.Enqueue($"Entry {name} ran after the loop was disposed, and not as the entry running then.");
             }));
             if ((index & 7) == 0)
                 loop.Drain();

@@ -40,8 +40,10 @@ namespace AdamE.Oahu.Hosting;
 /// <para>
 /// Before an outermost call from the native side returns, the exporter runs a delivery turn, so that what the call
 /// changed has reached the screen. A call is outermost when no other call across the seam is in progress on the
-/// thread, in either direction, for any exporter, and no delivery turn is running. A call the native side makes while
-/// it is receiving a message is not outermost: what it changes is delivered later in the turn already running.
+/// thread, in either direction, for any exporter, and no delivery turn is running. A call made from a message
+/// callback is nested. The running turn delivers its changes, or the enclosing outermost call drains them.
+/// If a custom source sends a message outside both a turn and an enclosing call, the next delivery turn
+/// delivers the changes. Another native call can drain them before the posted turn runs.
 /// </para>
 /// <para>
 /// After a teardown, what is left of the screen is a husk. A disposed exporter keeps its loop, the source of the
@@ -51,8 +53,8 @@ namespace AdamE.Oahu.Hosting;
 /// keeps neither the exporter nor a value by it. A loop that has ended keeps its dispatcher, its two sinks and its
 /// first fault, and drops what was queued for it where its own thread finds it ended. One case waits for that: a
 /// loop that another thread ended keeps what was queued until its own thread next reaches it, and for as long as the
-/// loop is held if that thread never does. Another thread ends a loop by disposing it, by raising a fault, or by a
-/// post the dispatcher refuses, such as the one that would observe a method's task that ended there.
+/// loop is held if that thread never does. Another thread ends a loop by raising a fault, or by a post the dispatcher
+/// refuses, such as the one that would observe a method's task that ended there. Only the loop's own thread disposes it.
 /// </para>
 /// </remarks>
 public abstract class OahuExporter : IDisposable
@@ -846,18 +848,17 @@ public abstract class OahuExporter : IDisposable
     /// <para>
     /// The editable settles on a value before <see cref="IOahuEditable{T}.Edit"/> returns: the proposal, another
     /// value, or the value it held. When the <c>AdamE.Oahu.VerifyEditSettlement</c> switch is enabled, the exporter
-    /// checks that result after the outermost native call drains its deliveries. For an edit the screen makes while
-    /// receiving a message, the check runs at the end of the delivery turn. The check is the last
-    /// part of that delivery, so work the run loop reaches during it waits until it has ended. The value last sent to
+    /// checks that result at the end of a delivery turn if no native call is still active. An outermost native call
+    /// that drains checks after its drain, before returning. This includes edits made in the initial replay of an
+    /// outermost subscription, even when its callback pumps a turn and the edit is made during that turn.
+    /// Work the run loop reaches during the check waits until it has ended. The value last sent to
     /// the screen on <paramref name="stream"/> must then be equal to <see cref="IOahuState{T}.Current"/>, as values
     /// are compared for a state. If it is not, the editable settled late or delivered out of order, and that is a
     /// fault. The check also runs after an edit that threw. It is skipped, and reads nothing of the editable's, for a
     /// stream that is not subscribed or has sent nothing yet, after <see cref="Dispose()"/>, and once the loop has
     /// ended, as nothing is delivered then. Reading <see cref="IOahuState{T}.Current"/> and comparing the values is
     /// code that only reads: a call into an exporter from it is a fault and does nothing, as from a codec. That code
-    /// can still end the loop, and so can another thread while it runs. Once the loop is disposed or has stopped,
-    /// nothing more of the view model's is read or compared: not the rest of that check, and not the checks of the
-    /// other editables edited in the same delivery. A loop that is only faulted goes on with them, as a turn does.
+    /// can still end the loop, and so can another thread while it runs. Once the loop ends, the exporter skips any remaining comparisons.
     /// </para>
     /// </remarks>
     /// <typeparam name="T">The editable's value type.</typeparam>
@@ -890,20 +891,29 @@ public abstract class OahuExporter : IDisposable
         }
 
         // The edit can have disposed the exporter. No check runs then, so none is registered: it would hold the
-        // editable until the loop next delivers. An edit that ended the loop needs no such test: the loop drops what
-        // waits for a delivery before this call from the native side returns, and tells the exporter, below.
+        // editable until the loop next delivers.
         if (_disposed)
             return;
 
-        var settling = _settling;
-        if (settling is null)
+        // The loop can have ended during the edit, by this edit's code or by another thread, and this edit then adds no
+        // check. The first edit since a delivery registers the checks with the loop, which drops them at once if it
+        // has ended. A later edit has the loop drop what it holds if it has ended, which drops the checks registered
+        // then. Either way the exporter is told, and has no checks left.
+        if (_settling is null)
         {
-            _settling = settling = [];
+            _settling = [];
             _loop.WhenDelivered(CheckSettlements, DropSettlements);
         }
+        else
+        {
+            _loop.DropWorkIfEnded();
+        }
+
+        if (_settling is null)
+            return;
 
         // Keep identity through delivery even when value verification is off. The delegate is shared per T.
-        settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
+        _settling[stream] = new PendingEdit(editable, static (exporter, number, source) =>
             exporter.CheckSettled(number, (IOahuEditable<T>)source));
     }
 
@@ -911,8 +921,7 @@ public abstract class OahuExporter : IDisposable
     // disposed would keep those for good.
     private void DropSettlements() => _settling = null;
 
-    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. What one
-    // throws is a fault, and the others still run.
+    // Runs the settlement checks of the edits made since the last delivery, which has now reached the screen. A fault ends the remaining checks.
     private void CheckSettlements()
     {
         // None are left when the exporter was disposed since they were given.
@@ -924,9 +933,8 @@ public abstract class OahuExporter : IDisposable
         foreach (var (stream, edit) in checks)
         {
             // The check before this one can have ended the loop, from its value code or by another thread meanwhile.
-            // Nothing is delivered then, so nothing more of the view model's is read. A loop that is only faulted goes
-            // on: a fault from one check does not stop the next.
-            if (_loop.IsDisposedOrStopped)
+            // Nothing is delivered then, so nothing more of the view model's is read.
+            if (!_loop.TakesWork)
                 return;
 
             try
@@ -948,14 +956,12 @@ public abstract class OahuExporter : IDisposable
             return;
 
         // Current and the comparison are value code: while they run, nothing gets into an exporter, so the stream
-        // is still subscribed afterwards. They can still end the loop, and so can another thread. Once the loop is
-        // disposed or has stopped, Current's value is not compared. After a fault it is, and nothing is reported, as
-        // nothing is delivered either.
+        // is still subscribed afterwards. They can still end the loop, and so can another thread. A loop that ends here skips the comparison.
         bool settled;
         using (_loop.EnterValueCode())
         {
             var current = editable.Current;
-            if (_loop.IsDisposedOrStopped)
+            if (!_loop.TakesWork)
                 return;
 
             settled = EqualityComparer<T>.Default.Equals(sender.Last, current);
