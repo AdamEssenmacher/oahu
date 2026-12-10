@@ -81,7 +81,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             if (!values.Declares(use.Type) || !before.TryGetValue(type.Name, out var original) || original.Kind != type.Kind)
                 continue;
 
-            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields, type.Name))
+            foreach (var problem in Fields(use.Type, use.Use, original.Fields, type.Fields, use.Type))
                 yield return problem;
 
             if (type.Cases.IsEmpty)
@@ -93,13 +93,13 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             {
                 if (cases.TryGetValue(each.Name, out var oldCase))
                 {
-                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields, type.Name))
+                    foreach (var problem in Fields(symbols[each.Name], use.Use, oldCase.Fields, each.Fields, use.Type))
                         yield return problem;
                 }
             }
         }
 
-        IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields, string writerType)
+        IEnumerable<ModelProblem> Fields(INamedTypeSymbol holder, ISymbol use, EquatableArray<FieldModel> oldFields, EquatableArray<FieldModel> fields, INamedTypeSymbol writerType)
         {
             if (oldFields.IsEmpty || fields.IsEmpty ||
                 withoutAliases.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(holder)) is not { } previousHolder)
@@ -120,7 +120,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             }
         }
 
-        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use, string? writerType = null)
+        ModelProblem? ChangedValue(ISymbol current, ISymbol previous, ValueTypeModel old, ValueTypeModel now, string name, ISymbol use, INamedTypeSymbol? writerType = null)
         {
             if (ContractModelBuilder.ContractValueType(current) is not { } currentType ||
                 ContractModelBuilder.ContractValueType(previous) is not { } previousType ||
@@ -130,7 +130,7 @@ internal sealed class FieldCodecs(Compilation compilation, AnalyzerConfigOptions
             if (sameSignature || Difference(old, before, now, built, cancellationToken) is not { } difference)
             {
                 if (writerType is null || old != now || now.Name is null || !conversions.TryGetValue(now.Name, out var target) ||
-                    codecs!.GetMembers("Write" + writerType).Length == 0)
+                    !SymbolEqualityComparer.Default.Equals(writerType, WriterConversions.WriterTarget(codecs, writerType.Name)))
                     return null;
 
                 // Ordinary output can hide the original type even after its alias is removed.

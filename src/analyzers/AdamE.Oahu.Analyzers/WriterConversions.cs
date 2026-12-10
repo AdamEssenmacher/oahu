@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using System.Threading;
+using AdamE.Oahu.Analyzers.Generation;
 using AdamE.Oahu.Analyzers.Model;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -24,12 +25,7 @@ internal static class WriterConversions
         foreach (var (type, _) in types)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var method = codecs.GetMembers("Write" + type.Name).OfType<IMethodSymbol>().FirstOrDefault();
-            if (method is not { Parameters.Length: 2 })
-                continue;
-
-            var target = method.Parameters[1].Type;
-            if (!SymbolEqualityComparer.Default.Equals(type, target) &&
+            if (WriterTarget(codecs, type.Name) is { } target && !SymbolEqualityComparer.Default.Equals(type, target) &&
                 compilation.ClassifyConversion(type, target) is { IsImplicit: true, IsUserDefined: true, MethodSymbol: { } conversion } &&
                 !CopiesFields(compilation, conversion, values, cancellationToken))
             {
@@ -38,6 +34,10 @@ internal static class WriterConversions
         }
         return converted;
     }
+
+    internal static ITypeSymbol? WriterTarget(INamedTypeSymbol? codecs, string name) =>
+        codecs?.GetMembers(ValueCode.WriterName(name)).OfType<IMethodSymbol>().FirstOrDefault() is { Parameters.Length: 2 } method
+            ? method.Parameters[1].Type : null;
 
     internal static ITypeSymbol Underlying(ITypeSymbol type) =>
         type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable
@@ -55,13 +55,21 @@ internal static class WriterConversions
 
         var expression = declaration.ExpressionBody?.Expression ??
             (declaration.Body is { Statements.Count: 1 } body && body.Statements[0] is ReturnStatementSyntax statement ? statement.Expression : null);
+        while (expression is ParenthesizedExpressionSyntax parentheses)
+            expression = parentheses.Expression;
         if (expression is null || compilation.GetSemanticModel(reference.SyntaxTree).GetOperation(expression, cancellationToken)
             is not IObjectCreationOperation { Constructor: { } constructor, Initializer: null } creation ||
             !SymbolEqualityComparer.Default.Equals(constructor.ContainingType, result))
             return false;
 
         var fields = values.PositionalParameters(constructor.ContainingType, cancellationToken);
-        return ContractValues.TakesPositionalFields(constructor, fields) &&
+        // In source the field symbols identify the primary constructor. Metadata only gives us
+        // Deconstruct's parameters, which can also match an overload differing by a ref modifier.
+        var positional = values.Declares(result)
+            ? Enumerable.SequenceEqual(constructor.Parameters, fields, SymbolEqualityComparer.Default)
+            : ContractValues.TakesPositionalFields(constructor, fields) && !result.InstanceConstructors.Any(other =>
+                !SymbolEqualityComparer.Default.Equals(other, constructor) && ContractValues.TakesPositionalFields(other, fields));
+        return positional &&
             creation.Arguments.All(argument => argument.Parameter is { RefKind: RefKind.None } parameter &&
                 argument.Value is IPropertyReferenceOperation { Instance: IParameterReferenceOperation source } property &&
                 SymbolEqualityComparer.Default.Equals(source.Parameter, conversion.Parameters[0]) && property.Property.Name == parameter.Name &&

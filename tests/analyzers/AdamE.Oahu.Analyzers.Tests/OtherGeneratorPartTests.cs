@@ -64,9 +64,10 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
-    [InlineData("0", true, 0)]
-    [InlineData("value.Amount", false, 14)]
-    [InlineData("System.Math.Abs(value.Amount)", true, 14)]
+    [InlineData("new(0)", true, 0)]
+    [InlineData("new(value.Amount)", false, 14)]
+    [InlineData("((new Old.Detail(value.Amount)))", false, 14)]
+    [InlineData("(new Old.Detail(System.Math.Abs(value.Amount)))", true, 14)]
     public async Task An_unseen_alias_can_change_the_value_even_when_both_field_types_have_the_same_wire_definition(
         string expression, bool warns, byte staleByte)
     {
@@ -77,7 +78,7 @@ public sealed class OtherGeneratorPartTests
             {
                 public sealed record Detail(int Amount)
                 {
-                    public static implicit operator Old.Detail(Detail value) => new({{expression}});
+                    public static implicit operator Old.Detail(Detail value) => {{expression}};
                 }
             }
             namespace App { public sealed record Shape(Detail Item); }
@@ -216,15 +217,19 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Theory]
-    [InlineData("value.Amount, value.Count", false)]
-    [InlineData("value.Count, value.Amount", true)]
-    public async Task Only_the_positional_constructor_of_a_referenced_record_is_a_direct_copy(string arguments, bool warns)
+    [InlineData("", "value.Amount, value.Count", false)]
+    [InlineData("in ", "value.Amount, value.Count", true)]
+    [InlineData("", "value.Count, value.Amount", true)]
+    public async Task Only_the_positional_constructor_of_a_referenced_record_is_a_direct_copy(string modifier, string arguments, bool warns)
     {
-        const string referenced = """
+        var overload = modifier.Length == 0
+            ? "public Detail(long Count, int Amount) : this(0, Count) { }"
+            : "public Detail(int Amount, long Count) : this(in Amount, Count) { this.Amount = 0; }";
+        var referenced = $$"""
             namespace Old;
-            public sealed record Detail(int Amount, long Count)
+            public sealed record Detail({{modifier}}int Amount, long Count)
             {
-                public Detail(long Count, int Amount) : this(0, Count) { }
+                {{overload}}
             }
             """;
         var source = $$"""
@@ -246,6 +251,43 @@ public sealed class OtherGeneratorPartTests
             Assert.Equal(ContractRules.ConvertedField, Assert.Single(run.Analyzer).Id);
         else
             Assert.Empty(run.Analyzer);
+    }
+
+    [Fact]
+    public async Task A_converted_parent_writer_only_reads_the_fields_of_its_own_parameter_type()
+    {
+        const string source = """
+            using Old;
+            namespace Old { public sealed record Parent(Old.Detail Item); public sealed record Detail(int Amount); }
+            namespace New
+            {
+                public sealed record Detail(int Amount)
+                {
+                    public static implicit operator Old.Detail(Detail value) => throw new System.InvalidOperationException();
+                }
+            }
+            namespace Replacement
+            {
+                public sealed record Parent(Detail Item)
+                {
+                    public static implicit operator Old.Parent(Parent value) => new(new Old.Detail(7));
+                }
+            }
+            namespace App { public sealed record Shape(Parent Value); }
+            """;
+        var run = await Run([Contract(), source], new Writes("global using Detail = New.Detail; global using Parent = Replacement.Parent;"));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var bytes = OtherGeneratorTests.Written(run.Output, "App.ScreenExporter", "WriteShape", assembly =>
+        {
+            var value = Activator.CreateInstance(assembly.GetType("New.Detail", throwOnError: true)!, 9);
+            var parent = Activator.CreateInstance(assembly.GetType("Replacement.Parent", throwOnError: true)!, value);
+            return Activator.CreateInstance(assembly.GetType("App.Shape", throwOnError: true)!, parent)!;
+        });
+        Assert.Equal([0x0E], bytes);
+        var warning = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.ConvertedField, warning.Id);
+        Assert.Contains("App.Shape.Value converts Replacement.Parent to Old.Parent", warning.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     private const string EquivalentRecords = """
