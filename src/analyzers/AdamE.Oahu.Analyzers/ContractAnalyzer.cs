@@ -440,27 +440,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         if (!candidates.Any(use => rebound.ContainsKey(use.Type.Name)))
             yield break;
 
-        var uses = types.ToDictionary(use => use.Type.Name, use => use.Use, System.StringComparer.Ordinal);
-        var changed = ChangedWireDefinitions(model, codecs, rebound, uses, cancellationToken);
+        if (exporter.InstanceConstructors.FirstOrDefault()?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is not { } constructor)
+            yield break;
 
-        // A stream or method parameter uses its codec directly. A missing codec here has a specific use even
-        // when an added field on an earlier stream also reaches the same type.
-        var missing = new HashSet<string>(rebound.Where(pair => pair.Value is null).Select(pair => pair.Key), System.StringComparer.Ordinal);
-        foreach (var stream in model.Streams)
-        {
-            if (NamedItem(stream.Type) is { } name && missing.Remove(name))
-                changed[name] = (contract.GetMembers(stream.Name).OfType<IPropertySymbol>().Single(), null);
-        }
+        var signature = constructor.GetLeadingTrivia().Select(trivia => trivia.ToString())
+            .Where(text => text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
+            .Select(text => text.Substring(ExporterEmitter.WireDefinitionPrefix.Length));
+        if (ContractSignature.Parse(string.Join("\n", signature)).Model is not { } original)
+            yield break;
 
-        foreach (var member in model.Members)
-        {
-            if (member.Value is { } value && NamedItem(value.Type) is { } name && missing.Remove(name))
-            {
-                var method = contract.GetMembers(member.Name).OfType<IMethodSymbol>().Single(each => each.MethodKind == MethodKind.Ordinary);
-                changed[name] = (method.Parameters[0], null);
-            }
-        }
-
+        var changed = ChangedWireUses(model, original, rebound, cancellationToken);
         foreach (var use in candidates)
         {
             if (!changed.TryGetValue(use.Type.Name, out var at))
@@ -474,63 +463,87 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 _ when SymbolEqualityComparer.Default.Equals(codecType, use.Type) => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
                 _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
             };
+            var member = contract.GetMembers(at.Member).Single(symbol => symbol is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary });
+            var location = member is IMethodSymbol method ? method.Parameters[0] : member;
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 $"The exporter of {model.NativeName} {binding}. The wire definition at this use differs from the exporter's. " +
                 "Declare the nested type in source, or have its generator write it in " +
-                "post-initialization output so Oahu's generator sees it.", [at.Use]);
+                "post-initialization output so Oahu's generator sees it.", [location]);
         }
     }
 
-    // A rebound type changes the wire if its own line differs, or if a field with the same wire name now
-    // reaches a different type whose definition differs. A field still bound to the original type cannot
-    // attribute that type's independent changes to its parent. Walk back to parents once, including in cycles.
-    private static Dictionary<string, (ISymbol Use, string? Field)> ChangedWireDefinitions(ContractModel model, INamedTypeSymbol? codecs,
-        Dictionary<string, ITypeSymbol?> rebound, Dictionary<string, ISymbol> uses, CancellationToken cancellationToken)
+    // Compare each stream or parameter along fields its exporter actually visits. An added field is diagnosed on the
+    // partial record. It cannot make its stream the location for a stale codec used on another stream.
+    private static Dictionary<string, (string Member, string? Field)> ChangedWireUses(ContractModel model, ContractModel original,
+        Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
     {
-        var definitions = new Dictionary<string, (string Line, NamedTypeModel Type)>(System.StringComparer.Ordinal);
-        if (codecs?.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancellationToken) is { } declaration)
+        var before = original.Types.ToDictionary(type => type.Name);
+        var after = model.Types.ToDictionary(type => type.Name);
+        var changed = ChangedDefinitions(model, before, rebound, cancellationToken);
+        var locations = new Dictionary<string, (string Member, string? Field)>(System.StringComparer.Ordinal);
+        var originalValues = Values(original).ToDictionary(item => item.Member, item => item.Type);
+        var visited = new HashSet<string>(System.StringComparer.Ordinal);
+        var pending = new Queue<(ValueTypeModel Before, ValueTypeModel After, string? Field)>();
+        foreach (var (member, value) in Values(model))
         {
-            foreach (var trivia in declaration.GetLeadingTrivia())
+            if (!originalValues.TryGetValue(member, out var oldValue))
+                continue;
+
+            pending.Enqueue((oldValue, value, null));
+            while (pending.Count > 0)
             {
-                var text = trivia.ToString();
-                if (!text.StartsWith(ExporterEmitter.WireDefinitionPrefix, System.StringComparison.Ordinal))
+                cancellationToken.ThrowIfCancellationRequested();
+                var edge = pending.Dequeue();
+                if (NamedItem(edge.After) is not { } name)
                     continue;
-                var line = text.Substring(ExporterEmitter.WireDefinitionPrefix.Length);
-                if (ContractSignature.ParseLine(line) is { } type)
-                    definitions[type.Name] = (line, type);
+
+                if (rebound.ContainsKey(name) && (edge.Before != edge.After || changed.Contains(name)) && !locations.ContainsKey(name))
+                    locations.Add(name, (member, edge.Before != edge.After ? edge.Field : null));
+
+                // Where the wire names diverge, the old exporter follows a different codec from here on.
+                if (NamedItem(edge.Before) != name || !visited.Add(name))
+                    continue;
+
+                var fields = WireFields(before[name]).ToDictionary(item => (item.Case, item.Field.Name), item => item.Field.Type);
+                foreach (var (caseName, field) in WireFields(after[name]))
+                {
+                    if (fields.TryGetValue((caseName, field.Name), out var oldType))
+                    {
+                        var owner = caseName is null ? name : $"{name}.{caseName}";
+                        pending.Enqueue((oldType, field.Type, $"{owner}.{field.Name}"));
+                    }
+                }
             }
         }
 
+        return locations;
+
+        static IEnumerable<(string Member, ValueTypeModel Type)> Values(ContractModel contract)
+        {
+            foreach (var stream in contract.Streams)
+                yield return (stream.Name, stream.Type);
+            foreach (var member in contract.Members)
+            {
+                if (member.Value is { } parameter)
+                    yield return (member.Name, parameter.Type);
+            }
+        }
+    }
+
+    // A rebound type changes the wire if its own definition differs, or if a field with the same wire name reaches a
+    // different type whose definition differs. Follow only rebound children so an independent change stays on its type.
+    private static HashSet<string> ChangedDefinitions(ContractModel model, Dictionary<string, NamedTypeModel> before,
+        Dictionary<string, ITypeSymbol?> rebound, CancellationToken cancellationToken)
+    {
         var changed = new HashSet<string>(System.StringComparer.Ordinal);
-        var locations = new Dictionary<string, (ISymbol Use, string? Field)>(System.StringComparer.Ordinal);
         var parents = new Dictionary<string, List<string>>(System.StringComparer.Ordinal);
         foreach (var type in model.Types)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // A newly reachable type has no previous definition to compare. Its containing field establishes
-            // a rebinding only if the exporter recorded that field with a different wire type.
-            if (!definitions.TryGetValue(type.Name, out var before))
+            if (!rebound.ContainsKey(type.Name) || !before.TryGetValue(type.Name, out var oldType))
                 continue;
 
-            var sameLine = ContractSignature.Line(type) == before.Line;
-            if (!rebound.ContainsKey(type.Name))
-            {
-                // The containing type still binds to its codec, but one of its fields can have lost a nullable,
-                // list or named wrapper. Attribute that change to this use, even if another stream reaches the
-                // same nested type through a field whose wire type stayed the same.
-                if (!sameLine)
-                {
-                    foreach (var (child, field) in ChangedFieldTypes(type, before.Type))
-                    {
-                        if (rebound.ContainsKey(child) && !locations.ContainsKey(child))
-                            locations.Add(child, (uses[type.Name], field));
-                    }
-                }
-
-                continue;
-            }
-
-            if (!sameLine)
+            if (ContractSignature.Line(type) != ContractSignature.Line(oldType))
             {
                 changed.Add(type.Name);
                 continue;
@@ -560,23 +573,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        // A changed definition affects every use. Report it at the first stream or parameter reaching the type.
-        foreach (var name in changed)
-            locations[name] = (uses[name], null);
-        return locations;
-    }
-
-    private static IEnumerable<(string Child, string Field)> ChangedFieldTypes(NamedTypeModel type, NamedTypeModel before)
-    {
-        var oldFields = WireFields(before).ToDictionary(item => (item.Case, item.Field.Name), item => item.Field.Type);
-        foreach (var (caseName, field) in WireFields(type))
-        {
-            if (oldFields.TryGetValue((caseName, field.Name), out var oldType) && oldType != field.Type && NamedItem(field.Type) is { } child)
-            {
-                var owner = caseName is null ? type.Name : $"{type.Name}.{caseName}";
-                yield return (child, $"{owner}.{field.Name}");
-            }
-        }
+        return changed;
     }
 
     private static IEnumerable<(string? Case, FieldModel Field)> WireFields(NamedTypeModel type)

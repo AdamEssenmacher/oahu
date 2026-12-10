@@ -19,7 +19,7 @@ internal static class ExporterEmitter
     /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
     internal const string ReferencedTypes = "OahuReferencedTypes";
 
-    /// <summary>The prefix of each wire definition in the leading comments of the generated codec class.</summary>
+    /// <summary>The prefix of each wire definition in the leading comments of the exporter constructor.</summary>
     internal const string WireDefinitionPrefix = "// Wire: ";
 
     private const string NoInlining =
@@ -95,10 +95,13 @@ internal static class ExporterEmitter
             code.Line();
         }
 
+        var signature = model.Signature;
+        foreach (var line in signature.Split('\n'))
+            code.Line(WireDefinitionPrefix + line);
         code.Line("/// <summary>Creates the exporter of a view model.</summary>");
         code.Line("/// <param name=\"viewModel\">The view model whose streams are sent and whose members are called.</param>");
         code.Line($"public {name}({model.QualifiedName} viewModel)");
-        code.Line($"    : base(\"{model.NativeName}\", 0x{model.Hash.ToString("x16", CultureInfo.InvariantCulture)}UL)");
+        code.Line($"    : base(\"{model.NativeName}\", 0x{ContractSignature.HashText(ContractSignature.Hash(signature))}UL)");
         code.Open();
         code.Line("_viewModel = viewModel ?? throw new global::System.ArgumentNullException(\"viewModel\");");
         code.Close();
@@ -239,8 +242,6 @@ internal static class ExporterEmitter
 
         code.Line();
         code.Line("// What writes and reads the contract's records, unions and enums.");
-        foreach (var type in model.Types)
-            code.Line(WireDefinitionPrefix + ContractSignature.Line(type));
         code.Line($"private static class {ValueCode.Codecs}");
         code.Open();
         var first = true;

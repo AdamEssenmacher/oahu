@@ -475,6 +475,69 @@ public sealed class OtherGeneratorPartTests
     }
 
     [Fact]
+    public async Task A_rebound_method_parameter_is_compared_with_its_previous_nullable_reader()
+    {
+        const string contract = """
+            using AdamE.Oahu;
+            using Detail = System.Nullable<Models.Detail>;
+            namespace App;
+            public partial class Outer
+            {
+                [OahuContract] public interface IScreen { void Apply(Detail item); }
+            }
+            public static class Extensions { public static void Apply(this Outer.IScreen screen, Models.Detail? item) { } }
+            """;
+        const string model = "namespace Models; public readonly record struct Detail(int X);";
+        const string added = "namespace App; public partial class Outer { public sealed record Detail(int X); }";
+        var generated = await Run([contract, model], new Writes(added));
+        var source = await Run([contract, model, added]);
+        Assert.Empty(generated.Compiler);
+        Assert.Empty(generated.Generator);
+        Assert.Empty(source.Compiler);
+        Assert.Empty(source.Generator);
+        Assert.Empty(source.Analyzer);
+        Assert.Contains("ReadPresence()", generated.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("ReadPresence()", source.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(generated.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("item", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_changed_codec_is_reported_on_the_stream_whose_exporter_reaches_it(bool suppressFirst)
+    {
+        var first = "IOahuState<Shape> First { get; }";
+        if (suppressFirst)
+            first = "\n#pragma warning disable OAHU047\n" + first + "\n#pragma warning restore OAHU047\n";
+        var contract = Contract(first + " IOahuState<Outer.Existing> Second { get; }");
+        const string source = """
+            namespace App;
+            public sealed record Detail(int X);
+            public partial class Outer { public sealed record Existing(Detail Item); }
+            """;
+        const string added = """
+            namespace App;
+            public sealed partial record Shape(Outer.Detail Item);
+            public partial class Outer
+            {
+                public sealed record Detail(int X, int Y)
+                {
+                    public static implicit operator global::App.Detail(Detail d) => new(d.X);
+                }
+            }
+            """;
+        var run = await Run([contract, "#pragma warning disable OAHU047\n" + Declared, source], new Writes(added));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        var error = Assert.Single(run.Analyzer);
+        Assert.Equal(ContractRules.UnseenParts, error.Id);
+        Assert.Equal("Second", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Fact]
     public async Task A_reader_only_exporter_is_compared_when_a_generated_nested_type_changes_its_contract()
     {
         const string added = """
