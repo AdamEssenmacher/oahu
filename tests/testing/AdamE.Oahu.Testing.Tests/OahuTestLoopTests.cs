@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using AdamE.Oahu.Hosting;
 using Xunit;
 
@@ -1176,6 +1177,58 @@ public sealed class OahuTestLoopTests
         next.Finish();
     }
 
+    // However a test loop ends, it is no longer the thread's test loop, though the test keeps it. A loop created on the
+    // thread afterwards blocks the next test loop with the loop's own message, and no hint about a test loop.
+    [Theory]
+    [InlineData("a run throws the first fault")]
+    [InlineData("the test's own call throws the first fault")]
+    [InlineData("queued work throws")]
+    [InlineData("a run times out")]
+    [InlineData("Finish")]
+    public void A_test_loop_that_has_ended_is_not_named_when_another_loop_blocks_the_next(string ends)
+    {
+        // Give the loops their own thread so an ending that fails to free the thread cannot leave a loop registered on
+        // the test runner's thread.
+        var failure = OnOtherThread(() =>
+        {
+            using var first = new OahuTestLoop();
+            EndTestLoop(first, ends);
+
+            var host = new LoopHost();
+            using (new OahuLoop(host, host, host))
+            {
+                var error = Assert.Throws<InvalidOperationException>(() => new OahuTestLoop());
+                Assert.StartsWith("This thread already has an Oahu loop or is creating one.", error.Message);
+                Assert.Null(error.InnerException);
+            }
+
+            using var next = new OahuTestLoop();
+            next.Finish();
+        });
+        if (failure is not null)
+            ExceptionDispatchInfo.Throw(failure);
+    }
+
+    // Recovery lets go of the abandoned test loop's context too: a context a run captured, which the test still holds,
+    // does not keep the test loop.
+    [Fact]
+    public void Recovery_lets_go_of_the_abandoned_test_loop_from_the_context_of_its_runs()
+    {
+        // Give the loop its own thread so a failed recovery cannot leave it registered on the test runner's thread.
+        var failure = OnOtherThread(() =>
+        {
+            var (abandoned, context) = AbandonANewTestLoop();
+            Assert.True(IsAliveAfterCollecting(abandoned));
+
+            using var next = new OahuTestLoop();
+            Assert.False(IsAliveAfterCollecting(abandoned));
+            GC.KeepAlive(context);
+            next.Finish();
+        });
+        if (failure is not null)
+            ExceptionDispatchInfo.Throw(failure);
+    }
+
     [Fact]
     public void A_superseded_test_loop_can_still_be_disposed_on_its_own_thread()
     {
@@ -1329,6 +1382,58 @@ public sealed class OahuTestLoopTests
         test.RunPosted();
         Assert.True(ran);
         test.Finish();
+    }
+
+    /// <summary>
+    /// Creates a test loop and has its dispose refused on another thread. Returns a weak reference to the test loop and
+    /// the context of its runs. Out of line, so that no local of the test keeps the test loop alive.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (WeakReference TestLoop, SynchronizationContext Context) AbandonANewTestLoop()
+    {
+        var test = new OahuTestLoop();
+        var context = ContextOf(test);
+        Assert.IsType<InvalidOperationException>(OnOtherThread(test.Dispose));
+        return (new WeakReference(test), context);
+    }
+
+    /// <summary>Ends <paramref name="test"/> on its thread in the way <paramref name="ends"/> names.</summary>
+    private static void EndTestLoop(OahuTestLoop test, string ends)
+    {
+        switch (ends)
+        {
+            case "a run throws the first fault":
+                var source = new StateSource<int>(0);
+                source.Subscribe(new Observer<int>(value =>
+                {
+                    if (value == 1)
+                        throw new InvalidOperationException("The observer broke.");
+                }));
+                Assert.Throws<OahuFaultException>(() => test.Run(() => source.Set(1)));
+                break;
+            case "the test's own call throws the first fault":
+                // The worker queues a callback that throws the first fault. The test's own call throws it before
+                // Run can drain the queue.
+                var bound = new StateSource<int>(0);
+                bound.Subscribe(new Observer<int>());
+                Assert.IsType<OahuFaultException>(OnOtherThread(() => bound.Set(1)));
+                Assert.Throws<OahuFaultException>(() => test.Run(() => throw test.Loop.GetFirstFault()!));
+                break;
+            case "queued work throws":
+                ContextOf(test).Post(_ => throw new InvalidOperationException("The work broke."), null);
+                Assert.Throws<InvalidOperationException>(test.RunPosted);
+                break;
+            case "a run times out":
+                test.RunTimeout = TimeSpan.FromMilliseconds(50);
+                var unfinished = new TaskCompletionSource();
+                Assert.Throws<TimeoutException>(() => test.Run(() => unfinished.Task));
+                break;
+            case "Finish":
+                test.Finish();
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(ends), ends, "No test loop ending has this name.");
+        }
     }
 
     /// <summary>
