@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -9,7 +10,8 @@ namespace AdamE.Oahu.Analyzers;
 
 // Keep the exported and built wire graph rooted at each contract member. A field can be
 // shared, while a diagnostic on a stream or parameter covers only that member's use.
-internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel original, ContractModel built, CancellationToken cancellationToken)
+internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel original, ContractModel built,
+    Lazy<Dictionary<string, INamedTypeSymbol>?> originalTypes, ContractValues values, CancellationToken cancellationToken)
 {
     internal sealed record Member(string Name, ISymbol Location, ContractModel Before, ContractModel After)
     {
@@ -18,6 +20,8 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
     }
 
     internal readonly record struct Edge(ValueTypeModel? Before, ValueTypeModel After, string? Field);
+
+    private readonly Dictionary<string, Dictionary<string, NamedTypeModel>?> _restoredCodecs = new(StringComparer.Ordinal);
 
     private Dictionary<string, Member>? _members;
     private ILookup<string, Member>? _owners;
@@ -61,74 +65,147 @@ internal sealed class WireComparison(INamedTypeSymbol contract, ContractModel or
     {
         // The exporter still calls the codec from these members, even when rebinding moves
         // the type to a different member in the built contract.
-        _owners ??= Members.Values.SelectMany(member => ExportedTypes(member)
+        _owners ??= Members.Values.SelectMany(member => Reachable(Root(member.Before), Before)
             .Select(name => (name, member))).ToLookup(pair => pair.name, pair => pair.member);
         return _owners[type];
     }
 
-    private IEnumerable<string> ExportedTypes(Member member)
+    private HashSet<string> Reachable(ValueTypeModel? value, Dictionary<string, NamedTypeModel> definitions,
+        ReportedWireParts? reported = null, HashSet<string>? skipUses = null)
     {
-        if (NamedItem(Root(member.Before)) is not { } root)
-            yield break;
-
-        var visited = new HashSet<string>();
+        var visited = new HashSet<string>(StringComparer.Ordinal);
         var pending = new Stack<string>();
-        pending.Push(root);
+        if (NamedItem(value) is { } root)
+            pending.Push(root);
         while (pending.Count > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var name = pending.Pop();
             if (!visited.Add(name))
                 continue;
-            yield return name;
-            foreach (var (_, field) in Fields(Before[name]))
+            foreach (var (path, field) in Fields(definitions[name], reported))
             {
-                if (NamedItem(field.Type) is { } child)
+                if (skipUses?.Contains(path) != true && NamedItem(field.Type) is { } child)
                     pending.Push(child);
+            }
+        }
+        return visited;
+    }
+
+    // Keep only definitions used by both codecs for this member. A shared codec can move to a
+    // differently named field of a replacement record. An omitted field or case contributes no
+    // new uses of its own, but the same codec may still be reached through another field.
+    private IEnumerable<string> SharedDefinitions(Member member)
+    {
+        var exported = Reachable(Root(member.Before), Before);
+        return Reachable(Root(member.After), After, member.Reported).Where(exported.Contains);
+    }
+
+    internal IEnumerable<Edge> Edges(Member member)
+    {
+        if (Root(member.After) is { } root)
+            yield return new Edge(Root(member.Before), root, null);
+
+        foreach (var name in SharedDefinitions(member))
+        {
+            var oldFields = Fields(Before[name]).ToDictionary(item => item.Path, item => item.Field.Type);
+            foreach (var (path, field) in Fields(After[name], member.Reported))
+            {
+                if (oldFields.TryGetValue(path, out var old))
+                    yield return new Edge(old, field.Type, path);
             }
         }
     }
 
-    // Walk fields the old exporter actually followed. A type first reached through an added
-    // field belongs to that field's omission, even when a different stream already used the type.
-    internal IEnumerable<Edge> Edges(Member member)
+    internal void ReportBinding(Member member, string use, ValueTypeModel? before, ValueTypeModel? after, string? describedDefinition = null)
     {
-        if (Root(member.After) is not { } value)
-            yield break;
+        member.Reported.Bindings[use] = before;
+        if (describedDefinition is not null)
+            member.Reported.ExplainDefinition(describedDefinition, use);
+        if (NamedItem(before) is not { } oldName || NamedItem(after) is null)
+            return;
 
-        var visited = new HashSet<string>();
-        var pending = new Queue<Edge>();
-        pending.Enqueue(new Edge(Root(member.Before), value, null));
-        while (pending.Count > 0)
+        // Read the original C# type against today's declarations. A difference that persists
+        // even with the old binding restored is independent of the diagnostic on this use.
+        // The recorded signature has only wire names, so get the C# type from verified inputs.
+        var restored = RestoredCodec(oldName);
+        if (restored is null)
+            return;
+
+        var exported = Reachable(before, Before);
+        foreach (var name in Reachable(after, After))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var edge = pending.Dequeue();
-            // A diagnostic covers this use. Fields visited by both codecs can still rebind independently.
-            if (!member.Reported.Uses.Contains(edge.Field ?? member.Name))
-                yield return edge;
-            if (NamedItem(edge.After) is not { } name || NamedItem(edge.Before) != name || !visited.Add(name))
+            if (!exported.Contains(name) || !restored.TryGetValue(name, out var sameBinding))
                 continue;
-
-            var oldFields = Fields(Before[name]).ToDictionary(item => item.Path, item => item.Field.Type);
-            foreach (var (path, field) in Fields(After[name]))
-            {
-                if (oldFields.TryGetValue(path, out var old))
-                    pending.Enqueue(new Edge(old, field.Type, path));
-            }
+            var previous = ContractSignature.Line(Before[name]);
+            if (previous == ContractSignature.Line(After[name]) || previous != ContractSignature.Line(sameBinding))
+                continue;
+            member.Reported.ExplainDefinition(name, use);
         }
+    }
+
+    internal Dictionary<string, NamedTypeModel>? RestoredCodec(string oldName)
+    {
+        if (!_restoredCodecs.TryGetValue(oldName, out var restored))
+        {
+            restored = originalTypes.Value?.TryGetValue(oldName, out var type) == true
+                ? ContractModelBuilder.NamedCodec(contract, type, values, cancellationToken) : null;
+            _restoredCodecs.Add(oldName, restored);
+        }
+        return restored;
+    }
+
+    // Reporting one field that uses a codec cannot account for a separate path to that
+    // codec. Only the bindings that explain this particular definition are set aside.
+    internal bool DefinitionIsReported(Member member, string name)
+    {
+        if (!member.Reported.DefinitionUses.TryGetValue(name, out var uses))
+            return false;
+        return uses.Contains(member.Name) ||
+            !Reachable(Root(member.Before), Before, skipUses: uses).Contains(name) ||
+            !Reachable(Root(member.After), After, member.Reported, uses).Contains(name);
+    }
+
+    internal (string Before, string After)? UnreportedDifference(Member member)
+    {
+        if (!member.Reported.Bindings.ContainsKey(member.Name))
+        {
+            var before = (member.Before with { Types = default }).Signature;
+            var after = (member.After with { Types = default }).Signature;
+            if (before != after)
+                return (before, after);
+        }
+
+        foreach (var name in SharedDefinitions(member).OrderBy(name => name, StringComparer.Ordinal))
+        {
+            if (DefinitionIsReported(member, name))
+                continue;
+            var before = member.Reported.DefinitionLine(Before[name]);
+            var after = member.Reported.DefinitionLine(After[name]);
+            if (before != after)
+                return (before, after);
+        }
+        return null;
     }
 
     internal static ValueTypeModel? Root(ContractModel model) =>
         model.Streams.FirstOrDefault()?.Type ?? model.Members.FirstOrDefault()?.Value?.Type;
 
-    internal static IEnumerable<(string Path, FieldModel Field)> Fields(NamedTypeModel type)
+    internal static IEnumerable<(string Path, FieldModel Field)> Fields(NamedTypeModel type, ReportedWireParts? reported = null)
     {
         foreach (var field in type.Fields)
-            yield return ($"{type.Name}.{field.Name}", field);
+        {
+            var path = $"{type.Name}.{field.Name}";
+            if (reported?.Fields.Contains(path) != true)
+                yield return (path, field);
+        }
         foreach (var each in type.Cases)
         {
+            var path = $"{type.Name}.{each.Name}";
+            if (reported?.Cases.Contains(path) == true)
+                continue;
             foreach (var field in each.Fields)
-                yield return ($"{type.Name}.{each.Name}.{field.Name}", field);
+                yield return ($"{path}.{field.Name}", field);
         }
     }
 

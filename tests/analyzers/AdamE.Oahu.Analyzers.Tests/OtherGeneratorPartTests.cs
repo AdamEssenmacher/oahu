@@ -1334,60 +1334,160 @@ public sealed class OtherGeneratorPartTests
         Assert.Contains("Outer : Parent", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task A_shared_child_still_reports_after_a_parent_field_rebinds()
+    [Theory]
+    [InlineData(false, false, "Data")]
+    [InlineData(false, true, "Data")]
+    [InlineData(true, false, "Data")]
+    [InlineData(true, true, "Data")]
+    [InlineData(true, true, "Payload")]
+    public async Task A_shared_child_still_reports_after_a_parent_field_rebinds(bool aliasAndBase, bool sharedEnvelope, string replacementField)
     {
-        const string source = """
-            namespace App;
-            public sealed record Amount(int X);
-            public partial class Holder { public sealed record Envelope(Amount Measure); }
-            public sealed record Detail(Holder.Envelope Data);
-            #pragma warning disable OAHU047
-            public partial class Outer { public sealed record Shape(Detail Item); }
-            #pragma warning restore OAHU047
-            public class Parent
+        const string originalAmount = "namespace Fallback; public sealed record Amount(int X);";
+        const string newAmount = """
+            public sealed record Amount(int X, int Z)
             {
-                public sealed record Detail(Holder.Envelope Data, int Y)
-                {
-                    public static implicit operator global::App.Detail(Detail item) => new(item.Data);
-                }
+                public static implicit operator global::Fallback.Amount(Amount item) => new(item.X);
             }
             """;
-        const string added = """
+        var fieldType = sharedEnvelope ? "Envelope" : "Amount";
+        var declarations = $$"""
+            using Fallback;
             namespace App;
             public partial class Holder
             {
-                public sealed record Amount(int X, int Z)
+                public sealed record Envelope(Amount Measure);
+                public sealed record Detail({{fieldType}} Data);
+                public class Parent
                 {
-                    public static implicit operator global::App.Amount(Amount item) => new(item.X);
+                    public sealed record Detail({{fieldType}} {{replacementField}}, int Y)
+                    {
+                        public static implicit operator global::App.Holder.Detail(Detail item) => new(item.{{replacementField}});
+                    }
                 }
             }
             """;
-        const string basePart = "public partial class Outer : Parent { }";
-        var contract = Contract("IOahuState<Outer.Shape> Value { get; }");
+        var source = declarations + (aliasAndBase ? $"public class Amounts {{ {newAmount} }}" : "");
+        var added = aliasAndBase
+            ? "global using Amount = App.Amounts.Amount; namespace App; public partial class Holder : Amounts { }"
+            : $"namespace App; public partial class Holder {{ {newAmount} }}";
+        const string basePart = "public partial class Holder { public partial class Outer : Parent { } }";
+        const string outerBase = "namespace App; " + basePart;
 
-        var visible = await Run([contract, source], new Writes(added + basePart, Output.Initialization));
+        var visible = await Run(Sources(false), new Writes(added + basePart, Output.Initialization));
         Assert.Empty(visible.Compiler);
         Assert.Empty(visible.Generator);
         Assert.Empty(visible.Analyzer);
         Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
         Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
 
-        var handwrittenBase = await Run([contract, source + basePart], new Writes(added));
+        var handwrittenBase = await Run([.. Sources(false), outerBase], new Writes(added));
         Assert.Contains("writer.WriteInt(value.Y)", handwrittenBase.Exporter, StringComparison.Ordinal);
-        AssertMissingAmount(handwrittenBase);
+        AssertMissingAmount(handwrittenBase, ["Value"]);
 
-        var ordinary = await Run([contract, source], new Writes(added + basePart));
-        Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
-        AssertMissingAmount(ordinary);
+        var visibleAmount = await Run(Sources(false), new Writes(outerBase, initialization: added));
+        Assert.Empty(visibleAmount.Compiler);
+        Assert.Empty(visibleAmount.Generator);
+        Assert.Contains("writer.WriteInt(value.Z)", visibleAmount.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", visibleAmount.Exporter, StringComparison.Ordinal);
+        AssertLocations(visibleAmount, ["Outer"]);
 
-        static void AssertMissingAmount(Ran run)
+        foreach (var suppressOuter in new[] { true, false })
+        {
+            var ordinary = await Run(Sources(suppressOuter), new Writes(added + basePart));
+            Assert.DoesNotContain("writer.WriteInt(value.Y)", ordinary.Exporter, StringComparison.Ordinal);
+            AssertMissingAmount(ordinary, suppressOuter ? ["Value"] : ["Outer", "Value"]);
+        }
+
+        string[] Sources(bool suppressOuter) =>
+        [
+            Contract("IOahuState<Holder.Outer.Shape> Value { get; }"), originalAmount, source,
+            "namespace App;\n" + WithSuppression("public partial class Holder { public partial class Outer { public sealed record Shape(Detail Item); } }", suppressOuter),
+        ];
+
+        void AssertMissingAmount(Ran run, string[] locations)
         {
             Assert.Empty(run.Compiler);
             Assert.Empty(run.Generator);
+            Assert.Contains("writer.WriteInt(value.X)", run.Exporter, StringComparison.Ordinal);
             Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
-            AssertLocations(run, ["Value"]);
-            Assert.Contains("App.Holder.Amount", Assert.Single(run.Analyzer).GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            AssertLocations(run, locations);
+            var message = aliasAndBase ? "type Amount = record {X: int, Z: int}" : "App.Holder.Amount";
+            Assert.Single(run.Analyzer, diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture).Contains(message, StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_alias_reports_its_own_price_change_and_leaves_the_independent_amount_change_on_the_stream(bool suppressItem)
+    {
+        const string declarations = """
+            using Old;
+            namespace Old
+            {
+                public sealed record Amount(int X);
+                public sealed record Price(int X);
+                public sealed record Detail(Price P, App.Holder.Envelope Data);
+            }
+            namespace New
+            {
+                public sealed record Price(int X, int Y);
+                public sealed record Detail(Price P, App.Holder.Envelope Data)
+                {
+                    public static implicit operator Old.Detail(Detail item) => new(new(item.P.X), item.Data);
+                }
+            }
+            namespace App
+            {
+                public partial class Holder { public sealed record Envelope(Amount Measure); }
+                public class Amounts
+                {
+                    public sealed record Amount(int X, int Z)
+                    {
+                        public static implicit operator Old.Amount(Amount item) => new(item.X);
+                    }
+                }
+            }
+            """;
+        const string detailAlias = "global using Detail = New.Detail;";
+        const string amount = "global using Amount = App.Amounts.Amount; namespace App; public partial class Holder : Amounts { }";
+        var shape = "using Old; namespace App;\n" + WithSuppression("public sealed record Shape(Detail Item);", suppressItem);
+        string[] sources = [Contract(), declarations, shape];
+        var visible = await Run(sources, new Writes(detailAlias + amount, Output.Initialization));
+        Assert.Empty(visible.Compiler);
+        Assert.Empty(visible.Generator);
+        Assert.Empty(visible.Analyzer);
+        Assert.Contains("writer.WriteInt(value.Y)", visible.Exporter, StringComparison.Ordinal);
+        Assert.Contains("writer.WriteInt(value.Z)", visible.Exporter, StringComparison.Ordinal);
+
+        var amountVisible = await Run([.. sources, amount], new Writes(detailAlias));
+        AssertRepair(amountVisible, "Z", "Y", "type Price = record {X: int, Y: int}", suppressItem ? [] : ["Item"]);
+        var detailVisible = await Run([.. sources, detailAlias], new Writes(amount));
+        AssertRepair(detailVisible, "Y", "Z", "type Amount = record {X: int, Z: int}", ["Value"]);
+
+        var run = await Run(sources, new Writes(detailAlias + amount));
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        Assert.DoesNotContain("writer.WriteInt(value.Y)", run.Exporter, StringComparison.Ordinal);
+        Assert.DoesNotContain("writer.WriteInt(value.Z)", run.Exporter, StringComparison.Ordinal);
+        AssertLocations(run, suppressItem ? ["Value"] : ["Item", "Value"]);
+        var messages = run.Analyzer.Select(diagnostic => diagnostic.GetMessage(CultureInfo.InvariantCulture));
+        var fallback = Assert.Single(messages, message => message.Contains("different wire signatures", StringComparison.Ordinal));
+        Assert.Contains("type Amount = record {X: int, Z: int}", fallback, StringComparison.Ordinal);
+        if (!suppressItem)
+        {
+            var alias = Assert.Single(messages, message => message.Contains("for App.Shape.Item", StringComparison.Ordinal));
+            Assert.Contains("type Price = record {X: int, Y: int}", alias, StringComparison.Ordinal);
+        }
+
+        static void AssertRepair(Ran run, string written, string omitted, string difference, string[] locations)
+        {
+            Assert.Empty(run.Compiler);
+            Assert.Empty(run.Generator);
+            Assert.Contains($"writer.WriteInt(value.{written})", run.Exporter, StringComparison.Ordinal);
+            Assert.DoesNotContain($"writer.WriteInt(value.{omitted})", run.Exporter, StringComparison.Ordinal);
+            AssertLocations(run, locations);
+            Assert.All(run.Analyzer, diagnostic => Assert.Contains(difference, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal));
         }
     }
 

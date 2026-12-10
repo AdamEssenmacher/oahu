@@ -210,17 +210,30 @@ internal sealed partial class ContractModelBuilder
         var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
         var unitAllowed = use is IPropertySymbol { Type: INamedTypeSymbol stream } && builder.StreamKindOf(stream.OriginalDefinition) == StreamKind.Events;
         if (ContractValueType(use) is not { } value || builder.Value(value, use, unitAllowed) is not { } type ||
-            builder._problems.Count > 0 || builder._unfound.Count > 0 || builder._left.Count > 0)
+            builder.CodecDefinitions() is not { } definitions)
             return null;
+        return (type, definitions);
+    }
 
+    internal static Dictionary<string, NamedTypeModel>? NamedCodec(INamedTypeSymbol contract, INamedTypeSymbol type,
+        ContractValues values, CancellationToken cancellationToken)
+    {
+        var builder = new ContractModelBuilder(contract, values, recordCaseCandidates: false, cancellationToken);
+        return builder.Named(type, type) is null ? null : builder.CodecDefinitions();
+    }
+
+    private Dictionary<string, NamedTypeModel>? CodecDefinitions()
+    {
+        if (_problems.Count > 0 || _unfound.Count > 0 || _left.Count > 0)
+            return null;
         var definitions = new Dictionary<string, NamedTypeModel>(StringComparer.Ordinal);
-        foreach (var definition in builder._types.Values)
+        foreach (var definition in _types.Values)
         {
             if (definition is null || definitions.ContainsKey(definition.Name))
                 return null;
             definitions.Add(definition.Name, definition);
         }
-        return (type, definitions);
+        return definitions;
     }
 
     // Each cause is one problem, on the symbol that declares it, in words about that symbol, not about what reached it.

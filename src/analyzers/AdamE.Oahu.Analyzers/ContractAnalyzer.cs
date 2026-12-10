@@ -376,7 +376,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         var built = model.Signature;
         var inputs = GeneratorInputs.Read(exporter);
         var original = signature.Length > 0 && signature != built ? ContractSignature.Parse(signature).Model : null;
-        var comparison = new WireComparison(contract, original ?? model, model, cancellationToken);
+        var originalTypes = new System.Lazy<Dictionary<string, INamedTypeSymbol>?>(() =>
+            exporterSignature.TypesOfCurrentExporter(contract, exporter, signature, inputs, cancellationToken));
+        var comparison = new WireComparison(contract, original ?? model, model, originalTypes, values, cancellationToken);
         var explained = false;
         foreach (var problem in ExplainExporterOmissions(contract, exporter, model, types, values, exporterSignature, options,
             original, inputs, comparison, cancellationToken))
@@ -390,28 +392,23 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
 
         // Every member retains its own uncovered differences, including when another member
         // reaches the same field. Rebuild the exporter at most once to distinguish pending edits.
-        bool? sameExporter = null;
         if (original is not null)
         {
             foreach (var member in comparison.Members.Values)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var was = member.Reported.RemainingSignature(member.Before, comparison.Before, cancellationToken);
-                var now = member.Reported.RemainingSignature(member.After, comparison.After, cancellationToken);
-                if (was == now)
+                if (comparison.UnreportedDifference(member) is not { } difference)
                     continue;
-                if (!IsCurrent())
+                if (originalTypes.Value is null)
                     yield break;
                 explained = true;
-                yield return Difference(member.Location, was, now);
+                yield return Difference(member.Location, difference.Before, difference.After);
             }
         }
 
         // A contract-wide difference (for example type ordering) may have no individual member.
-        if (!explained && IsCurrent())
+        if (!explained && originalTypes.Value is not null)
             yield return Difference(contract, signature, built);
-
-        bool IsCurrent() => sameExporter ??= exporterSignature.WouldGenerateSameExporter(contract, exporter, signature, inputs, cancellationToken);
 
         ModelProblem Difference(ISymbol location, string previous, string current)
         {
@@ -441,7 +438,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             foreach (var problem in exporterSignature.ChangedRows(model, original, types, values, inputs))
                 rowErrors.Add(problem.Symbol, problem);
 
-            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken).ToArray();
+            fieldErrors = exporterSignature.Changed(exporter, contract, model, original, types, values, inputs, cancellationToken, comparison).ToArray();
             foreach (var change in fieldErrors)
             {
                 IEnumerable<WireComparison.Member> owners = change.Holder is { } holder
@@ -450,7 +447,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 {
                     if (change.Holder is null && SymbolEqualityComparer.Default.Equals(change.Declaration, change.Use))
                         member.Alias = change;
-                    member.Reported.Uses.Add(change.WireUse);
+                    comparison.ReportBinding(member, change.WireUse, change.Before, change.After, change.Definition);
                     yield return new ModelProblem(ContractRules.UnseenParts, change.Declaration, change.Message, [member.Location]);
                 }
             }
@@ -575,7 +572,7 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
                 if (own)
                 {
                     foreach (var field in type.Fields.Where(field => !seen.Fields.Contains(field)))
-                        member.Reported.Uses.Add($"{type.Name}.{field.Name}");
+                        member.Reported.Fields.Add($"{type.Name}.{field.Name}");
                 }
                 yield return new ModelProblem(ContractRules.UnseenParts, use.Type, message, [member.Location]);
             }
@@ -664,15 +661,16 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             var aliasedType = member.Alias is null ? null : WireComparison.NamedItem(WireComparison.Root(member.After));
             foreach (var edge in comparison.Edges(member))
             {
-                if (WireComparison.NamedItem(edge.After) is not { } name || !candidates.TryGetValue(name, out var type) ||
-                    !rebound.ContainsKey(name) || (edge.Before == edge.After && !changed.Contains(name)))
+                if (member.Reported.Bindings.ContainsKey(edge.Field ?? member.Name) ||
+                    WireComparison.NamedItem(edge.After) is not { } name || !candidates.TryGetValue(name, out var type) ||
+                    !rebound.ContainsKey(name) || (edge.Before == edge.After && (!changed.Contains(name) || comparison.DefinitionIsReported(member, name))))
                     continue;
 
                 var changedField = edge.Before != edge.After ? edge.Field : null;
                 if (member.Alias is { } alias && changedField is null && (name == aliasedType || name == alias.Definition))
                     continue;
 
-                member.Reported.Uses.Add(edge.Field ?? member.Name);
+                comparison.ReportBinding(member, edge.Field ?? member.Name, edge.Before, edge.After);
                 if (reportedTypes.Add(name))
                     yield return (type, member.Name, changedField);
             }
