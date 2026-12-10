@@ -109,10 +109,15 @@ internal sealed partial class ContractModelBuilder
         if (values.ProjectOf(writer) is not { } project || Written(writer) is not { } written)
             return (shown, writer.ContainingAssembly?.Identity, writer.ToDisplayString());
 
+        // Roslyn gives no alias for a name whose alias's own target is the error, as an ambiguous one, so a name that is
+        // not a member of another is also looked up where it is written.
         var model = project.GetSemanticModel(written.SyntaxTree);
-        foreach (var name in written.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>())
+        foreach (var name in written.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>()
+            .Where(name => name.Parent is not QualifiedNameSyntax { Right: var right } || right != name))
         {
-            if (model.GetAliasInfo(name, _cancellationToken) is { Target: ITypeSymbol target } alias &&
+            var alias = model.GetAliasInfo(name, _cancellationToken) ??
+                model.LookupNamespacesAndTypes(name.SpanStart, name: name.Identifier.ValueText).OfType<IAliasSymbol>().FirstOrDefault();
+            if (alias is { Target: ITypeSymbol target } &&
                 UnfoundIn(target).Any(each => each.WithNullableAnnotation(NullableAnnotation.None).ToDisplayString() == shown))
                 return alias.Locations.First();
         }

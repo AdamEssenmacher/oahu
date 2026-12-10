@@ -1458,7 +1458,7 @@ public sealed class OneProblemPerCauseTests
         "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; public sealed record Holder(Item Items); public sealed record Keeper(Item Data); }",
         "using V;\n", 2)]
     [InlineData("an ambiguous name in one alias two declarations use",
-        "namespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using A; using B; using It = Item; public sealed record Holder(It Items); public sealed record Keeper(It Data); }",
+        "using A;\nusing B;\nnamespace A { public sealed record Item(int N); }\nnamespace B { public sealed record Item(int N); }\nnamespace V { using It = Item; public sealed record Holder(It Items); public sealed record Keeper(It Data); }",
         "using V;\n", 1)]
     [InlineData("a type that does not exist in two declarations",
         "public sealed record Holder(Missing Items);\npublic sealed record Keeper(Missing Data);", null, 1)]
