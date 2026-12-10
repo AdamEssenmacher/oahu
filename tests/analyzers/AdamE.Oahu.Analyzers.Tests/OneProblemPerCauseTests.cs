@@ -1310,6 +1310,7 @@ public sealed class OneProblemPerCauseTests
 
     [Theory]
     [InlineData("int A, int B", "A, 0", "passes the extra argument '0' to Shape")]
+    [InlineData("int A, int B", "A, new int[]\n{\n 1\n}.Length", "passes the extra argument 'new int[]...' to Shape")]
     [InlineData("int A, int B", "B: 0, A: A", "passes the extra argument 'B: 0' to Shape")]
     [InlineData("int B, long A", "A, A: A", "passes 'A: A', which would supply parameter A of Shape's primary constructor a second time")]
     public async Task A_case_that_calls_an_overload_is_told_which_argument_does_not_forward_a_union_parameter(
@@ -1328,7 +1329,9 @@ public sealed class OneProblemPerCauseTests
         var diagnostic = Assert.Single(await compilation.WithAnalyzers([new ContractAnalyzer()])
             .GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken));
         Assert.Equal("OAHU027", diagnostic.Id);
-        Assert.Contains(reason, diagnostic.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains(reason, message, StringComparison.Ordinal);
+        Assert.EndsWith("Forward the matching parameters unchanged: (A).", message, StringComparison.Ordinal);
     }
 
     private static async Task OneProblemAtItsUse(string what, Func<string, MetadataReference> holder, string user = "Holder")

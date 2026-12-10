@@ -6,6 +6,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Text;
 
 namespace AdamE.Oahu.Analyzers.Model;
 
@@ -617,9 +618,9 @@ internal sealed partial class ContractModelBuilder
                 foreach (var (argument, to) in passed)
                 {
                     if (to is null || !names.Contains(to))
-                        extra = $"passes the extra argument '{argument}' to {union.Name}, whose primary constructor has no corresponding parameter";
+                        extra = $"passes the extra argument '{ArgumentOnOneLine(argument)}' to {union.Name}, whose primary constructor has no corresponding parameter";
                     else if (!destinations.Add(to))
-                        extra = $"passes '{argument}', which would supply parameter {to} of {union.Name}'s primary constructor a second time";
+                        extra = $"passes '{ArgumentOnOneLine(argument)}', which would supply parameter {to} of {union.Name}'s primary constructor a second time";
 
                     if (extra is not null)
                         break;
@@ -628,7 +629,8 @@ internal sealed partial class ContractModelBuilder
 
             if (extra is not null)
             {
-                Problem(ContractRules.DerivedRecords, @case, $"Case {union.Name}.{@case.Name} {extra}.");
+                Problem(ContractRules.DerivedRecords, @case, $"Case {union.Name}.{@case.Name} {extra}. " +
+                    $"Forward the matching parameters unchanged: ({string.Join(", ", taken)}).");
                 continue;
             }
 
@@ -645,6 +647,16 @@ internal sealed partial class ContractModelBuilder
                     $"name, unchanged: ({string.Join(", ", taken)}).");
             }
         }
+    }
+
+    private string ArgumentOnOneLine(ArgumentSyntax argument)
+    {
+        var source = argument.SyntaxTree.GetText(_cancellationToken);
+        var firstLineEnd = source.Lines.GetLineFromPosition(argument.SpanStart).End;
+        if (argument.Span.End <= firstLineEnd)
+            return argument.ToString();
+
+        return source.ToString(TextSpan.FromBounds(argument.SpanStart, firstLineEnd)).TrimEnd() + "...";
     }
 
     // Whether two types are one, with their nullability where both have an annotation. A type without one is OAHU038, and
