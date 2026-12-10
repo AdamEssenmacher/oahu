@@ -110,6 +110,34 @@ public sealed class StateReleaseTests
         Assert.Equal([2, 3], observer.Values);
     }
 
+    // The faults above do not say which state raised them. This pins which states are told, and in what order: the
+    // state that was not inserted first, then those the list holds, innermost first.
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void A_failed_list_insertion_abandons_the_uninserted_state_before_the_states_the_list_holds(int failAt)
+    {
+        var log = new List<string>();
+        var child = new Releasing("child", log, inputs: 1);
+        var parent = new Releasing("parent", log, inputs: 1) { Next = child };
+
+        var failure = new OutOfMemoryException("Could not grow the release list.");
+        var thrown = Record.Exception(() => StateWatch.Release(parent, parent.Inputs, (releasing, entry) =>
+        {
+            if (releasing.Count == failAt)
+                throw failure;
+
+            releasing.Add(entry);
+        }));
+
+        Assert.Same(failure, thrown);
+        Assert.Equal(
+            failAt == 0
+                ? ["parent is told its release was left"]
+                : ["parent releases input 0", "child is told its release was left", "parent is told its release was left"],
+            log);
+    }
+
     // A derived state that the exception leaves halfway through its release no longer follows the inputs it had
     // released, and nothing else would say so: its loop faults. The state is no longer busy, so it can be subscribed to
     // again.

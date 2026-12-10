@@ -163,6 +163,13 @@ internal static class StateWatch
     /// a level of stack for each such disposable in a row, as its own code does.
     /// </para>
     /// </remarks>
+    /// <param name="state">The state that stops watching <paramref name="inputs"/>.</param>
+    /// <param name="inputs">The state's input watches, released in order.</param>
+    /// <param name="insert">
+    /// For tests only: puts each state this call releases on the list in place of <see cref="List{T}.Add"/>. It
+    /// must either add the entry or throw without adding it, as <see cref="List{T}.Add"/> does when it cannot grow
+    /// the list. A state it adds and then throws for would be told twice that its release was left.
+    /// </param>
     internal static void Release(
         IOahuReleasing state, IDisposable?[] inputs, Action<List<Releasing>, Releasing>? insert = null)
     {
