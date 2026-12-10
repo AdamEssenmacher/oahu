@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.adamessenmacher.oahu.abi.OahuMounts
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,28 +32,73 @@ class MountSavedStateTest {
         BasicText("$label $count", Modifier.clickable { count++ })
     }
 
-    private fun showDetail(label: String): OahuComposeScreen {
-        val screen = counter(label)
-        val id = OahuMounts.register(screen)
+    private fun show(id: Long, destinationKey: Any?) {
         val root = ComposeView(ui.activity)
         root.id = android.R.id.text1
-        root.setContent { OahuMount(id, destinationKey = "detail-1") }
+        root.setContent {
+            if (destinationKey == null) OahuMount(id) else OahuMount(id, destinationKey)
+        }
         ui.activity.setContentView(root)
-        return screen
     }
 
-    @Test
-    fun recreatedDestinationRestoresItsCounterWithANewRegistration() {
-        val original = ui.runOnIdle { showDetail("original") }
+    private fun checkRecreatedDestination(originalKey: Any, nextKey: Any, expected: Int) {
+        val original = ui.runOnIdle {
+            counter("original").also { show(OahuMounts.register(it), originalKey) }
+        }
         ui.onNodeWithText("original 0").performClick()
         ui.onNodeWithText("original 1").assertExists()
         ui.activityRule.scenario.recreate()
         val restored = ui.runOnIdle {
             original.close()
-            showDetail("restored")
+            counter("restored").also { show(OahuMounts.register(it), nextKey) }
         }
-        ui.onNodeWithText("restored 1").assertExists()
+        ui.onNodeWithText("restored $expected").assertExists()
         ui.runOnIdle { restored.close() }
+    }
+
+    @Test
+    fun recreatedDestinationRestoresItsCounterWithANewRegistration() {
+        checkRecreatedDestination("detail-1", "detail-1", 1)
+    }
+
+    @Test
+    fun aDifferentDestinationWithTheSameHashStartsFresh() {
+        assertEquals("Aa".hashCode(), "BB".hashCode())
+        checkRecreatedDestination("Aa", "BB", 0)
+    }
+
+    @Test
+    fun aKeyThatCannotBeSavedStartsFreshOnRecreation() {
+        data class Entry(val id: Int)
+        checkRecreatedDestination(Entry(1), Entry(1), 0)
+    }
+
+    @Test
+    fun defaultStateBelongsToTheRegistrationEvenWhenANewProcessReusesItsId() {
+        val original = counter("original")
+        val id = ui.runOnIdle { OahuMounts.register(original).also { show(it, null) } }
+        ui.onNodeWithText("original 0").performClick()
+        ui.activityRule.scenario.recreate()
+        ui.runOnIdle { show(id, null) }
+        ui.onNodeWithText("original 1").assertExists()
+
+        ui.activityRule.scenario.recreate()
+        val replacement = ui.runOnIdle {
+            original.close()
+            // Robolectric recreates the Activity in the same process. Reuse the numeric ID as a
+            // fresh process would, while leaving the Activity's actual saved state intact.
+            OahuMounts::class.java.getDeclaredField("lastId").apply {
+                isAccessible = true
+                setLong(null, id - 1)
+            }
+            counter("replacement").also {
+                val reused = OahuMounts.register(it)
+                assertEquals(id, reused)
+                show(reused, null)
+            }
+        }
+        ui.onNodeWithText("replacement 0").assertExists()
+        ui.runOnIdle { replacement.close() }
     }
 
     @Test
@@ -69,6 +115,8 @@ class MountSavedStateTest {
         }
         ui.onNodeWithText("replacement 1").assertExists()
         ui.runOnIdle { destination = "detail-2" }
+        ui.onNodeWithText("replacement 0").assertExists()
+        ui.runOnIdle { destination = "detail-1" }
         ui.onNodeWithText("replacement 0").assertExists()
         ui.runOnIdle { replacement.close() }
     }

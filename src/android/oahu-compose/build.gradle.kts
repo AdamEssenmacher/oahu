@@ -29,6 +29,7 @@ kotlin {
 
 dependencies {
     api("androidx.compose.runtime:runtime:1.11.3")
+    implementation("androidx.compose.runtime:runtime-saveable:1.11.3")
     implementation("androidx.compose.ui:ui:1.11.3")
     implementation("androidx.lifecycle:lifecycle-runtime:2.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")

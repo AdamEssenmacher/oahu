@@ -1,19 +1,41 @@
 package com.adamessenmacher.oahu.compose
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import com.adamessenmacher.oahu.abi.OahuMounts
+import java.util.UUID
+
+private object UseRegistrationKey
 
 /**
- * Render [id] in the caller's composition. Use a distinct [destinationKey] for each destination
- * whose state should survive recreation, with the same value and hash code when restored.
+ * Render [id] in the caller's composition. A new registration starts with fresh state by default.
+ * To restore across registrations, supply a distinct, Bundle-saveable [destinationKey] that
+ * compares equal when restored, such as a persisted navigation entry ID.
  */
 @Composable
-public fun OahuMount(id: Long, destinationKey: Any = id) {
-    key(destinationKey) {
-        // An outgoing destination can finish its exit animation after its ID is unregistered.
-        val content = remember(id) { OahuMounts.resolve(id) }
-        content?.invoke()
+public fun OahuMount(id: Long, destinationKey: Any = UseRegistrationKey) {
+    // An outgoing destination can finish its exit animation after its ID is unregistered.
+    val entry = remember(id, destinationKey) { OahuMounts.resolve(id) } ?: return
+    val registry = LocalSaveableStateRegistry.current
+    val stateKey = when {
+        destinationKey === UseRegistrationKey -> entry.stateKey
+        registry?.canBeSaved(destinationKey) == false -> remember(destinationKey) { UUID.randomUUID() }
+        else -> destinationKey
     }
+
+    val holder = rememberSaveableStateHolder()
+    // This placement owns one destination. Discard the previous entry, including after restoration.
+    var previousKey by rememberSaveable { mutableStateOf(stateKey) }
+    if (previousKey != stateKey) SideEffect {
+        holder.removeState(previousKey)
+        previousKey = stateKey
+    }
+    holder.SaveableStateProvider(stateKey) { entry.content() }
 }
