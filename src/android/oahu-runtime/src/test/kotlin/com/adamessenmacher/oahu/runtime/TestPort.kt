@@ -14,6 +14,7 @@ internal class TestPort : OahuPort {
     val faults = mutableListOf<String>()
     var replay: (Int) -> Unit = {}
     var onRun: (Int, ByteBuffer) -> Unit = { _, _ -> error("Unexpected member call.") }
+    var beforeEnd: (Int) -> Unit = {}
     var onEnd: (Int) -> Unit = {}
     var onFault: () -> Unit = {}
 
@@ -34,7 +35,8 @@ internal class TestPort : OahuPort {
     }
 
     override fun unsubscribe(stream: Int) {
-        check(subscriptions.remove(stream) != null)
+        beforeEnd(stream)
+        if (subscriptions.remove(stream) == null) return
         ended += stream
         onEnd(stream)
     }

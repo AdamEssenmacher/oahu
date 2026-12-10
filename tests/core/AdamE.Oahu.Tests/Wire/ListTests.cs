@@ -131,6 +131,16 @@ public sealed class ListTests
     }
 
     [Fact]
+    public void Nullable_struct_items_keep_their_values_when_the_next_item_uses_the_same_scratch_slot()
+    {
+        var reader = new OahuReader(Hex.Bytes("04" + "0102" + "00" + "0104" + "0106"));
+        var items = reader.ReadNullableListInto<int>(static (ref OahuReader r, out int value) => value = r.ReadInt());
+
+        Assert.Equal<int?>([1, null, 2, 3], items);
+        reader.EnsureEnd();
+    }
+
+    [Fact]
     public void A_list_of_records_is_its_count_then_the_fields_of_each_record_in_order()
     {
         OahuList<Item> items = [new("Milk", 2), new("Eggs", 12)];

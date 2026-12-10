@@ -52,12 +52,46 @@ internal sealed class ContractValues
     internal INamedTypeSymbol List => _list;
 
     /// <summary>
-    /// Whether the compilation being read declares a type. A type of a referenced project has syntax too, in that
-    /// project's compilation, so this asks for the assembly and not for syntax. The compilation being read is the one
-    /// these values were made from: a type of the same source in a later compilation is not declared by it.
+    /// Whether the compilation being read declares a symbol, and so whether its compiler checks it and reports what is
+    /// wrong in it. A symbol of a referenced project has syntax too, in that project's compilation, and a file linked
+    /// into both projects is in both compilations' syntax trees, so this asks for the assembly and not for syntax. The
+    /// compilation being read is the one these values were made from: a symbol of the same source in a later
+    /// compilation is not declared by it.
     /// </summary>
-    internal bool Declares(INamedTypeSymbol type) =>
-        SymbolEqualityComparer.Default.Equals(type.ContainingAssembly, _compilation.Assembly);
+    /// <param name="symbol">A type, or a member or parameter of one.</param>
+    /// <returns>Whether the symbol is the compilation's own.</returns>
+    internal bool Declares(ISymbol symbol) =>
+        SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, _compilation.Assembly);
+
+    /// <summary>
+    /// Whether the compiler checks a symbol's declaration in the compilation being read: whether it is in the
+    /// compilation's source module. A module linked into the compilation's assembly declares symbols of that assembly
+    /// too, but it was compiled on its own, so the compiler reports nothing of what is wrong in them here.
+    /// </summary>
+    /// <param name="symbol">A type, or a member or parameter of one.</param>
+    /// <returns>Whether the symbol is in the compilation's source.</returns>
+    internal bool Compiles(ISymbol symbol) =>
+        SymbolEqualityComparer.Default.Equals(symbol.ContainingModule, _compilation.SourceModule);
+
+    // The field, base or interface as its declaring project bound it, before Roslyn substituted the consumer's
+    // references. A linked module or an emitted assembly has no source binding in this compilation.
+    internal ITypeSymbol? TypeInDeclaringProject(ISymbol writer, ITypeSymbol read, int? interfaceIndex, CancellationToken cancellationToken)
+    {
+        var owner = writer as INamedTypeSymbol ?? writer.ContainingType;
+        if (owner is null || owner.DeclaringSyntaxReferences.IsEmpty ||
+            _compilation.GetMetadataReference(owner.ContainingAssembly) is not CompilationReference reference)
+            return null;
+
+        if (SymbolEqualityComparer.Default.Equals(owner.ContainingAssembly, reference.Compilation.Assembly))
+            return writer is IParameterSymbol field ? field.Type : read;
+
+        var original = reference.Compilation.Assembly.GetTypeByMetadataName(ExporterGenerator.MetadataName(owner));
+        if (original is null)
+            return null;
+        if (writer is IParameterSymbol parameter)
+            return MarkedDeconstructs(original, cancellationToken).FirstOrDefault()?.Parameters.ElementAtOrDefault(parameter.Ordinal)?.Type;
+        return interfaceIndex is { } index ? original.Interfaces.ElementAtOrDefault(index) : original.BaseType;
+    }
 
     /// <summary>
     /// The contracts the compilation being read declares, nested ones included. A contract of a referenced assembly or
@@ -405,7 +439,11 @@ internal sealed class ContractValues
 
         return false;
 
-        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type);
+        // A type with a part that cannot be found is not always one symbol: Roslyn may bind it once for each member of a
+        // record that it binds at once on different threads, and those are not equal. So such a type is compared as it
+        // is written; the rules that read it report the part that cannot be found.
+        bool Same(ITypeSymbol type) => SymbolEqualityComparer.Default.Equals(type, field.Type) ||
+            Model.ContractModelBuilder.UnfoundIn(field.Type).Any() && type.ToDisplayString() == field.Type.ToDisplayString();
 
         bool Accessible(ISymbol member) => !named || _compilation.IsSymbolAccessibleWithin(member, _compilation.Assembly);
     }
@@ -415,8 +453,14 @@ internal sealed class ContractValues
         record.GetMembers("Deconstruct").OfType<IMethodSymbol>()
             .Where(method => !method.IsStatic && Shows(method) && Marks(method, cancellationToken));
 
+    // A union's cases: its nested records that derive from it.
     internal static IEnumerable<INamedTypeSymbol> UnionCases(INamedTypeSymbol record) =>
-        record.GetTypeMembers().Where(nested => SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+        record.GetTypeMembers().Where(nested => nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
+
+    // The types declared directly inside a union that derive from it and are no record, so no case: what their author
+    // meant for cases. C# refuses each, CS8865, where it is declared.
+    internal static IEnumerable<INamedTypeSymbol> MeantCases(INamedTypeSymbol record) =>
+        record.GetTypeMembers().Where(nested => !nested.IsRecord && SymbolEqualityComparer.Default.Equals(nested.BaseType, record));
 
     // Whether a property of a record the compilation does not declare has the shape of the one the compiler generates
     // from a positional parameter: public accessors the compiler wrote, the setter init-only unless the record is a
@@ -448,9 +492,15 @@ internal sealed class ContractValues
 
     // The priority a method's [OverloadResolutionPriority] gives it, or 0 without one. Of the methods that could take a
     // call, the compiler looks only at those of the highest priority.
-    internal static int Priority(IMethodSymbol method) =>
-        method.GetAttributes().FirstOrDefault(attribute => attribute.AttributeClass?.ToDisplayString() ==
-            "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute")?.ConstructorArguments.FirstOrDefault().Value as int? ?? 0;
+    internal static int Priority(IMethodSymbol method)
+    {
+        var attribute = method.GetAttributes().FirstOrDefault(candidate =>
+            candidate.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.OverloadResolutionPriorityAttribute" &&
+            candidate.AttributeConstructor is { Parameters.Length: 1 } constructor &&
+            constructor.Parameters[0] is { Type.SpecialType: SpecialType.System_Int32, RefKind: RefKind.None });
+        return attribute is { ConstructorArguments.Length: 1 } &&
+            attribute.ConstructorArguments[0] is { Kind: TypedConstantKind.Primitive, Value: int priority } ? priority : 0;
+    }
 
     // Whether generated code, which is in the contract's assembly, can name the symbol: an internal type of another
     // assembly is accessible when that assembly gives the contract's access with InternalsVisibleTo.

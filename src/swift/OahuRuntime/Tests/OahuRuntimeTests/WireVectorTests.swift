@@ -4,7 +4,7 @@ import Testing
 
 private enum Primitive: String, CaseIterable {
     case varUInt = "varuint"
-    case count, bool, int, long, double, string
+    case count, bool, int, long, double, string, instant, duration
 }
 
 private struct VectorFile: Decodable {
@@ -49,6 +49,8 @@ private struct Vector: CustomTestStringConvertible {
         case doubleBits(UInt64)
         // Compare the exact spelling of canonically equivalent strings.
         case stringUTF8([UInt8])
+        case instant(Date)
+        case durationTicks(Int64)
     }
 
     private enum Keys: CodingKey { case name, type, kind, hex, writes, reads, reason, value }
@@ -85,6 +87,10 @@ private struct Vector: CustomTestStringConvertible {
         case .bool: value = .bool(try fields.decode(Bool.self, forKey: .value))
         case .int: value = .int(try fields.decode(Int32.self, forKey: .value))
         case .long: value = .long(try number(Int64.self))
+        case .instant:
+            let milliseconds = try number(Int64.self)
+            value = .instant(Date(timeIntervalSinceReferenceDate: (Double(milliseconds) - 978_307_200_000) / 1_000))
+        case .duration: value = .durationTicks(try number(Int64.self))
         case .double: value = .doubleBits(try number(UInt64.self, radix: 16))
         case .string:
             // Swift strings cannot contain the lone UTF-16 surrogates in encode-only inputs.
@@ -103,6 +109,8 @@ private struct Vector: CustomTestStringConvertible {
         case .int: result = .int(try reader.readInt())
         case .long: result = .long(try reader.readLong())
         case .double: result = .doubleBits(try reader.readDouble().bitPattern)
+        case .instant: result = .instant(try reader.readInstant())
+        case .duration: result = .durationTicks(try reader.readDurationTicks())
         case .string: result = .stringUTF8(Array(try reader.readString().utf8))
         }
         try reader.ensureEnd()
@@ -118,6 +126,8 @@ private struct Vector: CustomTestStringConvertible {
         case .int(let number): writer.writeInt(number)
         case .long(let number): writer.writeLong(number)
         case .doubleBits(let bits): writer.writeDouble(Double(bitPattern: bits))
+        case .instant(let date): try writer.writeInstant(date)
+        case .durationTicks(let ticks): writer.writeDurationTicks(ticks)
         case .stringUTF8(let bytes): try writer.writeString(String(decoding: bytes, as: UTF8.self))
         }
         return writer.withUnsafeBytes { Array($0) }
@@ -146,6 +156,7 @@ extension OahuFormatError.Reason {
         case .invalidBool: "bool-invalid"
         case .intOverflow: "int-overflow"
         case .stringLengthExceedsBytes: "string-length-exceeds-bytes"
+        case .instantOutOfRange: "instant-range"
         case .invalidUTF8: "string-utf8"
         case .leftoverBytes: "leftover-bytes"
         }
@@ -182,7 +193,7 @@ struct WireVectorTests {
                     let last = try #require(input.firstIndex { $0 < 0x80 })
                     let length = input[...last].reversed().reduce(0) { ($0 << 7) | Int($1 & 0x7f) }
                     expectedOffset = last + 1 + length
-                case .varUInt, .count, .int, .long:
+                case .varUInt, .count, .int, .long, .instant, .duration:
                     // The first byte with a clear high bit ends even a nonminimal integer.
                     let last = try #require(input.firstIndex { $0 < 0x80 })
                     expectedOffset = last + 1
