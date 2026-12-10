@@ -15,4 +15,7 @@ public interface IOahuStateAdapter<out T> : IOahuState<T>
     /// implements <see cref="IOahuState{T}"/> directly. Oahu resolves the chain when constructing a derived state.
     /// </remarks>
     IOahuState<T> BackingState { get; }
+
+    IOahuState<T>? IOahuState<T>.BackingForDerivation => BackingState
+        ?? throw new InvalidOperationException("A state adapter must have a backing state.");
 }

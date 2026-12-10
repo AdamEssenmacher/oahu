@@ -2091,6 +2091,49 @@ public sealed class DerivedStateTests
     }
 
     [Fact]
+    public void Deriving_from_a_state_with_two_interfaces_uses_the_selected_value_and_subscription()
+    {
+        using var host = new LoopHarness();
+        var title = new StateSource<string>("draft");
+        var count = new StateSource<object>(42);
+        var state = new TitleAdapterWithObjectState(title, count);
+        IOahuState<string> titleView = state;
+        IOahuState<object> countView = state;
+        var derivedTitle = OahuState.Derive(titleView, static value => value);
+        var derivedCount = OahuState.Derive(countView, static value => value);
+
+        Assert.Equal("draft", derivedTitle.Current);
+        Assert.Equal(42, derivedCount.Current);
+        var titles = new RecordingObserver<string>();
+        var counts = new RecordingObserver<object>();
+        using var titleWatch = derivedTitle.Subscribe(titles);
+        using var countWatch = derivedCount.Subscribe(counts);
+
+        title.Set("published");
+        host.Dispatcher.RunPosted();
+        Assert.Equal(["draft", "published"], titles.Values);
+        Assert.Equal([42], counts.Values);
+
+        count.Set(43);
+        host.Dispatcher.RunPosted();
+        Assert.Equal(43, derivedCount.Current);
+        Assert.Equal([42, 43], counts.Values);
+        Assert.Equal(["draft", "published"], titles.Values);
+    }
+
+    private sealed class TitleAdapterWithObjectState(IOahuState<string> title, IOahuState<object> count)
+        : IOahuStateAdapter<string>, IOahuState<object>
+    {
+        public IOahuState<string> BackingState => title;
+
+        string IOahuState<string>.Current => title.Current;
+        object IOahuState<object>.Current => count.Current;
+
+        IDisposable IObservable<string>.Subscribe(IObserver<string> observer) => title.Subscribe(observer);
+        IDisposable IObservable<object>.Subscribe(IObserver<object> observer) => count.Subscribe(observer);
+    }
+
+    [Fact]
     public void A_missing_or_cyclic_backing_state_is_refused_at_construction()
     {
         var first = new Adapter<int>(null!);

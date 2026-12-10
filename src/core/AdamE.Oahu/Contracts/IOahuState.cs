@@ -63,4 +63,7 @@ public interface IOahuState<out T> : IObservable<T>
     /// <summary>The value now.</summary>
     /// <remarks>It changes as soon as the view model changes the value, before any observer hears of the change.</remarks>
     T Current { get; }
+
+    // Dispatch through the same closed interface as Current. A type can forward one state view and own another.
+    internal IOahuState<T>? BackingForDerivation => null;
 }

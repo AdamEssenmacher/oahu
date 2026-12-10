@@ -309,22 +309,20 @@ internal static class StateWatch
     /// <summary>Resolves forwarding adapters once, before the derived state captures its inputs.</summary>
     internal static IOahuState<T> ResolveInput<T>(IOahuState<T> input)
     {
-        HashSet<IOahuState<T>>? visited = null;
-        while (input is IOahuStateAdapter<T> adapter)
-        {
-            var backing = adapter.BackingState
-                ?? throw new InvalidOperationException("A state adapter must have a backing state.");
-            if (backing is IOahuStateAdapter<T>)
-            {
-                visited ??= new(ReferenceEqualityComparer.Instance);
-                if (!visited.Add(input))
-                    throw new InvalidOperationException("A state adapter's backing states form a cycle.");
-            }
+        if (input.BackingForDerivation is not { } backing)
+            return input;
 
-            input = backing;
+        HashSet<IOahuState<T>>? visited = null;
+        while (backing.BackingForDerivation is { } next)
+        {
+            visited ??= new(ReferenceEqualityComparer.Instance) { input };
+            if (!visited.Add(backing))
+                throw new InvalidOperationException("A state adapter's backing states form a cycle.");
+
+            backing = next;
         }
 
-        return input;
+        return backing;
     }
 
     /// <summary>The depth of a state computed from <paramref name="input"/>, if it were its only input.</summary>
