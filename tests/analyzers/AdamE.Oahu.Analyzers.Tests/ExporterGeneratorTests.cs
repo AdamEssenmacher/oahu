@@ -477,7 +477,7 @@ public sealed class ExporterGeneratorTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Values_of_a_referenced_assembly_get_the_code_they_get_in_the_contracts_own(bool compiled)
+    public void Values_of_a_referenced_assembly_get_the_same_codecs_and_record_their_origin(bool compiled)
     {
         var inOne = Generated.Run(UsesSharedValues, SharedValues);
         inOne.AssertCompilesClean();
@@ -498,7 +498,14 @@ public sealed class ExporterGeneratorTests
         var run = Generated.Run(GeneratorCompilations.Create(UsesSharedValues).AddReferences(reference));
 
         Assert.Equal(["HiddenValuesExporter.g.cs", "SharedExporter.g.cs"], run.Files.Select(file => file.HintName).Order());
-        Assert.Equal(inOne.Files.OrderBy(file => file.HintName), run.Files.OrderBy(file => file.HintName));
+        foreach (var (hint, text) in run.Files)
+        {
+            var names = hint == "HiddenValuesExporter.g.cs" ? "Hidden,Level" : "Status,Kind,Place,Row,Point";
+            var metadata = $"        private const string OahuReferencedTypes = \"{names}\";\n\n";
+            Assert.Contains(metadata, text, StringComparison.Ordinal);
+            Assert.Equal(inOne.Files.Single(file => file.HintName == hint).Text, text.Replace(metadata, "", StringComparison.Ordinal));
+        }
+
         run.AssertCompilesClean();
     }
 

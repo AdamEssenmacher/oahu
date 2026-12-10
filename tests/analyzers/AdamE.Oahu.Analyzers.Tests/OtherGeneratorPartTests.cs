@@ -277,6 +277,52 @@ public sealed class OtherGeneratorPartTests
         }
     }
 
+    [Theory]
+    [InlineData(Output.Ordinary, true)]
+    [InlineData(Output.Ordinary, false)]
+    [InlineData(Output.Initialization, true)]
+    public async Task A_generated_nested_record_can_rebind_the_exporter_parameter_itself(Output output, bool addField)
+    {
+        const string libraryType = "namespace Lib; public class Outer { public sealed record Detail(int X); }";
+        var reference = Library(libraryType, asProject: false).WithAliases([]);
+        var replacement = addField ? libraryType.Replace("int X", "int X, int Y", StringComparison.Ordinal) : libraryType;
+        var contract = Contract("IOahuState<Shape> Value { get; }");
+        const string shape = "namespace App; public sealed record Shape(Lib.Outer.Detail Item);";
+        var run = await Run([contract, shape], new Writes(replacement, output), reference);
+
+        Assert.Empty(run.Compiler);
+        Assert.Empty(run.Generator);
+        var nested = run.Output.Assembly.GetTypeByMetadataName("Lib.Outer+Detail")!;
+        var codec = Assert.Single(run.Output.GetTypeByMetadataName("App.ScreenExporter")!.GetTypeMembers("Codec"));
+        var writer = Assert.IsAssignableFrom<IMethodSymbol>(Assert.Single(codec.GetMembers("WriteDetail")));
+        Assert.True(SymbolEqualityComparer.Default.Equals(nested, writer.Parameters[1].Type));
+
+        var sawExtraField = addField && output == Output.Initialization;
+        Assert.Equal(sawExtraField, run.Exporter.Contains("writer.WriteInt(value.Y)", StringComparison.Ordinal));
+        Assert.Contains(sawExtraField ? "0xcf1779915e541b4fUL" : "0x69a4cf7e7ead8a6bUL", run.Exporter, StringComparison.Ordinal);
+        if (addField && output == Output.Ordinary)
+        {
+            var error = Assert.Single(run.Analyzer);
+            Assert.Equal(ContractRules.UnseenParts, error.Id);
+            Assert.Contains("Lib.Outer.Detail", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+            Assert.Contains("referenced assembly", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(run.Analyzer);
+        }
+
+        if (output == Output.Initialization)
+        {
+            // The generator saw the local type. An unrelated edit changes the contract hash while the editor
+            // still has the old exporter, and must not make this binding look stale.
+            var source = run.ProjectSources.First();
+            var edited = CSharpSyntaxTree.ParseText(Contract("IOahuState<Shape> Value { get; } void Refresh();"),
+                (CSharpParseOptions)source.Options, source.FilePath, cancellationToken: TestContext.Current.CancellationToken);
+            Assert.Empty(await Analyze(run.Output.ReplaceSyntaxTree(source, edited), run.ProjectSources));
+        }
+    }
+
     [Fact]
     public async Task A_generated_nested_record_can_hide_an_alias_for_a_differently_named_record()
     {

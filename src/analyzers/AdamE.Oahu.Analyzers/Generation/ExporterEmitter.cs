@@ -16,6 +16,9 @@ internal static class ExporterEmitter
     /// <summary>The base class of every exporter.</summary>
     public const string BaseClass = "AdamE.Oahu.Hosting.OahuExporter";
 
+    /// <summary>The exporter constant listing the contract types the generator read from references.</summary>
+    internal const string ReferencedTypes = "OahuReferencedTypes";
+
     private const string NoInlining =
         "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]";
 
@@ -75,6 +78,12 @@ internal static class ExporterEmitter
 
         code.Line($"private readonly {model.QualifiedName} _viewModel;");
         code.Line();
+        if (!model.ReferencedTypes.IsEmpty)
+        {
+            code.Line($"private const string {ReferencedTypes} = \"{string.Join(",", model.ReferencedTypes)}\";");
+            code.Line();
+        }
+
         if (PartsRead.Of(model) is { } read)
         {
             code.Line("// What Oahu's generator read of each partial type the contract uses. The analyzer compares it with the");

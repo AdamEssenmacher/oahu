@@ -414,6 +414,9 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
         AnalyzerConfigOptionsProvider options, CancellationToken cancellationToken)
     {
         var codecs = exporter.GetTypeMembers(ValueCode.Codecs).FirstOrDefault();
+        var referenced = exporter.GetMembers(ExporterEmitter.ReferencedTypes).OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue is string names
+            ? new HashSet<string>(names.Split(','), System.StringComparer.Ordinal)
+            : [];
         bool? differentContract = null;
         foreach (var use in types)
         {
@@ -426,18 +429,24 @@ public sealed class ContractAnalyzer : DiagnosticAnalyzer
             }
 
             var writer = codecs?.GetMembers(ValueCode.WriterName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault();
-            var original = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
-                codecs?.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault()?.ReturnType;
-            if (original?.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(original, use.Type))
+            var codecType = writer is { Parameters.Length: 2 } ? writer.Parameters[1].Type :
+                codecs?.GetMembers(ValueCode.ReaderName(use.Type.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => !method.ReturnsVoid)?.ReturnType;
+            // Both symbols come from the final compilation. Even the codec's qualified name can now bind to the
+            // project's nested type when the generator originally read that name from a referenced assembly.
+            var sameSymbol = SymbolEqualityComparer.Default.Equals(codecType, use.Type);
+            if (codecType?.TypeKind == TypeKind.Error || (sameSymbol && !referenced.Contains(use.Type.Name)))
                 continue;
 
             differentContract ??= ExportedHash(exporter, cancellationToken) is { } hash && hash != model.Hash;
             if (!differentContract.Value)
                 yield break;
 
-            var binding = original is null
-                ? $"has no codec for {use.Type.ToDisplayString()}"
-                : $"uses {original.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}";
+            var binding = codecType switch
+            {
+                null => $"has no codec for {use.Type.ToDisplayString()}",
+                _ when sameSymbol => $"was written for {use.Type.ToDisplayString()} from a referenced assembly, but the built contract uses the type of that name in this project",
+                _ => $"uses {codecType.ToDisplayString()}, but the built contract uses {use.Type.ToDisplayString()}",
+            };
             yield return new ModelProblem(ContractRules.UnseenParts, use.Type,
                 $"The exporter of {model.NativeName} {binding}. Its wire signature differs from the built contract's. " +
                 "Declare the nested type in source, or have its generator write it in " +
