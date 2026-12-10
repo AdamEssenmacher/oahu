@@ -131,12 +131,14 @@ public sealed class EventSourceLoopTests
         var subscription = source.Subscribe(observer);
         var stranger = new RecordingObserver<int>();
         Exception? published = null, subscribed = null, disposed = null;
+        int? pendingAfterPublish = null;
         var trigger = new StateSource<int>(0);
         using var triggerSubscription = trigger.Subscribe(new RecordingObserver<int>(then: value =>
         {
             if (value != 1)
                 return;
             published = OtherThread.Catch(() => source.Publish(2));
+            pendingAfterPublish = source.PendingCount;
             subscribed = OtherThread.Catch(() => source.Subscribe(stranger));
             disposed = OtherThread.Catch(subscription.Dispose);
         }));
@@ -150,6 +152,8 @@ public sealed class EventSourceLoopTests
         Assert.Contains("subscribed to off its loop's thread", Assert.IsType<OahuFaultException>(subscribed).Message);
         Assert.Contains("disposed off its loop's thread", Assert.IsType<OahuFaultException>(disposed).Message);
         Assert.Equal(3, host.Sink.Faults.Count);
+        Assert.Equal(1, pendingAfterPublish);
+        Assert.Equal(0, source.PendingCount);
         Assert.Empty(observer.Values);
         Assert.Empty(stranger.Values);
         Assert.Equal(1, source.ObserverCount);
