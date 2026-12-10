@@ -731,7 +731,9 @@ internal sealed partial class ContractModelBuilder
             if (!IsTypeParameter(parameter.Type))
                 CheckName(parameter, "Parameter");
 
-            if (RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
+            // A parameter refused for its modifier is unknown to the checks that read it: its nullability is not read.
+            if (parameter.RefKind == RefKind.None && !parameter.IsParams &&
+                RequiredReference(parameter.Type) && HasAllowNull(parameter.GetAttributes()))
                 ConflictingNullability(parameter, $"Parameter {method.Name}.{parameter.Name}", "accepts");
 
             if (parameter.HasExplicitDefaultValue || parameter.IsOptional)
