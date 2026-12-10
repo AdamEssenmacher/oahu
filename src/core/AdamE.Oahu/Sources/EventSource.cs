@@ -199,7 +199,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         var loop = Volatile.Read(ref _loop);
         if (loop is null)
         {
-            loop = _capacity == 0 ? SourceLoop.Bind(_subscriptions, ref _loop) : BindOrHold(occurrence);
+            loop = _capacity == 0 ? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false) : BindOrHold(occurrence);
             if (loop is null)
                 return;
         }
@@ -346,7 +346,7 @@ public sealed class EventSource<T> : IOahuEvents<T>, IOahuLoopEntry
         ArgumentNullException.ThrowIfNull(observer);
 
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 

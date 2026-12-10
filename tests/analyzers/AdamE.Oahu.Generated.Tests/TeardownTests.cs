@@ -62,6 +62,47 @@ public sealed class TeardownTests
 
     private static readonly int[] s_streams = [Title, Body, Draft, Lines, Notices, Summary, Extras];
 
+    [Fact]
+    public void A_generated_exporter_delivers_an_edit_without_reading_the_editable_back_by_default()
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        var exporter = screen.Exporter;
+        exporter.Connect(screen.Sink);
+        exporter.Subscribe(Body);
+        exporter.Subscribe(Draft);
+        var reads = screen.ViewModel.DraftSource.Reads;
+
+        exporter.Run(EditBody, Bytes("queued"));
+        Assert.Equal([Bytes("no body"), Bytes("queued")], screen.Sink.Of(Body));
+
+        exporter.Run(EditDraft, Bytes("edited"));
+
+        Assert.Equal([Bytes("no draft"), Bytes("edited")], screen.Sink.Of(Draft));
+        Assert.Equal(reads, screen.ViewModel.DraftSource.Reads);
+        loop.RunPosted();
+        exporter.Dispose();
+        loop.Finish();
+    }
+
+    [Fact]
+    public void Subscribing_to_a_different_editable_during_an_edit_faults_with_verification_off()
+    {
+        using var loop = new OahuTestLoop();
+        var screen = new Screen();
+        screen.Exporter.Connect(screen.Sink);
+        screen.ViewModel.DraftSource.DuringEdit = () =>
+        {
+            screen.ViewModel.Draft = new CustomEditable();
+            screen.Exporter.Subscribe(Draft);
+        };
+
+        screen.Exporter.Run(EditDraft, Bytes("edited"));
+
+        var fault = Assert.Throws<OahuFaultException>(loop.Finish);
+        Assert.Contains("different object", fault.Message);
+    }
+
     [Theory]
     [InlineData("the screen is disposed, and nothing is kept")]
     [InlineData("the screen is disposed, and its exporter is kept")]
@@ -379,7 +420,11 @@ public sealed class TeardownTests
 
     private sealed class ViewModel : ITeardownViewModel
     {
-        public ViewModel() => Summary = OahuState.Derive(TitleSource, static title => new TeardownPage(title.Text + ", in short"));
+        public ViewModel()
+        {
+            Draft = DraftSource;
+            Summary = OahuState.Derive(TitleSource, static title => new TeardownPage(title.Text + ", in short"));
+        }
 
         public StateSource<TeardownPage> TitleSource { get; } = new(new TeardownPage("no title"));
 
@@ -403,7 +448,7 @@ public sealed class TeardownTests
 
         public IOahuEditable<TeardownPage> Body => BodySource;
 
-        public IOahuEditable<TeardownPage> Draft => DraftSource;
+        public IOahuEditable<TeardownPage> Draft { get; set; }
 
         public IOahuKeyedList<TeardownLine> Lines => LinesSource;
 
@@ -434,11 +479,20 @@ public sealed class TeardownTests
         /// <summary>Each observer it was given, for as long as something else holds it.</summary>
         public List<WeakReference> Seen { get; } = [];
 
-        public TeardownPage Current { get; private set; } = new("no draft");
+        public Action? DuringEdit { get; set; }
+
+        public int Reads { get; private set; }
+
+        public TeardownPage Current
+        {
+            get { Reads++; return field; }
+            private set;
+        } = new("no draft");
 
         public void Edit(TeardownPage value)
         {
             Current = value;
+            DuringEdit?.Invoke();
             foreach (var observer in _observers.ToArray())
                 observer.OnNext(value);
         }

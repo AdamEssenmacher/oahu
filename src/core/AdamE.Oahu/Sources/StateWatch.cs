@@ -29,6 +29,9 @@ internal interface IOahuWatchedState
     /// </summary>
     void CheckWatchThread(HashSet<IOahuWatchedState> checkedInputs);
 
+    /// <summary>Checks the thread of each bound built-in input without binding an unbound state.</summary>
+    void CheckReadThread(long readToken);
+
     /// <summary>
     /// Whether every change of the state's value moves <see cref="CurrentVersion"/>: true for a source, and for a
     /// derived state whose inputs are all states of Oahu's own for which it is true. A derived state over such

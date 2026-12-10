@@ -354,7 +354,7 @@ public sealed class KeyedListSource<T> : IOahuKeyedList<T>, IOahuLoopEntry
         ThrowIfBusy();
 
         var loop = Volatile.Read(ref _loop)
-            ?? SourceLoop.Bind(_subscriptions, ref _loop)
+            ?? SourceLoop.Bind(_subscriptions, ref _loop, affectsDerivedReads: false)
             ?? throw new InvalidOperationException(NoLoopMessage);
         loop.CheckThread(SubscribedOffThreadMessage);
 
