@@ -1,0 +1,285 @@
+using AdamE.Oahu.Hosting;
+using Android.Content;
+using Java.Interop;
+
+namespace AdamE.Oahu.Android.Smoke;
+
+// The test contracts. Each has a Kotlin screen provider in src/android/oahu-smoke-screens, found by its native name,
+// except SmokeMissing, which has none. The Kotlin file gives each contract's signature and hash.
+
+[OahuContract]
+internal interface ISmokeGreeting
+{
+    IOahuState<string> Greeting { get; }
+
+    Task Hold(CancellationToken cancellation);
+}
+
+[OahuContract]
+internal interface ISmokeMismatch
+{
+    IOahuState<int> Count { get; }
+}
+
+[OahuContract]
+internal interface ISmokeThrowing
+{
+    IOahuState<int> Count { get; }
+}
+
+[OahuContract]
+internal interface ISmokeMissing
+{
+    IOahuState<int> Count { get; }
+}
+
+/// <summary>Checks of <see cref="OahuScreens.CreateContainer{TContract}(Context, TContract, IDisposable)"/>.</summary>
+/// <remarks>
+/// They use the process's loop, so they run after <see cref="HostLoopChecks.VerifyProcessLoopAsync"/>. Each view model
+/// and its <c>owned</c> write what happens to them to one log, so its order is the order of the teardown.
+/// </remarks>
+internal static class ContainerChecks
+{
+    internal static async Task VerifyAsync(Context context)
+    {
+        var failures = HostLoopChecks.Failures.Count;
+        await VerifyArgumentsLeaveOwnedAsync(context);
+        await VerifyContainerAsync(context);
+        VerifyMissingProvider(context);
+        VerifyHashMismatch(context);
+        VerifyThrowingProvider(context);
+        VerifyThrowingOwnedIsReported(context, failures);
+    }
+
+    // A null argument or the wrong thread throws before anything is taken: owned stays the caller's, and no exporter
+    // subscribed to the view model.
+    private static async Task VerifyArgumentsLeaveOwnedAsync(Context context)
+    {
+        var log = new List<string>();
+        var viewModel = new GreetingModel(log, "Hello");
+        var owned = new Owned(log);
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, viewModel, owned), "a null context");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!, owned), "a null view model");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, null!), "a null owned");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(null!, viewModel), "a null context without owned");
+        Expect<ArgumentNullException>(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, null!), "a null view model without owned");
+        var offThread = await Task.Run(() => Catch(() => OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, owned)));
+        if (offThread is not InvalidOperationException || !offThread.Message.Contains("main thread", StringComparison.Ordinal))
+            throw new InvalidOperationException("A call from a worker did not throw InvalidOperationException.", offThread);
+        if (log.Count != 0)
+            throw new InvalidOperationException("A refused call took something: " + string.Join('|', log));
+    }
+
+    // A screen found by name returns its view, with the model connected; a member call reaches the view model; and
+    // disposing closes the native screen, releases the port, disposes the exporter, then owned, once each.
+    private static async Task VerifyContainerAsync(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        var viewModel = new GreetingModel(log, "Hello");
+        var owned = new Owned(log);
+        var container = OahuScreens.CreateContainer<ISmokeGreeting>(context, viewModel, owned);
+        var port = KotlinProbes.Screens.Port();
+        try
+        {
+            if (container.View?.Class.Name != "androidx.compose.ui.platform.ComposeView")
+                throw new InvalidOperationException("The container's view is not the screen's ComposeView: " + container.View?.Class.Name);
+            if (KotlinProbes.Screens.Greeting() != "Hello")
+                throw new InvalidOperationException("The seeded greeting did not reach the model: " + KotlinProbes.Screens.Greeting());
+            if (!port.IsValid || JniEnvironment.Runtime.ValueManager.PeekPeer(port) is not AndroidExporterPort)
+                throw new InvalidOperationException("The provider was not given the exporter's port.");
+
+            // A later value arrives in a delivery turn the loop posts.
+            viewModel.Source.Set("Changed");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (KotlinProbes.Screens.Greeting() != "Changed" && DateTime.UtcNow < deadline)
+                await Task.Delay(20);
+            if (KotlinProbes.Screens.Greeting() != "Changed")
+                throw new InvalidOperationException("A later greeting did not reach the model.");
+
+            KotlinProbes.Screens.Hold();
+            ExpectLog(log, "subscribe|hold", "before the close");
+
+            container.Dispose();
+            ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after the close");
+            if (KotlinProbes.Screens.Closes() != 1)
+                throw new InvalidOperationException("The native screen did not close once: " + KotlinProbes.Screens.Closes());
+            if (JniEnvironment.Runtime.ValueManager.PeekPeer(port) is not null)
+                throw new InvalidOperationException("The port's managed peer outlived the screen.");
+
+            container.Dispose();
+            ExpectLog(log, "subscribe|hold|unsubscribe|cancelled|owned", "after a second dispose");
+            if (KotlinProbes.Screens.Closes() != 1)
+                throw new InvalidOperationException("A second dispose closed the native screen again.");
+        }
+        finally
+        {
+            JniObjectReference.Dispose(ref port);
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // A contract with no provider class in the app: the message names the contract, the class and the likely cause,
+    // before anything native was created, and owned is disposed once.
+    private static void VerifyMissingProvider(Context context)
+    {
+        var log = new List<string>();
+        var owned = new Owned(log);
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, new Counter(log), owned));
+        const string className = "com.adamessenmacher.oahu.screens.SmokeMissingScreenProvider";
+        if (failure is not InvalidOperationException ||
+            !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal) ||
+            !failure.Message.Contains(className, StringComparison.Ordinal) ||
+            !failure.Message.Contains("Gradle module", StringComparison.Ordinal) ||
+            failure.InnerException is not Java.Lang.ClassNotFoundException)
+            throw new InvalidOperationException("A missing provider did not throw the lookup's exception.", failure);
+        ExpectLog(log, "owned", "after a missing provider");
+    }
+
+    // A provider generated from another version of the contract: the core's exception, with both hashes, and the
+    // provider is never asked for a screen. The Kotlin provider's hash, read through a Java long, must not be the
+    // exporter's.
+    private static void VerifyHashMismatch(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        var owned = new Owned(log);
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMismatch>(context, new Counter(log), owned));
+        if (failure is not InvalidOperationException ||
+            failure.Message != "Contract SmokeMismatch has exporter hash 5cf7426d4513cefa and screen provider hash 0123456789abcdef.")
+            throw new InvalidOperationException("A hash mismatch did not throw the core's exception.", failure);
+        if (KotlinProbes.Screens.MismatchCreates() != 0 || KotlinProbes.Screens.Port().IsValid)
+            throw new InvalidOperationException("A provider whose hash differs was asked for a screen.");
+        ExpectLog(log, "owned", "after a hash mismatch");
+    }
+
+    // A provider that throws reaches the caller as a managed exception. It left its stream open, so only the host's
+    // disposal of the exporter ends it, before owned is disposed; and the port's peer is released.
+    private static void VerifyThrowingProvider(Context context)
+    {
+        KotlinProbes.Screens.Reset();
+        var log = new List<string>();
+        var owned = new Owned(log);
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeThrowing>(context, new Counter(log), owned));
+        var port = KotlinProbes.Screens.Port();
+        try
+        {
+            if (failure is not Java.Lang.IllegalStateException || failure.Message != "The smoke provider failed on purpose.")
+                throw new InvalidOperationException("The provider's exception did not reach the caller.", failure);
+            ExpectLog(log, "subscribe|unsubscribe|owned", "after a provider threw");
+            if (!port.IsValid || JniEnvironment.Runtime.ValueManager.PeekPeer(port) is not null)
+                throw new InvalidOperationException("The port's managed peer outlived a provider that threw.");
+        }
+        finally
+        {
+            JniObjectReference.Dispose(ref port);
+            KotlinProbes.Screens.Reset();
+        }
+    }
+
+    // What owned throws as the host disposes it after a failure goes to OnFailure; the caller gets the creation's
+    // exception.
+    private static void VerifyThrowingOwnedIsReported(Context context, int failuresBefore)
+    {
+        var thrown = new InvalidOperationException("owned threw");
+        var log = new List<string>();
+        var failure = Catch(() => OahuScreens.CreateContainer<ISmokeMissing>(context, new Counter(log), new Owned(log, thrown)));
+        if (failure is not InvalidOperationException || !failure.Message.Contains("Contract SmokeMissing", StringComparison.Ordinal))
+            throw new InvalidOperationException("A throwing owned replaced the creation's exception.", failure);
+        var failures = HostLoopChecks.Failures;
+        if (failures.Count != failuresBefore + 1 || !ReferenceEquals(failures[^1].Failure, thrown) || !failures[^1].OnMain)
+            throw new InvalidOperationException("What owned threw did not reach OnFailure once.");
+        ExpectLog(log, "owned", "after owned threw");
+    }
+
+    private static void ExpectLog(List<string> log, string expected, string when)
+    {
+        if (string.Join('|', log) != expected)
+            throw new InvalidOperationException($"Expected {expected} {when}, saw {string.Join('|', log)}.");
+    }
+
+    private static Exception? Catch(Action call)
+    {
+        try
+        {
+            call();
+            return null;
+        }
+        catch (Exception failure)
+        {
+            return failure;
+        }
+    }
+
+    private static void Expect<TException>(Action call, string what)
+        where TException : Exception
+    {
+        if (Catch(call) is not TException)
+            throw new InvalidOperationException("CreateContainer did not throw " + typeof(TException).Name + " for " + what + ".");
+    }
+
+    private sealed class GreetingModel : ISmokeGreeting
+    {
+        private readonly List<string> _log;
+
+        internal GreetingModel(List<string> log, string greeting)
+        {
+            _log = log;
+            Source = new StateSource<string>(greeting);
+            Greeting = new LoggedState<string>(Source, log);
+        }
+
+        internal StateSource<string> Source { get; }
+
+        public IOahuState<string> Greeting { get; }
+
+        public Task Hold(CancellationToken cancellation)
+        {
+            _log.Add("hold");
+            var held = new TaskCompletionSource();
+            cancellation.Register(() =>
+            {
+                _log.Add("cancelled");
+                held.SetCanceled(cancellation);
+            });
+            return held.Task;
+        }
+    }
+
+    private sealed class Counter(List<string> log) : ISmokeMismatch, ISmokeThrowing, ISmokeMissing
+    {
+        public IOahuState<int> Count { get; } = new LoggedState<int>(new StateSource<int>(1), log);
+    }
+
+    // A state that logs when a subscription starts and ends.
+    private sealed class LoggedState<T>(IOahuState<T> state, List<string> log) : IOahuState<T>
+    {
+        public T Current => state.Current;
+
+        public IDisposable Subscribe(IObserver<T> observer)
+        {
+            log.Add("subscribe");
+            var subscription = state.Subscribe(observer);
+            return new Ending(() =>
+            {
+                subscription.Dispose();
+                log.Add("unsubscribe");
+            });
+        }
+    }
+
+    private sealed class Ending(Action end) : IDisposable
+    {
+        public void Dispose() => end();
+    }
+
+    private sealed class Owned(List<string> log, Exception? failure = null) : IDisposable
+    {
+        public void Dispose()
+        {
+            log.Add("owned");
+            if (failure is not null)
+                throw failure;
+        }
+    }
+}

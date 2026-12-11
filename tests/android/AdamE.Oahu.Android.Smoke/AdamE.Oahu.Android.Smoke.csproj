@@ -1,4 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <Import Project="../../../src/core/AdamE.Oahu/buildTransitive/AdamE.Oahu.props" />
+
     <PropertyGroup>
         <TargetFramework>net11.0-android</TargetFramework>
         <OutputType>Exe</OutputType>
@@ -11,17 +13,22 @@
 
     <ItemGroup>
         <ProjectReference Include="../../../src/android/AdamE.Oahu.Android/AdamE.Oahu.Android.csproj" />
+        <!-- The generator writes the exporters of the test contracts in ContainerChecks.cs. -->
+        <ProjectReference Include="../../../src/analyzers/AdamE.Oahu.Analyzers/AdamE.Oahu.Analyzers.csproj"
+                          OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
         <!-- Packaged, not bound: KotlinProbes calls the probes by JNI name. -->
         <AndroidLibrary Include="$(BaseIntermediateOutputPath)kotlin/oahu-runtime-smoke.jar" Bind="false" />
         <ProguardConfiguration Include="KotlinProbes.pro" />
     </ItemGroup>
 
-    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, and this
-         project file, which holds the Gradle command. -->
+    <!-- Every file that can change the smoke jar, which compiles the test sources against the main ones, or the
+         screen providers' libraries, and this project file, which holds the Gradle command. -->
     <ItemGroup>
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/main/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/src/test/**" />
         <KotlinProbeInput Include="../../../src/android/oahu-runtime/*.gradle.kts;../../../src/android/oahu-runtime/*.properties" />
+        <KotlinProbeInput Include="../../../src/android/oahu-compose/src/main/**;../../../src/android/oahu-compose/*.gradle.kts;../../../src/android/oahu-compose/*.pro" />
+        <KotlinProbeInput Include="../../../src/android/oahu-smoke-screens/src/main/**;../../../src/android/oahu-smoke-screens/*.gradle.kts" />
         <KotlinProbeInput Include="../../../src/android/*.gradle.kts;../../../src/android/*.properties;../../../src/android/gradlew;../../../src/android/gradlew.bat" />
         <KotlinProbeInput Include="../../../src/android/gradle/*.toml;../../../src/android/gradle/wrapper/*" />
         <KotlinProbeInput Include="$(MSBuildProjectFile)" />
@@ -32,6 +39,7 @@
     <!-- Each target's own state, shared by every configuration and runtime identifier. -->
     <PropertyGroup>
         <KotlinProbeJarDir>$(BaseIntermediateOutputPath)kotlin/</KotlinProbeJarDir>
+        <KotlinScreenLibraryDir>$(BaseIntermediateOutputPath)kotlin/screens/</KotlinScreenLibraryDir>
         <KotlinProbeInputList>$(BaseIntermediateOutputPath)kotlin-probe-inputs.txt</KotlinProbeInputList>
         <KotlinProbeStamp>$(BaseIntermediateOutputPath)kotlin-probe.stamp</KotlinProbeStamp>
     </PropertyGroup>
@@ -61,14 +69,31 @@
          can keep Gradle's older time. -->
     <Target Name="BuildKotlinProbe" BeforeTargets="PrepareForBuild" DependsOnTargets="WriteKotlinProbeInputList" Condition="'$(DesignTimeBuild)' != 'true'" Inputs="$(KotlinProbeInputList)" Outputs="@(KotlinProbeJar);$(KotlinProbeStamp)">
         <Delete Files="$(KotlinProbeStamp)" />
-        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar" Condition="'$(OS)' != 'Windows_NT'" />
-        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar" Condition="'$(OS)' == 'Windows_NT'" />
+        <Exec WorkingDirectory="../../../src/android" Command="./gradlew :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" Condition="'$(OS)' != 'Windows_NT'" />
+        <Exec WorkingDirectory="../../../src/android" Command="gradlew.bat :oahu-runtime:jniSmokeJar :oahu-smoke-screens:dotnetSmokeLibraries" Condition="'$(OS)' == 'Windows_NT'" />
         <Copy SourceFiles="@(KotlinProbeGradleJar)" DestinationFolder="$(KotlinProbeJarDir)" />
         <Touch Files="@(KotlinProbeJar)" />
+        <!-- The libraries' names are Gradle's to choose, so the folder is replaced whole. -->
+        <ItemGroup>
+            <_KotlinScreenGradleLibrary Include="../../../src/android/oahu-smoke-screens/build/dotnet-smoke-libraries/*" />
+        </ItemGroup>
+        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
+        <Copy SourceFiles="@(_KotlinScreenGradleLibrary)" DestinationFolder="$(KotlinScreenLibraryDir)" />
         <WriteLinesToFile File="$(KotlinProbeStamp)" Lines="@(_KotlinProbeCaptured)" Overwrite="true" />
+    </Target>
+
+    <!-- The screen providers for the test contracts, the Compose library and the libraries they run on, packaged
+         without bindings: the host finds a provider by its class name. Listed after Gradle has written them, since
+         their names are only known then, and before the Android build sorts its libraries, which it does after
+         AndroidPrepareForBuild and before PrepareForBuild. -->
+    <Target Name="IncludeKotlinScreenLibraries" AfterTargets="AndroidPrepareForBuild" DependsOnTargets="BuildKotlinProbe" Condition="'$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <AndroidLibrary Include="$(KotlinScreenLibraryDir)*.aar;$(KotlinScreenLibraryDir)*.jar" Bind="false" />
+        </ItemGroup>
     </Target>
 
     <Target Name="CleanKotlinProbe" AfterTargets="Clean">
         <Delete Files="$(KotlinProbeInputList);$(KotlinProbeStamp);@(KotlinProbeJar)" />
+        <RemoveDir Directories="$(KotlinScreenLibraryDir)" />
     </Target>
 </Project>

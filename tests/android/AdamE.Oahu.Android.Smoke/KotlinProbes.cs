@@ -38,6 +38,50 @@ internal static unsafe class KotlinProbes
         return Java.Lang.Object.GetObject<IOahuPort>(result.Handle, JniHandleOwnership.TransferLocalRef)!;
     }
 
+    /// <summary>What the test contracts' Kotlin screen providers did, from <c>SmokeProbe</c>.</summary>
+    internal static class Screens
+    {
+        private static readonly JniType Probe = new("com/adamessenmacher/oahu/screens/SmokeProbe");
+
+        /// <summary>The greeting of the last screen created, or null.</summary>
+        internal static string? Greeting()
+        {
+            var method = Probe.GetStaticMethod("greeting", "()Ljava/lang/String;");
+            var result = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            return JniEnvironment.Strings.ToString(ref result, JniObjectReferenceOptions.CopyAndDispose);
+        }
+
+        /// <summary>Calls the method Hold through the last screen's model.</summary>
+        internal static void Hold() => CallStatic("hold");
+
+        internal static int Closes() => CallStaticInt("closes");
+
+        internal static int MismatchCreates() => CallStaticInt("mismatchCreates");
+
+        internal static void Reset() => CallStatic("reset");
+
+        /// <summary>A global reference to the port the last provider was given; invalid if none was.</summary>
+        internal static JniObjectReference Port()
+        {
+            var method = Probe.GetStaticMethod("port", "()" + KotlinProbes.Port);
+            var local = JniEnvironment.StaticMethods.CallStaticObjectMethod(Probe.PeerReference, method);
+            try
+            {
+                return local.IsValid ? local.NewGlobalRef() : default;
+            }
+            finally
+            {
+                JniObjectReference.Dispose(ref local);
+            }
+        }
+
+        private static void CallStatic(string name) =>
+            JniEnvironment.StaticMethods.CallStaticVoidMethod(Probe.PeerReference, Probe.GetStaticMethod(name, "()V"));
+
+        private static int CallStaticInt(string name) =>
+            JniEnvironment.StaticMethods.CallStaticIntMethod(Probe.PeerReference, Probe.GetStaticMethod(name, "()I"));
+    }
+
     private static void Call(JniType type, string name, IOahuPort port)
     {
         var method = type.GetStaticMethod(name, "(" + Port + ")V");

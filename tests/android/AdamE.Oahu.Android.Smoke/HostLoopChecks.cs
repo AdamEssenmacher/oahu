@@ -28,10 +28,13 @@ internal static class HostLoopChecks
         await VerifyOffThreadInitializeThrowsAsync("before initialization");
     }
 
+    /// <summary>What the process loop's failure handler received, and whether on the main thread.</summary>
+    internal static List<(Exception Failure, bool OnMain)> Failures { get; } = [];
+
     /// <summary>Creates the process's loop, and checks it.</summary>
     internal static async Task VerifyProcessLoopAsync()
     {
-        var failures = new List<(Exception Failure, bool OnMain)>();
+        var failures = Failures;
         var options = new OahuHostOptions
         {
             OnFailure = failure => failures.Add((failure, OnMainThread)),
